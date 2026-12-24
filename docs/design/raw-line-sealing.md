@@ -1,8 +1,8 @@
 # Sealing raw log lines as they arrive: design (2026-12-24)
 
-**Status:** proposal for the owner. Nothing here is built, and no command marked **(new)** exists. It would replace
-work package WP-5 of [ADR-013](adr/013-evidence-sealing.md) (line 284), which needs an amendment there first.
-Code references are to `main` at `d44b158`.
+**Status:** proposal for the owner, corrected after a first outside review. Nothing here is built, and no command marked
+**(new)** exists. It would replace work package WP-5 of [ADR-013](adr/013-evidence-sealing.md) (line 284), which needs
+an amendment there first. Code references are to `main` at `d44b158`.
 
 **How numbers are marked:** **[measured]** here, see [Measurements](#measurements). **[repo]** published in this
 repository. **[calculated]** from those two. **[estimate]** not measured.
@@ -10,14 +10,17 @@ repository. **[calculated]** from those two. **[estimate]** not measured.
 ## Short version
 
 - Today WS-10 seals what WS-3 stored. A line changed or removed between WS-1 and WS-3 leaves no trace.
-- **Recommendation: option B.** WS-1 numbers every line it hands on and signs a short statement over each batch
-  (every 5 seconds or 1,000 lines). WS-10 seals the statements. The stored event carries its line's number and hash.
-- A new command then says for a period: which lines were changed, which are missing, which were planted.
-- It **reports** tampering on the bus afterwards. It does not prevent it, and it does not catch a sender that lies, a
-  line lost before WS-1 has it, or someone who controls WS-1.
-- Cost at 100 events/s: about 0.36 GB a day in the sealer's log, against 1.9 GB for WP-5 as planned **[calculated]**.
-- One gap needs the owner: **FENGARDE does not keep the raw line.** A hash proves something only to whoever has the
-  exact text.
+- **Recommendation, in this order:** first a separate Redis user for each service. Then option B: WS-1 numbers every
+  line it hands on and signs a short statement over each batch (every 5 seconds or 1,000 lines), and WS-10 seals the
+  statements. The stored event **keeps the original record**, and a check parses it again. WP-5 is dropped.
+- A new command then says for a period which lines were changed, are missing or were planted, whether each event is what
+  the parser makes of its line, and **for which minutes nothing can be proven**.
+- **Without the kept record B is not worth building.** Whoever can write to the bus could take out a line and put
+  their own event in its place, with the same id and number, and the check would say "clean".
+- It **reports** tampering afterwards. It does not prevent it, and it does not catch a sender that lies, a line lost
+  before WS-1 has it, a changed score or alert, or someone who controls WS-1.
+- New storage at 100 events/s: about 4.4 GB a day, of which 0.36 GB is the sealer's log, which nothing deletes today. At
+  500 events/s: about 22 GB a day, of which 1.8 GB is the log **[calculated, before compression]**.
 
 ## What the code does today
 
@@ -41,13 +44,14 @@ control characters were removed (`services/ws2-normalization/main.py:208`). That
 
 "Yes" below means: found afterwards, and provable. Only C can also refuse a bad line before detection reads it.
 
-A = hash per line (WP-5 as planned). B = signed batches. C = signature on every line.
+A = hash per line (WP-5 as planned). B = signed batches **with the original record kept on the event**, as recommended.
+C = signature on every line.
 
 | Who, where | Today | A | B | C |
 |---|---|---|---|---|
 | **The sender lies**, or a stolen sender token is used | no | no | no | no |
 | **On the network** before WS-1 (plain UDP or TCP syslog can be forged or dropped) | no | no | no | no |
-| **Inside WS-1 before the record exists:** kernel buffer, full queue (`syslog_udp_server.py:394-396`), rate limit (`syslog_dispatch.py:274-280`) | counters only | counters only | the counts are signed, the lines are not named | counters only |
+| **Inside WS-1 before the record is handed on:** kernel buffer, full queue (`syslog_udp_server.py:394-396`), rate limit without a spool, or with a full one (`syslog_dispatch.py:274-280`) | counters only | counters only | the counts are signed, the lines are not named | counters only |
 | **Bus, line changed** in `raw.events` | no | only if the writer leaves the hash as it was, or comes after WS-10 has read the line: the hash is unsigned | yes | yes |
 | **Bus, `source_type` or another field changed**, so another parser is used | no | no: the leaf covers the text, id, tenant and time (`sealing.py:133`) | yes | yes |
 | **Bus, line planted** | no | no | yes | yes |
@@ -56,7 +60,10 @@ A = hash per line (WP-5 as planned). B = signed batches. C = signature on every 
 | **Bus, line removed** after WS-10 read it | no | yes: a leaf without an event | yes | yes |
 | **WS-1's spool file** changed on disk before replay | no | no | yes | yes |
 | **WS-2 loses a line**, or WS-3 drops an unroutable event | no | yes | yes | yes |
-| **WS-2 or the bus after it changes the event's content** but keeps the line's reference | no | only with the exact line, by parsing it again | same | same |
+| **The event's content changed after the parser**, another event put in its place with the same id and number, or the line filed in the error pile | no | no | yes, by parsing the kept record again | only if the record is kept too |
+| **A whole run of WS-1 hidden:** all its lines and all its statements | no | no | shown as minutes without proof, not as tampering | no, until a later line arrives |
+| **Score or alert changed** (`services/ws4-detection/main.py:414`, `:532`), or `reputation` and `location` of an address | no | no | no | no |
+| **Forged "new device" note** in the name of WS-6 | no | no | shown as not proven, not as forged | same |
 | **OpenSearch changed after storage** | yes, since WP-4 | yes | yes | yes |
 | **WS-1 taken over**, or its key stolen (lines sealed before that stay provable) | no | no | no | no |
 | **WS-10 taken over, or the host's admin** | no | no | no | no |
@@ -72,7 +79,8 @@ optional and unset by default. With a password set, every service still shares t
 | A lying sender | None in FENGARDE: a seal proves what arrived, not that it is true. A second source that saw the same thing helps |
 | Network before WS-1 | Syslog over TLS with client certificates, or a token per sender; both exist |
 | Lines lost inside WS-1 | Name the shed lines too, for the price of hashing them during a flood; turn on the spool |
-| Event content changed after WS-2 | Keep the raw line (step 7), then parse it again and compare |
+| Score or alert changed; or WS-4 was given another event than WS-3 | Run the rules again over the stored, checked events and compare the alerts |
+| Forged device note | WS-6 numbers and signs its notes like a collector, with the same library and its own key |
 | WS-1 taken over | Signing at the source, by the sender's own agent |
 | Host admin | A copy outside the host (ADR-013 Amendment 4). The statements lie in the same store, so they go along |
 
@@ -94,6 +102,9 @@ topic `seal.raw`. WS-10 checks both, stores them, and seals one leaf per batch.
 - For: finds changed, planted and removed lines. WS-10 still sees no content. Smallest log.
 - Against: a new key on the service that faces the network, a new topic, a new store file. A crash of WS-1 leaves up
   to 5 seconds of lines without a statement.
+- **With or without the record.** The event can carry only the line's number and hashes, or the whole original record
+  (`source_type`, `raw`, `meta`). Only with the record can anyone check the event's *content*. It has to be the whole
+  record and not only the text, because `source_type` and `meta` decide which parser runs.
 
 **C. Collector's signature on every line.** WS-1 numbers and signs each line. WS-10 reads `raw.events` as in A and
 checks each signature; WS-2 can check too and refuse a bad line **before detection sees it**.
@@ -110,116 +121,176 @@ records change the share, not the added bytes.
 
 **Per line, in bytes**
 
-| | A | B | C | Basis |
-|---|---|---|---|---|
-| Added to the record on `raw.events` (325 today) | 82 | 100 | 239 | [measured] |
-| Added to each copy of the event (791 today) | 82 | 265 | 404 | [measured] |
-| Extra bus traffic, written plus read | 1,350 | 1,640 to 1,690 | 3,430 | [calculated] |
-| Same, against today's roughly 6,000 per line | +23 % | +28 % | +57 % | [calculated] |
-| Sealer's log | 222 | 41 to 58 | 322 | A [measured], B and C [calculated] |
-| OpenSearch, beside the event | 300 (a receipt) | 1 to 15 | 300 | receipt size [repo, estimate] |
+| | A | B, record kept | B, hashes only | C | Basis |
+|---|---|---|---|---|---|
+| Added to the record on `raw.events` (325 today) | 82 | 100 | 100 | 239 | [measured] |
+| Added to each copy of the event (791 today) | 82 | 471 | 265 | 404 | [measured] |
+| Extra bus traffic, written plus read | 1,350 | 2,670 to 2,720 | 1,640 to 1,690 | 3,430 | [calculated] |
+| Same, against today's roughly 6,000 per line | +23 % | +45 % | +28 % | +57 % | [calculated] |
+| Sealer's log | 222 | 41 to 58 | 41 to 58 | 322 | A [measured], others [calculated] |
+| OpenSearch, beside the event | 300 (a receipt) | 1 to 16 | 1 to 16 | 300 | receipt size [repo, estimate] |
 
-B adds *more* bus traffic than A. Nearly all of it is the reference on the event, which is written twice and read
+B adds *more* bus traffic than A. Nearly all of it is what the event carries, because an event is written twice and read
 three times (`normalized.events` by WS-3 and WS-4, `scored.events` by WS-3). A and C also add one more read and ack per
 line on `raw.events`; B adds one message per batch instead.
 
-A and C include one receipt per line, which the `seal.receipts` contract provides for. Without receipts they would save
-370 bytes on the bus and 300 in OpenSearch, but finding a line's leaf would then mean searching the log.
+A and C are shown as they would be without a kept record. To check an event's content they would need it as well, about
+400 bytes more per copy for A. They include one receipt per line, which the `seal.receipts` contract provides for.
+Without receipts they would save 370 bytes on the bus and 300 in OpenSearch, but finding a line's leaf would then mean
+searching the log.
 
 **By event rate** (B: 50, 500 and 1,000 lines per batch)
 
 | | 10 events/s | 100 events/s | 500 events/s |
 |---|---|---|---|
-| Extra bus traffic A / B / C, kB/s | 14 / 17 / 34 | 135 / 164 / 343 | 676 / 817 / 1,716 |
-| **Sealer log per day** A / B / C | 0.19 / **0.05** / 0.28 GB | 1.9 / **0.36** / 2.8 GB | 9.6 / **1.8** / 13.9 GB |
-| Same, per year | 70 / 18 / 102 GB | 700 / 132 / 1,015 GB | 3.5 / 0.65 / 5.1 TB |
-| Added to stored events per day, before compression | 0.07 / 0.23 / 0.35 GB | 0.7 / 2.3 / 3.5 GB | 3.5 / 11.4 / 17.5 GB |
-| New receipts or statements in OpenSearch per day | 0.26 / 0.01 / 0.26 GB | 2.6 / 0.01 / 2.6 GB | 13 / 0.03 / 13 GB |
-| Redis backlog per hour that WS-10 is down | 17 / 3 / 25 MB | 166 / 21 / 249 MB | 832 / 103 / 1,246 MB |
+| **All new storage per day**, log, events and receipts | | | |
+| A | 0.52 GB | 5.2 GB | 26 GB |
+| **B, record kept** | **0.47 GB** | **4.4 GB** | **22 GB** |
+| B, hashes only | 0.29 GB | 2.7 GB | 13.2 GB |
+| C | 0.89 GB | 8.9 GB | 44 GB |
+| **Of that the sealer's log**, which nothing deletes today: A / B / C | 0.19 / 0.05 / 0.28 GB | 1.9 / 0.36 / 2.8 GB | 9.6 / 1.8 / 13.9 GB |
+| The log per year: A / B / C | 70 / 18 / 102 GB | 700 / 132 / 1,015 GB | 3.5 / 0.65 / 5.1 TB |
+| Kept records after 90 days, B | 37 GB | 366 GB | 1.8 TB |
+| Extra bus traffic, kB/s: A / B kept / B hashes / C | 14 / 27 / 17 / 34 | 135 / 267 / 164 / 343 | 676 / 1,330 / 817 / 1,716 |
+| Redis backlog per hour that WS-10 is down: A / B / C | 17 / 3 / 25 MB | 166 / 21 / 249 MB | 832 / 103 / 1,246 MB |
 
-All **[calculated]**. For scale: the sealer's log grows today by about 1 GB a day at 10 events/s and 9 to 15 GB at 100
-[repo, estimate] (`docs/guides/sizing.md:201`), and nothing is pruned.
+All **[calculated]**, before OpenSearch compresses anything and without replicas. For scale: the sealer's log grows
+today by about 1 GB a day at 10 events/s and 9 to 15 GB at 100 [repo, estimate] (`docs/guides/sizing.md:201`), and
+nothing is pruned. An idle collector adds one empty statement a minute, about 2.5 MB a day.
 
 **Processor time and ceilings in events per second**
 
-| | A | B | C |
+| | A | B, record kept | C |
 |---|---|---|---|
 | WS-1, per line | 1.6 µs | 27 µs | 65 µs |
-| WS-2, per line | 1.6 µs | 11 µs | 217 µs if it checks signatures |
+| WS-2, per line | 1.6 µs | 5 to 11 µs, for writing a larger event | 217 µs if it checks signatures |
 | WS-1 at 500 events/s, share of one core | 0.1 % | 1.3 % | 3.3 % |
-| WS-2's ceiling, about 2,100 events/s today [repo] | about 2,090 | about 2,050 | about 1,440 |
+| WS-2's ceiling, about 2,100 events/s today [repo] | about 2,090 | 2,050 to 2,080 | about 1,440 |
 | WS-10 at 500 events/s, share of one core | about 1.5 % | under 1 % | about 12 % |
 | WS-10, leaves per second in batches of 1 / 13 / 100 / 500 | 810 / 6,700 / 25,000 / 45,000 | about 600 batches a second | below 4,800, the signature check alone |
+| The daily check, processor time per day at 10 / 100 / 500 events/s | cannot check content | 3 to 5 min / 25 to 50 min / 2 to 4 h | cannot check content |
 
-The first two rows and the last are **[measured]**, or sums of measured pieces; the shares are **[calculated]**. The
+The rows per line and per second are **[measured]**, or sums of measured pieces; the shares are **[calculated]**. The
+check needs 0.18 to 0.35 ms per event **[measured]**, plus reading from OpenSearch, which I did not measure. The
 WS-2 ceilings are **[estimate]**: a time from this container added to a throughput from the laptop in the sizing guide.
 
-**The risk that no table shows:** Redis already used 78 to 88 % of a core at 500 events/s (`docs/guides/sizing.md:137`)
-and was the limit there. My Redis test measured the server alone, so it is good for comparing options and not for
-saying whether 500 events/s still holds. Only a run on the live stack can say that (step 8).
+**The risk that no table shows:** Redis was the limit at 500 events/s. It used 78 to 88 % of a core in short ramps
+(`docs/guides/sizing.md:137`) and **94 % in the 12-minute run**, on a busy host (`:138`). B with the record kept adds
+about 45 % more bytes to that bus. My Redis test measured the server alone, so it is good for comparing options and not
+for saying whether 500 events/s still holds. I would not promise it before a run on the live stack (step 8).
 
 ## 3. How a line and its event are tied together
 
-This describes option B.
+This describes option B with the record kept.
 
 **On the line.** WS-1 adds `meta.raw_ref = {run, seq, salt}`: `run` is a random number for this start of the
-collector, `seq` counts up from 1, `salt` is 16 random bytes. The number is given after the rate limit and before the
-send, for UDP, TCP and HTTP together. WS-1 keeps one hash per line over `run`, `seq`, `salt`, the text's hash, and the
-hash of everything else in the record (`source_type` and `meta`).
+collector, `seq` counts up from 1, `salt` is 16 random bytes. WS-1 keeps one hash per line over `run`, `seq`, `salt`,
+the text's hash, and the hash of everything else in the record (`source_type` and `meta`).
 
-**On the event.** WS-2 computes both hashes from what *it* received, before an adapter rewrites the record (as it
-already does for the sender's signature, `services/ws2-normalization/main.py:168-170`), and stores
-`siem.raw_ref = {run, seq, salt, raw_sha256, meta_sha256}`. WS-3 stores the event and seals it as today, so the
-reference is sealed with it.
+**A line gets its number before it goes to the bus *or to the spool*.** This matters: a line over the rate limit goes to
+the spool at `syslog_dispatch.py:274-275`, before the send at `:282`, and the spool later sends the stored record as it
+is (`syslog_udp_server.py:458`). With a number given only at the send, 8 of 10 lines reached the bus without one in my
+run with the real dispatcher and spool, and would have looked planted. With the number given first it was 0 of 10. UDP,
+TCP and HTTP share one counter. (The syslog spool is off in the shipped Compose file, `infra/docker-compose.yml:178`.)
 
-**The statement**, signed by WS-1, 488 bytes **[measured]**:
+**On the event.** WS-2 copies the record as it received it, before an adapter rewrites it
+(`services/ws2-normalization/main.py:170`), into `siem.raw_record = {source_type, raw, meta}`, and adds a short hash
+of its own parser code and settings as `siem.raw_parser`. WS-3 stores the event and seals it as today, so both are
+sealed with it.
+
+**The statement**, signed by WS-1, 507 bytes **[measured]**:
 
 ```json
 {"scheme": "fengarde.seal.raw-batch.v1", "tenant_id": "default", "collector": "<key id>", "run": "<16 hex>",
  "batch": 17, "prev": "<hash of the statement before>", "first_seq": 16001, "count": 1000, "root_hash": "<64 hex>",
- "opened_ms": 0, "closed_ms": 0, "not_handed_on": [], "final": false,
- "counts": {"empty": 0, "shed": 0, "dropped": 0, "spooled": 0, "queue_full": 0, "kernel_drops": 0}}
+ "opened_ms": 0, "closed_ms": 0, "not_handed_on": [], "spooled": [], "replayed": [], "final": false,
+ "counts": {"empty": 0, "shed": 0, "dropped": 0, "queue_full": 0, "kernel_drops": 0}}
 ```
 
+`not_handed_on`, `spooled` and `replayed` are ranges of line numbers. **The first statement goes out as soon as WS-1
+starts, and there is at least one every 60 seconds, also without any line.** Each one begins where the last one ended,
+so the statements cover the time without a hole, and a hole means something.
+
 The hash list beside it has 40 bytes per line: the line's hash, and a tag of 8 bytes from a hash over `run` and the
-event id. The tag has two jobs:
-
-- **The id rule:** an event counts for a line only if the tag fits the event's own id, and a second event for the same
-  line is a finding (unless both are numbered parts). References are readable on the bus, so without this rule anyone
-  could plant an event with a copied one.
-- It lets the check find the event's sealed entry even after the event was deleted.
-
-**The signed root must cover all 40 bytes of an entry, tag included.** My first model signed only the line's hash. Then
-someone on the bus could swap a tag, plant an event that fits it, and the check said "clean". With the whole entry under
-the root, WS-10 refuses such a list. This costs about 1.1 µs more per line in WS-1 and in WS-10 **[measured]**.
+event id. The tag lets the check find the event's sealed entry even after the event was deleted. **The signed root must
+cover all 40 bytes of an entry, tag included.** Otherwise someone on the bus could swap a tag and plant an event that
+fits it. With the whole entry under the root, WS-10 refuses such a list. This costs about 1.1 µs more per line in WS-1
+and in WS-10 **[measured]**.
 
 One collector process serves one tenant (`services/shared/envelope.py:55`), so a statement covers one tenant. Two
 collectors have two runs and two keys.
 
+### What the check compares
+
+1. **Number:** every line in a signed list has exactly one event or dead letter, and no event has a number that is in no
+   list. A second event for the same line is a finding, unless both are numbered parts.
+2. **Record:** the kept record has the hash that WS-1 signed.
+3. **Id:** the tag fits the event's own id. Records are readable on the bus, so without this rule anyone could plant an
+   event with a copied one.
+4. **Content:** WS-2's own code parses the kept record again, and the result must equal the stored event. Left out are
+   the fields that are added after the parser or come from lists that change: `siem.score`, `siem.time_clamped`
+   (`services/ws4-detection/main.py:414`, `services/ws4-detection/engine.py:363`), and `reputation` and `location` of
+   an address. `siem.sender.auth` is compared with the signed record. **Records in the error pile are parsed again
+   too:** if the parser accepts one, that is a finding. Otherwise someone on the bus could hide a line by filing it
+   there.
+5. **Time:** the statements of every known collector cover the whole period.
+
+The answer has three grades: **clean**, **found** (one of rules 1 to 4 is broken, or two statements contradict each
+other) and **not proven** (a time without statements, a record without a number from WS-6, an event from another parser
+version). It never says "clean" for a period with a part that is not proven.
+
+Rule 4 has two conditions. Some parsers use the current time: `parsers/generic_syslog.py:98` takes the current year
+for a line that names none. So the check sets the clock to the time of receipt. In my run such a line, parsed again
+400 days later, gave another time without this and the same one with it. And the parser must be the same version,
+which is what `siem.raw_parser` is for. An event that names another version is "not proven" until the check runs with
+that version. On a day without an update there should be none, so the daily run raises an alarm for it. All 8 sample
+records in `services/ws2-normalization/mocks/` gave the same event again; the other source types still have to be
+tried.
+
+### Case by case
+
 | Case | What happens |
 |---|---|
-| **One line, one event** | The event's reference names the line. This is every event today |
-| **One line, several events** | No parser does this now, and it would need ids of its own, since the event id is the document id (`services/ws3-indexer/router.py:193-198`). Each event then carries the same reference plus `part: 1/3`, and its id is the line's id with the part added, so that the id rule still holds |
-| **One line, no event** | WS-2 sends it to `raw.events.deadletter` with its reference. The check lists it as "refused, in the error pile". Two shapes must be read: WS-2's own and the runner's, which puts the record one level deeper (`services/shared/runner.py:338-341`) |
-| **Error pile replayed** | `tools/dlq_peek.py --requeue` sends the record unchanged, so the event gets the old reference |
-| **Error pile emptied** | The line then reads "missing, no event". Whoever empties the pile must keep the check's report first |
-| **Delivered twice by the bus** | Same id, same reference: one event, no finding. WS-10 drops a second copy of a statement, and raises an alarm if the same batch number comes with other content |
+| **One line, one event** | The event's record names the line. This is every event today |
+| **One line, several events** | No parser does this now, and it would need ids of its own, since the event id is the document id (`services/ws3-indexer/router.py:193-198`). Each event then carries the same record plus `part: 1/3`, and its id is the line's id with the part added, so that the id rule still holds |
+| **One line, no event** | WS-2 sends it to `raw.events.deadletter` with its number. The check lists it as "refused, in the error pile". Two shapes must be read: WS-2's own and the runner's, which puts the record one level deeper (`services/shared/runner.py:338-341`) |
+| **Error pile put back into the queue** | `tools/dlq_peek.py --requeue` sends the *entry* back (`:90`), and that is not the original record. **WS-2's own entries** come back with two more fields, `errors` and `deadletter` (`services/ws2-normalization/main.py:356-362`). `source_type`, `raw` and `meta` are the same, so number and hash still fit, and WS-2 must copy only these three. **The runner's entries** come back inside their wrapper. WS-2 finds no source type and refuses them again, so today such a line never becomes an event this way. Step 3 makes `--requeue` unwrap them |
+| **Error pile emptied** | The line then reads "missing". Whoever empties the pile must keep the check's report first |
+| **Delivered twice by the bus** | Same id, same number: one event, no finding. WS-10 drops a second copy of a statement, and raises an alarm if the same batch number comes with other content |
 | **Sent twice by the source** | Two lines with two numbers. Without a resend key: two events, as today |
 | **Sent twice with an HTTP `Idempotency-Key`** | The same event id (`http_json_collector.py:738-742`), so two lines and one event. The tag shows it: "sent again under the same id" |
-| **Sending fails, line goes to the spool** | The line keeps its number and is in the batch. After the replay it is an ordinary line |
-| **Sending fails without a spool** | The number is used up. The statement lists it in `not_handed_on`: a loss that WS-1 admits. If Redis had taken the line after all, its event is there and counts as normal |
-| **Collector stops normally** | It closes the batch with `final: true` |
-| **Collector is killed** | Up to 5 seconds of lines are in no statement. Their events read "in no signed batch", not "changed", and a line planted with a number from that gap reads the same. The next start names the last batch of the run before, from a small file on the `ws1-spool` volume (`infra/docker-compose.yml:188`), so a hidden run shows as a gap |
+| **Over the rate limit, or sending fails: line goes to the spool** | It has its number already and is listed under `spooled`. Until it is sent, the check says "waiting in the spool since ...", not "missing". A later statement lists it under `replayed`; from then on a missing event is a finding |
+| **Refused by the spool, or no spool** | A line that got a number is listed in `not_handed_on`: a loss that WS-1 admits. If Redis had taken it after all, its event is there and counts as normal. Without a spool, a line over the rate limit gets no number and is only counted (`shed`) |
+| **Collector stops normally** | It closes the batch with `final: true`. **The time until its next start is "not proven"**, because a stopped collector and one whose restart was hidden look the same from outside |
+| **Collector is killed** | Up to 5 seconds of lines are in no statement. Their events read "in no signed batch", and a line planted with a number from that gap reads the same. The next start names the last statement of the run before, from a small file on the `ws1-spool` volume (`infra/docker-compose.yml:188`), so a hidden run shows as a gap |
+| **The small file is put back to an older state** | If the run in between reached WS-10, two statements name the same predecessor: a finding. If that run was hidden completely, the time without statements is still there: "not proven", with its start and end |
+| **The small file is lost** | The first statement says so (`prev: null`). The check reports once that this run names no predecessor |
 | **`seal.raw` cannot be written** | Collecting goes on. Up to 1,000 statements wait in memory (proposed limit, about 50 MB). If they are lost, the check shows a gap |
-| **Records not from a collector** | WS-6's "new device" notes (`services/ws6-inventory/bus_consumer.py:89-93`) and WS-1's demo seed (`services/ws1-collectors/main.py:129`) have no reference. The check lists them by `source_type` as "made inside FENGARDE", not as clean |
+| **Records not from a collector** | WS-6's "new device" notes (`services/ws6-inventory/bus_consumer.py:89-93`) and WS-1's demo seed (`services/ws1-collectors/main.py:129`) have no number. **Anyone who can write to the bus can forge such a note, and the check cannot tell.** It counts them as "not proven", next to WS-6's own count of new devices. Any other source type without a number is a finding |
+
+### The collectors' keys
+
+The sealer's own key is made by a one-shot container and never leaves its volume
+(`services/ws10-sealer/INTERFACE.md:46`). The collector's key works the same way, with one more question: how does
+WS-10 learn it?
+
+| Question | Answer |
+|---|---|
+| **How is it made?** | A one-shot container `ws1-seal-keygen` **(new)** writes the private key once to a volume that only WS-1 mounts |
+| **How does WS-10 learn the public key?** | From a file, never over the bus. `collector-keys.txt` **(new)** has one line per key: public key, tenant, name, and optionally an end or "stolen since". In Compose the one-shot writes the first line. For a collector on another host the operator adds the line that the one-shot prints. The file lies on its own volume, which WS-10 and the check mount read-only. It must not lie next to the tenant list, because WS-3 may write there (`infra/docker-compose.yml:276`). WS-10 reads it again when it changes, as it does with the tenant list (`services/ws10-sealer/INTERFACE.md:111`) |
+| **How does an investigator learn it?** | WS-10 seals every new or changed line of that file as an entry of its own in the tenant's log. Whoever trusts the sealer's key can then follow it to the collector's key, and a key added later in secret shows |
+| **How is it replaced?** | Make the new key, add its line, restart WS-1, set an end on the old line. The first statement with the new key names the last one with the old key. Old lines stay in the file for good, so old statements stay provable, as with the sealer's retired keys (`services/ws10-sealer/main.py:136`) |
+| **What if the key is lost?** | Nothing old is lost: checking needs only the public key. WS-1 keeps collecting and numbering, but cannot sign, so everything until the new key is in place is "not proven", and WS-10 raises an alarm after 5 minutes without a statement. Then replace it as above |
+| **What if it is stolen?** | Mark the line "stolen since" with a time. WS-10 refuses the key from then on. Statements that WS-10 sealed before that time stay provable, by WS-10's clock; later ones count as "not proven" |
+| **What if a statement comes with an unknown key?** | WS-10 does not seal it, raises an alarm and puts it in an error pile, which holds only hashes. If the operator had only forgotten the line, the pile can be put back once it is added. I tried this in the model: clean afterwards |
 
 **Two rules for building it.** (1) `doc_of_input` refuses a leaf type it does not know
 (`services/shared/seal_tiles.py:269-271`), and WS-10 then stores a gap instead of the input, which moves `map_from` up
-for good (`services/ws10-sealer/service.py:145-148`). I checked this: a batch leaf is not storable
-today. So the readers must learn the new type first. (2) `seal_lost.py --upto` rebuilds lost leaves from receipts and
-accepts document receipts only (`services/ws3-indexer/seal_lost.py:170-182`). WS-3 must therefore store the statements,
-so that a lost batch leaf can be rebuilt. Option A has the same problem for every line, because a raw receipt has no
-receive time (`services/ws3-indexer/seal.py:303-304`).
+for good (`services/ws10-sealer/service.py:145-148`). I checked this: a batch leaf is not storable today. So the readers
+must learn the new types first. (2) `seal_lost.py --upto` rebuilds lost leaves from receipts and accepts document
+receipts only (`services/ws3-indexer/seal_lost.py:170-182`). WS-3 must therefore store the statements, so that a lost
+batch leaf can be rebuilt. Option A has the same problem for every line, because a raw receipt has no receive time
+(`services/ws3-indexer/seal.py:303-304`).
 
 ### Does it find what it says?
 
@@ -231,29 +302,51 @@ not the product.
 | Nothing; a line delivered twice; a statement delivered twice; a line in the error pile | clean |
 | Text changed; `source_type` changed | line 4 changed |
 | Line removed | line 4 missing |
-| Line planted without a reference, or with an invented number | no reference; in no signed batch |
-| Event planted after WS-2 with a copied reference | the line belongs to another id |
+| Line planted without a number, or with an invented one | no number; in no signed batch |
+| Event planted after WS-2 with a copied record | the line belongs to another id |
 | The same, with the tag in the list swapped to fit | list refused, gap, lines 1 to 5 |
 | The same, with an id that happens to fit (tried with a tag of 1 byte) | second event for line 1 |
+| **Event replaced by another with the same id and number, record not kept** | **clean: not found** |
+| The same, record kept and parsed again | event of line 4 is not what the parser makes of it |
+| The same, and the kept record changed to match | line 4 changed |
 | Line sent again under the same id | sent again |
 | One batch message removed, with or without its lines; its list replaced | gap, lines 6 to 10 |
 | Collector killed | lines 11 and 12 in no signed batch, run not closed |
-| Newest lines removed together with their batches | run not closed: **looks like a crash** until the next run starts |
-| First run hidden after a restart | the run before is not here |
-| **Event text rewritten after WS-2, reference kept** | **clean: not found** |
+| A good line filed in the error pile | the parser accepts it. Without parsing error piles again: **clean** |
+| Newest lines removed together with their statements | run not closed; not proven: the last 8 s |
+| First run hidden after a restart | the statement before is missing; not proven: 14 s |
+| Ordinary restarts, 20 s and 10 s | not proven: those 20 s and 10 s |
+| Clean stop, then a restart that was hidden completely | not proven: no statement for the last 61 s |
+| Old state file put back, the run between hidden completely | not proven: no statement for 41 s |
+| Old state file put back, the run between was sealed | two statements name the same predecessor |
+| Key replaced | not proven: the 4 s of the restart |
+| Key not on the list; ended key used again | alarm and lines in no signed batch; alarm |
+| Forged device note | not proven: 1 record without a number (`inventory_diff`) |
+| **Only the score changed** | **clean: not found** |
 
 ## 4. What an investigator can prove
 
 | Statement | Command | State |
 |---|---|---|
 | This event is what FENGARDE stored, as of a signed time | `fengarde-verify package.json --trusted-key HEX` | exists (`tools/verify_evidence.py:415`) |
-| This event came from line N of collector X, which arrived between two times | `fengarde-verify package.json --trusted-key HEX --collector-key HEX` | **(new)**, step 6 |
-| That line had exactly this text | the same with `--raw-line FILE` | **(new)**, step 6 |
-| From 10:00 to 11:00, nothing changed, went missing or was planted between WS-1 and storage | `python services/ws3-indexer/raw_check.py --tenant T --from ... --to ...` | **(new)**, step 5 |
-| The event has the content that the parser makes of this line | `raw_check.py --reparse` | later; needs the kept line and the same parser version |
+| This event came from line N of collector X, which had exactly this text and arrived between two times | the same command; the package then also holds the record, the statement and the collector key's entry | **(new)**, step 7 |
+| From 10:00 to 11:00, **by the collector's clock, in UTC**: every line that WS-1 numbered has exactly one stored event or dead letter, no stored event has a wrong number, and every event is what this parser version makes of its record | `python tools/raw_check.py --tenant T --from 2026-12-24T10:00Z --to 2026-12-24T11:00Z` | **(new)**, step 5 |
+| The same for every day, without anyone asking | the daily run of that command, with an alarm | **(new)**, step 6 |
 
-`raw_check.py` runs in WS-3's container, like `seal_lost.py`: WS-3 reads the sealer's store, OpenSearch and the bus.
-Exit codes follow that command: 0 clean, 3 something found, 2 no answer possible.
+**What the third row does not say.** It does not cover the score, the alerts, `reputation` and `location`, or whether
+WS-4 was given the same event as WS-3. Device notes from WS-6 and minutes without a statement are listed as "not
+proven" in the same answer, never left out.
+
+**Which clock.** `--from` and `--to` select lines by the times in WS-1's signed statements. A planted event can claim
+any time, so events are not selected by their own: the check takes every event that WS-10 sealed between the last
+checkpoint before the period and the first one after it, by WS-10's clock. If the two clocks are more than 5 minutes
+apart, the answer says so.
+
+**Where it runs.** In a container of its own from WS-2's image, which already holds the parsers and `tools/`
+(`services/ws2-normalization/Dockerfile:3-6`). WS-3's image has no parsers (`services/ws3-indexer/Dockerfile:3-5`). It
+mounts the sealer's store read-only and reads OpenSearch and the error piles. It works hour by hour, because one hour
+at 500 events/s is already 72 MB of line hashes. Exit codes follow `seal_lost.py`: 0 clean, 3 something found or not
+proven, 2 no answer possible.
 
 The package grows by about 3 kB per event: the statement, about 10 hashes up to the batch, about 24 up to the
 checkpoint **[calculated]**.
@@ -268,6 +361,7 @@ checkpoint **[calculated]**.
   (`syslog_dispatch.py:282`). Path to yes: put it into `meta`, which the hash covers.
 - Not that a file on the device matches. The device's own log file often lacks the `<PRI>` part that goes over the
   wire, and invalid UTF-8 was replaced. Path to yes: also hash the bytes before decoding, about 1.5 µs a line.
+- Not that a "not proven" period was attacked, or that it was not. A stopped collector and a hidden one look the same.
 
 ## 5. Personal data
 
@@ -286,49 +380,82 @@ Whoever has the plain hash can test guesses, about 650,000 a second on one core 
 
 | Where | Holds | Must go when | Changed by this design? |
 |---|---|---|---|
-| Event in OpenSearch | content, and new: salt and both hashes | 90 days, `events-bank-*` 400 days | no, same document |
+| Event in OpenSearch | content, and new: **the whole original record**, with the salt | 90 days, `events-bank-*` 400 days | same date, but more content |
+| The same event on `normalized.events` and `scored.events` | now also the original record | when every group has acked | same date, but more content |
 | `raw.events` | the raw line | when every group has acked | B no. A and C keep it longer while WS-10 is down |
 | `raw.events.deadletter` | the raw line, **without any time limit** (`services/shared/runner.py:857`) | today: when the operator empties it | no, but the check gives a reason to keep it, so it needs a limit |
 | WS-1's spool and its `.dead` file | the raw line | after replay; `.dead` by hand | no |
 | Hash lists and statements at WS-10 | salted hashes, counts, times | proposal: lists after 400 days, statements stay | new |
 | Sealer's `inputs.log` | document ids, hashes | open since Amendment 1 (ADR-013:1003) | no |
-| Raw line on the event, if step 7 is turned on | the exact line | with the event | yes: more content, same date |
+| Reports of the check | line numbers, ids, times, no content | proposal: after 400 days | new |
 
-**A request to erase one person's data:** delete the events and their dead letters. The salts go with them, and the
-hash lists stay. The check then says "stored and sealed, content deleted since" for those lines, because the tag still
-leads to the sealed document entry.
+**A request to erase one person's data:** delete the events and their dead letters. The kept records and the salts go
+with them, and the hash lists stay. The check then says "stored and sealed, content deleted since" for those lines,
+because the tag still leads to the sealed document entry. From then on nobody can check what those events said.
 
 **Deleting old lists is possible only with B.** The tree holds one leaf per batch, so a day's list file can go and
 every proof over statements still works. With A the line hashes are the tree.
 
-**Keeping the raw line** adds no new date, because it sits in the same document. It does add content: fields that a
-parser ignores today would be stored. It also needs escaping, because WS-2 removes control characters from events on
-purpose. A sealed package of a closed incident (ADR-013 WP-6, 365 days) would carry the line longer than the event.
+**Keeping the original record is the real change here.** It adds no new date, because it sits in the same document. It
+does add content: everything that a parser ignores today would be stored, for example a password that someone typed
+into the user name field, or a name in a part of the line that no parser reads. Whoever may read events may then read
+that too. The record also needs escaping wherever it is shown, because WS-2 removes control characters from events on
+purpose. A sealed package of a closed incident (ADR-013 WP-6, 365 days) would carry the record longer than the event.
 
 ## 6. Recommendation
 
-**Build option B, after the next release, in place of WP-5.** Only B does all three: it finds removed lines, keeps log
-content away from the signing service, and needs less log space than what is already planned. Settings I would fix now:
-5 seconds or 1,000 lines per batch, one key per collector, and collecting never waits for sealing.
+**In this order, after the next release:**
+
+1. **A separate Redis user for each service.** Useful at once, also without the rest.
+2. **Option B with the original record kept and parsed again.** Both or neither.
+3. **Drop WP-5.** Its hash is not signed, so whoever can change the line can change the hash. It cannot see a removed
+   line, it needs four to five times the log, and it keeps hashes that can be guessed for ever.
+
+Settings I would fix now: 5 seconds or 1,000 lines per batch, at least one statement a minute, one key per collector,
+and collecting never waits for sealing.
+
+### Do I agree with the outside review?
+
+The review proposes the same order, and B "only with raw lines kept and parsed again". **Yes, on all three points.**
+The first version of this document proposed B with hashes only and the kept line as an extra. That was wrong. The
+attacker B is meant for can write to the bus, and that attacker could swap an event without being found; I confirmed
+it in the model. Two additions:
+
+- **Keep the whole record, not only the line.** Which parser runs depends on `source_type` and `meta`. With the text
+  alone the check could not repeat the parsing.
+- **If the owner does not want to keep original records, stop after step 0.** B with hashes only would still find lines
+  lost by mistake, but a simple count of lines in and events out does most of that for far less work.
 
 ### The strongest argument against it
 
-**B reports an attacker that a simpler change would stop.** Its one real gain over today is against someone who can
-write to Redis but does not control WS-1. In the shipped Compose setup everything runs on one host, so an attacker with
-the host has WS-1's key too and B says nothing. The attacker who has *only* Redis gets in because all services share one
-optional password. Redis can give each service its own user: I tested it on Redis 7.0.15, and a WS-1 user could add to
-`raw.events` but not delete, and a WS-2 user could read it but not write it. That is one pull request, no new key, no
-new store, no growth. B is eight, two of them large, where WP-5 was one of medium size. And since the raw line is not
-kept, most installations could not even use B's best proof.
+**B reports an attacker that a simpler change mostly stops, and it now costs more.** Its real gain is against someone
+who can write to Redis but does not control WS-1. In the shipped Compose setup everything runs on one host, so an
+attacker with the host has WS-1's key too, and B says nothing. The attacker who has *only* Redis gets in because all
+services share one optional password, and separate users close that door in one pull request, with no new key, store
+or growth. B is eight pull requests, three of them large, where WP-5 was one of medium size. It stores every line
+twice, adds 45 % to the traffic of a Redis that already ran at 94 %, and keeps personal data that is thrown away
+today.
 
-**Why I still recommend B.** Separate users prevent, but leave nothing to show. An investigator who asks "how do you
-know nothing was removed?" gets a configuration file, not evidence, and evidence is what FENGARDE is for. Separate
-users also do nothing about lines that are lost by mistake: a bug in WS-2, an unroutable event, a stream trimmed by
-hand. B finds those too. And WS-3 must keep the right to trim every stream (`services/ws3-indexer/main.py:820`), so a
-taken-over WS-3 could still remove lines. The two belong together, and the Redis users should come first.
+**Why I still recommend B.** Separate users narrow the circle, but they do not close it. I tested them on Redis 7.0.15:
 
-**What would change my mind:** if the owner does not want a statement about *missing* lines, build A with a salt
-instead: one pull request of medium size. If a planted line must never reach detection, only C does that.
+| Tried with a user of its own | Result |
+|---|---|
+| WS-1's user: delete an entry (`XDEL`), trim (`XTRIM`), delete the stream (`DEL`) | refused |
+| WS-1's user: **add an entry with a length limit** (`XADD ... MAXLEN = 1`) | **allowed: all 10 older entries were pushed out** |
+| WS-1's user: add an entry with a lowest id (`XADD ... MINID`) | **allowed: the stream was empty afterwards** |
+| A rule that forbids only the limit | does not exist: Redis refuses it as unknown |
+| WS-2's user: write to `raw.events` | refused |
+| WS-2's user: confirm lines as done without working on them (`XACK`) | allowed |
+
+So **every service that may write to a stream can also empty it.** For `raw.events` these are WS-1, WS-6 and WS-3,
+which trims all streams (`services/ws3-indexer/main.py:820`). WS-4 may rewrite every stored event through
+`scored.events`, where the last version wins (`services/ws3-indexer/main.py:442`); that is its job. Only signed
+statements and the kept record show such a thing afterwards. They also show lines lost by mistake: a bug in WS-2, an
+unroutable event, a stream trimmed by hand. And an investigator who asks "how do you know nothing was removed?" gets
+evidence, not a configuration file.
+
+**What would change my mind:** the owner does not want to keep original records; or the live run shows that Redis cannot
+carry the larger events at the rate that matters. If a planted line must never reach detection at all, only C does that.
 
 ### Steps, one pull request each
 
@@ -336,34 +463,92 @@ Sizes as in ADR-013. The order matters: readers first, WS-1 last among the servi
 
 | # | Pull request | Size | Tests |
 |---|---|---|---|
-| 0 | One Redis user per service. Separate work, useful without this design | M | Live: each service works with its user; each forbidden write is refused; Sentinel setup too |
-| 1 | Amendment to ADR-013, contract rows as planned, shared library for line hash, statement and check, `doc_of_input` knows the batch leaf | M | Fixed test vectors; every field changed once must fail, each tag in the list included; property tests with odd text and deep JSON; an old store opens as before |
-| 2 | WS-10 takes `seal.raw`: checks signature, list and numbering, stores, seals, publishes the statement | L | Kill at each write; twice delivered; same number with other content; unknown key; a bad message never blocks the queue; store size as calculated |
-| 3 | WS-2 puts `siem.raw_ref` on the event. WS-3 stores statements; mapping, schema; `seal_lost.py` rebuilds batch leaves | M | Reference survives adapters, scoring and dead letters; `--upto` proves a log with batch leaves; events without a reference stay valid |
-| 4 | WS-1 numbers, hashes and signs: one object for UDP, TCP and HTTP, key file, small state file, clean stop. Off by default | L | Many threads: no number twice or lost; spool and replay; kill and restart; bus down; the speed stays within 30 µs a line |
-| 5 | `raw_check.py` | M | Every row of the model above as a test, on the real services, including the row it does **not** find |
-| 6 | Package and `fengarde-verify`: `--collector-key`, `--raw-line` | M | Changed statement, list path, line text and key each fail; old packages verify as before |
-| 7 | Switch to keep the raw line on the event | S | Exact text comes back, control characters included; it is deleted with the event; off means byte for byte as today |
-| 8 | Run on the live stack at 10, 100 and 500 events/s, sizing guide, then the claim | S | 12 minutes per rate, on and off, no lost line; no claim changes before this |
+| 0 | One Redis user per service. Separate work, useful without this design. The guide says plainly that a writer can still empty its own stream | M | Live: each service works with its user; each forbidden write is refused; `XADD` with a limit is tried on every stream, and the ones it empties are listed; Sentinel setup too |
+| 1 | Amendment to ADR-013 (WP-5 dropped), contract rows as planned, shared library for line hash, statement, key entry and check, `doc_of_input` knows the new leaves | M | Fixed test vectors; every field changed once must fail, each tag in the list included; property tests with odd text and deep JSON; an old store opens as before |
+| 2 | WS-10 takes `seal.raw`: key file, signature, list and numbering; stores, seals, publishes the statement; alarm for an unknown key, a contradiction, or 5 minutes without a statement | L | Kill at each write; twice delivered; same number with other content; two statements after the same predecessor; key unknown, replaced, ended, stolen; a bad message never blocks the queue; store size as calculated |
+| 3 | WS-2 keeps the original record and stamps its parser version. WS-3 stores statements; mapping, schema; `seal_lost.py` rebuilds batch leaves; `--requeue` unwraps the runner's entries | M | Record survives adapters, scoring and both kinds of dead letter, control characters included; it is deleted with the event; `--upto` proves a log with batch leaves; switch off means byte for byte as today |
+| 4 | WS-1 numbers, hashes and signs: one object for UDP, TCP and HTTP, number before bus and spool, first statement at once, one a minute when idle, key one-shot, small state file, clean stop. Off by default | L | Many threads: no number twice or lost; rate limit with spool, 10 of 10 lines numbered; spool and replay across a restart; kill and restart; state file old or lost; bus down; at most 30 µs a line |
+| 5 | `raw_check.py`, with the second parsing, in its own container | L | Every row of the model above on the real services, including the ones it does **not** find; every source type parsed again a year later gives the same event |
+| 6 | Daily run and alarm | S | A removed line leads to an alert; a check that did not run leads to one too; a restart of a few seconds does not |
+| 7 | Package and `fengarde-verify`: record, statement and key entry | M | Changed statement, list path, record and key each fail; old packages verify as before |
+| 8 | Run on the live stack at 10, 100 and 500 events/s, sizing guide, then the claim | S | 12 minutes per rate, on and off, no lost line, Redis load written down; no claim changes before this |
 
 WS-1's image has no signing library today (`services/ws1-collectors/requirements.txt`). Step 4 adds the one that WS-10
-already uses, with the same pinned hashes.
+already uses, with the same pinned hashes. If step 8 shows Redis at its limit, the first thing to try is to let WS-4
+leave the kept record out of `scored.events` and WS-3 keep it from the first write. That saves two of the five copies.
 
 ### Questions for the owner
 
-1. **Which option?** Proposal: build B, signed batches from the collector, instead of WP-5 as planned.
-2. **Does the collector get its own key?** Proposal: yes, a separate key per collector that can sign only batches and
-   never a checkpoint.
-3. **Separate Redis users first?** Proposal: yes, as its own work before step 4, because it stops what this design only
-   reports.
-4. **Keep the raw line?** Proposal: no by default, with one switch that stores it inside the event, so that it is
-   deleted together with the event.
-5. **How long do the hash lists stay?** Proposal: delete them after 400 days, like the other sealing records, and keep
-   the signed statements.
-6. **How long may lines lie in the error pile?** Proposal: 90 days like ordinary events, and the check's report is kept
-   when they go.
-7. **On or off at first?** Proposal: off in the first release that has it, and on by default once the run at 500
-   events/s has passed.
+**1. Which way do we go?**
+
+- *Build B with the original record kept, and drop WP-5.* You can show afterwards that no line was changed, removed or
+  planted between arrival and storage. It costs eight pull requests and about 4.4 GB a day at 100 events/s.
+- *Build WP-5 as planned.* One pull request. It shows that a line existed, but not that none is missing, and someone on
+  the bus can get around it.
+- *Build neither.* No work and no growth. The published gap stays, and "nothing was changed before storage" remains
+  something FENGARDE cannot show.
+- **My recommendation:** build B with the record kept and drop WP-5, because it is the only one of the three that
+  holds against someone who knows how it works.
+
+**2. Separate Redis users first?**
+
+- *Yes:* one pull request makes it much harder to get at the lines at all, and it helps every installation, also without
+  sealing. It delays B by that one step, and an existing installation has to set new passwords.
+- *No, B first:* the evidence comes sooner, but it would mostly report break-ins that a password per service would have
+  prevented.
+- **My recommendation:** yes, first.
+
+**3. Keep the original record inside the event?**
+
+- *Yes:* the check can parse it again and see whether an event says what its line said. An investigator can show the
+  exact line. It takes about 1.8 GB a day at 100 events/s on top, and it stores things that are thrown away today,
+  among them personal data that no parser reads.
+- *No:* less storage and less personal data. But a swapped event is then not found, and a line can be shown only by
+  someone who still has it.
+- **My recommendation:** yes, always together with B and with one switch for both; it is deleted together with the
+  event.
+
+**4. Does each collector get its own key?**
+
+- *Yes:* an investigator can check the signature without trusting us, and one stolen key affects one collector. There is
+  one more key per collector to keep, replace and list.
+- *No, one shared secret, as WS-1 and WS-2 already have:* simpler. But every service that can check can also forge, and
+  nobody outside can check anything.
+- **My recommendation:** yes, a key of its own that can sign only batches, never a checkpoint.
+
+**5. Should the check run every day and raise an alarm?**
+
+- *Yes:* a swap or a loss is noticed the next day, while the lines may still exist at the source and the parser
+  version is the same. It takes about half an hour to an hour of one core a day at 100 events/s, and someone has to
+  look at the alarms.
+- *No, only on request:* no load and no false alarms. But nobody may ask for months, and by then the events are
+  deleted and the check can say nothing about their content.
+- **My recommendation:** yes, every night for the day before. An alarm for every finding, for minutes without proof
+  beyond 5 in a row, and when the check itself did not run. Short restarts only go into the report, and so would a
+  hidden run of less than 5 minutes.
+
+**6. How long do the hash lists stay?**
+
+- *400 days, like the other sealing records:* the store stops growing with them (about 0.35 GB a day at 100 events/s).
+  After that, nobody can show for an old day that no line was missing; single events in a sealed package stay provable.
+- *For ever:* that proof never ends, but the store only grows. Without the salt the lists tell nobody anything about a
+  line.
+- **My recommendation:** 400 days, and the signed statements stay.
+
+**7. How long may lines lie in the error pile?**
+
+- *90 days, like ordinary events:* personal data has an end date everywhere. A line nobody looked at by then is lost.
+- *No limit, as today:* nothing is lost, but original lines stay for ever, and a request to erase data has to search
+  there.
+- **My recommendation:** 90 days, and the check's report about them is kept.
+
+**8. On or off in the first release?**
+
+- *Off:* nobody gets more storage, more personal data or a slower Redis by an update. Few will turn it on, so problems
+  show late.
+- *On:* everybody has the evidence at once, but the load at 500 events/s is not proven yet.
+- **My recommendation:** off at first, and on for new installations once the run at 500 events/s has passed. For
+  existing ones it stays the operator's choice, because it keeps more personal data.
 
 ## Measurements
 
@@ -376,7 +561,12 @@ committed. **No run of the full stack was made.**
 | `raw_sha256` of a line | 1.6 µs |
 | Raw leaf input and leaf hash | 8.7 µs |
 | B in WS-1: number, salt, both hashes, line hash, tag, lock | 23.4 µs, plus 3.5 µs a line for the batch's root over whole entries |
-| B in WS-2: both hashes | 11.1 µs (`normalize_one` itself: 163 µs here) |
+| B in WS-2: both hashes, if the record is not kept | 11.1 µs (`normalize_one` itself: 163 µs here) |
+| Writing and reading an event as JSON, today and with the kept record | 13 to 26 µs and 18 to 37 µs |
+| Kept record and parser version on the event, 4 syslog samples | 471 bytes |
+| The check, per event: hash, tag, parse again, compare | 176 µs in a quiet run, 350 µs in a busier one |
+| Statement; the same as stored with its signature | 507 and 720 bytes |
+| Real `SyslogDispatcher` and `BoundedSpool`, 10 lines, limit 2 per second | 2 sent, 8 spooled; without a number after the replay: 8 if numbered at the send, 0 if numbered before the spool |
 | Ed25519, sign and check 600 bytes; sign one line | 67 µs and 206 µs; 42 µs |
 | WS-10 checks a batch of 50 / 500 / 1,000 lines | 0.31 / 1.38 / 2.58 ms with a root over the line hashes only; whole entries add about 1.1 µs a line |
 | Real `Sealer`, raw leaves, batches of 100 and 500 | 25,300 and 44,700 leaves/s, 222 bytes each, 158 of them `inputs.log` |
@@ -388,7 +578,7 @@ committed. **No run of the full stack was made.**
 | `seal.raw` message for 50 / 500 / 1,000 lines | 3,391 / 27,391 / 54,059 bytes |
 
 Limits: one run per disk figure, medians of five for the times. Flushing to disk is cheap on this machine, so the
-leaves per second are higher than the laptop's in ADR-013 Amendment 3 and must not be compared with them. The bytes per
-batch in WS-10 (907) are the measured statement line (703) plus the measured leaf, node and input sizes, not a finished
-store. "Today's 6,000 bytes per line" adds the measured record and event sizes for each write and read, with 150 bytes
-per message on `seal.leaves` from ADR-013's own estimate.
+leaves per second are higher than the laptop's in ADR-013 Amendment 3 and must not be compared with them. The bytes
+per batch in WS-10 (about 920) are the measured statement line (720) plus the measured leaf, node and input sizes, not
+a finished store. "Today's 6,000 bytes per line" adds the measured record and event sizes for each write and read,
+with 150 bytes per message on `seal.leaves` from ADR-013's own estimate.
