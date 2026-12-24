@@ -38,6 +38,28 @@ at creation time. The old Elasticsearch-syntax `ilm-policies.json` and
 the templates' dead `index.lifecycle.name` settings were removed
 2026-07-21 when the ISM rewrite landed.
 
+**First start and failed setup:** templates and policies apply only to an
+index created after them, so `ws3-indexer` starts only after the one-shot
+`provision` job (`provision-ha` in the HA profile) has succeeded. The job
+waits up to 300 s for OpenSearch (`PROVISION_WAIT_S` in its environment)
+and tries each policy and template five times. If it still fails,
+`docker compose ... up -d` ends with `service "provision" didn't complete
+successfully`, and the reason is in its log:
+
+```sh
+docker compose -f infra/docker-compose.yml logs provision    # "provision: FAILED: <reason>"
+```
+
+On a first start the console page then opens, but its data requests fail
+(502): nothing is stored yet, the events and alerts wait on the bus. Fix
+the cause and run the same `up -d` again. A `ws3-indexer` that is already
+running keeps running when `provision` fails; one that `up -d` replaces
+(a new image, changed settings) stays stopped until the job succeeds.
+After a restart of the host or of Docker, containers with a restart
+policy come back without waiting for `provision`.
+An index created before its template keeps the wrong field types; only
+indexes created later are right (the daily ones from the next day).
+
 `migrate_opensearch.py`'s logic is proven at the wire-format level
 against a fake transport (`tools/test_migrate_opensearch.py`) and
 exercised against a live cluster by `make test-live`
