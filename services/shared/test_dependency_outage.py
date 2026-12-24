@@ -232,8 +232,7 @@ def test_catching_up_after_an_outage_gives_nothing_up():
                     return DependencyUnavailable("Store: HTTP 503")
                 rig.sim.sleep(0.2)
                 return DependencyUnavailable("Store: HTTP 429") if dice.random() < 0.3 else None
-            for t in range(0, 1800, 10):
-                rig.sim.at(t, lambda t=t: rig.send(*range(t, t + 10)))
+            rig.send(*range(1800))          # so that the time runs for all of them from the start
             rig.sim.at(1800, lambda: busy.__setitem__(0, False))
             handler = BatchHandler(fault)
             rig.go(handler, 1800 + 1200)
