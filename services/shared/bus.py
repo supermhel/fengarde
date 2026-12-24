@@ -358,6 +358,11 @@ class _MemoryBus:
         with self._pel_lock:
             return len(self._pel[topic].get(self._group_key(group), {}))
 
+    def is_pending_up_to(self, topic, group, last_id) -> bool:
+        """See :meth:`_RedisBus.is_pending_up_to`."""
+        with self._pel_lock:
+            return any(id_order(i) <= id_order(last_id) for i in self._pel[topic].get(self._group_key(group), {}))
+
     def unprocessed(self, topic, group, ids) -> set:
         """See :meth:`_RedisBus.unprocessed`."""
         group_key = self._group_key(group)
@@ -739,6 +744,11 @@ class _RedisBus:
         summary = self.r.xpending(topic, group)
         return int((summary.get("pending") if isinstance(summary, dict) else summary[0]) or 0)
 
+    def is_pending_up_to(self, topic, group, last_id) -> bool:
+        """Does any consumer of the group still have a message up to ``last_id``
+        unacknowledged? Redis reads one entry for it, however many there are."""
+        return bool(self.r.xpending_range(topic, group, min="-", max=last_id, count=1))
+
     def unprocessed(self, topic, group, ids) -> set:
         """Those of ``ids`` that the group has not read or not acknowledged yet."""
         self._ensure_group(topic, group)
@@ -1104,6 +1114,9 @@ class _RedisSentinelBus:
 
     def pending_count(self, topic, group) -> int:
         return self._with_failover("pending_count", topic, group)
+
+    def is_pending_up_to(self, topic, group, last_id) -> bool:
+        return self._with_failover("is_pending_up_to", topic, group, last_id)
 
     def unprocessed(self, topic, group, ids):
         return self._with_failover("unprocessed", topic, group, ids)

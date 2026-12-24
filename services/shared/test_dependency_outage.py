@@ -513,6 +513,170 @@ def test_two_workers_with_a_hanging_dependency():
     check(not dead, f"two workers dead-lettered {dead} although the dependency only hung")
 
 
+class Turns(Sim):
+    """Virtual time for several workers of one group. Each has its own thread, but only
+    one runs at a time: the one whose wait ends first."""
+
+    def __init__(self, server=None):
+        super().__init__(server)
+        self.waits: dict = {}           # thread -> when its wait ends
+        self.working, self.turn, self.changed = 0, None, threading.Condition()
+
+    def sleep(self, seconds):
+        me = threading.get_ident()
+        with self.changed:
+            self.waits[me] = self.now + max(0.0, seconds)
+            self._next()
+            self.changed.wait_for(lambda: self.turn == me)
+
+    def _next(self):
+        if self.working and len(self.waits) == self.working:
+            self.turn = min(self.waits, key=self.waits.__getitem__)
+            super().sleep(self.waits.pop(self.turn) - self.now)
+            self.changed.notify_all()
+
+    def run_all(self, bus, handlers, seconds):
+        self._end, self.working = self.now + seconds, len(handlers)
+
+        def work(place, handler):
+            try:
+                self.sleep(7.3 * place)
+                runner._topic_worker(lambda: bus, TOPIC, GROUP, handler, max_redeliveries=5, shutdown=self,
+                                     claim_idle_ms=60_000, idle_sleep_s=0.5, consume_block_ms=0, service_name="sim")
+            except Killed:
+                pass
+            finally:
+                with self.changed:
+                    self.working -= 1
+                    self._next()
+        with self.clock():
+            threads = [threading.Thread(target=work, args=pair, daemon=True) for pair in enumerate(handlers)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+
+
+class Killed(BaseException):
+    """The process ends here: nothing is given back or acknowledged."""
+
+
+def test_several_workers_give_up_as_one_does():
+    """One of them often finds nothing to try again, because another one holds the
+    refused message at that moment. It must not conclude that nothing waits any more."""
+    def run(kind, workers, takes, dies_at=None):
+        rig = Rig(kind)
+        rig.sim = sim = Turns(rig.server)
+        start, given_up, done = sim.now, [], []
+        produce = rig.bus.produce
+
+        def noticed(topic, key=None, payload=None):
+            if topic.endswith(".deadletter"):
+                given_up.append((payload["payload"]["n"], (sim.now - start) / HOUR))
+            return produce(topic, key=key, payload=payload)
+        rig.bus.produce = noticed
+
+        def handler(place):
+            def fault(n):
+                sim.sleep(takes if n < 0 else 0.05)
+                if n < 0 and place == 0 and dies_at is not None and sim.now - start > dies_at * HOUR:
+                    raise Killed
+                if n < 0:
+                    return DependencyUnavailable("Store: read-only")
+                done.append(n)
+            return BatchHandler(fault)
+        rig.send(-1)
+        for n in range(380):
+            sim.at(1 + 3 * n, lambda n=n: rig.send(n))
+        out = io.StringIO()
+        with limited(0.3), contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            sim.run_all(rig.bus, [handler(place) for place in range(workers)], 1200)
+        where = f"{kind}, {workers} workers, a try takes {takes} s" + (", one dies" if dies_at else "")
+        latest = 0.18 if takes < 10 else 0.24
+        check([n for n, _at in given_up] == [-1] and 0.15 <= given_up[0][1] <= latest,
+              f"{where}: given up (hours): {given_up}")
+        check(sorted(done) == list(range(380)) and not rig.waiting, f"{where}: {len(done)} others done, waiting {rig.waiting}")
+        early = [line for line in out.getvalue().splitlines() if "no message waits" in line][:-(workers - bool(dies_at))]
+        check(not early, f"{where}: concluded {len(early)} times too often that nothing waits")
+    for kind in KINDS:
+        for workers in (2, 3):
+            for takes in (1, 3.4):
+                run(kind, workers, takes)
+                run(kind, workers, takes, dies_at=0.08)
+        run(kind, 2, 45)            # the last try, too, falls into a time when the other one holds it
+
+
+def test_several_workers_while_nothing_gets_through():
+    """Not over either while another worker holds what stopped this one."""
+    for kind in KINDS:
+        rig = Rig(kind)
+        rig.sim = sim = Turns(rig.server)
+        rig.send(0)
+
+        def hang(_n):
+            sim.sleep(3.4)
+            return DependencyUnavailable("Store: no answer", everything=True)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            sim.run_all(rig.bus, [BatchHandler(hang), BatchHandler(hang)], 900)
+        check("no message waits" not in out.getvalue(), f"{kind}: concluded during the outage that nothing waits")
+        check(rig.waiting == [0] and not rig.dead, f"{kind}: waiting {rig.waiting}, dead {rig.dead}")
+
+
+def test_the_last_try_waits_for_the_other_consumer():
+    """The message to give up is held by another consumer: it stays given up until that
+    one is done with it, but not into an outage. When the bus does not answer the
+    question, nothing is concluded."""
+    def nothing_waits(rig, waiting, msgs):
+        rig.bus.ack(msgs[0], GROUP)
+
+    def outage(rig, waiting, msgs):
+        waiting.new_round()
+        waiting.judge(msgs[1], DependencyUnavailable("Store: down"))
+        waiting.end_round(True, False)
+
+    def bus_error(rig, waiting, msgs):
+        def fail(*_args):
+            raise ConnectionError("bus")
+        rig.bus.is_pending_up_to = fail
+    for kind in KINDS:
+        for event, stays in ((nothing_waits, False), (outage, False), (bus_error, True)):
+            rig = Rig(kind)
+            rig.send(0, 1)
+            with rig.sim.clock(), limited(1), contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                waiting = runner._Waiting(rig.bus, TOPIC, GROUP, Handler(), 60_000, 5, "x", None, None)
+                msgs = list(rig.bus.consume(TOPIC, group=GROUP))
+                waiting.judge(msgs[0], DependencyUnavailable("Store: read-only"))
+                waiting.end_round(True, False)
+                for _ in range(11):             # others get through for more than half of the limit
+                    waiting.begin_sweep()
+                    check(waiting.give_up_to is None, f"{kind}: given up too early")
+                    rig.sim.sleep(170)
+                    waiting.new_round()
+                    waiting.got_through()
+                    waiting.end_round(True, False)
+                for _ in range(3):              # nothing new meanwhile
+                    waiting.begin_sweep()
+                    check(waiting.give_up_to == msgs[0].id, f"{kind}: no longer given up")
+                event(rig, waiting, msgs)
+                waiting.begin_sweep()
+                check((waiting.give_up_to is not None) == stays, f"{kind}, {event.__name__}: {waiting.give_up_to}")
+
+
+def test_what_the_group_has_not_finished():
+    for kind in KINDS:
+        rig = Rig(kind)
+        rig.send(*range(12))
+        other = second_consumer(rig)
+        with rig.sim.clock():
+            msgs = list(other.consume(TOPIC, group=GROUP))
+            for msg in msgs[:9]:
+                rig.bus.ack(msg, GROUP)
+            answers = [rig.bus.is_pending_up_to(TOPIC, GROUP, msg.id) for msg in msgs]
+        check(answers == [False] * 9 + [True] * 3, f"{kind}: {answers}")
+
+
 def test_undoing_a_claim_leaves_other_consumers_alone():
     """The caller stops in the middle of a round after a long time; another consumer
     has claimed the rest meanwhile."""

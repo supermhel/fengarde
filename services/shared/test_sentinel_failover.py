@@ -194,6 +194,7 @@ def test_generator_methods_are_routed_through_the_iter_wrapper():
         "give_back": ("t", "g", []),
         "history": ("t", "0-0"),
         "pending_count": ("t", "g"),
+        "is_pending_up_to": ("t", "g", "1-0"),
         "unprocessed": ("t", "g", []),
         "claim_pending": ("t",),
         "depth": ("t",),

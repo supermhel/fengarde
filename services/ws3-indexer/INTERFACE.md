@@ -336,7 +336,15 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
     waits and the others go on. The waiting ones are tried again and again, with pauses of up to 30 s. A message
     is dead-lettered after half to all of `BUS_REFUSED_MAX_WAIT_HOURS`, if more others got through in that time
     than are waiting. Only time in which others got through counts, so it takes longer when few messages
-    arrive (or very many wait). A restart begins that time anew.
+    arrive (or very many wait). A restart begins that time anew. The same holds with several indexers: each keeps
+    its own time, and none starts it again while another one is just trying the message.
+  - **Limit: valid messages when catching up takes long.** While OpenSearch works off what piled up during an
+    outage and answers 429 to the rest, a valid message can be refused for that long as well and then ends in
+    the dead letters. This is possible when catching up takes longer than half of the setting. Simulated with
+    one indexer: with the default, two hours of outage, 20 messages a minute arriving and 40 taken, 750 of 3,600
+    valid messages (none with 60 taken); with the setting at 15 minutes (`0.25`), 15 minutes of outage, 120
+    arriving and 130 taken, 530 of 7,800. If OpenSearch has little to spare, set it higher or to `0`;
+    `tools/dlq_peek.py --requeue` brings such messages back.
   - Every write carries `timeout`, a third of the client's own: OpenSearch would wait a minute for a missing
     shard, and the client would leave before it hears that the other documents of the request were written.
   - Every other 4xx and 500 is counted, as before: dead letter after 5 redeliveries.

@@ -568,7 +568,7 @@ class _Waiting:
         self.since: "float | None" = None           # messages have been waiting
         self.stuck_since: "float | None" = None     # ... and nothing has got through
         self.got = 0                                # messages that got through
-        self.newest: "str | None" = None            # newest message refused
+        self.newest: "str | None" = None            # newest message a dependency did not take here
         self.got_at = time.monotonic()              # ... the last one
         # When to give up, see begin_sweep()
         self.mark: "str | None" = None
@@ -633,9 +633,16 @@ class _Waiting:
 
         With very many waiting messages that time holds only a few sweeps. Three are
         enough when no refused message ever gets through. When some do (the
-        dependency refuses at random because it is overloaded), it takes ten."""
-        self.give_up_to = None
-        self.sweeps += self.got > self.got_at_sweep     # not those during an outage
+        dependency refuses at random because it is overloaded), it takes ten.
+
+        Another consumer may hold such a message during the last sweep. It then stays
+        given up for the next ones, until this consumer tries it or an outage begins."""
+        others_got_through = self.got > self.got_at_sweep
+        if self.give_up_to is not None:
+            outage = not others_got_through and self.stuck_since is not None    # only refusals since the last sweep
+            if outage or not self._still_waits(self.give_up_to):
+                self.give_up_to = None
+        self.sweeps += others_got_through       # not those during an outage
         self.got_at_sweep = self.got
         if self.mark is not None:
             if self.clock < self.max_wait_s / 2 or self.sweeps < (10 if self.helped else 3) \
@@ -664,13 +671,13 @@ class _Waiting:
             self.metrics.incr(self.topic, "unavailable")
         self.why = why
         self.pass_refused += 1
+        if self.newest is None or id_order(msg.id) > id_order(self.newest):
+            self.newest = msg.id
         if why.everything:
             self.stop = True
         else:
             if self.give_up_to is not None and id_order(msg.id) <= id_order(self.give_up_to):
                 return _GIVEN_UP
-            if self.newest is None or id_order(msg.id) > id_order(self.newest):
-                self.newest = msg.id
         self.refused.append(replace(msg, payload={}))   # thousands of them: only what give_back() needs
         return _WAITS
 
@@ -722,12 +729,24 @@ class _Waiting:
             if self.stopped and (self.why is not None or self.passed or not (did_work or bus_error)):
                 self.stopped, self.pause = False, 0.0
             if self.complete and self.why is None and not bus_error:
-                self._over(now)
+                if self.newest is None or not self._still_waits(self.newest):
+                    self._over(now)
+                else:                   # another consumer holds one: look again in a second
+                    self.retry_at = now + _WAIT_FIRST_S
         self._report(now)
         return self.pause if self.stop else None
 
+    def _still_waits(self, last_id: str) -> bool:
+        """Has the group not finished with every message up to ``last_id``? This
+        consumer cannot see one that another consumer is just trying."""
+        try:
+            return self.bus.is_pending_up_to(self.topic, self.group, last_id)
+        except Exception as exc:  # noqa: BLE001 - not known, so do not conclude anything
+            _throttled_print_exc(self.topic, exc)
+            return True
+
     def _over(self, now: float) -> None:
-        """Everything that waited was tried in this round, and nothing was refused."""
+        """Everything that waited was tried, and nothing was refused."""
         self.retry_pause, self.newest, self.mark = 0.0, None, None
         if self.versions is not None:
             self.versions.clear()
