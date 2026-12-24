@@ -200,9 +200,10 @@ with actual per-user identity and roles:
 **What M4.2's RBAC does NOT give you:** TLS anywhere (see
 `docs/guides/deployment.md` for a reverse-proxy example), protection for
 OpenSearch/Dashboards/the syslog listener (still `FENGARDE_API_KEY`/network-
-boundary only), multi-replica session sharing (sessions are in-process —
-a real multi-replica RBAC deployment needs a shared session store, tracked
-as a follow-up, not built since it needs a live Redis to test against), or
+boundary only), session sharing between replicas by default (sessions live in
+the WS-3 process; several replicas need `FENGARDE_SESSION_BACKEND=redis` and
+`FENGARDE_SESSION_SECRET`, above; CI tests that session store against a real
+Redis, `services/shared/test_sessions.py`), or
 coverage of the WS-6 inventory API (RBAC is wired into WS-3's triage/report
 routes only this pass — WS-6 stays `FENGARDE_API_KEY`-only). If you need
 TLS or don't yet need real per-user accounts, `FENGARDE_API_KEY` behind a

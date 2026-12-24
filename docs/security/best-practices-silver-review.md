@@ -15,7 +15,7 @@ a criterion is not met. Evidence was read, not executed, except where a CI run o
 form accepts each N/A and justification is decided when it is filled in.
 
 **Cheapest open ones:** `installation_development_quick` (name Node.js and npm in one document),
-`documentation_current` (that and one paragraph of `SECURITY.md`), `coding_standards` (one section in `CONTRIBUTING.md`).
+`documentation_current` (the same step), `coding_standards` (one section in `CONTRIBUTING.md`).
 
 **Since #382** (merged, `main` at `d391b03b`): the dependency rules and the security documents are used as evidence
 below. They change evidence and next steps, not the status of any criterion.
@@ -41,7 +41,7 @@ below. They change evidence and next steps, not the status of any criterion.
 | `documentation_architecture` | MUST | Met | `docs/design/architecture.md` (WS-1 to WS-10; the sealer was added to it with this review), `README.md` "Architecture", `docs/security/actors-and-actions.md`. | - |
 | `documentation_security` | MUST | Met | `SECURITY.md` "Threat boundary", "Out of scope" and "Where vulnerabilities are published"; `docs/security/threat-assessment.md`. | - |
 | `documentation_quick_start` | MUST | Met | `README.md` "Quickstart". | - |
-| `documentation_current` | MUST | Not met | Out of date and corrected with this review: the supported versions and the health port in `SECURITY.md`, the parser count, the sealer in the architecture text, two lines of the gap analysis. Still known: `SECURITY.md` says under "What M4.2's RBAC does NOT give you" that multi-replica session sharing is not built, while the same section documents the Redis session backend; the Node.js requirement below is missing from the setup documents. | Correct the RBAC paragraph and name Node.js and npm in `docs/guides/testing.md`. |
+| `documentation_current` | MUST | Not met | Out of date and corrected with this review: the supported versions, the health port and the statement on session sharing in `SECURITY.md`, the session sentence in `README.md`, the parser count, the sealer in the architecture text, two lines of the gap analysis. Still known: the Node.js requirement below is missing from the setup documents. | Name Node.js and npm in `docs/guides/testing.md`. |
 | `documentation_achievements` | MUST | Met | `README.md` links the Best Practices and Scorecard badges. | - |
 | `accessibility_best_practices` | SHOULD | Not met | The console has some ARIA attributes, but no accessibility statement and no automated check was found. | Run an automated accessibility check on the console build in CI and fix what it reports. |
 | `internationalization` | SHOULD | Met | Console strings are separated by language (EN, DE): `services/ws7-dashboard/app/src/lib/i18n.ts`, `views/events.i18n.ts`, language switch in `App.tsx`. | - |
