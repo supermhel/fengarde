@@ -563,10 +563,6 @@ components:
           type: array
           items: { type: string }
           description: alerts the incident names that the package does not hold; absent when there is none
-        notes:
-          type: array
-          items: { type: string }
-          description: what a reader should know that changes no verdict; absent when there is none
     IncidentReport:
       type: object
       properties:

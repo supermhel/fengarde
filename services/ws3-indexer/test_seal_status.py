@@ -831,6 +831,10 @@ def aged_world():
     return w
 
 
+SCHEMA_KEYS = {"schema", "package_id", "incident_id", "tenant_id", "built_at_ms", "primary_alert_id", "blocks",
+               "chain", "provenance", "missing_events", "seal"}
+
+
 def test_older_alerts_missing(tmp: Path):
     """An alert that left the incident by time leaves `truncated` false. The incident's first_seen and its
     tactics still tell: then it is not complete, not `verified`, and the report and the tool say why."""
@@ -860,14 +864,10 @@ def test_older_alerts_missing(tmp: Path):
                 check(code == (1 if cut else 0) and (en in out) == cut, f"{label}: the tool: {code} {out}")
                 early = "starts 50400 s before its earliest listed alert"
                 noted = name == "just below 24 h"
-                check((early in out) == noted and bool(pkg.get("notes")) == noted
-                      and v2.full_verify(pkg, w.trusted) == [], f"{label}: the note: {pkg.get('notes')} {out}")
-                if noted:
-                    for value in ([], ["all is well"]):
-                        p = copy.deepcopy(pkg)
-                        p["notes"] = value
-                        got = ep.verify_evidence_package(v2.rehash(p))
-                        check(any("notes does not match" in f for f in got), f"{label}: notes {value} fails: {got}")
+                check((early in out) == noted and v2.full_verify(pkg, w.trusted) == [], f"{label}: the note: {out}")
+                # a package with nothing missing has the last schema's keys and no other: an older verifier
+                # refuses any new one (ADR-013, a new field needs a schema bump)
+                check(set(pkg) == SCHEMA_KEYS, f"{label}: package keys {sorted(set(pkg) ^ SCHEMA_KEYS)}")
                 for lang, words in (("en", en), ("de", de)):
                     _c, rep = call("POST", f"{path}/report?lang={lang}")
                     fields = (rep["evidence_verified"], rep["evidence_complete"], rep["evidence_cut"],

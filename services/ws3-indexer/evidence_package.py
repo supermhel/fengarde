@@ -296,7 +296,8 @@ def _older_alerts_missing(blocks) -> bool:
     the incident has no listed alert, or no listed alert has its `first_seen` and it spans 24 h or more.
     Below 24 h a first_seen before every alert is normal (an alert raised again with a later time), see
     :func:`incident_notes`. Not asked while a listed alert is missing from the package: that one may hold
-    both, and it is named as missing. A guess from what is left: the incident's members_recorded and
+    both, and it is named as missing. A missing or broken `first_seen` never by itself reads as cut.
+    A guess from what is left: the incident's members_recorded and
     members_left (roadmap C27) replace this rule."""
     content, alerts = _incident_and_alerts(blocks)
     if missing_alerts_of(blocks):
@@ -693,9 +694,8 @@ def _manifest_content(pkg: dict, blocks: list) -> dict:
         "seal_sha256": _sha256_hex(_canonical_json(pkg.get("seal"))),
         "block_seals_sha256": _sha256_hex(_canonical_json(_block_seals(blocks))),
     }
-    for key in ("missing_alerts", "notes"):
-        if key in pkg:
-            content[key] = pkg[key]
+    if "missing_alerts" in pkg:
+        content["missing_alerts"] = pkg["missing_alerts"]
     return content
 
 
@@ -751,9 +751,6 @@ def build_evidence_package_v2(incident: dict, alerts: list, events: list, graph,
     gone = missing_alerts_of(blocks)
     if gone:
         pkg["missing_alerts"] = gone
-    notes = incident_notes(blocks)
-    if notes:
-        pkg["notes"] = notes
     blocks.append(_make_block("manifest", "manifest", len(blocks), _manifest_content(pkg, blocks),
                               _header_hash(blocks[-1])))
     pkg["package_id"] = f"{package_id_prefix}:{incident_id}:{_package_digest(_evidence_blocks(blocks))}"
@@ -775,7 +772,7 @@ def _is_proof(v) -> bool:
 
 def _verify_v2(pkg: dict) -> list[str]:
     failures: list[str] = []
-    unknown = sorted(str(k) for k in pkg if k not in _V2_TOP_KEYS + ("missing_alerts", "notes"))
+    unknown = sorted(str(k) for k in pkg if k not in _V2_TOP_KEYS + ("missing_alerts",))
     if unknown:
         failures.append(f"unknown top-level key(s) {unknown}: a v2 package has no unhashed fields")
     for key in _V2_TOP_KEYS:
@@ -822,9 +819,6 @@ def _verify_v2(pkg: dict) -> list[str]:
     if "missing_alerts" in pkg and pkg["missing_alerts"] != missing_alerts_of(blocks):
         failures.append("missing_alerts does not match the member alerts the chained incident block names "
                         "but the package does not hold (edited)")
-    # absent is fine (a package built before notes); a stated one must be what the blocks give
-    if "notes" in pkg and pkg["notes"] != incident_notes(blocks):
-        failures.append("notes does not match what the chained incident and alert blocks give (edited)")
     if manifests == [len(blocks) - 1] and isinstance(blocks[-1], dict):
         stated = blocks[-1].get("content")
         expected = _manifest_content(pkg, blocks)

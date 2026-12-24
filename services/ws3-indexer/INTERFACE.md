@@ -289,7 +289,8 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   older alerts are missing when a tactic of the incident has no listed alert, or when the incident spans 24 h
   or more (event time) and no listed alert has its `first_seen`. Below 24 h, a `first_seen` earlier than every
   listed alert changes no verdict, since it usually means an alert was raised again with a later time; the
-  package (`notes`), the report, the console and `fengarde-verify` say so. **This rule cannot notice every
+  report, the console and `fengarde-verify` say so, each from the listed alerts (the package holds no field for it).
+  A missing or broken `first_seen` never by itself reads as cut. **This rule cannot notice every
   loss**, and WS-3 does not know the horizon: with a shorter setting, or backlogged data whose event times lie
   within 24 h although processing took longer, alerts can leave unnoticed, as can alerts that took neither the
   first time nor a whole tactic with them. The other way round, such a re-raised alert in an incident spanning
