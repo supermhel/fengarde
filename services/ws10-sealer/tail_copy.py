@@ -40,7 +40,8 @@ import tail_file
 MARK = "copy.mark"
 MARK_LINE = b"fengarde.seal.copy.v1\n"
 ANSWER_S = 30.0                   # a start: how long the copy may take for one answer
-WAIT_S = 2.0                      # running: how long a batch waits for the copy
+SAY_S = 5.0                       # and how often the log says that it still waits
+WAIT_S = 2.0                      # running: how long a batch waits for the copy, all its tenants together
 RETRY_S = 5.0                     # and how often a tenant that is behind is tried again
 REMIND_S = 3600.0
 NOT_AVAILABLE = "copy not available"
@@ -93,7 +94,8 @@ def answer_within(timeout_s: float, copy: Path, work: Callable[[Callable[[], Non
     copy, because 10,000 files on a slow share can take longer and are all there."""
     box: dict[str, Any] = {}
     done = threading.Event()
-    last = [time.monotonic()]
+    began = said = time.monotonic()
+    last = [began]
 
     def alive() -> None:
         last[0] = time.monotonic()
@@ -106,9 +108,14 @@ def answer_within(timeout_s: float, copy: Path, work: Callable[[Callable[[], Non
         finally:
             done.set()
     threading.Thread(target=run, name="seal-copy-read", daemon=True).start()
-    while not done.wait(max(0.0, last[0] + timeout_s - time.monotonic())):
-        if time.monotonic() - last[0] >= timeout_s:
+    while not done.wait(max(0.0, min(last[0] + timeout_s, said + SAY_S) - time.monotonic())):
+        now = time.monotonic()
+        if now - last[0] >= timeout_s:
             raise CopyNotAvailable(f"no answer from {copy} in {timeout_s:g} s")
+        if now - said >= SAY_S:
+            said = now
+            _log.warn("still reading the second copy of the tail records", copy=str(copy), so_far_s=round(now - began),
+                      last_answer_s_ago=round(now - last[0]), gives_up_after_s=timeout_s)
     if "error" in box:
         raise box["error"]
     return box["value"]
@@ -133,6 +140,18 @@ def check_mark(copy: Path) -> None:
     if _read_mark(copy) != MARK_LINE:
         raise CopyNotAvailable(f"{copy} (SEAL_COPY_DIR) has no valid {MARK}: the copy is not mounted there, or was never "
                                "set up (INTERFACE.md, The second copy)")
+
+
+def check_no_link(d: Path) -> None:
+    """CopyNotAvailable if a tenant's directory in the copy is a link. WS-10 makes
+    none, and one that leads into the store would make both places the same file,
+    which then agree on everything."""
+    try:
+        st = os.lstat(d)
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", -1):
+        raise CopyNotAvailable(f"{d} is a link: a tenant's directory in the copy must be a directory of its own")
 
 
 def store_has_mark(store: Path) -> bool:
@@ -171,6 +190,7 @@ def read_unmarked(copy: Path, timeout_s: float = ANSWER_S, *, mark: bool = False
                 if log_store.is_tenant_dir_name(name.lower()):
                     raise CopyNotAvailable(f"{copy / name} looks like a tenant's directory, but its name is not lower-case hex")
                 continue
+            check_no_link(copy / name)
             try:
                 out[name] = seal_state.read_slots(copy / name)
             except RecordRefused:
@@ -389,26 +409,30 @@ class CopyWriter:
                 self._fresh[tenant_id] = None
             self._cv.notify_all()
 
-    def wait(self, tenants: Iterable[str], timeout_s: float = WAIT_S) -> None:
-        """Return when the copy has the newest record of these tenants. One that is
-        behind is not waited for; one that takes longer than `timeout_s`, or while
-        one call of the thread hangs for that long, is behind from then on. Never
-        call it with the service lock held: see `not_earlier`."""
+    def wait(self, tenants: Iterable[str], spent_s: float = 0.0) -> float:
+        """Return when the copy has the newest record of these tenants, and how long
+        that took. One that is behind is not waited for. One that is not done when
+        `WAIT_S` is used up, less the `spent_s` that the same batch has waited for
+        other tenants, or while one call of the thread hangs for `WAIT_S`, is
+        behind from then on. Never call it with the service lock held: see
+        `not_earlier`."""
         names = set(tenants)
         if self._thread is None:
             self._run_due()
-            return
-        deadline = time.monotonic() + timeout_s
+            return 0.0
+        began = time.monotonic()
+        deadline = began + max(0.0, WAIT_S - spent_s)
         with self._cv:
             while waiting := [n for n in names if (t := self._tenants.get(n)) and t.dirty and n not in self._late]:
                 now = time.monotonic()
-                until = deadline if self._busy is None else min(deadline, self._busy + timeout_s)
+                until = deadline if self._busy is None else min(deadline, self._busy + WAIT_S)
                 if now >= until:
                     for name in waiting:
                         self.errors += 1
-                        self._fall_behind(name, f"no answer within {timeout_s:g} s", now)
-                    return
+                        self._fall_behind(name, f"not written in the {WAIT_S:g} s that a batch waits", now)
+                    break
                 self._cv.wait(until - now)
+        return time.monotonic() - began
 
     def info(self) -> dict[str, Any]:
         with self._cv:
@@ -554,6 +578,7 @@ class CopyWriter:
         the newest: the write would go over the older one, and one that is not of
         this log shows that somebody else writes here."""
         check_mark(self.copy)
+        check_no_link(d)
         slots = seal_state.read_slots(d)
         check_mark(self.copy)
         t.have = None

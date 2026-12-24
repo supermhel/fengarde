@@ -287,12 +287,12 @@ class Sealer:
                 return str(exc)
             return log.why_not_earlier(found.record.held)
 
-    def copy_wait(self, tenants: Iterable[str]) -> None:
+    def copy_wait(self, tenants: Iterable[str], spent_s: float = 0.0) -> float:
         """Wait until the copy has the newest record of these tenants, or they are
         behind. Before anything about them goes to the bus, and never with the
-        lock held."""
-        if self._writer is not None:
-            self._writer.wait(tenants)
+        lock held. Returns how long it took; `spent_s` is what the same batch has
+        waited before, because the limit is one for all of it."""
+        return self._writer.wait(tenants, spent_s) if self._writer is not None else 0.0
 
     def copy_info(self) -> dict[str, Any]:
         """The state of the copy; empty without the setting."""

@@ -51,7 +51,7 @@ import sealer as sl  # noqa: E402
 import tail_copy  # noqa: E402
 import tail_file  # noqa: E402
 import test_tail_start as starts  # noqa: E402
-from fault_disk import close_logs, snapshot, temp_store  # noqa: E402
+from fault_disk import close_logs, make_link, snapshot, temp_store  # noqa: E402
 from test_tail_start import K1, K2, KEYS, T0, TAIL, doc, put_record, record_of, slot_of, tdir  # noqa: E402
 
 FAILS: list[str] = []
@@ -307,13 +307,48 @@ def test_before_the_logs(pairs: Pairs) -> None:
         not_available(root, copy, "row 3, a call that hangs", "no answer")
         check(time.monotonic() - t < 5, "a call that hangs ends the start after its time")
         released.set()
-    # slow, but alive: the time is for one answer, not for all of them
-    def slow(d: Path) -> Any:
-        if d.parent == copy:
-            time.sleep(0.2)
-        return real(d)
-    with mock.patch.object(tail_copy, "ANSWER_S", 0.4), mock.patch.object(seal_state, "read_slots", slow):
-        opens(root, copy, "a slow copy that answers")
+    # slow, but alive: the time is for one answer, not for all of them. And the log says that it waits
+    for i in range(20):
+        (copy / hashlib.sha256(b"%d" % i).hexdigest()[:32]).mkdir()          # no record in there: 0.1 s more
+    limit = 1.5
+    said: list[tuple[str, dict]] = []
+    for _ in range(5):                           # again if this machine stood still for as long as the limit
+        at: list[float] = []
+        said.clear()
+
+        def slow(d: Path, at: list[float] = at) -> Any:
+            if d.parent == copy:
+                at.append(time.monotonic())
+                time.sleep(0.1)
+                at.append(time.monotonic())
+            return real(d)
+        with mock.patch.object(tail_copy, "ANSWER_S", limit), mock.patch.object(tail_copy, "SAY_S", 0.5), mock.patch.object(
+                seal_state, "read_slots", slow), mock.patch.object(Logger, "warn", lambda self, m, **kw: said.append((m, kw))):
+            try:
+                start(root, copy).close()
+                got = ""
+            except tail_copy.CopyNotAvailable as exc:
+                got = str(exc)
+        if not got or max(b - a for a, b in zip(at, at[1:])) < limit / 2:
+            break
+    check(not got and at[-1] - at[0] > limit, f"a slow copy that answers opens, although all of it takes over {limit} s ({got})")
+    waits = [kw for m, kw in said if "still reading the second copy" in m]
+    check(2 <= len(waits) <= 2 + (at[-1] - at[0]) / 0.5 and all(kw["gives_up_after_s"] == limit for kw in waits),
+          f"a slow copy: the log says that the start still waits ({waits})")
+    # a tenant's directory that is a link, into the store or anywhere else
+    for target in ("the store, which is current", "the store, put back to an earlier state", "another directory"):
+        root, copy = pairs.pair(BASE)
+        if "put back" in target:
+            earlier = snapshot(tdir(root))
+            later(root)
+            shutil.copyfile(tdir(root) / TAIL, tdir(copy) / TAIL)
+            for path, data in earlier.items():
+                Path(path).write_bytes(data)
+        away = copy.parent / f"{copy.name}-away"
+        tdir(copy).rename(away)
+        make_link(tdir(copy), away if target == "another directory" else tdir(root))
+        not_available(root, copy, f"a tenant's directory in the copy is a link to {target}", "is a link")
+        os.unlink(tdir(copy))
     # where the copy may be
     root, copy = pairs.pair(BASE)
     inside, around = root / "copy", root.parent

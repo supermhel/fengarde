@@ -12,7 +12,8 @@ crashes (ADR-013 Amendment 4, A2 and A8).
      repair both places hold the same record. A file that holds something else is
      left alone and keeps only its own tenant behind.
   3. With the real thread: a copy that hangs costs one wait of 2 s, not one for
-     each batch or tenant, and nothing else waits for it.
+     each batch or tenant, and nothing else waits for it. One that is slow costs a
+     batch 2 s, however many tenants it has, and that shows.
   4. `seq` starts again below, at and above that of the copy.
   5. Random runs against a model that knows only what each place was given
      (--runs N; the gate runs `RUNS`): a start opens exactly the stores that hold
@@ -55,7 +56,7 @@ import service as svc  # noqa: E402
 import tail_copy  # noqa: E402
 import tail_file  # noqa: E402
 import test_tail_crash as crash  # noqa: E402
-from fault_disk import FaultDisk, close_logs, snapshot, temp_store  # noqa: E402
+from fault_disk import FaultDisk, close_logs, make_link, snapshot, temp_store  # noqa: E402
 from test_tail_crash import FAILS, KEYS, T0, World, check, copy_of, crashed, msg, prepare  # noqa: E402
 
 RUNS = 60
@@ -461,6 +462,35 @@ def test_unmounted_between(tmp: Path) -> None:
         service.sealer.close()
 
 
+def test_link(tmp: Path) -> None:
+    """A tenant's directory in the copy becomes a link into the store while WS-10 runs, for a
+    tenant whose file has to be opened again and for a new one: not written through."""
+    root, copy = new_pair(tmp, "link", "t1", "t2")
+    with FaultDisk() as disk, clock() as c:
+        service, _, fatal = open_service(root, copy)
+        disk.trouble(copy, "error")
+        service.handle_batch(of("t1", "c"))
+        disk.trouble(None)
+        d = log_store.tenant_dir(copy, "t1")
+        d.rename(tmp / "away")
+        for t in ("t1", "t3"):
+            make_link(log_store.tenant_dir(copy, t), log_store.tenant_dir(root, "t1"))
+        c.t += tail_copy.RETRY_S
+        acks = service.handle_batch(of("t1", "d") + of("t2", "d") + of("t3", "d"))
+        check(acks == [None] * 3 and not fatal, f"a link: sealing goes on ({acks})")
+        info = service.sealer.copy_info()
+        check(info["copy_behind_tenants"] == 2, f"a link: only the tenants that have one are behind ({info})")
+        same_two(root, copy, "a link", "t2")
+        for t in ("t1", "t3"):
+            log_store.tenant_dir(copy, t).rename(tmp / f"no-link-{t}")
+        (tmp / "away").rename(d)
+        c.t += tail_copy.RETRY_S
+        service.sealer.copy_wait([])
+        check(service.sealer.copy_info()["copy"] == "ok", f"a link: up to date once it is gone ({service.sealer.copy_info()})")
+        same_two(root, copy, "a link that is gone", "t1", "t2", "t3")
+        service.sealer.close()
+
+
 def same_two(root: Path, copy: Path, who: str, *tenants: str) -> None:
     for t in tenants:
         check(raw_of(root, t) == raw_of(copy, t) is not None, f"{who}: both places hold the same record of {t}")
@@ -564,6 +594,48 @@ def test_thread(tmp: Path) -> None:
         got = open_again(root, copy, "no answer")
         check(isinstance(got, tail_copy.CopyNotAvailable) and "no answer" in str(got) and time.monotonic() - s < 2.5,
               f"thread: a start without an answer from the copy ({got!r})")
+
+
+def test_batch_limit(tmp: Path) -> None:
+    """Ten tenants in a batch, and a copy that takes 0.6 s for each: 6 s without a limit
+    for all of them together."""
+    names = [f"t{i}" for i in range(10)]
+    root, copy = new_pair(tmp, "limit", *names)
+    write, slow = tail_file.TailFile.write, [0.0]
+
+    def slowly(self: tail_file.TailFile, *a: Any) -> Any:
+        if copy in self.path.parents:
+            time.sleep(slow[0])
+        return write(self, *a)
+    service, bus, fatal = open_service(root, copy, threaded=True)
+    sealer = service.sealer
+    waited: list[float] = []
+    wait = sealer.copy_wait
+
+    def timed(tenants: Any, spent_s: float = 0.0) -> float:
+        s = time.monotonic()
+        try:
+            return wait(tenants, spent_s)
+        finally:
+            waited.append(time.monotonic() - s)
+    with mock.patch.object(tail_file.TailFile, "write", slowly), mock.patch.object(sealer, "copy_wait", timed):
+        batch = [m for t in names for m in of(t, "slow")]
+        check(service.handle_batch([m for t in names for m in of(t, "quick")]) == [None] * 10 and sealer.copy_info()["copy"] == "ok",
+              f"batch limit, a quick copy: ok ({sealer.copy_info()})")
+        waited.clear()
+        slow[0] = 0.6
+        check(service.handle_batch(batch) == [None] * 10 and not fatal, "batch limit: every message is acked")
+        info = sealer.copy_info()
+        check(len(waited) == 10 and 1.0 < sum(waited) < 4.0, f"batch limit: 2 s for all ten tenants together ({waited})")
+        check(info["copy"] == "behind" and info["copy_behind_tenants"] >= 3, f"batch limit: a slow copy shows ({info})")
+        slow[0] = 0.0
+        until = time.monotonic() + 30
+        while sealer.copy_info()["copy"] != "ok" and time.monotonic() < until:
+            time.sleep(0.05)
+        check(sealer.copy_info()["copy"] == "ok", f"batch limit: up to date again by itself ({sealer.copy_info()})")
+        service.handle_batch([m for t in names for m in of(t, "after")])
+    sealer.close()
+    same_two(root, copy, "batch limit, at the end", *names)
 
 
 # --- 4. `seq` starts again ----------------------------------------------------------------------------
@@ -754,8 +826,10 @@ def main() -> int:
     tests: list[tuple[str, str, Callable[[Path], None]]] = [
         ("crashes", "crashes", lambda p: test_crashes(p, every)), ("crashes", "errors", lambda p: test_errors(p, every)),
         ("random", "store first", test_store_first), ("random", "trouble", test_trouble), ("random", "exchanged", test_exchanged),
-        ("random", "unmounted", test_unmounted_between), ("random", "log lines", test_log_lines),
-        ("random", "thread", test_thread), ("random", "seq again", test_seq_again), ("random", "limit", test_behind_limit),
+        ("random", "unmounted", test_unmounted_between), ("random", "link", test_link),
+        ("random", "log lines", test_log_lines),
+        ("random", "thread", test_thread), ("random", "batch limit", test_batch_limit),
+        ("random", "seq again", test_seq_again), ("random", "limit", test_behind_limit),
         ("random", "random", lambda p: test_random(p, runs, 1e9 if "--runs" in sys.argv else 60))]
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else ""
     with temp_store() as tmp:

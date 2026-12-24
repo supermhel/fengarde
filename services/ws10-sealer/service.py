@@ -400,8 +400,9 @@ class SealerService:
                     results[i] = err
                 continue
             by_tenant.setdefault(leaf["tenant_id"], []).append((i, leaf))
+        copy_waited = [0.0]                      # by all tenants of this batch together
         for tenant, items in by_tenant.items():
-            err = self._seal_tenant(tenant, items)
+            err = self._seal_tenant(tenant, items, copy_waited)
             if err is not None:
                 for i, _ in items:
                     results[i] = err
@@ -431,7 +432,7 @@ class SealerService:
         self._unknown_log = (start, lines)
         return None
 
-    def _seal_tenant(self, tenant: str, items: list[tuple[int, dict]]) -> Exception | None:
+    def _seal_tenant(self, tenant: str, items: list[tuple[int, dict]], copy_waited: list[float]) -> Exception | None:
         with self.lock:
             if self.fatal is not None:
                 return RuntimeError(f"sealer stopped: {self.fatal}")
@@ -486,7 +487,7 @@ class SealerService:
                 return exc
         # The leaves are durable: publish their receipts (outside the lock), once the second copy has the record that
         # counts them, or the tenant is behind (ADR-013 Amendment 4, A2). The runner acks after that.
-        self.sealer.copy_wait([tenant])
+        copy_waited[0] += self.sealer.copy_wait([tenant], copy_waited[0])
         try:
             for start in range(0, len(entries), RECEIPT_MAX_LEAVES):
                 chunk = entries[start:start + RECEIPT_MAX_LEAVES]

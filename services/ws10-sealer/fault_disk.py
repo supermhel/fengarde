@@ -74,6 +74,15 @@ def accept(root: Path, keys: Any) -> None:
         assert accept_unsigned.run(root, keys, yes=True, tenant=None) == 0
 
 
+def make_link(link: Path, target: Path) -> None:
+    """A link to a directory; on Windows a junction, which needs no privilege."""
+    if os.name == "nt":
+        import _winapi  # noqa: PLC0415
+        _winapi.CreateJunction(str(target), str(link))      # type: ignore[attr-defined,unused-ignore]
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
 def snapshot(root: Path) -> dict[str, bytes]:
     """Every file under `root` but the store lock."""
     return {os.path.join(at, name): Path(at, name).read_bytes()

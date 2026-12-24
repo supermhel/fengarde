@@ -147,9 +147,18 @@ def test_set_up(tmp: Path) -> None:
     # the copy is lost for good: a new directory takes its place
     fresh = tmp / "fresh"
     fresh.mkdir()
-    unchanged("set-up for a lost copy, the list", root, fresh, lambda: run(SET_UP, root, fresh, yes=False), 0,
-              f"Its {MARK} says so", "if it is only not mounted, mount it")
-    check(run(SET_UP, root, fresh)[0] == 0, "set-up for a lost copy")
+    for yes in (False, True):                    # the store says that it has one: `stop` has to give it up first
+        for junk in (False, True):
+            if junk:
+                (fresh / MARK).write_bytes(b"no mark of ours")
+            said = unchanged(f"set-up for a lost copy, --yes {yes}", root, fresh, lambda y=yes: run(SET_UP, root, fresh, y),  # type: ignore[misc]
+                             2, f"{MARK} says that this store has a second copy", "only not mounted, mount it", "hides it for good")
+            check("--copy stop" not in said, "set-up for a lost copy: the way past it is in INTERFACE.md, not in the message")
+        (fresh / MARK).unlink()
+    unchanged("stop for a lost copy, the list", root, fresh, lambda: run(STOP, root, fresh, yes=False), 0, "Nothing was compared")
+    check(run(STOP, root, fresh)[0] == 0, "stop for a lost copy")
+    unchanged("set-up after it, the list", root, fresh, lambda: run(SET_UP, root, fresh, yes=False), 0, "Did this store have a copy")
+    check(run(SET_UP, root, fresh)[0] == 0, "set-up after it")
     opens(root, fresh, "after set-up for a lost copy", {"t1": 2, "t2": 2})
     # a new store, which has no log yet
     root, copy = tmp / "new-store", tmp / "new-copy"
@@ -193,8 +202,9 @@ def test_set_up_refuses(tmp: Path) -> None:
     # a log that a start refuses, also in a directory whose mark is not written yet
     size = put_back(root, copy, "c", "d")
     for marks in ("kept", "gone"):
-        if marks == "gone":
+        if marks == "gone":                      # in both places: with the store's alone it refuses before it compares
             (copy / MARK).unlink()
+            (root / MARK).unlink()
         unchanged(f"set-up, a log lacks entries, marks {marks}", root, copy, lambda: run(SET_UP, root, copy), 2,
                   "'t1'", f"2 of the {size} leaves", "a start would refuse 1 log(s)")
     # the copy of another store

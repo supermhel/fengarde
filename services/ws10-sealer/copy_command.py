@@ -8,6 +8,9 @@ the one in the store, and compares what it finds there like a start.
 
 What they cannot know they ask, in the list: whether this store had a copy
 before that is only not mounted, and whether the directory is on another drive.
+If the store's own mark says that it has a copy, and the directory is not that
+copy, `set-up` does not ask but refuses, also with `--yes`: giving the old copy
+up is what `stop` is for, which says what that hides.
 """
 from __future__ import annotations
 
@@ -26,7 +29,7 @@ QUESTIONS = """Before --yes, only you can answer:
   - Is {copy} on another drive, or on another machine? Two partitions, a virtual disk or a share can sit on one drive.
   - Who can write there? Whoever can write to both places is not stopped by the copy.
   - Does one backup job restore both? Then both come back to the same earlier state, and nothing shows it."""
-HAD_ONE = """  - Did this store have a copy before? {why}What such a copy held cannot be compared here. Go on only if there was none,
+HAD_ONE = """  - Did this store have a copy before? What such a copy held cannot be compared here. Go on only if there was none,
     or if it is lost for good; if it is only not mounted, mount it."""
 
 
@@ -68,6 +71,11 @@ def _set_up(store: Path, copy: Path, keys: KeyMap, yes: bool) -> None:
         in_copy, marked = tail_copy.read_all(copy, tail_copy.ANSWER_S), True
     except tail_copy.CopyNotAvailable:
         in_copy, marked = tail_copy.read_unmarked(copy, tail_copy.ANSWER_S), False
+        if tail_copy.store_has_mark(store):      # written after the copy's own, so no crash of this command leaves it alone
+            raise Refused(f"{store / tail_copy.MARK} says that this store has a second copy, and {copy} is not that copy: it has "
+                          f"no valid {tail_copy.MARK}. If the copy is only not mounted, mount it. If the store was put back to an "
+                          "earlier state, a new copy hides it for good. Only if the copy is lost: INTERFACE.md, \"The copy is "
+                          "lost for good\"")
     cmd = _Command(store, keys, copy, in_copy)
     pairs = {t: p for t, p in _compare(cmd).items() if p.counts != "none"}
     print(f"Second copy of the tail records of {store} in {copy}: {len(pairs)} log(s)")
@@ -84,7 +92,7 @@ def _set_up(store: Path, copy: Path, keys: KeyMap, yes: bool) -> None:
     if not yes:
         print(QUESTIONS.format(copy=copy))
         if not marked:
-            print(HAD_ONE.format(why="Its " + tail_copy.MARK + " says so. " if tail_copy.store_has_mark(store) else ""))
+            print(HAD_ONE)
         if same_device:
             print("Note: both directories are on one file system. That catches a store restored alone, but not a lost drive.")
         print("Nothing was changed. To do it, run the same command with --yes.")
@@ -140,8 +148,7 @@ def _run(what: str, store: Path, copy: Path, keys: KeyMap, yes: bool) -> int:
 
 
 def set_up(store: Path, copy: Path, keys: KeyMap, *, yes: bool) -> int:
-    """`--copy set-up`; returns the exit code (0, or 2 when it refuses). Also for
-    a new directory in place of a copy that is lost for good."""
+    """`--copy set-up`; returns the exit code (0, or 2 when it refuses)."""
     return _run("set-up", store, copy, keys, yes)
 
 
