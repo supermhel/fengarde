@@ -43,6 +43,13 @@ def states(res: dict, basis: str) -> dict:
     return {c: v["status"] for c, v in res["per_basis"][basis]["controls"].items()}
 
 
+def rows(res: dict, basis: str = "process_tree") -> dict:
+    """Over the storylines that have links, for captures with only some of the planned attacks (their basis roll-up
+    reads ``not testable``): ``failed`` if any failed, ``ok`` only if all are ok."""
+    got = [s["controls"] for s in res["storylines"].values() if s["basis"] == basis]
+    return {c: sg._roll_up([s[c]["status"] for s in got])["status"] for c in sg.loc.ORDER_CONTROLS}
+
+
 # ---------------------------------------------------------------------------
 # Broken linkers, in ws8's place
 # ---------------------------------------------------------------------------
@@ -94,7 +101,35 @@ def coarse_ties(alerts):
             for lk in _WS8(alerts)[0]], {}
 
 
+def arrival_with_clock_labels(basis: str):
+    """Draws from arrival order, keys ignored, but labels ``order`` from the times."""
+    def correlate(alerts):
+        return [{**lk, "order": "forward" if lk["from_ts_ms"] < lk["to_ts_ms"] else
+                 "concurrent" if lk["from_ts_ms"] == lk["to_ts_ms"] else "conflict"}
+                for lk in ignores_keys(basis)(alerts)[0]], {}
+    return correlate
+
+
 _WS8 = sg.rl.correlate
+
+
+def two_storylines(case: dict) -> dict:
+    """S1 and S2 of the process capture (S2's first shell raises two alerts from one record)."""
+    steps = {step for step, (m, _why) in case["marker"].items() if m in ("FBLAB-S1", "FBLAB-S2")}
+    items = [it for it in case["items"] if it["step"] in steps]
+    ids = {it["alert"]["alert_id"] for it in items}
+    return {**case, "items": items, "alerts": [a for a in case["alerts"] if a["alert_id"] in ids],
+            "truth": [lk for lk in case["truth"] if lk["to"] in steps],
+            "marker": {k: v for k, v in case["marker"].items() if k in steps}}
+
+
+def run_of(case: dict):
+    """Which of the adapter's runs a linker is being asked for, read off the alert times."""
+    recorded = [a["time"] for a in case["alerts"]]
+    lo, hi = min(recorded), max(recorded)
+    named = {"baseline": recorded, "mirror": [lo + hi - t for t in recorded],
+             "shift_1h": [t + sg.loc.HOUR_MS for t in recorded]}
+    return lambda alerts: next((r for r, ts in named.items() if [a["time"] for a in alerts] == ts), "swap")
 
 
 def retimed(case: dict, time_of) -> dict:
@@ -113,6 +148,8 @@ def test_real_ws8(process: dict, net: dict):
     ok = {c: "ok" for c in sg.loc.ORDER_CONTROLS}
     check(states(res, "process_tree") == ok and states(res, NET) == ok,
           f"the real ws8 passes on SIMULATED data ({states(res, 'process_tree')}, {states(res, NET)})")
+    swaps = {m: x["controls"]["swap"]["status"] for m, x in res["storylines"].items()}
+    check(set(swaps.values()) == {"ok"}, f"the swap reverses its pair in every storyline ({swaps})")
     check(res["direction_evidence_from"] == ["process_tree"] and res["in_gate_verdict"] is False,
           f"only process_tree is evidence for direction ({res['direction_evidence_from']})")
     check("NOT evidence" in res["per_basis"][NET]["note"] and "NOT evidence" in sg.order_controls_text(res),
@@ -183,6 +220,7 @@ def test_partial_linkers(process: dict, net: dict):
 def test_honest_data(process: dict):
     """The real ws8 on data that is not tidy: nothing here may read ``failed``."""
     attacks = sg.plan_attacks()
+    process = two_storylines(process)
     keyed = [a for a in process["alerts"] if sg._keyed(a, "proc")]
     other = [a for a in process["alerts"] if not sg._keyed(a, "proc")]
     check(bool(keyed) and bool(other), f"the simulated capture has keyed and unkeyed alerts ({len(keyed)}, {len(other)})")
@@ -193,7 +231,7 @@ def test_honest_data(process: dict):
     parts: dict = sg.defaultdict(lambda: {"items": [], "truth": [], "emitted": []})
     sg._split(process, [], parts)
     early_by: dict = {}
-    for part in (v for m, v in parts.items() if m in sg.plan_markers()):
+    for part in (parts["FBLAB-S1"], parts["FBLAB-S2"]):
         signs = sg._signs(process["alerts"], part["items"], part["truth"], "process_tree")
         cause, child = next(pair for pair, sign in signs.items() if sign)
         at = {it["step"]: it["alert"]["time"] for it in part["items"] if sg._keyed(it["alert"], "proc")}
@@ -201,8 +239,8 @@ def test_honest_data(process: dict):
     owner = sg.cl.step_of_alert(sg.cl.owner_items(process["items"]))
     moved = retimed(process, lambda a: a["time"] if sg._keyed(a, "proc")
                     else a["time"] - early_by.get(owner.get(a["alert_id"]), 0))
-    got = states(sg.order_controls([moved], attacks), "process_tree")
-    check(len(early_by) == len(sg.plan_markers()) and got == ok, f"unkeyed records off their time fail nothing ({got})")
+    got = rows(sg.order_controls([moved], attacks))
+    check(len(early_by) == 2 and got == ok, f"unkeyed records off their time fail nothing ({got})")
 
     # one record against the truth: a childless process logged 1 s before its parent
     base = sg.order_controls([process], attacks)
@@ -215,7 +253,7 @@ def test_honest_data(process: dict):
     early = retimed(process, lambda a: at[cause] - 1_000 if owner.get(a["alert_id"]) == child else a["time"])
     res = sg.order_controls([early], attacks)
     before, after = (r["per_basis"]["process_tree"] for r in (base, res))
-    check(states(res, "process_tree") == ok
+    check(rows(res) == ok
           and after["gradable_pairs"]["against_truth_order"] == 1 + before["gradable_pairs"]["against_truth_order"]
           and sum(after["gradable_pairs"].values()) == sum(before["gradable_pairs"].values())
           and after["direction_correct"]["baseline"]["k"] == after["direction_correct"]["baseline"]["n"] - 1
@@ -229,7 +267,7 @@ def test_honest_data(process: dict):
     extra = {**process, "truth": process["truth"] + [{"from": step, "to": "proc:0:999999", "basis": "process_tree"}],
              "marker": {**process["marker"], "proc:0:999999": process["marker"][step]}}
     res = sg.order_controls([extra], attacks)
-    check(states(res, "process_tree") == ok and res["per_basis"]["process_tree"]["gradable_pairs"]
+    check(rows(res) == ok and res["per_basis"]["process_tree"]["gradable_pairs"]
           == base["per_basis"]["process_tree"]["gradable_pairs"], "NEGATIVE: an ungradable link counts nowhere")
 
 
@@ -289,7 +327,7 @@ def test_evidence_and_gate(process: dict, net: dict):
           and list(twice["per_basis"][NET]["storylines"]) == [sg.NETWORK_ATTACK],
           f"a marker met in two captures keeps both rows and one storyline ({sorted(twice['storylines'])})")
 
-    gate = {"verdict": "pass", "failures": []}
+    gate = {"verdict": "pass", "failures": [], "claimable_bases": [NET, "process_tree"]}
     bad = sg.order_controls([process], sg.plan_attacks(), part_reversed)
     check(sg.apply_order_controls(gate, bad) == gate and sg.FAILED_ORDER_CONTROL_FAILS_GATE is False,
           "a failed control does not change the gate: the owner has not decided that")
@@ -300,11 +338,86 @@ def test_evidence_and_gate(process: dict, net: dict):
     finally:
         sg.FAILED_ORDER_CONTROL_FAILS_GATE = False
     check(got["verdict"] == "fail" and "order control mirror failed on process_tree" in got["failures"]
-          and kept == gate, f"the prepared switch fails a failed control only ({got})")
+          and got["claimable_bases"] == [NET] and kept == gate, f"the prepared switch fails a failed control only ({got})")
     text = sg.order_controls_text(bad)
     check("process_tree: mirror failed, swap failed" in text and "not part of the gate verdict" in text
           and "evidence that direction follows time and keys: none" in text and "backwards" in text,
           f"the terminal text says what failed ({text})")
+
+
+def test_who_is_compared(process: dict, net: dict):
+    """The parts a broken adapter could get wrong: which times, which run, which alerts."""
+    attacks = sg.plan_attacks()
+    two = two_storylines(process)
+
+    # the step's time: the earliest keyed alert where a key carries the direction, the latest on network_flow
+    def alert(aid, t, ns):
+        return {"alert_id": aid, "time": t, "causal_keys": [{"ns": ns, "h": "x"}]}
+    for basis, sign in (("process_tree", 1), (NET, -1)):
+        alerts = [alert("a1", 100, sg.KEY_NS[basis]), alert("a2", 300, sg.KEY_NS[basis]),
+                  alert("b1", 200, sg.KEY_NS[basis])]
+        items = [{"step": x["alert_id"][0], "alert": x} for x in alerts]
+        got = sg._signs(alerts, items, [{"from": "a", "to": "b", "basis": basis}], basis)
+        check(got == {("a", "b"): sign}, f"the step's time on {basis} ({got})")
+
+    # two alerts of one record keep their own times in every run
+    by_handle: dict = {}
+    for it in two["items"]:
+        by_handle.setdefault(sg.cl._handle(it["alert"]), set()).add(it["alert"]["alert_id"])
+    twins = next((ids for ids in by_handle.values() if len(ids) > 1), set())
+    again = sg.kc._items_with_keys(two["items"], two["alerts"])
+    check(bool(twins) and twins <= {it["alert"]["alert_id"] for it in again},
+          f"NEGATIVE: two alerts of one record are both kept ({twins})")
+
+    # wrong only on the recorded clock: the other runs read right, the controls must still fail
+    which = run_of(two)
+
+    def wrong_as_recorded(alerts):
+        links = _WS8(alerts)[0]
+        return ([{**lk, "order": "conflict"} for lk in links] if which(alerts) == "baseline" else links), {}
+    got = rows(sg.order_controls([two], attacks, wrong_as_recorded))
+    check(set(got.values()) == {"failed"}, f"NEGATIVE: a wrong answer on the recording fails every control ({got})")
+
+    # the shifted run alone differs, in a field no truth pair shows
+    def other_trust_when_shifted(alerts):
+        links = _WS8(alerts)[0]
+        return ([{**lk, "trust": "asserted"} for lk in links] if which(alerts) == "shift_1h" else links), {}
+    got = rows(sg.order_controls([two], attacks, other_trust_when_shifted))
+    check(got == {"mirror": "ok", "swap": "ok", "shift_1h": "failed"}, f"NEGATIVE: shifted links must be identical ({got})")
+
+    # links that vanish in the swap run: any of them on process_tree, the swapped pair on network_flow
+    def one_less_when_swapped(alerts):
+        links = _WS8(alerts)[0]
+        return (links[1:] if which(alerts) == "swap" else links), {}
+    lost = 0
+    for n in range(2):
+        def nth_gone(alerts, n=n):
+            links = _WS8(alerts)[0]
+            return ([lk for i, lk in enumerate(links) if i % 2 != n] if which(alerts) == "swap" else links), {}
+        lost += rows(sg.order_controls([two], attacks, nth_gone))["swap"] == "failed"
+    check(lost == 2 and rows(sg.order_controls([two], attacks, one_less_when_swapped))["mirror"] == "ok",
+          f"NEGATIVE: a process link that vanishes in the swap fails it ({lost})")
+    on_net = run_of(net)
+
+    def none_when_swapped(alerts):
+        return ([], {}) if on_net(alerts) == "swap" else _WS8(alerts)
+    got = states(sg.order_controls([net], attacks, none_when_swapped), NET)
+    check(got == {"mirror": "ok", "swap": "failed", "shift_1h": "ok"}, f"NEGATIVE: the swapped pair must stay ({got})")
+
+    # a swap that turns nothing round has tested nothing, though ws8 reads every pair right
+    real = sg.loc.swap_step_times
+    sg.loc.swap_step_times = lambda alerts, _items, _a, _b: (alerts, {"applied": True})
+    try:
+        got = rows(sg.order_controls([two], attacks))
+    finally:
+        sg.loc.swap_step_times = real
+    check(got["swap"] == sg.NOT_TESTABLE and got["mirror"] == "ok", f"NEGATIVE: a swap of nothing is never ok ({got})")
+
+    # KNOWN LIMIT: drawn by arrival order with labels from the clock passes both bases (only key_shuffle sees it)
+    for case in (two, net):
+        got = rows(sg.order_controls([case], attacks, arrival_with_clock_labels(case["basis"])), case["basis"])
+        check(got["mirror"] == "ok" and got["swap"] == "ok",
+              f"known limit: arrival order with clock labels passes on {case['basis']} ({got})")
 
 
 def test_in_the_result(net: dict):
@@ -327,7 +440,7 @@ if __name__ == "__main__":
         tests: dict = {test_real_ws8: (process, net), test_broken_linkers: (process, net),
                  test_partial_linkers: (process, net), test_honest_data: (process,), test_missing_attack: (process,),
                  test_nothing_to_test: (process, net), test_evidence_and_gate: (process, net),
-                 test_in_the_result: (loaded,)}
+                 test_who_is_compared: (process, net), test_in_the_result: (loaded,)}
         for test, args in tests.items():
             if not only or test.__name__ in only:
                 test(*args)

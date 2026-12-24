@@ -190,7 +190,13 @@ is enough for `ok`. Limits on real data:
 - On `network_flow` two bursts with exactly the same time can be chained either way. After a mirror one of them can be
   missing, and `mirror` then reads `failed`.
 
+**What the controls cannot see** (found in review). A source that takes direction from the order of arrival fails when it
+always says `forward`. When its `order` labels follow the clock it passes `mirror` and `swap` on both bases, because
+arrival order is time order in the recording and the runs change only the times. Such a source ignores the keys too;
+`key_shuffle` is the control for that.
+
 Whether a `failed` control fails the gate is the owner's open decision (`FAILED_ORDER_CONTROL_FAILS_GATE`, now off).
+Switched on, it also takes the failed basis out of `claimable_bases`.
 
 Both sensors in **one** run spoil each other: they share the rule's 60 s window, so one alert names both sensors and is
 not gradable. The two runs are also **one** piece of evidence. The grader never pools them.

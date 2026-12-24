@@ -562,10 +562,10 @@ def _storyline_controls(name: str, case: dict, marker: str, correlate) -> dict:
     keyed = [it for it in items if _keyed(it["alert"], KEY_NS[basis])]
     swapped = movable[0] if movable else None
     swap_alerts, swap_info = (loc.swap_step_times(case["alerts"], keyed, *swapped) if swapped
-                              else (case["alerts"], {"applied": False}))
+                              else (case["alerts"], {}))
     runs = {"baseline": case["alerts"], "mirror": loc.mirror_times(case["alerts"])[0], "swap": swap_alerts,
             "shift_1h": loc.shift_times(case["alerts"])[0]}
-    wrong, direction, conflict, rates, grades, links = {}, {}, {}, {}, {}, {}
+    wrong, direction, conflict, rates, grades, links, times = {}, {}, {}, {}, {}, {}, {}
     for run, alerts in runs.items():
         got = base if run == "baseline" else part(alerts)
         now = kc._items_with_keys(items, alerts)
@@ -573,7 +573,8 @@ def _storyline_controls(name: str, case: dict, marker: str, correlate) -> dict:
         # without a key-carried direction, a swap also changes WHICH neighbours a chain joins: only the swapped pair
         # itself has to stay
         must = drawn if run != "swap" or directed else [p for p in (swapped,) if p in drawn]
-        wrong[run] = _wrong_pairs(seen, _signs(alerts, now, truth, basis), must, directed)
+        times[run] = _signs(alerts, now, truth, basis)
+        wrong[run] = _wrong_pairs(seen, times[run], must, directed)
         direction[run] = {"k": sum(d["right"] for d in seen.values()), "n": len(seen),
                           "backwards": sum(d["backwards"] for d in seen.values())}
         grades[run] = cl.grade_storyline(name, got["emitted"], truth, now)
@@ -585,7 +586,9 @@ def _storyline_controls(name: str, case: dict, marker: str, correlate) -> dict:
     if not (shift["links_identical"] and shift["grades_identical"]):
         wrong["shift_1h"] += 1
     mirror_why = nothing or ("" if movable else "no linked truth pair has two different alert times")
-    swap_why = mirror_why or ("" if swap_info["applied"] else "the swap moved no alert time")
+    # a swap that leaves the pair's own times in their old order has tested nothing, whatever ws8 then reads
+    swap_why = mirror_why or ("" if swapped and times["swap"].get(swapped) == -signs[swapped]
+                              else "the swap did not turn the order of the pair's times round")
     counts = dict.fromkeys(PAIR_KINDS, 0)
     for sign in signs.values():
         counts[{1: "in_truth_order", -1: "against_truth_order", 0: "same_time", None: "without_time"}[sign]] += 1
@@ -663,12 +666,15 @@ def _direction_evidence(per_basis: dict) -> list:
 
 
 def apply_order_controls(gate: dict, res: dict) -> dict:
-    """The gate, changed only if ``FAILED_ORDER_CONTROL_FAILS_GATE``: then a ``failed`` control is a gate failure."""
+    """The gate, changed only if ``FAILED_ORDER_CONTROL_FAILS_GATE``: then a ``failed`` control is a gate failure and
+    its basis is not claimable."""
     if not FAILED_ORDER_CONTROL_FAILS_GATE:
         return gate
     bad = [f"order control {c} failed on {b}" for b, v in res["per_basis"].items()
            for c, x in v["controls"].items() if x["status"] == "failed"]
+    hit = {b for b, v in res["per_basis"].items() if any(x["status"] == "failed" for x in v["controls"].values())}
     return {**gate, "failures": gate["failures"] + bad,
+            "claimable_bases": [b for b in gate["claimable_bases"] if b not in hit],
             "verdict": "fail" if bad and gate["verdict"] == "pass" else gate["verdict"]}
 
 
