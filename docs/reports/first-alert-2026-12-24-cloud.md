@@ -9,7 +9,7 @@ All times UTC. Raw files and scripts: `benchmark/raw/cloud-2026-12-24-first-aler
 | Question | Result |
 |---|---|
 | Is the alert still lost on a first start? | No: 46 of 46 first starts with the shipped settings had it. Forced step by step, `main` loses it 2 of 2 times, the fix 0 of 3 |
-| Is it visible in the console? | Yes, in all 18 starts of the final code: 19.9-20.6 s after `docker compose up -d` |
+| Is it visible in the console? | Yes, in all 18 starts of the final code: 19.9-20.6 s after `docker compose up -d` in 8 of them, 20.1-29.0 s in the other 10 |
 | And for somebody who opens the page too early and never reloads it? | Yes, at the latest 29.3 s after `up` |
 | From `git clone`, nothing built | 69.8 s and 69.1 s (first round 76.8 s and 85.7 s), in a data centre network |
 
@@ -26,8 +26,9 @@ All times UTC. Raw files and scripts: `benchmark/raw/cloud-2026-12-24-first-aler
    2 seconds.
 
 **The price of the first fix:** a service that is switched off keeps its topics, and Redis grows. WS-3 warns about it
-at every clean-up after the first and names topic and group; `BUS_GROUPS_OFF` declares a group as off on purpose. In
-the shipped Compose files every service is on. The documented load test (`benchmark/loadtest.md`) leaves out WS-10:
+and names topic and group (for a group left behind by an earlier run: after an hour without a read); `BUS_GROUPS_OFF`
+declares a group as off on purpose, and what it has not read is then deleted. In the shipped Compose files every
+service is on. The documented load test (`benchmark/loadtest.md`) leaves out WS-10:
 `seal.leaves` was kept there before too, now with a warning.
 
 ## Machine, and what is not as shipped
@@ -39,6 +40,10 @@ because of this environment:
 - OpenSearch cannot lock its memory here, so `make demo` as typed does not start. A small extra Compose file
   (`no-memlock.yml`) drops the lock. `make demo` was run as its parts: `make preflight`, then `docker compose up -d`.
 - The network replaces TLS certificates; the images were built on the same pinned base images plus that certificate.
+
+Running `docker compose up -d` again with the base file probably adds a fresh demo alert each time the feeder runs
+again: the burst carries the current minute, so a run in a later minute has new event ids and a new alert id (from the
+code, not measured). With `FEEDER_BASE_S` set it is the same alert.
 
 ## Lost alerts
 
