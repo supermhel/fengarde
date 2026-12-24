@@ -57,8 +57,9 @@ storyline. The Wilson intervals above treat them as independent, so they look mo
 | Time only | 0 of 53 | 0 |
 
 Address and port alone find all 36 links too. They draw 3 wrong ones, because client N3 uses three ports a second time.
-An outside reviewer computed the three guesses first; [`baselines.py`](../../lab/network/baselines.py) was written
-afterwards and gives the same figures. Its command, once the archive is unpacked (last section):
+A separate AI session, started by the project itself, checked this report and computed the three guesses first. That is
+not an independent review. [`baselines.py`](../../lab/network/baselines.py) was written afterwards and gives the same
+figures. Its command, once the archive is unpacked (last section):
 `python lab/network/baselines.py lab/network/runs/20261224T191917Z-capture/20261224T191917Z-capture-zeek`.
 
 ## Controls
@@ -101,7 +102,8 @@ No other attempt was made. The [list of attempts](network-recording-attempts.md)
 with the new clock watch passed (`20261224T190106Z-trial`); trials never count. On the same day the machine had run two
 trials that are [reported separately](network-lab-trial-2026-12-24.md).
 
-**So that others can check this,** two more things are public since the outside review:
+**So that others can check this,** two more things are public since that check by a separate AI session of the
+project:
 
 - [The lab's own log](network-recording-attempts-log.txt), `runs/attempts.log`, unchanged. `start.py` writes a line at
   each start and each end. It names three captures at 07:39 and 07:42 that nobody started: the test suite wrote those

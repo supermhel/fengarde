@@ -67,7 +67,7 @@ leaves that VM alone.
 |---|---|---|
 | Zeek 9.0.1 | BSD, three clauses | [`COPYING`](https://github.com/zeek/zeek/blob/v9.0.1/COPYING) |
 | Suricata 8.0.8 | GPL-2.0 | [`LICENSE`](https://github.com/OISF/suricata/blob/suricata-8.0.8/LICENSE) |
-| build files of the Suricata image | MIT | [`LICENSE.txt`](https://github.com/jasonish/docker-suricata/blob/master/LICENSE.txt) |
+| build files of the Suricata image | MIT | [`LICENSE.txt`](https://github.com/jasonish/docker-suricata/blob/main/LICENSE.txt) |
 | BIND 9.20.32 | MPL-2.0, some parts under other notices | [`COPYRIGHT`](https://github.com/isc-projects/bind9/blob/v9.20.32/COPYRIGHT) |
 | build files of netshoot 0.17 | Apache-2.0 | [`LICENSE`](https://github.com/nicolaka/netshoot/blob/v0.17/LICENSE) |
 | tcpdump 4.99.6, in netshoot | BSD | [`LICENSE`](https://github.com/the-tcpdump-group/tcpdump/blob/tcpdump-4.99.6/LICENSE) |
