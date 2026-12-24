@@ -73,6 +73,9 @@ class MemoryTrackState:
     def mark_truncated(self, key: str) -> None:
         self.metas[key]["truncated"] = True
 
+    def is_truncated(self, key: str) -> bool:
+        return self.metas[key]["truncated"]
+
     def claim_incident(self, incident_id: str) -> bool:
         if incident_id in self._claimed:
             return False
@@ -139,6 +142,9 @@ class RedisTrackState:
 
     def mark_truncated(self, key: str) -> None:
         self.r.hset(self._k("meta", key), "truncated", "1")
+
+    def is_truncated(self, key: str) -> bool:
+        return self.r.hget(self._k("meta", key), "truncated") == "1"
 
     def claim_incident(self, incident_id: str) -> bool:
         k = self._k("inc", incident_id)

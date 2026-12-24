@@ -359,6 +359,20 @@ class DequeWindowCounter:
         ``None`` members (an event with no ingest_id) are omitted."""
         return [m for _, m in self._w.get(key, ()) if m is not None]
 
+    def absent_members(self, key: str, ids) -> list:
+        """Those of ``ids`` that are not in the window of a ``hit()`` key. Costs
+        ``len(ids)``, whatever the window holds."""
+        live = self._live_members.get(key, {})
+        return [m for m in ids if m not in live]
+
+    def drop_members(self, key: str, ids) -> None:
+        """Take ``ids`` out of the window of a ``hit()`` key before they age out,
+        for a caller that keeps its own bounded member list."""
+        live = self._live_members.get(key, {})
+        gone = {m for m in ids if live.pop(m, None) is not None}
+        if gone:
+            self._w[key] = deque(e for e in self._w[key] if e[1] not in gone)
+
     def distinct_members(self, key: str) -> list:
         """Same idea as ``members()`` but for a `hit_distinct()` key, where
         the tracked member IS the distinct field value (e.g. the distinct
@@ -687,6 +701,30 @@ class RedisWindowCounter:
         Redis mirror of the same read, oldest-first by score (insertion
         time)."""
         return list(self.r.zrange(f"{self.ns}:{key}", 0, -1))
+
+    def absent_members(self, key: str, ids) -> list:
+        """See DequeWindowCounter.absent_members: one round trip, ``len(ids)`` scores back.
+        The answer is built from the caller's own ids, so it does not matter whether the
+        client decodes responses. ZMSCORE needs Redis >= 6.2, like ZADD GT; older servers
+        get one ZSCORE per id in one pipeline."""
+        ids = list(ids)
+        if not ids:
+            return []
+        zkey = f"{self.ns}:{key}"
+        if self._gt_supported():
+            scores = self.r.zmscore(zkey, ids)
+        else:
+            pipe = self.r.pipeline(transaction=False)
+            for m in ids:
+                pipe.zscore(zkey, m)
+            scores = pipe.execute()
+        return [m for m, score in zip(ids, scores) if score is None]
+
+    def drop_members(self, key: str, ids) -> None:
+        """See DequeWindowCounter.drop_members."""
+        ids = list(ids)
+        if ids:
+            self.r.zrem(f"{self.ns}:{key}", *ids)
 
     def distinct_members(self, key: str) -> list:
         """Same idea as ``members()`` but for a `hit_distinct()` key."""

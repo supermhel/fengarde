@@ -9,7 +9,11 @@ Run: python services/shared/test_runner_metrics.py
 from __future__ import annotations
 
 import io
+import json
 import sys
+import threading
+import urllib.request
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -111,7 +115,31 @@ def test_bus_without_pel_cap_is_skipped_silently():
           f"depth must still be reported and pel_evicted omitted, got {holder!r}")
 
 
+def test_metrics_error_names_only_the_class():
+    """/metrics asks for no login: an error there shows the exception's class, the log keeps its text."""
+    runner._metric_warned.clear()
+
+    def broken():
+        raise ConnectionError("Error connecting to redis.internal:6379")
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), runner._make_health_handler("t", None, None, broken))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    body = {}
+
+    def get():
+        with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}/metrics", timeout=20) as resp:
+            body.update(json.loads(resp.read()))
+
+    try:
+        out = _capture_stdout(get)
+    finally:
+        srv.shutdown(); srv.server_close()
+    check(body.get("extra_error") == "ConnectionError", f"/metrics must name only the error class, got {body!r}")
+    check("redis.internal" in out, f"the log must keep the error text, got {out!r}")
+
+
 def main():
+    test_metrics_error_names_only_the_class()
     test_bus_without_pel_cap_is_skipped_silently()
     test_broken_bus_factory_warns_once_and_degrades_to_empty()
     test_broken_metrics_provider_warns_and_merges_rest()

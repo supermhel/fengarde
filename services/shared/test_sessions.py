@@ -11,6 +11,8 @@ Run: python services/shared/test_sessions.py
 """
 from __future__ import annotations
 
+import hmac
+import json
 import os
 import sys
 import uuid
@@ -22,6 +24,7 @@ sys.path.insert(0, str(HERE.parent))
 
 from shared.sessions import SessionStore, RedisSessionStore, make_session_store  # noqa: E402
 from shared import sessions as _sessions_mod  # noqa: E402
+from shared.testkit_redis import FakeSessionRedis  # noqa: E402
 
 FAILS: list[str] = []
 
@@ -140,11 +143,11 @@ def _test_redis_resolve_enforces_stored_expiry():
     token = store.create("eve", "viewer", "acme")
     check(store.resolve(token) is not None, "sanity: freshly-created session must resolve")
 
-    key = _sessions_mod._REDIS_KEY_PREFIX + token
+    key = _sessions_mod._redis_key(token)
     data = store.r.hgetall(key)
     data.pop("sig", None)
     data["expires_at"] = str(0.0)  # 1970 -- unambiguously in the past
-    data["sig"] = _sessions_mod._sign(data)
+    data["sig"] = _sessions_mod._sign(data, key)
     store.r.hset(key, mapping=data)
 
     ttl_before = store.r.ttl(key)
@@ -174,6 +177,59 @@ def _body_count(make_store):
     check(store.count() == before + 2, f"count() must reflect both created sessions, got {store.count()}")
     store.invalidate(t1)
     check(store.count() == before + 1, f"count() must drop after invalidate, got {store.count()}")
+
+
+def _test_redis_content_is_not_a_credential():
+    """What Redis holds, or is sent, does not let its reader use a session; every method works on the hashed keys.
+    In memory (FakeSessionRedis), so it runs without a broker."""
+    saved = os.environ.get("FENGARDE_SESSION_SECRET")
+    os.environ["FENGARDE_SESSION_SECRET"] = "test-only-session-secret"
+    key_of = _sessions_mod._redis_key
+    try:
+        st = object.__new__(RedisSessionStore)
+        fake = FakeSessionRedis()
+        st.ttl_s, st.r = 3600, fake
+        root, other, alice = tokens = [st.create("root", "admin", "default"), st.create("root", "admin", "default"),
+                                       st.create("alice", "analyst", "acme")]
+        session = st.resolve(root)
+        check(session is not None and session.username == "root" and st.count() == 3, "create, resolve, count")
+        check(st.mark_mfa(root) and st.resolve(root).mfa and not st.resolve(other).mfa, "mark_mfa marks one session")
+        for key in list(fake.h):
+            check(st.resolve(key.rsplit(":", 1)[1]) is None, "the text of a Redis key must not work as a token")
+
+        # the signature covers the key: a signed row copied under another session's key is refused
+        own_row = fake.h[key_of(alice)]
+        fake.h[key_of(alice)] = dict(fake.h[key_of(root)])
+        check(st.resolve(alice) is None and not st.mark_mfa(alice), "a copied row must not resolve")
+        fake.h[key_of(alice)] = own_row
+
+        # a session from before the update (token in the key, signature without the key) has ended
+        old = {k: v for k, v in own_row.items() if k != "sig"}
+        old_sig = hmac.new(b"test-only-session-secret", json.dumps(old, sort_keys=True).encode(), "sha256").hexdigest()
+        for old_key in (_sessions_mod._REDIS_KEY_PREFIX + "old-token", key_of("old-token")):
+            fake.h[old_key] = {**old, "sig": old_sig}
+        check(st.resolve("old-token") is None, "a session from before the update must have ended")
+
+        check(st.invalidate_user("root", keep=root) == 1 and st.resolve(other) is None
+              and st.resolve(root) is not None, "invalidate_user must end the other sessions and keep the named one")
+        st.invalidate(alice)
+        check(st.resolve(alice) is None and key_of(alice) not in fake.h, "invalidate must delete the row")
+
+        # an expired row is refused and removed, under its hashed key
+        past = {**{k: v for k, v in fake.h[key_of(root)].items() if k != "sig"}, "expires_at": "0.0"}
+        fake.h[key_of(root)] = {**past, "sig": _sessions_mod._sign(past, key_of(root))}
+        check(st.resolve(root) is None and key_of(root) not in fake.h, "an expired row must be refused and removed")
+
+        check(len(fake.sent) > 20 and not any(t in cmd for t in tokens for cmd in fake.sent),
+              "no command sent to Redis may contain a session token")
+    except Exception as e:
+        FAILS.append(f"test_redis_content_is_not_a_credential raised: {e!r}")
+    finally:
+        if saved is None:
+            os.environ.pop("FENGARDE_SESSION_SECRET", None)
+        else:
+            os.environ["FENGARDE_SESSION_SECRET"] = saved
+    print("  . test_redis_content_is_not_a_credential")
 
 
 def _run_parametrized(name, body):
@@ -217,6 +273,7 @@ def main():
         ("test_count", _body_count),
     ]:
         _run_parametrized(name, body)
+    _test_redis_content_is_not_a_credential()
     _test_redis_resolve_enforces_stored_expiry()
     _test_redis_count_ignores_other_namespaces()
     _drop_run_keys()

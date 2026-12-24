@@ -465,12 +465,14 @@ def route_get_report(self, alert_id: str):
     session = self._require_role("read_only")
     if session is None:
         return
+    # both lookups before the first answer: a failing or slow one then looks the same with and without a report
     report = self.deps.store.find_report(alert_id)
+    found_alert = self.deps.store.find_alert(alert_id)
     if report is None:
         return self._send(404, {"error": "report not found"})
-    found_alert = self.deps.store.find_alert(alert_id)
     if found_alert is not None:
-        if not self._tenant_gate(session, found_alert[1]):
+        # the same words as for a missing report: the answer must not say that one exists
+        if not self._tenant_gate(session, found_alert[1], "report not found"):
             return
     elif session is not True and session.role != "admin":
         # The backing alert doc is gone (aged out under independent retention,
