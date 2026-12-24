@@ -147,5 +147,5 @@ record through today's parsers and rules. After the freeze no case, label, reaso
      balanced, its content was not.
    - The scored cases were not touched after this result. Only the owner can allow a rewrite: this row of the table says stop.
 2. **2026-12-24:** five names or values stood in both the scored and the development pairs (section 3 forbids it). Changed
-   in the development pairs only. One generated account name in the hours before a scored case ended in `c2`, a listed
-   giveaway word, and was renamed; the 120 cases are the same byte for byte.
+   in the development pairs only. Two generated account names in the hours before a case ended in `c2`, a listed
+   giveaway word, and were renamed; the 120 scored cases are the same byte for byte.

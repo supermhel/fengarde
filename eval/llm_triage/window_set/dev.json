@@ -3,7 +3,7 @@
  "set": "dev",
  "protocol": "eval/llm_triage/window_set/PROTOCOL.md",
  "note": "Invented cases, not real incidents. For prompt work only.",
- "raw_sha256": "ffb490c5a3d623ae57037c05f380a39fa7464d6787c0e74f39d7d3cf29755e8c",
+ "raw_sha256": "38bf3452dcca1036b80744be272081f3166f37719d1e6b86cc873b8eacf451b0",
  "counts": {
   "cases": 40,
   "pairs": 20,

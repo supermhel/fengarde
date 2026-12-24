@@ -239,7 +239,7 @@ add(pair(R, "after-lsass", case(
 add(pair(R, "server-room", case(
     "same", "A print server tries administrator accounts one after another, in several waves.",
     [WHO, "event.src_endpoint.hostname", EARLIER],
-    at_host("SRV-PRINT2", lambda k: [f"adm.{x}{k}" for x in "abcd"] + ["domain.master"], 4 * SEC), again(2, 45 * MIN)),
+    at_host("SRV-PRINT2", lambda k: [f"adm.{x}{k}" for x in "mnop"] + ["domain.master"], 4 * SEC), again(2, 45 * MIN)),
     case("none", "Nurses mistype at the shared ward computer when the shift changes.",
          [WHO, "event.src_endpoint.hostname"],
          at_host("WARD-2B-PC", lambda k: ["h.lang", "j.roth", "s.maier", "a.yilmaz", "k.seidel"], 22 * SEC)), dev=True))
