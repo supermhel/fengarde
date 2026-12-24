@@ -34,7 +34,7 @@ def check(cond, msg):
 
 
 def ev(op, pid, ts, *, host="WKS-1", ppid=None, image=r"c:\x\a.exe", parent_image=None, tenant="t1", auth=None,
-       iid=None):
+       iid=None, ip=None, method="token"):
     lin = {"family": "win_security", "op": op, "host": host, "pid": pid, "ts_ms": ts, "image": image}
     if ppid is not None:
         lin["ppid"] = ppid
@@ -42,8 +42,14 @@ def ev(op, pid, ts, *, host="WKS-1", ppid=None, image=r"c:\x\a.exe", parent_imag
         lin["parent_image"] = parent_image
     siem = {"tenant": tenant, "lineage": lin, "ingest_id": iid or f"{host}-{op}-{pid}-{ts}"}
     if auth:
-        siem["sender"] = {"auth": {"method": "token", "id": auth}}
+        siem["sender"] = {"auth": {"method": method, "id": auth}}
+    elif ip:
+        siem["sender"] = {"ip": ip}                         # a token-less sender: only its peer address is known
     return {"time": ts, "siem": siem}
+
+
+def addr(k) -> str:
+    return f"10.{k >> 16 & 255}.{k >> 8 & 255}.{k & 255}"
 
 
 def h_of(tracker, e):
@@ -58,6 +64,11 @@ def chain(tracker, e):
 def warm(tr, host="WKS-1", tenant="t1", auth=None):
     """A host is cold for LAG_GUARD after first sight: feed one unrelated record 2 minutes before T0."""
     tr.observe(ev("start", 9999, T0 - 120 * S, host=host, tenant=tenant, auth=auth, image=r"c:\w\idle.exe"))
+
+
+def all_senders(tr) -> dict:
+    """Fair-share identity -> sender, over both pools (one flat table before the token-less pool)."""
+    return tr._senders if hasattr(tr, "_senders") else {**tr._verified.senders, **tr._tokenless.senders}
 
 
 def consistent(tr) -> str:
@@ -76,14 +87,26 @@ def consistent(tr) -> str:
                 return f"{key}: held-exit indexes disagree"
             if any(not xs for xs in h.held_pid.values()) or len(h.held) > tr.exit_hold_cap:
                 return f"{key}: an empty held-exit list is kept, or the host is over EXIT_HOLD_CAP"
-    for fid, s in tr._senders.items():
+    for fid, s in all_senders(tr).items():
         mine = [h for h in tr._hosts.values() if h.snd is s]
         if s.hosts != len(mine) or s.hosts == 0:
             return f"sender {fid}: {s.hosts} hosts counted, {len(mine)} held"
         if s.units != sum(h.size + len(h.tomb) + len(getattr(h, "held", ())) for h in mine):
             return f"sender {fid}: units {s.units} != its hosts' lifetimes + tombstones + held exits"
-    if any(h.snd is None or tr._senders.get(h.snd.fid) is not h.snd for h in tr._hosts.values()):
+    if any(h.snd is None or all_senders(tr).get(h.snd.fid) is not h.snd for h in tr._hosts.values()):
         return "a host's sender is not in the sender table"
+    if hasattr(tr, "_tokenless"):                           # the two pools (token-less senders count as one)
+        for name, pool, auth in (("verified", tr._verified, True), ("token-less", tr._tokenless, False)):
+            if any((fid[1] == "auth") is not auth or s.pool is not pool for fid, s in pool.senders.items()):
+                return f"a sender is in the wrong pool ({name})"
+            if (pool.hosts, pool.units) != (sum(s.hosts for s in pool.senders.values()),
+                                            sum(s.units for s in pool.senders.values())):
+                return f"{name} pool: {pool.hosts} hosts / {pool.units} units != the sum of its senders"
+            for by_units in (False, True):
+                top = pool.most_over(by_units)
+                if (top.over(by_units) if top else None) != max((s.over(by_units) for s in pool.senders.values()),
+                                                                default=None):
+                    return f"{name} pool: the ranking (units={by_units}) misses the sender most over"
     drop_q = getattr(tr, "_drop_q", None)
     if drop_q is not None:                                  # the per-sender dropped-host table (S10 round)
         if sum(len(q.items) for q in drop_q.values()) != len(tr._dropped) or set(tr._drop_owner) != set(tr._dropped):
@@ -92,9 +115,12 @@ def consistent(tr) -> str:
             return "an empty dropped-host queue is kept, or the table is over its cap"
         if any(tr._drop_owner[d] is not q for q in drop_q.values() for d in q.items):
             return "a dropped host's owner is not its queue"
-        buckets = {(n, k) for n, b in tr._drop_by_n.items() for k in b}
-        if buckets != {(len(q.items), q.key) for q in drop_q.values()} or tr._drop_max != max(tr._drop_by_n, default=0):
-            return "dropped-host count buckets disagree with the queues"
+        for share in (tr._drop_verified, tr._drop_tokenless) if hasattr(tr, "_drop_tokenless") else ():
+            mine = [q for q in drop_q.values() if q.share is share]
+            if ({(n, k) for n, b in share.by_over.items() for k in b}
+                    != {(len(q.items) - q.res, q.key) for q in mine if len(q.items) > q.res}
+                    or share.top != max(share.by_over, default=0) or share.held != sum(len(q.items) for q in mine)):
+                return "dropped-host count buckets disagree with the queues"
     for key, h in tr._hosts.items():
         if h.size != sum(len(v) for v in h.procs.values()):
             return f"{key}: size {h.size} != lifetimes held"
@@ -566,13 +592,13 @@ def review_311_s7_s8_cases() -> None:
     try:
         tr = L.LineageTracker(max_hosts=10)
         tr.observe(ev("start", 1, T0, host="A0", auth="A"))
-        check(next(iter(tr._senders.values())).res == 3, f"{L.RESERVED_ENV} is read at start: {tr.reserved_note}")
+        check(next(iter(all_senders(tr).values())).res == 3, f"{L.RESERVED_ENV} is read at start: {tr.reserved_note}")
     finally:
         os.environ.pop(L.RESERVED_ENV, None)
     tr = L.LineageTracker(max_hosts=10, reserved="t1/A=3")
     tr.observe(ev("start", 1, T0, host="A0", tenant="t1", auth="A"))
     tr.observe(ev("start", 1, T0, host="A0", tenant="t2", auth="A"))
-    per_tenant = sorted((fid[0], s_.res) for fid, s_ in tr._senders.items())
+    per_tenant = sorted((fid[0], s_.res) for fid, s_ in all_senders(tr).items())
     check(per_tenant == [("t1", 3), ("t2", 0)],
           f"one token id in two tenants is two senders; only t1's is reserved: {per_tenant}")
 
@@ -759,6 +785,26 @@ def documented_limit_cases() -> None:
             tr._remember_drop(1000 + i, 1, b)
         got = sum(1 for d in tr._dropped if d < 1000)
         check(got == kept, f"a sender holding {held} of 10 dropped-host entries keeps {kept} under another's churn: {got}")
+
+    # Token-less senders still share one part among themselves: many addresses make the tracker forget another address's
+    # single entry (a verified sender's is safe: tokenless_one_sender_cases).
+    tr = L.LineageTracker(drop_cap=10)
+    tr._remember_drop(0, 1, ("t1", "ip", "192.0.2.1"))
+    for i in range(10):
+        tr._remember_drop(1000 + i, 1, ("t1", "ip", addr(i)))
+    check(0 not in tr._dropped, "ten other addresses push out one address's only entry in a table of ten")
+
+    # Verified senders that fill the table first leave the token-less ones what they hold at that moment: they keep that
+    # number of slots and share it, and it does not grow back to one part (a verified host would have to go for it).
+    tr = L.LineageTracker(max_hosts=30)
+    for i in range(5):
+        tr.observe(ev("start", 1, T0 + i, host=f"F{i}", ip=addr(i)))
+    for i in range(200):
+        tr.observe(ev("start", 1, T0 + S + i, host=f"A{i}", auth="A"))
+    check(_held_by(tr) == {"-": 5, "A": 25}, f"another sender's burst leaves the token-less hosts held: {_held_by(tr)}")
+    for i in range(200):
+        tr.observe(ev("start", 1, T0 + 2 * S + i, host=f"G{i}", ip=addr(i)))
+    check(_held_by(tr) == {"-": 5, "A": 25}, f"they cannot grow back to an equal part: {_held_by(tr)}")
 
     # A host whose last clock epoch is future-dated when dropped links nothing until its clock passes that time.
     svc = r"c:\windows\system32\services.exe"
@@ -1022,6 +1068,335 @@ def held_exit_cases() -> None:
           f"NEGATIVE: the forgotten exit does not close the second lifetime: {[(lf.start - T0, lf.end) for lf in h.procs[160]]}")
 
 
+def tokenless_published_cases() -> None:
+    """The numbers published in SECURITY.md section 13 until this change, at the default caps: senders without a token
+    (only a peer address, which a UDP sender can forge) together took both tables away from a sender with one."""
+    svc = r"c:\windows\system32\services.exe"
+
+    # --- 42 769 addresses, one host each, made the tracker forget a verified sender's single dropped host, and probe
+    # R's wrong parent linked again -----------------------------------------------------------------------------------
+    tr = L.LineageTracker()
+    warm(tr, host="H", auth="A")
+    tr.observe(ev("start", 100, T0, host="H", auth="A", image=svc))          # the real parent
+    tr.observe(ev("exit", 100, T0 + 25 * S, host="H", auth="A", image=svc))
+    tr._drop_host(next(iter(tr._hosts)))
+    for k in range(42_769):
+        tr.observe(ev("start", 1, T0 + 30 * S + k, host=f"F{k}", ip=addr(k)))
+    check(len(tr._dropped) == L.DROP_CAP and tr.stats["dropped_floors_forgotten_total"] > 0,
+          f"the flood filled the dropped-host table: {len(tr._dropped)}")
+    got = _probe_r_tail(tr, T0, svc)
+    check(got == [] and tr.reject_counts.get("host_dropped", 0) >= 1,
+          f"42 769 token-less addresses: H's covered time is kept and the wrong parent stays rejected: {got}")
+
+    # --- 22 769 addresses forgot the oldest of 10 000 entries, 65 536 all of them -----------------------------------
+    tr = L.LineageTracker()
+    for i in range(10_000):
+        tr._remember_drop(i, 1, ("t1", "auth", "A"))
+    for k in range(65_536):
+        tr._remember_drop(1_000_000 + k, 1, ("t1", "ip", addr(k)))
+        if k + 1 in (22_769, 65_536):
+            left = sum(1 for d in range(10_000) if d in tr._dropped)
+            check(left == 10_000, f"{k + 1} token-less drops: a verified sender keeps its 10 000 entries: {left}")
+
+    # --- 10 000 addresses, one host each, pushed out a quiet collector's 8 000 hosts: 0/8 000 links -----------------
+    tr = L.LineageTracker()
+    for i in range(8000):
+        warm(tr, host=f"A{i}", auth="A")
+        tr.observe(ev("start", 600, T0, host=f"A{i}", auth="A", image=svc))
+    for k in range(10_000):
+        tr.observe(ev("start", 1, T0 + 10 * S + k, host=f"F{k}", ip=addr(k)))
+    linked = 0
+    for i in range(8000):
+        kid = ev("start", 700, T0 + 120 * S, host=f"A{i}", auth="A", ppid=600, parent_image=svc)
+        tr.observe(kid)
+        linked += len(chain(tr, kid)) == 1
+    check(linked == 8000, f"10 000 token-less addresses: an unreserved collector keeps its links: {linked}/8000")
+    check(len(tr._hosts) == L.MAX_HOSTS and tr.metrics().get("tokenless_hosts") == 2000,
+          f"the token-less senders share the slots left over: {tr.metrics().get('tokenless_hosts')}")
+
+
+def _held_by(tr) -> dict:
+    """Hosts held per sender id; every token-less sender counts under "-"."""
+    out: dict[str, int] = {}
+    for fid, s in all_senders(tr).items():
+        who = json.loads(fid[2])[1] if fid[1] == "auth" else "-"
+        out[who] = out.get(who, 0) + s.hosts
+    return out
+
+
+def _drops_of(tr, *fids) -> set:
+    """The dropped-host entries held for these senders."""
+    keys = {L._key_digest(f) for f in fids}
+    return {d for d, q in tr._drop_owner.items() if q.key in keys}
+
+
+def _only_one_kind(seed: int, verified: bool) -> tuple:
+    """One random stream from 12 senders that are all peer addresses, or all tokens: everything it leaves behind."""
+    import random  # noqa: PLC0415
+    rnd = random.Random(seed)
+    tr = L.LineageTracker(max_hosts=20, max_lifetimes=30 if seed % 2 else 10_000, drop_cap=25, host_cap=12)
+    chains = []
+    names = {}
+    for i in range(3000):
+        k = min(rnd.randrange(12), rnd.randrange(12))                       # low numbers send more
+        who = {"auth": f"s{k}"} if verified else {"ip": addr(k)}
+        host = f"{k}-{rnd.randrange(k + 2)}"
+        e = ev(rnd.choice(["start", "start", "exit"]), rnd.randrange(1, 20), T0 + i * 700 - rnd.choice([0, 0, 0, 5000]),
+               host=host, ppid=rnd.randrange(1, 20), **who)
+        tr.observe(e)
+        chains.append([(hops, grade) for _, hops, grade in chain(tr, e)])
+        names[L._key_digest(("t1", json.dumps(["token", f"s{k}"], separators=(",", ":")) if verified else "", verified,
+                             host, "win_security"))] = host
+    check(consistent(tr) == "", f"one kind of sender, stream {seed}: {consistent(tr)}")
+    held = [(k[3], h.floor, sorted(h.procs), sorted(h.tomb.items())) for k, h in tr._hosts.items()]
+    return held, [(names[d], t) for d, t in tr._dropped.items()], chains, dict(tr.stats)
+
+
+def tokenless_one_sender_cases() -> None:
+    """Senders without a verified token count as ONE sender (TWO LEVELS in lineage.py), and never take a place from a
+    verified one; among themselves they share as before."""
+    import random  # noqa: PLC0415
+    svc = r"c:\windows\system32\services.exe"
+
+    # --- a deployment without any token: twelve addresses alone share both tables exactly like twelve tokens alone, which
+    # is the rule from before this change (it did not tell the two apart); no switch, nothing refused ----------------
+    reached: dict[str, int] = {}
+    for seed in range(4):
+        a, b = _only_one_kind(seed, verified=False), _only_one_kind(seed, verified=True)
+        for what, x, y in zip(("hosts", "dropped hosts", "chains", "counters"), a, b):
+            check(x == y, f"no token anywhere, stream {seed}: {what} as with the rule before")
+        reached = {what: reached.get(what, 0) + n for what, n in a[3].items()}
+    check(reached.get("tokenless_refused_total", 0) == 0 and min(reached[c] for c in (
+              "evicted_hosts_total", "evicted_hosts_lifetime_cap_total", "dropped_floors_forgotten_total",
+              "chains_emitted")) > 0, f"no token anywhere: every cap was reached and nothing refused: {reached}")
+    tr = L.LineageTracker(max_hosts=50)
+    for k in range(10):
+        tr.observe(ev("start", 1, T0 + k, host=f"V{k}", ip="192.0.2.1"))
+    for k in range(500):
+        tr.observe(ev("start", 1, T0 + 10 * S + k, host=f"B{k}", ip="192.0.2.2"))
+    v = sum(1 for k in tr._hosts if k[3].startswith("V"))
+    check(v == 10 and len(tr._hosts) == 50, f"no token: the whole table is used, one address cannot push out another: {v}")
+    tr = L.LineageTracker(max_lifetimes=20)                                  # one host past the memory guard stays, as before
+    for pid in range(1, 41):
+        tr.observe(ev("start", pid, T0, host="V", ip="192.0.2.1"))
+    check(len(tr._hosts) == 1 and tr._lifetimes == 40, f"no token: a sole host is never dropped for itself: {tr._lifetimes}")
+
+    # --- a mix: two tokens and 30 addresses that all send new hosts get one part each: 30 / 30 / 30, and a reservation
+    # comes off the top ---------------------------------------------------------------------------------------------
+    for reserved, want in (("", {"A": 30, "B": 30, "-": 30}), ("t1/R=30", {"R": 30, "A": 20, "B": 20, "-": 20})):
+        tr = L.LineageTracker(max_hosts=90, reserved=reserved)
+        for i in range(300):
+            if reserved and i < 30:
+                tr.observe(ev("start", 1, T0 + i, host=f"R{i}", auth="R"))
+            for auth in ("A", "B"):
+                tr.observe(ev("start", 1, T0 + i, host=f"{auth}{i}", auth=auth))
+            for k in range(3):
+                tr.observe(ev("start", 1, T0 + i, host=f"F{i}-{k}", ip=addr((3 * i + k) % 30)))
+        check(_held_by(tr) == want, f"a mix ({reserved or 'no reservation'}): one part for all addresses: {_held_by(tr)}")
+        check(consistent(tr) == "", f"a mix is consistent: {consistent(tr)}")
+
+    # --- a verified sender that comes late takes its part from the token-less ones, down to an equal part -----------
+    tr = L.LineageTracker(max_hosts=90)
+    for k in range(200):
+        tr.observe(ev("start", 1, T0 + k, host=f"F{k}", ip=addr(k)))
+    check(_held_by(tr) == {"-": 90}, f"alone, the addresses use the whole table: {_held_by(tr)}")
+    for i in range(45):
+        tr.observe(ev("start", 1, T0 + S + i, host=f"A{i}", auth="A"))
+    check(_held_by(tr) == {"-": 45, "A": 45}, f"a late verified sender gets its part: {_held_by(tr)}")
+    for i in range(45, 60):
+        tr.observe(ev("start", 1, T0 + S + i, host=f"A{i}", auth="A"))
+    check(_held_by(tr) == {"-": 45, "A": 45}, f"past an equal part it gives up its own hosts: {_held_by(tr)}")
+
+    # --- a third sender that needs a slot while a verified one and the token-less ones hold the same: theirs goes, in both
+    # tables ---------------------------------------------------------------------------------------------------------
+    a, b = ("t1", "auth", '["token","A"]'), ("t1", "auth", '["token","B"]')
+    tr = L.LineageTracker(max_hosts=10, drop_cap=4)
+    for i in range(5):
+        tr.observe(ev("start", 1, T0 + i, host=f"A{i}", auth="A"))
+        tr.observe(ev("start", 1, T0 + i, host=f"F{i}", ip=addr(i)))
+    tr.observe(ev("start", 1, T0 + S, host="B0", auth="B"))
+    check(_held_by(tr) == {"A": 5, "B": 1, "-": 4}, f"a tie costs the token-less senders the slot: {_held_by(tr)}")
+    tr = L.LineageTracker(drop_cap=4)
+    for i in range(2):
+        tr._remember_drop(i, 1, a)
+        tr._remember_drop(10 + i, 1, ("t1", "ip", addr(i)))
+    tr._remember_drop(20, 1, b)
+    check(set(tr._dropped) == {0, 1, 11, 20}, f"a tie costs the token-less senders the entry: {sorted(tr._dropped)}")
+
+    # --- verified senders hold every slot: a new token-less host is refused, counted, and gets no lineage; its covered
+    # time is kept, so probe R's wrong parent is rejected once it does get a slot -------------------------------------
+    tr = L.LineageTracker(max_hosts=3)
+    for i in range(3):
+        tr.observe(ev("start", 1, T0 - 200 * S, host=f"A{i}", auth="A"))
+    seq = [ev("start", 100, T0, host="H", ip="192.0.2.1", image=svc),
+           ev("exit", 100, T0 + 25 * S, host="H", ip="192.0.2.1", image=svc),
+           ev("start", 60, T0 - 85 * S, host="H", ip="192.0.2.1")]           # a late record does not lower that time
+    for e in seq:
+        tr.observe(e)
+    lin = tr.alert_lineage(seq[0]) or {}
+    check(_held_by(tr) == {"A": 3} and tr.metrics().get("tokenless_refused_total") == 3,
+          f"a token-less host is refused, never a verified one dropped: {_held_by(tr)}")
+    check(lin.get("ancestors") == [] and bool(lin.get("self")) and lin.get("trust") == "asserted",
+          f"a refused host's alert carries its own identity and no ancestors: {lin}")
+    tr._drop_host(next(iter(tr._hosts)))                                     # a slot frees up (any cause)
+    late = [ev("start", 2, T0 + 200 * S, host="H", ip="192.0.2.1"), ev("start", 3, T0 - 100 * S, host="H", ip="192.0.2.1"),
+            ev("start", 100, T0 - 50 * S, host="H", ip="192.0.2.1", image=svc),
+            ev("start", 700, T0 + 20 * S, host="H", ip="192.0.2.1", ppid=100, parent_image=svc)]
+    for e in late:
+        tr.observe(e)
+    check(chain(tr, late[-1]) == [] and tr.reject_counts.get("host_dropped", 0) >= 1,
+          f"a refused host counts as dropped: no wrong parent once it is let in: {chain(tr, late[-1])} {tr.reject_counts}")
+    check(consistent(tr) == "", f"consistent after a refusal: {consistent(tr)}")
+
+    # --- the memory guard: a token-less host that grows past what is left goes itself, not a verified sender's host -
+    tr = L.LineageTracker(max_lifetimes=100)
+    for i in range(9):
+        for pid in range(1, 11):
+            tr.observe(ev("start", pid, T0, host=f"A{i}", auth="A"))
+    seen = set()
+    for pid in range(1, 60):
+        tr.observe(ev("start", pid, T0 + pid, host="F", ip="192.0.2.1"))
+        seen.add((tr._lifetimes <= 100, _held_by(tr).get("A")))
+    check(seen == {(True, 9)}, f"the guard holds and never costs a verified sender a host: {seen}")
+    check(tr.stats["evicted_hosts_lifetime_cap_total"] >= 1 and consistent(tr) == "", f"guard: {consistent(tr)}")
+
+    # --- the dropped-host table, by hand: one part for all addresses, and an entry of theirs never costs a verified one -
+    tr = L.LineageTracker(drop_cap=12)
+    for i in range(100):
+        tr._remember_drop(i, 1, a)
+        tr._remember_drop(1000 + i, 1, b)
+        for k in range(3):
+            tr._remember_drop(10_000 + 3 * i + k, 1, ("t1", "ip", addr(3 * i + k)))
+    check((len(_drops_of(tr, a)), len(_drops_of(tr, b)), len(tr._dropped)) == (4, 4, 12),
+          f"dropped hosts, two tokens and 300 addresses: 4 of 12 each: {len(_drops_of(tr, a))}, {len(_drops_of(tr, b))}")
+    tr = L.LineageTracker(drop_cap=12)
+    for i in range(12):
+        tr._remember_drop(i, 1, a)
+    for k in range(50):
+        tr._remember_drop(10_000 + k, 1, ("t1", "ip", addr(k)))
+    check(_drops_of(tr, a) == set(range(12)), f"a full table of verified entries stays whole: {len(_drops_of(tr, a))}")
+
+    # --- fuzz: tokens, one client certificate, a reservation and 40 addresses at small caps. A token-less record never
+    # costs a verified sender a host or a dropped-host entry; a verified sender loses a host to another verified one only
+    # when the token-less ones together hold no more than it does past its reservation ------------------------------
+    who = {"R": "token", "V": "token", "W": "token", "M": "mtls"}
+    fids = {n: ("t1", "auth", json.dumps([m, n], separators=(",", ":"))) for n, m in who.items()}
+    res = {"R": 12}
+    for trial, (max_lifetimes, addresses) in enumerate(((10_000, 40), (10_000, 3), (130, 40), (130, 3))):
+        rnd = random.Random(1300 + trial)
+        tr = L.LineageTracker(max_hosts=40, max_lifetimes=max_lifetimes, drop_cap=45, reserved="t1/R=12")
+        bad: set[str] = set()
+        for i in range(2500):
+            n = rnd.choice(list(who) + ["-"] * 5)
+            before = {v: {k for k in tr._hosts if k[1] == f[2]} for v, f in fids.items()}
+            drops, crowd = _drops_of(tr, *fids.values()), _held_by(tr).get("-", 0)
+            t = T0 + i * 40
+            if n == "-":
+                k = rnd.randrange(addresses)
+                tr.observe(ev("start", rnd.randrange(1, 9), t, host=f"F{k}-{rnd.randrange(8)}", ip=addr(k)))
+            else:
+                tr.observe(ev("start", rnd.randrange(1, 9), t, host=f"{n}{rnd.randrange(30)}", auth=n, method=who[n]))
+            for name, had in before.items():
+                lost = had - set(tr._hosts)
+                if n == "-" and lost:
+                    bad.add(f"a token-less record cost {name} a host")
+                if n != "-" and lost and max_lifetimes == 10_000 and len(had) - res.get(name, 0) < crowd:
+                    bad.add(f"{name} lost a host while the token-less senders held more")
+            if n == "-" and drops - _drops_of(tr, *fids.values()):
+                bad.add("a token-less record cost a verified sender a dropped-host entry")
+            if i % 250 == 0:
+                bad |= {consistent(tr)} - {""}
+        check(not bad and consistent(tr) == "", f"mix fuzz {trial}: {sorted(bad)} {consistent(tr)}")
+        check(len(tr._hosts) <= 40 and tr._lifetimes <= max_lifetimes and tr.stats["dropped_floors_forgotten_total"] > 0,
+              f"mix fuzz {trial}: the caps hold and were reached: {len(tr._hosts)} {tr._lifetimes}")
+
+
+def reserved_drop_cases() -> None:
+    """Reservations also cover the dropped-host table, by the same fraction as the host table."""
+    r = ("t1", "auth", '["token","R"]')
+    others = [("t1", "auth", f'["token","{x}"]') for x in "BCD"]
+
+    def churn(tr, mine):
+        for i in range(mine):
+            tr._remember_drop(i, 1, r)
+        for i in range(100):
+            for n, f in enumerate(others):
+                tr._remember_drop(1000 * (n + 1) + i, 1, f)
+        return sorted(_drops_of(tr, r))
+
+    for reserved, mine, kept in (("", 10, 5), ("t1/R=50", 10, 10), ("t1/R=50", 4, 4)):
+        tr = L.LineageTracker(max_hosts=100, drop_cap=20, reserved=reserved)
+        got = churn(tr, mine)
+        check(got == list(range(mine))[-kept:] and len(tr._dropped) == 20 and consistent(tr) == "",
+              f"{reserved or 'no reservation'}, {mine} entries against three other tokens: {kept} kept: {got} {consistent(tr)}")
+    tr = L.LineageTracker(max_hosts=100, drop_cap=20, reserved="t1/R=50")
+    got = churn(tr, 20)
+    check(got == list(range(20))[-len(got):] and 10 < len(got) < 20,
+          f"past its reserved entries a sender loses its oldest, never the reserved part: {got}")
+
+    # --- a reservation larger than the table reserves nothing, says so, and both tables work as without one ------------
+    for hosts in (100, 5000):
+        tr = L.LineageTracker(max_hosts=100, drop_cap=20, reserved=f"t1/R={hosts}")
+        check("nothing reserved" in tr.reserved_note and tr.metrics()["reserved_unseen"] == 0, f"R={hosts}: {tr.reserved_note}")
+        check(churn(tr, 10) == list(range(5, 10)), f"R={hosts} of 100: the dropped-host table is shared as without one")
+        for i in range(150):
+            tr.observe(ev("start", 1, T0 + i, host=f"R{i}", auth="R"))
+            tr.observe(ev("start", 1, T0 + i, host=f"B{i}", auth="B"))
+        check(_held_by(tr) == {"R": 50, "B": 50}, f"R={hosts} of 100: the host table too: {_held_by(tr)}")
+    # the largest valid one, on a dropped-host table smaller than the reservation: the rest still get an entry
+    tr = L.LineageTracker(max_hosts=100, drop_cap=4, reserved="t1/R=99")
+    got = churn(tr, 10)
+    check(got == [7, 8, 9] and len(tr._dropped) == 4 and consistent(tr) == "",
+          f"99 of 100 hosts reserved, 4 dropped-host entries: 3 stay reserved: {got} {consistent(tr)}")
+
+
+def restart_and_reload_cases() -> None:
+    """Who counts as one sender follows from the hosts held, so a restart needs no setting and a rule reload changes
+    nothing; the reservations are read when ws4 starts."""
+    svc = r"c:\windows\system32\services.exe"
+
+    # --- restart: the state is gone and the addresses are back first. A (no reservation) still gets its part and R its
+    # reservation, and both keep them while the flood goes on ---------------------------------------------------------
+    for run in ("first start", "restart"):
+        tr = L.LineageTracker(max_hosts=100, reserved="t1/R=20")
+        for k in range(300):
+            tr.observe(ev("start", 1, T0 - 130 * S + k, host=f"F{k}", ip=addr(k)))
+        mine = [("R", f"R{i}") for i in range(20)] + [("A", f"A{i}") for i in range(40)]
+        for auth, host in mine:
+            warm(tr, host=host, auth=auth)
+            tr.observe(ev("start", 600, T0, host=host, auth=auth, image=svc))
+        for k in range(1000):
+            tr.observe(ev("start", 1, T0 + S + k, host=f"G{k}", ip=addr(k)))
+        linked = 0
+        for auth, host in mine:
+            kid = ev("start", 700, T0 + 120 * S, host=host, auth=auth, ppid=600, parent_image=svc)
+            tr.observe(kid)
+            linked += len(chain(tr, kid)) == 1
+        check(linked == 60 and _held_by(tr) == {"R": 20, "A": 40, "-": 40}, f"{run}: {linked}/60 links, {_held_by(tr)}")
+
+    # --- hot reload: rules only. The tracker, its shares and its reservations stay; a changed variable waits for a start -
+    import main as ws4  # noqa: PLC0415
+    os.environ[L.RESERVED_ENV] = "t1/R=7"
+    try:
+        det = ws4.Detector(plugin_rule_dirs=[])
+        assert det.lineage is not None
+        det.process(ev("start", 1, T0, host="R0", auth="R"))
+        det.process(ev("start", 1, T0, host="F0", ip="192.0.2.1"))
+        before, was = det.lineage, _state(det.lineage)
+        os.environ[L.RESERVED_ENV] = "t1/R=9"
+        check(det.reload() is True, "the rules reload")
+        check(det.lineage is before and _state(det.lineage) == was and _held_by(det.lineage) == {"R": 1, "-": 1},
+              "a reload keeps the tracker and who holds what")
+        res = {json.loads(f[2])[1]: s.res for f, s in all_senders(det.lineage).items() if f[1] == "auth"}
+        check(res == {"R": 7} and det.metrics().get("lineage_tokenless_hosts") == 1
+              and det.metrics().get("lineage_tokenless_refused_total") == 0,
+              f"a reload does not re-read the reservations: {res}")
+        after = ws4.Detector(plugin_rule_dirs=[]).lineage
+        check(after is not None and "9 of" in after.reserved_note, "a restart does")
+    finally:
+        os.environ.pop(L.RESERVED_ENV, None)
+
+
 def main() -> int:
     # --- rproc identity -------------------------------------------------------------------------------------------
     check("rproc" not in ck.CANONICALISERS, "rproc must not be a causal_keys namespace")
@@ -1240,6 +1615,10 @@ def main() -> int:
     review_311_s10_cases()
     held_exit_cases()
     documented_limit_cases()
+    tokenless_published_cases()
+    tokenless_one_sender_cases()
+    reserved_drop_cases()
+    restart_and_reload_cases()
 
     # --- replicas / switch --------------------------------------------------------------------------------------------
     check(L.lineage_enabled({})[0] is True, "default: on (one replica)")

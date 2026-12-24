@@ -73,6 +73,16 @@ first sight makes it cold from the step, not until that later first sight (revie
 comes back rejects a link whose child or parent start is at or before the latest time its dropped state covered
 (S8, N20, S10), so a clock step or a late older start cannot link over lost lifetimes. Capacity: ``INTERFACE.md``.
 
+TWO LEVELS. A peer address or a source label can be made up, so shares per address let many addresses take the tables
+away from everyone else. Senders are therefore shared out in two levels, in the host table, the MAX_LIFETIMES guard and
+the dropped-host table alike. First level: every VERIFIED sender (a per-sender token or a client certificate ws1
+checked, ``sender_binding``) is one sender, and all the others, called TOKEN-LESS here, are ONE sender together. Second
+level: the token-less ones share what they hold among themselves by address or label, by the rule for all senders. A
+token-less record never takes a place from a verified sender: when no token-less host can go, its own is refused
+(``tokenless_refused_total``) or dropped. A verified sender that needs a place takes it from the token-less ones as
+long as they hold at least as much as any other sender past its reservation. There is no switch for a deployment without
+tokens and nothing to detect: with no verified host held, the second level has the whole table and is the only one.
+
 STATE IS PER PROCESS (memory backend only). Two WS-4 replicas would each see part of a host's starts and could link
 to a lifetime the other replica already saw closed: a false link, not only a miss. ``lineage_enabled`` therefore
 turns emission OFF when the operator declares more than one replica (``FENGARDE_WS4_REPLICAS``, default 1), and ws4
@@ -221,10 +231,10 @@ class _Life:
 class _Sender:
     """One fair-share identity (review S6): the hosts it holds, the lifetimes + tombstones they hold, and a lazy
     min-heap of (arrival, token, host key) so its least recently arrived host is found in O(log n)."""
-    __slots__ = ("fid", "hosts", "units", "heap", "res", "ures")
+    __slots__ = ("fid", "pool", "hosts", "units", "heap", "res", "ures")
 
-    def __init__(self, fid: tuple, res: int = 0, ures: int = 0):
-        self.fid, self.hosts, self.units = fid, 0, 0
+    def __init__(self, fid: tuple, pool: "_Pool", res: int = 0, ures: int = 0):
+        self.fid, self.pool, self.hosts, self.units = fid, pool, 0, 0
         self.res, self.ures = res, ures         # reserved hosts and lifetimes + tombstones (review S7; 0 = none)
         self.heap: list[tuple[int, int, tuple]] = []
 
@@ -234,14 +244,68 @@ class _Sender:
         return self.units - self.ures if by_units else self.hosts - self.res
 
 
+class _Pool:
+    """The verified senders, or all the token-less ones (TWO LEVELS in the module docstring): what they hold together,
+    and two lazy max-heaps that rank them by how far each is past its reservation, in hosts and in units."""
+    __slots__ = ("senders", "hosts", "units", "by_hosts", "by_units", "seq")
+
+    def __init__(self) -> None:
+        self.senders: dict[tuple, _Sender] = {}              # fair-share identity -> its hosts (review S6)
+        self.hosts = self.units = 0                          # held by all of them together
+        self.by_hosts: list[tuple[int, int, tuple]] = []     # (-hosts past the reservation, seq, fid)
+        self.by_units: list[tuple[int, int, tuple]] = []     # (-units past the reservation, seq, fid)
+        self.seq = 0
+
+    def rank(self, s: _Sender) -> None:
+        """Push how far ``s`` is past its host and unit reservations (stale entries are skipped on pop)."""
+        for heap, v in ((self.by_hosts, s.over(False)), (self.by_units, s.over(True))):
+            self.seq += 1
+            heapq.heappush(heap, (-v, self.seq, s.fid))
+        if len(self.by_units) > 2 * len(self.senders) + 64:      # drop stale entries; amortised O(1) per push
+            for heap, units in ((self.by_hosts, False), (self.by_units, True)):
+                heap.clear()
+                for ss in self.senders.values():
+                    self.seq += 1
+                    heap.append((-ss.over(units), self.seq, ss.fid))
+                heapq.heapify(heap)
+
+    def most_over(self, by_units: bool, but: Optional[_Sender] = None) -> Optional[_Sender]:
+        """The sender most past its reservation other than ``but``, or None. O(log n) amortised."""
+        heap = self.by_units if by_units else self.by_hosts
+        aside, found = [], None
+        while heap:
+            neg, _, fid = heap[0]
+            s = self.senders.get(fid)
+            if s is None or s.over(by_units) != -neg:
+                heapq.heappop(heap)                              # stale entry
+            elif s is but:
+                aside.append(heapq.heappop(heap))
+            else:
+                found = s
+                break
+        for e in aside:
+            heapq.heappush(heap, e)
+        return found
+
+
+class _DropShare:
+    """The dropped-host entries of the verified senders, or of all the token-less ones: count buckets that find the
+    sender most past its reserved entries in O(1), for one dict slot per sender."""
+    __slots__ = ("held", "by_over", "top")
+
+    def __init__(self) -> None:
+        self.held = 0                                        # entries held by all of them together
+        self.by_over: dict[int, dict[int, None]] = {}        # entries past the reservation (> 0) -> those senders
+        self.top = 0                                         # the largest key of ``by_over``, 0 when it is empty
+
+
 class _DropQ:
     """One sender's dropped hosts, oldest first (review of PR #311 at b91470ca): the dropped-host table is shared out
-    per sender like hosts, so a sender within an equal share of it keeps its entries. ``key`` is the sender's 128-bit
-    digest (no strings held)."""
-    __slots__ = ("key", "items")
+    per sender like hosts, reservations included. ``key`` is the sender's 128-bit digest (no strings held)."""
+    __slots__ = ("key", "items", "share", "res")
 
-    def __init__(self, key: int):
-        self.key = key
+    def __init__(self, key: int, share: _DropShare, res: int):
+        self.key, self.share, self.res = key, share, res     # res: entries reserved for this sender (0 = none)
         self.items: dict[int, None] = {}
 
 
@@ -296,14 +360,10 @@ class LineageTracker:
         self._dropped: dict[int, int] = {}                   # host key digest -> latest event time it covered (S8)
         self._drop_owner: dict[int, _DropQ] = {}             # host key digest -> the queue of the sender that held it
         self._drop_q: dict[int, _DropQ] = {}                 # sender digest -> its dropped hosts, oldest first
-        self._drop_by_n: dict[int, dict[int, None]] = {}     # entries held -> senders holding that many (count buckets)
-        self._drop_max = 0                                   # the most entries any sender holds
+        self._drop_verified, self._drop_tokenless = _DropShare(), _DropShare()
         self._reserved_seen: set[tuple] = set()              # reserved senders that have sent a host
         self._hosts: dict[tuple, _Host] = {}
-        self._senders: dict[tuple, _Sender] = {}             # fair-share identity -> its hosts (review S6)
-        self._by_hosts: list[tuple[int, int, tuple]] = []    # lazy max-heap (-hosts, seq, fid): sender holding most hosts
-        self._by_units: list[tuple[int, int, tuple]] = []    # lazy max-heap (-units, seq, fid): most lifetimes + tombs
-        self._seq = 0
+        self._verified, self._tokenless = _Pool(), _Pool()   # who shares the hosts and units out (TWO LEVELS)
         self._tok = 0
         self._arrival = 0                                    # records applied: the host LRU clock (review S4)
         self._lifetimes = 0                                  # lifetimes held over all hosts
@@ -316,7 +376,7 @@ class LineageTracker:
                       "reuse_tombstone_total": 0, "evicted_pid_units_total": 0, "evicted_hosts_total": 0,
                       "evicted_hosts_lifetime_cap_total": 0, "evicted_hosts_tomb_cap_total": 0,
                       "compacted_hosts_total": 0, "pruned_lifetimes_total": 0, "redelivered_total": 0,
-                      "dropped_floors_forgotten_total": 0,
+                      "dropped_floors_forgotten_total": 0, "tokenless_refused_total": 0,
                       "chains_emitted": 0}
         self.reject_counts: dict[str, int] = {}
 
@@ -344,8 +404,9 @@ class LineageTracker:
     def _fair_id(event: dict, key: tuple) -> tuple:
         """The identity hosts are shared out by (review S6): the authenticated sender when bound, else the peer address,
         else the source label, always per tenant. Token ids are chosen per ws1 instance (one ``TENANT_ID`` each), so the
-        same id in two tenants is two senders and never shares a share or a reservation (review S9). Eviction priority
-        only: it never makes a link or a trust claim."""
+        same id in two tenants is two senders and never shares a share or a reservation (review S9). The second element
+        is ``auth`` for a verified sender only: every other identity is token-less and counts towards ONE sender's part
+        (TWO LEVELS). Eviction priority only: it never makes a link or a trust claim."""
         tenant, sender, bound = key[0], key[1], key[2]
         if bound:
             return (tenant, "auth", sender)
@@ -356,20 +417,12 @@ class LineageTracker:
                 return (tenant, kind, v.strip())
         return (tenant, "", "")
 
-    def _rank(self, s: _Sender) -> None:
-        """Push how far ``s`` is past its host and unit reservations to the two lazy max-heaps (stale entries are
-        skipped on pop)."""
-        for heap, v in ((self._by_hosts, s.over(False)), (self._by_units, s.over(True))):
-            self._seq += 1
-            heapq.heappush(heap, (-v, self._seq, s.fid))
-        if len(self._by_units) > 2 * len(self._senders) + 64:   # drop stale entries; amortised O(1) per push
-            for name, units in (("_by_hosts", False), ("_by_units", True)):
-                fresh = []
-                for ss in self._senders.values():
-                    self._seq += 1
-                    fresh.append((-ss.over(units), self._seq, ss.fid))
-                heapq.heapify(fresh)
-                setattr(self, name, fresh)
+    def _pool(self, fid: tuple) -> _Pool:
+        return self._verified if fid[1] == "auth" else self._tokenless
+
+    def _reservation(self, fid: tuple) -> int:
+        """Hosts reserved for ``fid``; only a sender verified by a token can hold a reservation."""
+        return self._reserved.get((fid[0], fid[2]), 0) if fid[1] == "auth" else 0
 
     def _push_host(self, key: tuple, h: _Host) -> None:
         self._tok += 1
@@ -399,7 +452,7 @@ class LineageTracker:
             heapq.heappush(s.heap, spared)
         return found
 
-    def _evict_host(self, by_units: bool, keep: Optional[tuple] = None, me: Optional[tuple] = None) -> bool:
+    def _evict_host(self, by_units: bool, me: tuple, keep: Optional[tuple] = None) -> bool:
         """FAIR-SHARE eviction (reviews S6, S7): drop the least recently arrived host (never ``keep``) of the sender most
         past its reservation in hosts (``by_units`` False, the MAX_HOSTS rule) or in lifetimes + tombstones (True, the
         MAX_LIFETIMES guard). Without reservations that is the sender holding the most, so a sender at or below an
@@ -408,31 +461,26 @@ class LineageTracker:
         sender under its share is never thrashed by its own returning hosts), and gives up its own least recently
         arrived host on a tie or when it is the one most over (two senders at a tie would otherwise take hosts from
         each other in turn: review measurement, 2 499/5 000 links instead of 5 000/5 000). A dropped host is cold again
-        if it returns. O(log n) amortised."""
-        heap = self._by_units if by_units else self._by_hosts
-        aside = []
-        mine = self._senders.get(me) if me is not None else None
+        if it returns. O(log n) amortised.
+
+        TWO LEVELS: for a verified ``me`` all token-less senders are one rival that holds what they hold together, and
+        that loses a tie against a verified one. For a token-less ``me`` only token-less hosts are candidates: False
+        when there is none, never a verified sender's host."""
+        pool, crowd = self._pool(me), self._tokenless
+        mine = pool.senders.get(me)
+        rival = pool.most_over(by_units, but=mine)
+        over = rival.over(by_units) if rival is not None else 0
+        if pool is not crowd:
+            together = crowd.units if by_units else crowd.hosts
+            if together and together >= over:
+                rival, over = crowd.most_over(by_units), together
         victim: Optional[tuple] = None
-        while heap and victim is None:
-            neg, seq, fid = heapq.heappop(heap)
-            s = self._senders.get(fid)
-            if s is None or s.over(by_units) != -neg:
-                continue                                         # stale entry
-            aside.append((neg, seq, fid))
-            if s is mine:
-                continue                                         # weighed against the best other sender below
-            if mine is not None and mine.over(by_units) >= s.over(by_units):
-                victim = self._lru_of(mine, keep)                # as far over as anyone (or more): its own host
-                mine = None                                      # (its only host is the one being written: go on)
-                if victim is not None:
-                    break
-            if s.over(by_units) <= 0:
-                break                                            # at or under its reservation: never a victim
-            victim = self._lru_of(s, keep)                       # None when its only host is the one being written
+        if mine is not None and mine.over(by_units) >= over:
+            victim = self._lru_of(mine, keep)                    # as far over as anyone (or more): its own host
+        if victim is None and rival is not None and over > 0:    # at or under its reservation: never a victim
+            victim = self._lru_of(rival, keep)
         if victim is None and mine is not None:
             victim = self._lru_of(mine, keep)                    # no other sender holds a host past its reservation
-        for e in aside:
-            heapq.heappush(heap, e)
         if victim is None:
             return False
         self._drop_host(victim)
@@ -451,46 +499,58 @@ class LineageTracker:
         self._lifetimes -= hh.size
         self._tombs -= len(hh.tomb)
         self._held -= len(hh.held)
-        s = hh.snd
-        assert s is not None
+        s, units = hh.snd, _units(hh)
         s.hosts -= 1
-        s.units -= _units(hh)
+        s.units -= units
+        s.pool.hosts -= 1
+        s.pool.units -= units
         if s.hosts == 0:
-            del self._senders[s.fid]
+            del s.pool.senders[s.fid]
         else:
-            self._rank(s)
+            s.pool.rank(s)
 
     def _requeue(self, q: _DropQ, before: int) -> None:
-        """Move ``q`` from the bucket of senders holding ``before`` entries to the bucket for its size now (count
-        buckets: finding the sender holding the most entries is O(1), and costs one dict slot per sender)."""
-        after = len(q.items)
-        if before:
-            b = self._drop_by_n[before]
-            del b[q.key]
-            if not b:
-                del self._drop_by_n[before]
-                if self._drop_max == before:
-                    self._drop_max = after      # sizes move by one: the next largest bucket is ``after``
-        if after:
-            self._drop_by_n.setdefault(after, {})[q.key] = None
-            self._drop_max = max(self._drop_max, after)
-        else:
+        """``q`` held ``before`` entries and holds one more or one fewer now: move it to the bucket for how far past its
+        reserved entries it is. A sender at or under its reservation is in no bucket, so it is never a victim."""
+        share, after = q.share, len(q.items)
+        share.held += after - before
+        was = before - q.res if before > q.res else 0
+        now = after - q.res if after > q.res else 0
+        if was != now:
+            if was:
+                b = share.by_over[was]
+                del b[q.key]
+                if not b:
+                    del share.by_over[was]
+                    if share.top == was:
+                        share.top = now         # sizes move by one: the next largest bucket is ``now``
+            if now:
+                share.by_over.setdefault(now, {})[q.key] = None
+                if now > share.top:
+                    share.top = now
+        if not after:
             del self._drop_q[q.key]
 
     def _remember_drop(self, d: int, floor: int, fid: tuple) -> None:
-        """Hold a dropped host's floor. Past ``drop_cap`` entries, the OLDEST entry of the sender holding the most
-        entries is forgotten (fair share, like hosts, but with no reservations): another sender's churn cannot take a
-        sender below an equal share of the table; above that share it can lose its oldest entries. O(1)."""
+        """Hold a dropped host's floor. Past ``drop_cap`` entries, the OLDEST entry of the sender most past its reserved
+        entries is forgotten (fair share, like hosts: a reservation covers the same fraction of this table as of
+        MAX_HOSTS). TWO LEVELS as in ``_evict_host``: a token-less sender's entry only ever pushes out a token-less
+        one, itself if need be; for a verified sender's entry all token-less senders count as one, which loses a tie.
+        O(1)."""
         fk = _key_digest(fid)
         q = self._drop_q.get(fk)
         if q is None:
-            q = self._drop_q[fk] = _DropQ(fk)
+            share = self._drop_verified if fid[1] == "auth" else self._drop_tokenless
+            res = self._reservation(fid) * self.drop_cap // self.max_hosts
+            q = self._drop_q[fk] = _DropQ(fk, share, res)
         self._dropped[d] = floor
         self._drop_owner[d] = q
         q.items[d] = None
         self._requeue(q, len(q.items) - 1)
         while len(self._dropped) > self.drop_cap:
-            victim = self._drop_q[next(iter(self._drop_by_n[self._drop_max]))]
+            crowd = self._drop_tokenless
+            share = crowd if q.share is crowd or crowd.held >= self._drop_verified.top else self._drop_verified
+            victim = self._drop_q[next(iter(share.by_over[share.top]))]
             self._forget_drop(next(iter(victim.items)))
             self.stats["dropped_floors_forgotten_total"] += 1
 
@@ -513,22 +573,31 @@ class LineageTracker:
         elif t > old:
             h.tomb[pid] = t
 
-    def _host(self, key: tuple, ts: int, fid: tuple) -> _Host:
+    def _host(self, key: tuple, ts: int, fid: tuple) -> Optional[_Host]:
+        """The state of host ``key``, created (and room made for it) on first sight. None when it is refused: a new
+        token-less host while verified senders hold every slot. It counts as dropped at once, so its floor is kept."""
         h = self._hosts.get(key)
         if h is None:
-            while len(self._hosts) >= self.max_hosts and self._evict_host(by_units=False, me=fid):
+            while len(self._hosts) >= self.max_hosts:
+                if not self._evict_host(by_units=False, me=fid):
+                    d = _key_digest(key)
+                    self._remember_drop(d, max(ts, self._forget_drop(d)), fid)
+                    self.stats["tokenless_refused_total"] += 1
+                    return None
                 self.stats["evicted_hosts_total"] += 1
             h = self._hosts[key] = _Host(ts)
             h.floor = self._forget_drop(_key_digest(key))
-            s = self._senders.get(fid)
+            pool = self._pool(fid)
+            s = pool.senders.get(fid)
             if s is None:
-                res = self._reserved.get((fid[0], fid[2]), 0) if fid[1] == "auth" else 0
+                res = self._reservation(fid)
                 if res:
                     self._reserved_seen.add((fid[0], fid[2]))
-                s = self._senders[fid] = _Sender(fid, res, res * self.max_lifetimes // self.max_hosts)
+                s = pool.senders[fid] = _Sender(fid, pool, res, res * self.max_lifetimes // self.max_hosts)
             s.hosts += 1
+            pool.hosts += 1
             h.snd = s
-            self._rank(s)
+            pool.rank(s)
         return h
 
     def _redelivered(self, key: tuple, h: Optional[_Host], f: dict) -> bool:
@@ -561,6 +630,8 @@ class LineageTracker:
             self.stats["redelivered_total"] += 1
             return
         h = self._host(key, fact["ts"], self._fair_id(event, key))
+        if h is None:
+            return                                               # refused: no state, so no link either
         units_before = _units(h)
         ts = fact["ts"]
         if ts < h.max_ts - self.eps_ms:
@@ -600,9 +671,11 @@ class LineageTracker:
             self._prune(h)
         snd = h.snd
         assert snd is not None
-        if _units(h) != units_before:                           # only this host changed during this record
-            snd.units += _units(h) - units_before
-            self._rank(snd)
+        more = _units(h) - units_before
+        if more:                                                # only this host changed during this record
+            snd.units += more
+            snd.pool.units += more
+            snd.pool.rank(snd)
         # Tombstone cap (review S3): a host past TOMB_CAP is dropped whole and comes back cold. Dropping one tombstone
         # alone could unblock a false link; dropping the host cannot (nothing it held links, and it is cold again).
         if len(h.tomb) > self.tomb_cap:
@@ -610,8 +683,13 @@ class LineageTracker:
             self.stats["evicted_hosts_tomb_cap_total"] += 1
         # Memory guard: past MAX_LIFETIMES (lifetimes + tombstones) over all hosts, the least recently arrived host of
         # the sender holding the most units goes (never this one; this one is bounded by HOST_CAP and TOMB_CAP).
-        while (self._lifetimes + self._tombs + self._held > self.max_lifetimes
-               and self._evict_host(by_units=True, keep=key, me=snd.fid)):
+        while self._lifetimes + self._tombs + self._held > self.max_lifetimes:
+            if not self._evict_host(by_units=True, me=snd.fid, keep=key):
+                # The last token-less host would push the table past the guard, and the next verified record would
+                # pay for it: it goes itself. With no verified host held there is nobody to protect: it stays.
+                if snd.pool is not self._tokenless or not self._verified.hosts or key not in self._hosts:
+                    break
+                self._drop_host(key)
             self.stats["evicted_hosts_lifetime_cap_total"] += 1
 
     def _bucket(self, h: _Host, ts: int) -> list:
@@ -904,7 +982,7 @@ class LineageTracker:
         return out
 
     def metrics(self) -> dict:
-        return {**self.stats, "hosts": len(self._hosts),
+        return {**self.stats, "hosts": len(self._hosts), "tokenless_hosts": self._tokenless.hosts,
                 "lifetimes": self._lifetimes, "tombstones": self._tombs, "exits_held": self._held,
                 "dropped_hosts_held": len(self._dropped),
                 # configured reservations no host has been seen for: a typo reserves for nobody and shrinks the
