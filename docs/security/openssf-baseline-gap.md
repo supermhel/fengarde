@@ -15,7 +15,8 @@ Status words: **MET** means the evidence named in the row shows the requirement 
 holds. **N/A** means the requirement does not apply. A row is never marked MET on an
 assumption: anything this pass could not read is named as unread.
 
-**Changed since the snapshot:** five Level 2 rows, with the new count, under section 3 (2026-12-24).
+**Changed since the snapshot (2026-12-24):** five Level 2 rows, with the new count, under section 3; and one Level 1
+row, LE-03.02, which is still PARTIAL.
 
 ## Sources and how they were read
 
