@@ -53,5 +53,8 @@ ENV WS3_TRIAGE_PORT=8013
 # network, so the 502-to-empty-fallback it previously masked is gone.
 ENV OPENSEARCH_HOST=opensearch:9200
 ENV WS6_INVENTORY_KEY=
+# OSPS-LE-03.02: the licence travels with the image (tools/test_image_licence.py checks both lines).
+LABEL org.opencontainers.image.licenses="Apache-2.0"
+COPY LICENSE /usr/share/licenses/fengarde/LICENSE
 EXPOSE 80
 # Alerts come LIVE from /api/alerts (proxied to OpenSearch); inventory from WS-6 via the /api/inventory/ proxy.
