@@ -11,17 +11,11 @@ info:
     integrations going forward, per the M4.3 "versioned REST API" milestone
     (the plan document is not kept in this repository).
 
-    Routes that exist in the code but are NOT yet described path-by-path in
-    this file (they are listed in `ROUTE_INVENTORY` in
-    services/ws3-indexer/triage_api.py and documented in
-    services/ws3-indexer/INTERFACE.md): GET /entities/{entity_id},
-    GET /incidents/{incident_id}/graph, GET /incidents/{incident_id}/evidence,
-    POST /incidents/{incident_id}/report, GET and POST /users,
-    PATCH /users/{username}, GET /webhooks, PUT /rules/{rule_id}/enabled and
-    POST /inventory/assets. The users, webhooks, rule-switch and inventory routes
-    exist only with RBAC on and need role admin. They are left out here because
-    the drift test (`test_api_v1.py`) probes every documented GET path against
-    an RBAC-off server, which cannot route the admin ones.
+    Every route of the server is described here, and nothing else:
+    services/ws3-indexer/test_route_contract.py compares this file with the
+    dispatcher in both directions. An operation with `x-rbac-only: true` exists
+    only when RBAC is on (FENGARDE_RBAC_DB set); without RBAC it answers 404
+    `no such path`. services/ws3-indexer/INTERFACE.md has the longer notes.
 
     Two independent, both opt-in auth layers may gate these routes (see
     SECURITY.md SS2): a shared `X-Api-Key` header (`FENGARDE_API_KEY`), and/or a
@@ -32,6 +26,10 @@ info:
     honored and never a distinguishable error. Per-alert routes instead return
     404 (never 403) on an out-of-tenant id, so a request never confirms a
     resource it isn't entitled to see even exists.
+
+    With FENGARDE_REQUIRE_ADMIN_MFA on, an admin session without a second factor
+    gets 403 `mfa_setup_required` on every route except /auth/login,
+    /auth/logout, /auth/me and /auth/mfa/*. The operations below do not repeat it.
 
     GET /rules is deliberately read-only and never exposes a rule's raw
     `detection.condition` -- SECURITY.md SS3 treats rule files as code an
@@ -46,6 +44,7 @@ servers:
 paths:
   /api/v1/auth/login:
     post:
+      x-rbac-only: true
       summary: Log in (RBAC mode only -- 404 if FENGARDE_RBAC_DB is unset)
       requestBody:
         required: true
@@ -57,6 +56,7 @@ paths:
               properties:
                 username: { type: string }
                 password: { type: string }
+                totp_code: { type: string, description: "required once the account's TOTP is active" }
       responses:
         "200":
           description: session cookie set (fengarde_session, HttpOnly, SameSite=Strict)
@@ -66,11 +66,13 @@ paths:
         "401": { description: invalid credentials or rate-limited (indistinguishable) }
   /api/v1/auth/logout:
     post:
+      x-rbac-only: true
       summary: Invalidate the current session
       responses:
         "200": { description: always succeeds, even with no/expired session }
   /api/v1/auth/me:
     get:
+      x-rbac-only: true
       summary: Current session identity
       responses:
         "200":
@@ -80,7 +82,7 @@ paths:
         "401": { description: not logged in }
   /api/v1/auth/check:
     get:
-      summary: "Credential liveness guard for nginx auth_request (WP-6.1, option C: sessions only). Returns 200 iff the caller holds a valid credential -- the FENGARDE_API_KEY (machine clients) or an active RBAC session cookie (browsers) -- else 401. Since WP-6.2 no nginx location gates on it any more: the console feeds go through ws3's tenant-scoped /dashboard/* routes and /api/ops/*, /api/prom/* gate on /auth/check-admin. Matches _check_auth: with RBAC on, anonymous callers get 401 even when the key is unset (sessions only); it returns 200 unconditionally only when auth is fully disabled (RBAC off and key unset)."
+      summary: "Credential liveness guard for nginx auth_request (WP-6.1, option C: sessions only). Returns 200 iff the caller holds a valid credential -- the FENGARDE_API_KEY (machine clients) or an active RBAC session cookie (browsers) -- else 401. Since WP-6.2 only nginx's /api/inventory/ gates on it: the console feeds go through ws3's tenant-scoped /dashboard/* routes and /api/ops/*, /api/prom/* gate on /auth/check-admin. Matches _check_auth: with RBAC on, anonymous callers get 401 even when the key is unset (sessions only); it returns 200 unconditionally only when auth is fully disabled (RBAC off and key unset)."
       responses:
         "200":
           description: caller holds a valid session or API key
@@ -123,6 +125,7 @@ paths:
         "401": { description: no valid session or API key }
   /api/v1/auth/mfa/enable:
     post:
+      x-rbac-only: true
       summary: "Provision a TOTP secret for the acting user (E3, 2026-08-06, opt-in). Requires, in the body, the acting user's own current password as a re-auth gate -- a session cookie alone cannot touch MFA config. Rate-limited per username (5 failures / 5 min, same budget as /auth/login)."
       requestBody:
         required: true
@@ -145,6 +148,7 @@ paths:
         "503": { description: "S3b: the user store failed while checking whether TOTP is active; nothing changed (fail closed)" }
   /api/v1/auth/mfa/verify:
     post:
+      x-rbac-only: true
       summary: "Activate a previously-provisioned TOTP by presenting a valid code (E3). Also requires the acting user's own current password in the body (re-auth gate), rate-limited like enable."
       requestBody:
         required: true
@@ -170,6 +174,9 @@ paths:
   /api/v1/audit:
     get:
       summary: "Recent audit-log entries (E1, 2026-08-06). Admin-only when RBAC is enabled; visible to the shared API-key caller when RBAC is off. Append-only, capacity-capped."
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, default: 50, minimum: 1, maximum: 200 },
+            description: "Over-limit values are CLAMPED to 200 (R3-#49), not rejected -- 400 is for a non-integer or a value < 1." }
       responses:
         "200":
           description: newest-first audit entries
@@ -183,8 +190,9 @@ paths:
                     type: array
                     items:
                       type: object
-        "403": { description: RBAC on, caller role < admin }
-        "401/404": { description: no session / route hidden when RBAC off }
+        "400": { description: "limit is not an integer or is below 1" }
+        "401": { description: "RBAC on: no session (an API key alone is not enough). RBAC off: FENGARDE_API_KEY is set and the header is missing or wrong" }
+        "404": { description: "RBAC on, caller role below admin (answered as `no such path`)" }
   /api/v1/alerts:
     get:
       summary: Newest-first alert listing (not free-text search)
@@ -278,8 +286,7 @@ paths:
             description: "NIS2 language (defaults to 'de' if absent; an unknown value returns 400)." }
       responses:
         "200": { description: the generated report document }
-        "400": { description: "template=nis2 with an unknown stage or lang; the body lists the valid stages and langs" }
-        "400": { description: alert_id/template/stage/lang invalid }
+        "400": { description: "alert_id missing, or template=nis2 with an unknown stage or lang (the body then lists the valid stages and langs)" }
         "404": { description: alert not found / not visible }
     # CSRF note (corrected 2026-10-20, gap-hunt R3-#45): when RBAC login sessions are on
     # (FENGARDE_RBAC_DB), POST /auth/login sets a session cookie and returns a `csrf_token`
@@ -321,8 +328,193 @@ paths:
                 properties:
                   count: { type: integer }
                   rules: { type: array, items: { $ref: "#/components/schemas/RuleSummary" } }
+  /api/v1/rules/{rule_id}/enabled:
+    put:
+      x-rbac-only: true
+      summary: "Switch one rule on or off for one tenant (role admin). Writes the tenant's disabled_rules, never a rule's condition."
+      parameters: [ { name: rule_id, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean }
+                tenant_id: { type: string, description: "defaults to the caller's own tenant" }
+      responses:
+        "200": { description: "{id, tenant_id, enabled}" }
+        "400": { description: "unknown field, enabled is not a boolean, or invalid tenant_id" }
+        "401": { description: no session }
+        "403": { description: missing or wrong X-CSRF-Token }
+        "404": { description: "unknown rule, or caller role below admin" }
+        "409": { description: the tenant file exists but is not a YAML mapping }
+        "503": { description: the tenant config directory is not writable }
+  /api/v1/entities/{entity_id}:
+    get:
+      summary: Current state of one entity resolved by WS-9
+      parameters: [ { name: entity_id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: the entity document }
+        "401": { description: unauthorized }
+        "404": { description: "not found, or not visible to the caller's tenant" }
+  /api/v1/incidents/{incident_id}/graph:
+    get:
+      summary: Entity graph of one incident as WS-8 emitted it, with the key names behind each link added on read
+      parameters: [ { name: incident_id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: the graph document }
+        "401": { description: unauthorized }
+        "404": { description: "not found, or not visible to the caller's tenant" }
+  /api/v1/incidents/{incident_id}/evidence:
+    get:
+      summary: "Evidence package of one incident, built and hash-checked on each call (format: services/ws3-indexer/INTERFACE.md)"
+      parameters: [ { name: incident_id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: the evidence package }
+        "401": { description: unauthorized }
+        "404": { description: "not found, or not visible to the caller's tenant" }
+        "409": { description: "the package failed verification; `failures` names the blocks and no package is served" }
+  /api/v1/incidents/{incident_id}/report:
+    post:
+      summary: Build, store and return an incident-level NIS2 draft from the verified evidence package (role >= analyst)
+      parameters:
+        - { name: incident_id, in: path, required: true, schema: { type: string } }
+        - { name: lang, in: query, schema: { type: string, enum: [de, en], default: de },
+            description: "An unknown value falls back to 'de' (unlike POST /alerts/{alert_id}/report, which answers 400)." }
+      responses:
+        "200": { description: the generated report document }
+        "401": { description: unauthorized }
+        "404": { description: "not found, or not visible to the caller's tenant or role" }
+        "409": { description: "the evidence package failed verification; no report is stored" }
+  /api/v1/users:
+    get:
+      x-rbac-only: true
+      summary: List all accounts, without password hash or TOTP secret (role admin)
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  count: { type: integer }
+                  users: { type: array, items: { $ref: "#/components/schemas/User" } }
+        "401": { description: no session }
+        "404": { description: caller role below admin }
+    post:
+      x-rbac-only: true
+      summary: Create an account (role admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password, role]
+              additionalProperties: false
+              properties:
+                username: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$" }
+                password: { type: string, minLength: 12, maxLength: 256 }
+                role: { type: string, enum: [read_only, analyst, admin] }
+                tenant_id: { type: string, description: "defaults to the caller's own tenant" }
+      responses:
+        "201": { content: { application/json: { schema: { $ref: "#/components/schemas/User" } } } }
+        "400": { description: invalid or unknown field }
+        "401": { description: no session }
+        "403": { description: missing or wrong X-CSRF-Token }
+        "404": { description: caller role below admin }
+        "409": { description: the account already exists }
+  /api/v1/users/{username}:
+    patch:
+      x-rbac-only: true
+      summary: Change role or password, or disable an account (role admin)
+      parameters: [ { name: username, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              additionalProperties: false
+              properties:
+                role: { type: string, enum: [read_only, analyst, admin] }
+                password: { type: string, minLength: 12, maxLength: 256 }
+                disabled: { type: boolean }
+      responses:
+        "200": { content: { application/json: { schema: { $ref: "#/components/schemas/User" } } } }
+        "400": { description: "invalid, unknown or no field" }
+        "401": { description: no session }
+        "403": { description: missing or wrong X-CSRF-Token }
+        "404": { description: "no such user, or caller role below admin" }
+        "409": { description: the last active admin cannot be demoted or disabled }
+  /api/v1/webhooks:
+    get:
+      x-rbac-only: true
+      summary: "Configured outbound webhooks, redacted: scheme and host only, and the name of the secret variable, never its value (role admin)"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  count: { type: integer }
+                  webhooks:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        scheme: { type: string }
+                        host: { type: string }
+                        tenant_id: { type: string, nullable: true }
+                        min_score: { type: integer }
+                        secret_env: { type: string }
+                        enabled: { type: boolean, description: the secret variable is set in this process }
+        "401": { description: no session }
+        "404": { description: caller role below admin }
+  /api/v1/inventory/assets:
+    post:
+      x-rbac-only: true
+      summary: Add or update a device by hand; WS-3 checks the input and calls WS-6 POST /assets/upsert (role admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mac]
+              additionalProperties: false
+              properties:
+                mac: { type: string }
+                hostname: { type: string }
+                ip: { type: string }
+                sector: { type: string, enum: [bank, datacenter, common] }
+                type: { type: string }
+                tenant_id: { type: string, description: "defaults to the caller's own tenant; WS-6 replaces it when WS-3's inventory key belongs to one tenant" }
+      responses:
+        "200": { description: the asset as WS-6 returned it }
+        "400": { description: "invalid or unknown field, or rejected by WS-6" }
+        "401": { description: no session }
+        "403": { description: missing or wrong X-CSRF-Token }
+        "404": { description: caller role below admin }
+        "502": { description: "WS-6 is unreachable, refused WS-3's key or answered with an error" }
 components:
   schemas:
+    User:
+      type: object
+      properties:
+        username: { type: string }
+        role: { type: string, enum: [read_only, analyst, admin] }
+        tenant_id: { type: string }
+        created_at: { type: integer }
+        last_login_at: { type: integer, nullable: true }
+        mfa_active: { type: boolean }
+        disabled: { type: boolean }
     SessionIdentity:
       type: object
       properties:

@@ -264,7 +264,8 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
 - `/api/v1/...` (M4.3) — versioned aliases for every route above (`/alerts`,
   `/incidents`, `/events`, `/rules`, `/audit`, `/auth/*`, the entity/graph/evidence
   and admin routes), alongside the unchanged bare paths. Spec-vs-code drift is
-  CI-tested against `contracts/triage-api.yaml`.
+  CI-tested against `contracts/triage-api.yaml` (`test_route_contract.py`: every
+  route in both, in both directions).
 - `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` (M4.2, RBAC — see
   Auth below) — session cookie + `csrf_token`. Every session-authenticated
   `POST` (including `/alerts/{id}/triage` and `/alerts/{id}/report`) must echo

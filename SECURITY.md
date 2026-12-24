@@ -32,6 +32,22 @@ Please include:
 - An initial assessment and, where applicable, a coordinated disclosure timeline.
 - Credit in the release notes if you would like it.
 
+### Where vulnerabilities are published
+
+- **[`CHANGELOG.md`](CHANGELOG.md), under `### Security`.** This is the channel in use. It holds security fixes and
+  hardening, most of them found by the project itself. Until a release, its entries wait in `changelog.d/*.security.md`.
+  An entry does not always name the affected versions.
+- **[GitHub Security Advisories](https://github.com/supermhel/fengarde/security/advisories).** This is the place for a
+  confirmed vulnerability in a released version. **It has not been used so far:** no advisory was published when we
+  looked on 2026-12-24, and this repository names no CVE or GHSA number for FENGARDE's own code.
+
+So an empty advisories page does not mean that nothing was fixed: read the `### Security` entries when you upgrade.
+There is no mailing list and no other channel.
+
+Published limits are described in this file, in the hardened profile guide
+([Known limits](docs/guides/hardened-profile.md#known-limits-the-check-prints-them-as-limit)) and in the document of the
+feature they belong to. The [threat assessment](docs/security/threat-assessment.md) sums up the main ones for each release.
+
 ---
 
 ## Threat boundary
