@@ -1444,6 +1444,9 @@ class _OnlyReads:
         self.asked.append((below, limit))
         return self._store.find_receipts_below(tenant_id, below, limit)
 
+    def find_seal_checkpoints(self, tenant_id, limit=20):
+        return self._store.find_seal_checkpoints(tenant_id, limit)
+
 
 def _tuples(entries) -> list:
     return sorted(tuple(e) for e in entries)
@@ -1471,7 +1474,10 @@ def test_lost_put_back():
     for li, dt, doc_id, sh in want:
         check(sum(1 for ln in lines if f"leaf {li} " in ln and doc_id in ln and sh in ln and dt in ln) == 1,
               f"lost cli: one line for {doc_id}: {out}")
-    check("Next:" in out and "--accept-unsigned --tenant acme" in out, f"lost cli: says what to do next: {out}")
+    check("Next:" in out and "put it back" in out and "Only if WS-10 refuses" in out
+          and "--accept-unsigned" not in out and out.index("put it back") < out.index("Only if"),
+          f"lost cli: says what to do next: {out}")
+    check("checkpoint that WS-3 stored covers 9 leaves" in out, f"lost cli: the stored checkpoint: {out}")
     check(store.asked and store.asked[0][1] == 1000, f"lost cli: asks for full pages: {store.asked}")
     check(_files(w.tmp) == before, "lost cli: nothing in the store changed")
     code, out2 = _cli_lost(w.store, w.tmp, "--tenant", "acme", "--upto", f"{size}:{root.upper()}")
@@ -1568,11 +1574,11 @@ def test_lost_doubts():
         r = _lost(w)
         check(r.unnamed == 1 and len(r.after) == 2 and r.code == 3, f"lost: a gap without SIZE: {r}")
 
-    class _NoNumbers:                                           # a full page with nothing to go on from
+    class _NoNumbers(_OnlyReads):                               # a full page with nothing to go on from
         def find_receipts_below(self, tenant_id, below, limit=500):
             return [{"tenant_id": tenant_id}] * limit
 
-    code, out = _cli_lost(_NoNumbers(), w.tmp, "--tenant", "acme")
+    code, out = _cli_lost(_NoNumbers(w.store), w.tmp, "--tenant", "acme")
     check(code == 2 and "without a leaf number" in out, f"lost cli: receipts that cannot be paged: {code} {out}")
 
     class _IgnoresBelow(_OnlyReads):                            # an entry it was not asked for counts once
@@ -1607,11 +1613,17 @@ def test_lost_nothing_missing():
         check(r.proven == (upto is not None) and r.below == [] and r.after == [] and r.code == 0,
               f"lost: nothing missing: {upto} {r}")
     code, out = _cli_lost(w.store, w.tmp, "--tenant", "acme", "--upto", str(size), root)
-    check(code == 0 and "Nothing is missing" in out and "Next:" not in out, f"lost cli: exit 0: {code} {out}")
+    check(code == 0 and f"Nothing is missing below leaf {size}. From {size} on, every receipt found is in the "
+          "log; that proves nothing." in out and "Next:" not in out and "checkpoint" not in out,
+          f"lost cli: exit 0: {code} {out}")
+    code, out = _cli_lost(w.store, w.tmp, "--tenant", "acme")
+    check(code == 0 and "Every receipt found is in the log; that proves nothing." in out
+          and "Nothing is missing" not in out, f"lost cli: no upto, no claim: {code} {out}")
     r = _lost(w, (size, "0" * 64))                              # a ROOT the log does not have
     check(not r.proven and r.code == 3, f"lost: wrong ROOT is never 0: {r}")
     code, out = _cli_lost(w.store, w.tmp, "--tenant", "acme", "--upto", str(size), "0" * 64)
-    check(code == 3 and "Nothing is missing" not in out and "does not hold" in out, f"lost cli: wrong ROOT: {out}")
+    check(code == 3 and "Nothing is missing" not in out and "does not hold" in out and "Next:" not in out,
+          f"lost cli: wrong ROOT, nothing listed, no next step: {out}")
     with _receipts_as_before(w):                                # an unusable receipt, nothing missing: no 0
         i, k, d = _receipt_rows(w.store, 0)[0]
         w.store._indices[i]["bad"] = {**d, "sha256": "zz"}
@@ -1646,6 +1658,77 @@ def test_lost_nothing_missing():
     (reader.dir / "tenant").unlink()
     code, out = _cli_lost(w.store, w.tmp, "--tenant", "acme")
     check(code == 2 and "tenant" in out, f"lost cli: an unreadable log is not an empty one: {code} {out}")
+
+
+def test_lost_says_no_more_than_it_knows():
+    w, size, root, want = _put_back()
+    reader = seal_tiles.TileReader(w.tmp, "acme")
+    root6 = reader.root(6).hex()
+    with _receipts_as_before(w):                                # the newer receipts gone or still on the bus
+        for leaf in (6, 7, 8):
+            for i, k, _d in _receipt_rows(w.store, leaf):
+                del w.store._indices[i][k]
+        for upto in ((6, root6), None, (0, sealing.EMPTY_ROOT.hex())):
+            r = _lost(w, upto)                                  # the stored checkpoint still covers 9
+            check(r.code == 2 and r.covered == 9, f"lost: a checkpoint larger than the log: {upto} {r}")
+        code, out = _cli_lost(w.store, w.tmp, "--tenant", "acme", "--upto", "6", root6)
+        check(code == 2 and "covers 9 leaves, the log here has 6" in out and "Nothing is missing" not in out,
+              f"lost cli: a larger checkpoint: {code} {out}")
+        silent = _OnlyReads(w.store)
+        silent.find_seal_checkpoints = lambda tenant_id, limit=20: []
+        for n, said in ((6, "below leaf 6. From 6 on"), (0, "below leaf 0. From 0 on")):
+            code, out = _cli_lost(silent, w.tmp, "--tenant", "acme", "--upto", str(n),
+                                  root6 if n else sealing.EMPTY_ROOT.hex())
+            check(code == 0 and f"Nothing is missing {said}, every receipt found is in the log; that proves nothing."
+                  in out, f"lost cli: exit 0 is bounded by SIZE: {code} {out}")
+        silent.find_seal_checkpoints = lambda tenant_id, limit=20: [{"tree_size": 1}]
+        check(seal_lost.lost(silent, reader, "acme").code == 0, "lost: a smaller checkpoint changes nothing")
+
+    with _receipts_as_before(w):                                # doubts above SIZE leave the proof below it
+        root7 = seal_lost.root_over(reader, 7, {6: sealing.leaf_hash(
+            sealing.doc_leaf_input("acme", want[0][1], want[0][2], want[0][3]))}).hex()
+        i, k, d = _receipt_rows(w.store, 8)[0]
+        w.store._indices[i]["bad"] = {**d, "sha256": "zz"}
+        r = _lost(w, (7, root7))
+        check(r.proven and r.code == 3, f"lost: an unusable receipt above SIZE: {r}")
+        for n in range(3):
+            w.store._indices[i][f"copy-{n}"] = dict(d)
+        with mock.patch.object(seal_lost, "PAGE", 3):
+            r = _lost(w, (7, root7))
+        check(r.proven, f"lost: an unreadable leaf above SIZE: {r}")
+
+    real_stat = os.stat                                         # only "not there" means gone
+
+    def no_access(path, *a, **kw):
+        if str(path) == str(reader.dir):
+            raise PermissionError("denied")
+        return real_stat(path, *a, **kw)
+
+    with mock.patch.object(seal_lost.os, "stat", no_access):
+        code, out = _cli_lost(w.store, w.tmp, "--tenant", "acme", "--upto", str(size), root)
+    check(code == 2 and "PROVEN" not in out and "no log directory" not in out, f"lost cli: stat fails: {code} {out}")
+
+    leaves = reader.dir / "leaves.bin"
+    whole = leaves.read_bytes()
+    real_root = seal_lost.root_over
+
+    def shrinks(rd, n, rebuilt):                                # the log shrinks before the rebuild
+        if rebuilt:
+            leaves.write_bytes(whole[:3 * 32])
+        return real_root(rd, n, rebuilt)
+
+    try:
+        with mock.patch.object(seal_lost, "root_over", shrinks):
+            r = _lost(w, (size, root))
+        check(not r.proven and "root" in r.why, f"lost: a log that shrank is never proven: {r}")
+        with mock.patch.object(reader, "size", lambda: 6):      # shrank after its size was read
+            try:
+                r = seal_lost.lost(w.store, reader, "acme", (size, root))
+                check(False, f"lost: a short read is no answer: {r}")
+            except seal_tiles.TileError as exc:
+                check("shorter" in str(exc), f"lost: {exc}")
+    finally:
+        leaves.write_bytes(whole)
 
 
 def test_lost_pages_and_pieces():
@@ -1733,6 +1816,7 @@ def main() -> int:
         test_lost_after_the_log_went_on()
         test_lost_doubts()
         test_lost_nothing_missing()
+        test_lost_says_no_more_than_it_knows()
         test_lost_pages_and_pieces()
         steps.append("m1")
         test_long_doc_id_opens_no_gap(tmp)

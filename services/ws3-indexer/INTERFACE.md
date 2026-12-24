@@ -163,9 +163,18 @@ then are missing from the log. WS-3 still holds their receipts. Run in WS-3's co
 python seal_lost.py --tenant acme --upto SIZE ROOT
 ```
 
-SIZE and ROOT are the size and root hash of the signed record that names the newest state (`SIZE:ROOT` also
-works). The command reads WS-10's store at `WS3_SEAL_TILES_DIR` (read-only is enough) and the receipts from
-`seal-receipts-*`. It writes nothing. Example output (a log of 9 leaves put back to 6):
+SIZE and ROOT are a size and root hash that WS-10 signed (`SIZE:ROOT` also works). The command reads WS-10's store at `WS3_SEAL_TILES_DIR` (read-only is enough) and the receipts from
+`seal-receipts-*`. It writes nothing.
+
+**Where SIZE and ROOT are today:** `tree_size` and `root_hash` of a signed checkpoint, taken from an evidence
+package exported before the loss that passes `fengarde-verify --trusted-key`, or from `checkpoints.jsonl` of a
+newer copy of the store. They reach only as far as that checkpoint; later entries are listed as not proven.
+WS-3's `seal-checkpoints-*` documents hold the same fields, but on their own they are no proof: neither WS-3 nor
+this command checks their signature, and whoever can write to OpenSearch can delete the newest ones or add one.
+The second copy of the signed tail record (ADR-013 Amendment 4, not built yet) is to print both values when a
+start is refused.
+
+Example output (a log of 9 leaves put back to 6):
 
 ```
 seal_lost: tenant acme: the log here has 6 leaves.
@@ -174,8 +183,10 @@ Missing below leaf 9: 3 document(s).
   leaf 6  event  ev-10  sha256 10527a7f9aa1a44f27e9880c8d88dd2459e42141d28b7dc1b9b4b9711e94aaf3
   leaf 7  event  ev-11  sha256 71ccb4242d3f605c2940d28f0b1827ecf585fd0ec1341fbd84b1d514318c209a
   leaf 8  event  ev-12  sha256 c980093549476f54503ae01966777ded98621b43aab87177aefa7478b4d70f38
+A seal checkpoint that WS-3 stored covers 9 leaves, the log here has 6: something is missing, or not all of it could be read from OpenSearch.
 Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up and run this again.
-      Then accept the tenant in WS-10 (WS-10's INTERFACE.md): main.py --accept-unsigned --tenant acme
+      If a newer copy of WS-10's store still exists, put it back (keep this one too).
+      Only if WS-10 refuses this log and its newer files are gone: follow "The signed tail" in WS-10's INTERFACE.md.
 ```
 
 - **PROVEN** is about the leaves below SIZE only: the lost leaves are rebuilt from the receipts, put into the
@@ -188,9 +199,12 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
 - Receipts from SIZE on are listed apart. No signature covers them, so they are never proven.
 - A tenant without a log directory counts as an empty log, and the output says so. A store that cannot be
   listed, or a log that cannot be read, gives no answer.
-- **Exit codes:** 0 nothing missing; 3 something is missing (also when the log does not have ROOT at SIZE);
-  2 no answer possible. With no receipt at all, or a receipt that cannot be used or read, and nothing known to
-  be missing: 2. 3 wins over 2.
+- **Exit codes:** 0 nothing missing below SIZE, and every receipt found is in the log. From SIZE on (and
+  everywhere without `--upto`) that proves nothing: a receipt that was deleted, is still on the bus or was not
+  returned by OpenSearch does not show. 3 something is missing (also when the log does not have ROOT at SIZE);
+  2 no answer possible. With nothing known to be missing: 2 if there is no receipt at all, a receipt cannot be
+  used or read, or the newest seal checkpoint that WS-3 stored covers more leaves than the log. That checkpoint
+  is not verified, so it can only stop a 0. 3 wins over 2.
 - **Limits:** receipts are kept 400 days (`ism-seal-400d.json`). It lists leaves, not checkpoints, and repairs
   nothing. Raw leaves have no receipt it can use (no producer seals them today).
 

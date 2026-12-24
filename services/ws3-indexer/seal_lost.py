@@ -17,10 +17,12 @@ Receipts from SIZE on, and everything without ``--upto``, are never proven.
 WS-10's store is read at ``WS3_SEAL_TILES_DIR``. The command only reads: it
 writes nothing to the store or to OpenSearch.
 
-Exit codes: 0 nothing missing; 3 something is missing (also when the log does
-not have ROOT at SIZE); 2 no answer possible: the store or OpenSearch could not
-be read, or nothing is known to be missing and there is no receipt at all, or a
-receipt that cannot be used or read. 3 wins over 2.
+Exit codes: 0 nothing missing below SIZE, and every receipt found is in the log
+(which says nothing about what has no receipt here); 3 something is missing
+(also when the log does not have ROOT at SIZE); 2 no answer possible: the store
+or OpenSearch could not be read, or nothing is known to be missing and there is
+no receipt at all, a receipt that cannot be used or read, or a stored seal
+checkpoint that covers more leaves than the log. 3 wins over 2.
 """
 from __future__ import annotations
 
@@ -59,6 +61,7 @@ class Report(NamedTuple):
     after: list[Lost]               # from SIZE on, or all without --upto: never proven
     code: int                       # the exit code
     unnamed: int                    # leaf numbers with neither a leaf here nor a usable receipt
+    covered: int                    # size of a stored checkpoint that is larger than the log, else 0
 
 
 def _number(receipt) -> int | None:
@@ -251,13 +254,20 @@ def lost(store, reader: TileReader | None, tenant: str, upto: tuple[int, str] | 
             why.append(f"the rebuilt tree does not have the root you gave at size {size}: a receipt was "
                        "removed, changed or added, or SIZE or ROOT is wrong")
 
+    # OpenSearch can answer in part without an error. The newest checkpoint WS-3 stored is
+    # a cheap second witness. Its signature is not checked: it can only stop a 0.
+    newest = store.find_seal_checkpoints(tenant, 1)
+    covered = newest[0].get("tree_size") if newest else None
+    here = reader.size() if reader is not None else 0
+    covered = covered if isinstance(covered, int) and covered > here else 0
+
     if below or after or unnamed or differs:
         code = 3
-    elif not seen or unusable or unreadable:
+    elif not seen or unusable or unreadable or covered:
         code = 2
     else:
         code = 0
-    return Report(upto is not None and not why, "; ".join(why), below, after, code, unnamed)
+    return Report(upto is not None and not why, "; ".join(why), below, after, code, unnamed, covered)
 
 
 def _shown(text: str) -> str:
@@ -297,19 +307,28 @@ def _print(report: Report, tenant: str, size_here: int, gone: bool, upto: tuple[
     if report.unnamed:
         print(f"{report.unnamed} leaf number(s) have neither an entry here nor a usable receipt: "
               "those documents cannot be named.")
+    if report.covered:
+        print(f"A seal checkpoint that WS-3 stored covers {report.covered} leaves, the log here has {size_here}: "
+              "something is missing, or not all of it could be read from OpenSearch.")
     if report.code == 0:
-        print("Nothing is missing." if report.proven else
-              "Nothing is known to be missing: every stored receipt is in the log.")
+        if upto is not None:
+            print(f"Nothing is missing below leaf {upto[0]}. From {upto[0]} on, every receipt found is in the "
+                  "log; that proves nothing.")
+        else:
+            print("Every receipt found is in the log; that proves nothing.")
+    elif report.code == 2 and report.covered:
+        print("No answer: let WS-3 catch up and run this again.")
     elif report.code == 2:
         print("No answer: nothing is known to be missing, but that could not be checked. Check the tenant name "
               "and STORAGE_BACKEND, and let WS-3 catch up.")
-    else:
+    elif report.below or report.after or report.unnamed:
         print("Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up and run this "
               "again.")
         if upto is None:
             print("      Run it again with --upto SIZE ROOT from the signed record, so that the list can be proven.")
-        print(f"      Then accept the tenant in WS-10 (WS-10's INTERFACE.md): main.py --accept-unsigned "
-              f"--tenant {_shown(tenant)}")
+        print("      If a newer copy of WS-10's store still exists, put it back (keep this one too).")
+        print("      Only if WS-10 refuses this log and its newer files are gone: follow \"The signed tail\" in "
+              "WS-10's INTERFACE.md.")
 
 
 def _upto(values: list[str]) -> tuple[int, str]:
