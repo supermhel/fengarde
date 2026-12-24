@@ -99,6 +99,9 @@ updates:
       - dependency-name: "redis"
         update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
   # ws10-sealer (ADR-013): cryptography (signing) and redis, hash-pinned.
+  # A PR here that moves cryptography, cffi or pycparser goes red by design until
+  # the CI lock follows (check_lane_coverage A6): see CONTRIBUTING.md
+  # "Dependabot relocks".
   - package-ecosystem: "pip"
     directory: "/services/ws10-sealer"
     schedule:
