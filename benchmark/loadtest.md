@@ -955,7 +955,8 @@ Percentages are of all 4 vCPU.
   as the paced steps do. A test worker that used 0.26 cores showed up as 0.01, and one that
   used 0.13 as 0.46. The raw field `other_cores` (busy time minus harness time) has the same
   error: its peaks of 0.66 and 0.57 are not another process. Run 2 also recorded, for each
-  sample, every process outside the harness above 0.03 cores: there was none.
+  sample, every process outside the harness above 0.03 cores: there was none. Run 1 has no
+  samples per process, only the totals at its end.
 
 ### Per stage and unpaced, 20,000 events
 

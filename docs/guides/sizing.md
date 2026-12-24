@@ -116,7 +116,7 @@ python tools/fengarde_loadtest.py --repeat 3 --max-events 20000   # zero-infra, 
 python tools/fengarde_bench.py --events 20000 --mixed             # older one-shot batch baseline
 ```
 
-| Zero-infra (measured 2026-12-24 with 60 rules on one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown; in memory, synthetic realistic mix, median of 3, two runs) | Run 1 / run 2 |
+| Zero-infra (measured 2026-12-24 with 60 rules on one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown; without Docker, Redis or OpenSearch, evidence sealing off; in memory, synthetic realistic mix, median of 3, two runs) | Run 1 / run 2 |
 |---|---|
 | WS-2 normalize, events/s (p50 / p95 per event) | ~13,000: 13,315 / 12,816 (0.07 ms / 0.10-0.11 ms) |
 | WS-4 detect, events/s (p50 / p95 per event) | ~13,000 to 14,000: 12,891 / 14,243 (0.04 ms / 0.13 ms) |
@@ -125,9 +125,11 @@ python tools/fengarde_bench.py --events 20000 --mixed             # older one-sh
 | Alert-heavy stress mix (~1.3 alerts per event), unpaced ceiling | 1,645 / 1,600 events/s |
 | Peak resident memory, 20,000 events | <100 MB: 98.0 / 97.8 MB |
 
-These are CPU-bound single-process ceilings for this shared cloud machine (no Redis or
-OpenSearch I/O), not a server figure and not a live-stack rate. "Idle inside the guest" is
-all that can be checked there: how busy the physical host was is unknown.
+These are CPU-bound single-process ceilings for this shared cloud machine (no Docker, Redis or
+OpenSearch), not a server figure and not a live-stack rate. Evidence sealing was off: the
+harness does not start it, while the stack has it on by default since 2026-12-15, and its cost
+was not measured here. "Idle inside the guest" is all that can be checked there: how busy the
+physical host was is unknown.
 
 The figures that stood here before (~2,100 normalize, ~4,500 detect, 500 events/s sustained)
 were measured 2026-10-28 on the laptop with 46 rules. They stay in loadtest section 1 as an

@@ -5,3 +5,7 @@
   2026-12-24; its exit had asked for an idle host. The earlier laptop figures (46 rules: ~2,100, ~4,500, 500)
   stay in `benchmark/loadtest.md` section 1 and are not part of the claim. This is another machine, not a
   speed-up, and not server hardware.
+- `tools/check_counts.py`: the rule count in `perf-zero-infra` must equal `rules` in the raw file the row records, so
+  a new count cannot be typed without a new run. While the row is PASS it must also equal the repo's count; the
+  message names the row, the raw file, the command and the other way out (INSUFFICIENT). A wrong count on the site
+  now names its page. It compares the number of rules, not their content.

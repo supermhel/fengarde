@@ -1641,7 +1641,7 @@ claims:
   claim: "Zero-infra throughput (in memory, synthetic realistic mix), 60 rules, one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown: ~13,000 ev/s normalize, ~13,000 to 14,000 ev/s detect, 2,000 ev/s end to end for 10 s (the highest rate offered), <100 MB for 20,000 events."
   source: docs/guides/sizing.md
   anchor: "Performance: zero-infra"
-  quote: "one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown"
+  quote: "measured 2026-12-24 with 60 rules on one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown; without Docker, Redis or OpenSearch, evidence sealing off"
   status: PASS
   runs_in: manual
   evidence:
@@ -1658,12 +1658,17 @@ claims:
     events/s, detect 12,891 / 14,243, peak memory 98.0 / 97.8 MB; 2,000 events/s held in all 6 repeats.
     Owner decision 2026-12-24: "idle inside the guest" is accepted for this row; the claim names the shared cloud
     machine and the unknown physical host. Inside the guest it was idle: at most 0.3% busy on average in the minute before
-    and after each run, CPU steal at most 1.31% of the 4 vCPU during them.
+    and after each run, CPU steal at most 1.31% of the 4 vCPU during them. Run 2 also sampled every other process;
+    run 1 has no samples per process, only totals at its end.
+    Evidence sealing was off: the harness does not start it, while the stack has it on by default since 2026-12-15.
+    Its cost is not measured here.
     Not known: how busy the physical host was, what server hardware does, whether a paced rate holds for longer than
     10 s, and whether FENGARDE became faster (the 46-rule build was not run on this machine).
     The laptop figures of 2026-10-28 (46-rule build, loadtest section 1: ~2,100 normalize, ~4,500 detect, 500 end to
     end) are a separate, older measurement on another machine and not part of this claim. They were this row's claim,
     INSUFFICIENT, until 2026-12-24.
+    tools/check_counts.py ties the rule count in the claim to the raw file and, while the row is PASS, to the
+    repo. It compares the number of rules, not their content.
   recorded:
     date: "2026-12-24"
     cmd: "python tools/fengarde_loadtest.py --repeat 3 --max-events 20000 --out benchmark/raw/zero-infra-2026-12-24-cloud.json"
@@ -1675,7 +1680,7 @@ claims:
     file under evidence. The 2026-12-02 re-measure on the laptop was stopped and not recorded, and the 2026-12-08
     runs (loadtest section 9) were on a contended host: a finding, not the claim measure. Path: a CI job on a
     reserved, idle reference host that runs the full harness and fails below a stated bound.
-  exit: "The recorded command, run again on a comparable machine that is idle inside, does not reach these figures -> FAIL; the shipped rule set or the WS-2, WS-4 or MemoryStore path changes in a way that can move them and nothing is measured again -> INSUFFICIENT. A run on server hardware or a reserved host gets its own figures and names its machine."
+  exit: "PASS holds only while the figures are measured on the current rule set, on a host that is idle at least inside the guest, and recorded in benchmark/loadtest.md with the host load; otherwise -> INSUFFICIENT, also when the WS-2, WS-4 or MemoryStore code changes in a way that can move them and nothing is measured again. A re-run of the recorded command on a comparable machine that does not reach them -> FAIL. A run on server hardware or a reserved host gets its own figures and names its machine."
 
 - id: perf-live
   area: performance
