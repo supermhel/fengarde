@@ -192,7 +192,8 @@ UDP (port 514 by default) to up to five remote syslog servers, all of it on ONE 
 LOCAL0..LOCAL7; LOCAL7 by default). Configure it under Administration » Configure Syslog » Configure Remote Syslog
 Server and point it at ws1's syslog listener (UDP 5514), directly or through a relay that keeps the hostname. Keep the
 server's severity at DEBUGGING (the default) or INFORMATIONAL: the login and logout messages are Info level, and a
-stricter setting drops them.
+stricter setting drops them. If a relay re-sends the lines with an RFC 5424 header, the parser reads them only when
+the relay leaves APP-NAME nil (`-`) and does not leave the old header inside MSG. This was not run with a relay.
 
 WS-2 routes a ROS line to `services/ws2-normalization/parsers/ruggedcom_ros.py` by its content, whatever the
 facility: the documented templates carry a quoted account next to ROS wording (`logged in with admin level`,
