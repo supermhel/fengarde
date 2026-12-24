@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { EvidencePackage } from "../data/api";
 import { EvidenceSeal } from "../views/EvidenceSeal";
-import { sealSummary } from "./seal";
+import { hasGap, sealSummary } from "./seal";
 
 let lang: "en" | "de" = "en";
 vi.mock("../store", () => ({ useConsole: () => ({ lang }) }));
@@ -58,5 +58,38 @@ describe("EvidenceSeal", () => {
   it("shows a status it does not know by its name, and nothing for a package without documents", () => {
     expect(render("en", block("alert:a", "brand-new"))).toContain("1 × brand-new");
     expect(render("en")).toBe("");
+  });
+});
+
+describe("a package with a gap", () => {
+  const none = { count: 0, event_ids: [], by_alert: [], alerts_without_evidence: [], uncited_by_cap: 9 };
+  const render = (l: "en" | "de", extra: Partial<EvidencePackage>, ...docs: ReturnType<typeof block>[]) => {
+    lang = l;
+    return renderToStaticMarkup(createElement(EvidenceSeal, { pkg: { ...pkg(...docs), ...extra } as EvidencePackage }));
+  };
+  it("is told from a missing member alert, a missing event and an eventless alert, not from the cap", () => {
+    expect(hasGap({ missing_events: none })).toBe(false);
+    expect(hasGap({})).toBe(false);
+    expect(hasGap({ missing_events: none, missing_alerts: ["a-2"] })).toBe(true);
+    expect(hasGap({ missing_events: { ...none, count: 1, event_ids: ["e"] } })).toBe(true);
+    expect(hasGap({ missing_events: { ...none, alerts_without_evidence: [{ alert_id: "a", reason: "r" }] } })).toBe(true);
+  });
+  it("names the missing member alerts and shows no green, although every block is sealed", () => {
+    const html = render("en", { missing_events: none, missing_alerts: ["a-2"] }, block("alert:a", "sealed"));
+    expect(html).toContain("Seal proven for all 1 alerts and events in the package");
+    expect(html).toMatch(/<b>1<\/b> alert\(s\) the incident names are not in this package: <span class="mono">a-2/);
+    expect(html).not.toContain("ok-text");
+    expect(render("de", { missing_alerts: ["a-2"] }, block("alert:a", "sealed"))).toMatch(/im Paket.*Alarm\(e\) des Vorfalls fehlen/);
+  });
+  it("shows no green for missing events either", () => {
+    const html = render("en", { missing_events: { ...none, count: 1, event_ids: ["e"] } }, block("alert:a", "sealed"));
+    expect(html).toContain("in the package");
+    expect(html).not.toContain("ok-text");
+  });
+  it("names them also when no alert or event is left, or some seals are open", () => {
+    expect(render("en", { missing_alerts: ["a-1", "a-2"] })).toContain("<b>2</b> alert(s) the incident names");
+    const html = render("en", { missing_alerts: ["a-2"] }, block("alert:a", "unsealed"));
+    expect(html).toContain("Seal not proven for 1 of 1");
+    expect(html).toContain("a-2");
   });
 });

@@ -174,9 +174,11 @@ So: `POST /incidents/{id}/report`'s response is its **own** shape —
 so the two can never collide in the same `reports-*` index), a
 `evidence_verified`/`evidence_package_id` pair naming the package it was
 built from (since roadmap C4, 2026-12-24, with `evidence_chain_intact`, a
-boolean, and `evidence_seals`, the number of alerts and events per seal
-status; `evidence_verified` is true only when the chain is intact AND every
-one of them is `sealed`, before that it meant the chain alone), and a `body` ordered by the causal graph's own edge
+boolean, `evidence_seals`, the number of alerts and events per seal status,
+`evidence_complete`, a boolean, and `evidence_gaps`, the ids of the named
+alerts, cited events and eventless alerts the package lacks;
+`evidence_verified` is true only when the chain is intact, the package is
+complete AND every alert and event in it is `sealed`), and a `body` ordered by the causal graph's own edge
 timestamps (falling back to alert-arrival order only when no graph
 exists) — not `to_reporting_payload()`'s alert-shaped request at all.
 `services/ws3-indexer/nis2_template.py::build_incident_report()` is the

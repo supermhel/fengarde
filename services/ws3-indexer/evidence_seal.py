@@ -21,7 +21,7 @@ could not confirm keeps its proofs and carries a ``reason`` (roadmap C4):
   be the newest (its leaf is below ``map_from``, or the checkpoint is v1). Not an
   alarm;
 * ``superseded`` with a ``reason``: the signature could not be checked. The status
-  stays, because it warns of a rollback.
+  stays.
 
 The statuses below are what the store says, before that check.
 

@@ -95,6 +95,8 @@ export interface EvidencePackage {
     alerts_without_evidence?: { alert_id: string; reason: string }[];
     uncited_by_cap: number;
   };
+  /** Alerts the incident names that the package does not hold (absent when there is none). */
+  missing_alerts?: string[];
 }
 
 export interface Rule {

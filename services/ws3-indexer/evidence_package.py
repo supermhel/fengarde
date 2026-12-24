@@ -252,9 +252,26 @@ def missing_events_of(blocks) -> dict:
             "alerts_without_evidence": bare, "uncited_by_cap": uncited}
 
 
-def is_complete(missing: dict) -> bool:
-    """Every referenced event is held and every alert cites at least one event."""
-    return not missing.get("count") and not missing.get("alerts_without_evidence")
+def missing_alerts_of(blocks) -> list:
+    """The member alerts the chained INCIDENT block names that no chained ALERT block holds, in the
+    incident's order (roadmap C4). Derived from hashed block content, as :func:`missing_events_of`.
+    The incident block is not sealed, so this is complete only as far as the incident document is."""
+    named: list = []
+    held: set = set()
+    for blk in blocks if isinstance(blocks, list) else []:
+        if not isinstance(blk, dict):
+            continue
+        content = _as_dict(blk.get("content"))
+        if blk.get("type") == "incident" and isinstance(content.get("member_alert_ids"), list):
+            named += [str(i) for i in content["member_alert_ids"]]
+        elif blk.get("type") == "alert":
+            held.add(str(content.get("alert_id")))
+    return [i for i in dict.fromkeys(named) if i not in held]
+
+
+def is_complete(missing: dict, missing_alerts=()) -> bool:
+    """Every member alert and referenced event is held and every alert cites at least one event."""
+    return not missing_alerts and not missing.get("count") and not missing.get("alerts_without_evidence")
 
 
 def _build_blocks(incident: dict, alerts: list, events: list, graph) -> tuple[str, list, list]:
@@ -496,9 +513,10 @@ BACKFILL_LABEL = "state at backfill time, not arrival"
 #:   invalid     as sealed or superseded (then with `newest`), with the same proofs, but WS-3
 #:               checked them and they do not hold (`reason`): a proof does not match, or no
 #:               trusted key signed the checkpoint
-#:   superseded  the stored content is a sealed version, but a newer sealed version of
-#:               the same document exists (a rollback to an older version, or a stale
-#:               copy); both proofs are carried. Neither a pass nor tamper. With a `reason`
+#:   superseded  the stored content is a sealed version, but WS-10's signed map names a
+#:               later seal entry of the same document as the newest (a rollback, a stale
+#:               copy, or the order of two seal entries for one event); both proofs are
+#:               carried. Neither a pass nor tamper. With a `reason`
 #:               when WS-3 could not check the checkpoint's signature
 #:   pending     sealed (a receipt names the leaf), but no proof yet: no checkpoint
 #:               covers the leaf, or the builder had no tile store to read proofs from
@@ -586,7 +604,7 @@ def _block_seals(blocks) -> list:
 
 
 def _manifest_content(pkg: dict, blocks: list) -> dict:
-    return {
+    content = {
         "schema": SCHEMA_V3 if pkg.get("schema") == SCHEMA_V3 else SCHEMA_V2,
         "incident_id": pkg.get("incident_id"),
         "tenant_id": pkg.get("tenant_id"),
@@ -597,6 +615,9 @@ def _manifest_content(pkg: dict, blocks: list) -> dict:
         "seal_sha256": _sha256_hex(_canonical_json(pkg.get("seal"))),
         "block_seals_sha256": _sha256_hex(_canonical_json(_block_seals(blocks))),
     }
+    if "missing_alerts" in pkg:
+        content["missing_alerts"] = pkg["missing_alerts"]
+    return content
 
 
 def _evidence_blocks(blocks) -> list:
@@ -647,6 +668,10 @@ def build_evidence_package_v2(incident: dict, alerts: list, events: list, graph,
             "warning": LOCAL_STORE_WARNING if cp is not None and cp.get("store") == "local" else None,
         },
     }
+    # only when there is one, so a whole package stays readable for an older verifier
+    gone = missing_alerts_of(blocks)
+    if gone:
+        pkg["missing_alerts"] = gone
     blocks.append(_make_block("manifest", "manifest", len(blocks), _manifest_content(pkg, blocks),
                               _header_hash(blocks[-1])))
     pkg["package_id"] = f"{package_id_prefix}:{incident_id}:{_package_digest(_evidence_blocks(blocks))}"
@@ -668,7 +693,7 @@ def _is_proof(v) -> bool:
 
 def _verify_v2(pkg: dict) -> list[str]:
     failures: list[str] = []
-    unknown = sorted(str(k) for k in pkg if k not in _V2_TOP_KEYS)
+    unknown = sorted(str(k) for k in pkg if k not in _V2_TOP_KEYS + ("missing_alerts",))
     if unknown:
         failures.append(f"unknown top-level key(s) {unknown}: a v2 package has no unhashed fields")
     for key in _V2_TOP_KEYS:
@@ -712,6 +737,9 @@ def _verify_v2(pkg: dict) -> list[str]:
         failures.append("chain.head_hash must be a 64-char sha256 hex digest")
     _verify_chain(pkg, failures, digest_of=_evidence_blocks)
     _verify_missing_events(pkg, failures)
+    if "missing_alerts" in pkg and pkg["missing_alerts"] != missing_alerts_of(blocks):
+        failures.append("missing_alerts does not match the member alerts the chained incident block names "
+                        "but the package does not hold (edited)")
     if manifests == [len(blocks) - 1] and isinstance(blocks[-1], dict):
         stated = blocks[-1].get("content")
         expected = _manifest_content(pkg, blocks)

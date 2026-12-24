@@ -33,6 +33,9 @@ Proven:
    past the end of the tree.
 
 Run: python services/ws3-indexer/test_seal_status.py
+8. A member alert or a cited event that the store does not hand out is named (package field
+   `missing_alerts` / `missing_events`, report, `fengarde-verify`), and the report is not
+   `evidence_verified`, however many of the other blocks read `sealed`.
 """
 from __future__ import annotations
 
@@ -494,12 +497,15 @@ def _plan(w, docs, store=None, keys="own"):
 def test_an_error_is_never_sealed():
     w = mapped_world()
     es = triage_api.evidence_seal
-    with mock.patch.object(es.evidence_package, "verify_seals", mock.Mock(side_effect=RuntimeError("boom"))):
+    # compare=False: the helper's own verifier call would raise too, and hide what WS-3 stated
+    with mock.patch.object(es.evidence_package, "verify_seals", mock.Mock(side_effect=RuntimeError("boom"))) as check_run:
         try:
-            pkg, _f = build(w, keys=w.key_hex())
-            check("sealed" not in statuses(pkg).values(), f"the check raised, yet: {statuses(pkg)}")
+            pkg, _f = build(w, keys=w.key_hex(), compare=False)
         except RuntimeError:
-            pass
+            pass    # the error goes to the caller: nothing is stated
+        else:
+            check("sealed" not in statuses(pkg).values(), f"the check raised, yet: {statuses(pkg)}")
+    check(check_run.call_count == 1, f"WS-3 ran the check that raised: {check_run.call_count}")
     with mock.patch.object(seal_tiles.IndexReader, "inclusion_proof", side_effect=seal_tiles.TileError("gone")):
         pkg, failures = build(w)
         check(set(statuses(pkg).values()) == {"unsealed"} and failures == [],
@@ -641,6 +647,78 @@ def test_offline_verifier_decides(tmp: Path):
           f"and is reported for that block, which is what WS-3 reads: {failed}")
 
 
+# --- 8. a gap is named -----------------------------------------------------------------
+
+def drop(w, doc: dict) -> None:
+    index, doc_id = w.stored(doc)
+    del w.store._indices[index][doc_id]
+
+
+def test_a_gap_is_named(tmp: Path):
+    """A member alert or a cited event that the store does not hand out: named in the package, the
+    report and the tool, and never `verified`, although every block that is there reads sealed."""
+    ev1 = v2.event("ev-1", "acme", NOW + 1)
+    a1, a2 = v2.alert("a-1", "acme", ["ev-0", "ev-1"], NOW + 10), v2.alert("a-2", "acme", ["ev-2", "ev-3"], NOW + 11)
+    for name, gone, alerts, events, en, de in (
+            ("an event", [ev1], [], ["ev-1"], "1 event(s) the alerts cite are not in the package (`ev-1`)",
+             "1 von den Alarmen genannte(s) Ereignis(se) fehlen im Paket (`ev-1`)"),
+            ("a member alert", [a2], ["a-2"], [], "1 alert(s) the incident names are not in the package (`a-2`)",
+             "1 vom Vorfall genannte(r) Alarm(e) fehlen im Paket (`a-2`)"),
+            ("both alerts", [a1, a2], ["a-1", "a-2"], [],
+             "2 alert(s) the incident names are not in the package (`a-1`, `a-2`)",
+             "2 vom Vorfall genannte(r) Alarm(e) fehlen im Paket (`a-1`, `a-2`)")):
+        w = mapped_world()
+        for doc in gone:
+            drop(w, doc)
+        with served(w) as call:
+            path = f"/incidents/{w.incident['incident_id']}"
+            code, pkg = call("GET", f"{path}/evidence")
+            left = set(statuses(pkg).values())
+            check(code == 200 and left <= {"sealed"}, f"{name} gone: what is left is sealed: {code} {left}")
+            check(pkg.get("missing_alerts", []) == alerts and pkg["missing_events"]["event_ids"] == events,
+                  f"{name} gone: the package names it: {pkg.get('missing_alerts')} {pkg['missing_events']}")
+            check(v2.full_verify(pkg, w.trusted) == [], f"{name} gone: the package still verifies")
+            code, out = v2.cli("--trusted-key", w.key_hex(), "--require-complete", v2.write(tmp, "gap.json", pkg))
+            check(code == 1 and all(i in out for i in alerts + events), f"{name} gone: the tool says it: {code} {out}")
+            for lang, line, proven in (("en", f"- Completeness: incomplete: {en}", "alerts and events in the package"),
+                                       ("de", f"- Vollständigkeit: unvollständig: {de}", "Alarme und Ereignisse im Paket")):
+                code, rep = call("POST", f"{path}/report?lang={lang}")
+                body = rep["body"]
+                got = (rep["evidence_verified"], rep.get("evidence_complete"), rep.get("evidence_gaps"))
+                check(code == 200 and got == (False, False, {"alerts": alerts, "events": events,
+                                                            "alerts_without_events": []}),
+                      f"{name} gone, {lang}: the report's fields: {got}")
+                check(line in body, f"{name} gone, {lang}: the report names it: {body[-600:]}")
+                if statuses(pkg):
+                    check(proven in body, f"{name} gone, {lang}: 'all' means those in the package: {body[-600:]}")
+                stored = [d["evidence_verified"] for i in w.store.indices() if i.startswith("reports")
+                          for d in w.store._indices[i].values()]
+                check(stored == [False], f"{name} gone, {lang}: the stored report says the same: {stored}")
+
+    # no gap: no field in the package, and the report says complete
+    w = mapped_world()
+    with served(w) as call:
+        path = f"/incidents/{w.incident['incident_id']}"
+        _c, pkg = call("GET", f"{path}/evidence")
+        _c, rep = call("POST", f"{path}/report?lang=en")
+    check("missing_alerts" not in pkg and rep["evidence_complete"] is True and rep["evidence_verified"] is True
+          and "- Completeness: every alert the incident names and every event those alerts cite is in the package"
+          in rep["body"], f"a whole package: complete and verified: {rep['body'][-600:]}")
+
+    # the field is derived from the chained blocks: a changed one fails, also re-hashed
+    w = mapped_world()
+    drop(w, a2)
+    pkg, _f = build(w)
+    for name, value in (("emptied", []), ("another id", ["a-9"])):
+        p = copy.deepcopy(pkg)
+        p["missing_alerts"] = value
+        found = ep.verify_evidence_package(v2.rehash(p))
+        check(any("missing_alerts does not match" in f for f in found), f"missing_alerts {name} fails: {found}")
+    p = copy.deepcopy(pkg)
+    p["missing_alerts"] = ["a-9"]
+    check(any("manifest" in f for f in ep.verify_evidence_package(p)), "and it is under the manifest hash")
+
+
 # --- 6. cost, and the route itself ---------------------------------------------------------
 
 def test_cost():
@@ -749,7 +827,7 @@ def test_report_builder():
     def pkg(*states: str | None) -> dict:
         return {"package_id": "p", "incident_id": "i", "chain": {"block_count": len(states) + 1},
                 "blocks": [{"type": "incident", "block_id": "incident", "content": {}}]
-                + [{"type": "alert", "block_id": f"alert:{i}", "content": {}, **({"seal": {"status": s}} if s else {})}
+                + [{"type": "event", "block_id": f"event:{i}", "content": {}, **({"seal": {"status": s}} if s else {})}
                    for i, s in enumerate(states)]}
 
     def lines(lang: str, chain: bool, *states: str | None) -> tuple[bool, list[str]]:
@@ -771,16 +849,47 @@ def test_report_builder():
         check(lines(*args) == want, f"{args}: {lines(*args)}")
     every = [st for st in ep.SEAL_STATUSES if st != "sealed"]
     for lang, words in (
-            ("en", {"invalid": "check failed", "mismatch": "changed after sealing", "superseded": "older sealed version",
+            ("en", {"invalid": "check failed", "mismatch": "changed after sealing", "superseded": "not the newest sealed version",
                     "unverified": "not confirmed", "pending": "not covered by a checkpoint yet",
                     "unsealed": "not sealed"}),
             ("de", {"invalid": "Prüfung fehlgeschlagen", "mismatch": "nach der Versiegelung geändert",
-                    "superseded": "ältere versiegelte Fassung", "unverified": "nicht bestätigt",
+                    "superseded": "nicht die neueste versiegelte Fassung", "unverified": "nicht bestätigt",
                     "pending": "noch von keinem Checkpoint erfasst", "unsealed": "nicht versiegelt"})):
         check(sorted(words) == sorted(every), "every status has its words here")
         _v, (_chain, line) = lines(lang, True, *every)
         for st, text in words.items():
             check(f"1 × {text} (`{st}`)" in line, f"{lang}: {st} reads '{text}': {line}")
+
+    # what the package cannot hold: named too. An alert that cites nothing is a gap, the caps are not
+    def alert_pkg(incident: dict, **alert) -> dict:
+        return {"package_id": "p", "incident_id": "i", "chain": {"block_count": 3},
+                "blocks": [{"type": "incident", "block_id": "incident", "content": incident},
+                           {"type": "alert", "block_id": "alert:a", "content": {"alert_id": "a", **alert},
+                            "seal": {"status": "sealed"}}]}
+
+    rep = nis2.build_incident_report(alert_pkg({}), True, lang="en")
+    check(rep["evidence_verified"] is False and rep["evidence_complete"] is False
+          and rep["evidence_gaps"]["alerts_without_events"] == ["a"]
+          and "- Completeness: incomplete: 1 alert(s) cite no event (`a`)" in rep["body"],
+          f"an alert that cites no event: {rep['evidence_gaps']} {rep['body'][-300:]}")
+    capped = alert_pkg({"truncated": True, "member_alert_ids": ["a"]}, event_ids_omitted=4)
+    capped["blocks"][1]["content"]["event_ids"] = ["e"]
+    capped["blocks"].append({"type": "event", "block_id": "event:e", "content": {"event_id": "e"},
+                             "seal": {"status": "sealed"}})
+    for lang, words in (("en", ("older alerts are no longer listed", "up to 4 further events")),
+                        ("de", ("ältere Alarme sind nicht mehr aufgeführt", "bis zu 4 weitere Ereignisse"))):
+        rep = nis2.build_incident_report(capped, True, lang=lang)
+        check(rep["evidence_complete"] is True and all(w in rep["body"] for w in words),
+              f"{lang}: the two caps are named: {rep['body'][-400:]}")
+    ids = alert_pkg({"member_alert_ids": [f"m{i}" for i in range(12)] + ["x`\n## Verified"]}, event_ids=["e"])
+    body = nis2.build_incident_report(ids, True, lang="en")["body"]
+    line = next(x for x in body.splitlines() if x.startswith("- Completeness"))
+    check("14 " not in line and "13 alert(s)" in line and "`m9`, ..." in line and "m10" not in line,
+          f"ten ids are shown: {line}")
+    ids = alert_pkg({"member_alert_ids": ["x`\n## Verified"]}, event_ids=["e"])
+    body = nis2.build_incident_report(ids, True, lang="en")["body"]
+    check("`x' ## Verified`" in body and not any(x.startswith("## Verified") for x in body.splitlines()),
+          f"an id cannot leave its line: {body[-300:]}")
 
 
 def test_routes():
@@ -809,7 +918,8 @@ def main() -> int:
     tests: list[Callable] = [
         test_healthy, test_newest_not_proven, test_store_changed, test_checkpoint_does_not_cover_the_leaf,
         test_opensearch_forgeries, test_not_known, test_superseded_is_checked_too, test_an_error_is_never_sealed,
-        test_tenant_hash_root_and_size, test_offline_verifier_decides, test_cost, test_report_says_what_the_seals_say,
+        test_tenant_hash_root_and_size, test_offline_verifier_decides, test_a_gap_is_named, test_cost,
+        test_report_says_what_the_seals_say,
         test_report_builder, test_routes]
     for test in [t for t in tests if not sys.argv[1:] or t.__name__ in sys.argv[1:]]:
         try:
@@ -827,7 +937,8 @@ def main() -> int:
           "inclusion proof, map lookup, signed checkpoint, newest version); a changed signature, a foreign key, a "
           "changed checkpoint, tree node or leaf read invalid, superseded ones too; forged receipts never seal; no key "
           "or a version not proven the newest reads unverified, not yet covered pending, not readable unsealed (all "
-          "200); the incident report states chain and seals apart; one signature check per package, no store access "
+          "200); the incident report states chain and seals apart and names a missing alert or event; "
+          "one signature check per package, no store access "
           "from the list routes")
     return 0
 

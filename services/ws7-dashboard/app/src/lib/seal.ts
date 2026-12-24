@@ -23,3 +23,9 @@ export function sealSummary(pkg: Pick<EvidencePackage, "blocks">): { total: numb
   const list = [...open.values()].sort((a, b) => rank(a.status) - rank(b.status));
   return { total: docs.length, unproven: list.reduce((n, o) => n + o.count, 0), open: list };
 }
+
+/** Whether something the incident or its alerts name is not in the package: then "all" is not everything. */
+export function hasGap(pkg: Pick<EvidencePackage, "missing_events" | "missing_alerts">): boolean {
+  const m = pkg.missing_events;
+  return !!(pkg.missing_alerts?.length || m?.count || m?.alerts_without_evidence?.length);
+}

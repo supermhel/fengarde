@@ -15,8 +15,7 @@ info:
     this file (they are listed in `ROUTE_INVENTORY` in
     services/ws3-indexer/triage_api.py and documented in
     services/ws3-indexer/INTERFACE.md): GET /entities/{entity_id},
-    GET /incidents/{incident_id}/graph, GET /incidents/{incident_id}/evidence,
-    POST /incidents/{incident_id}/report, GET and POST /users,
+    GET /incidents/{incident_id}/graph, GET and POST /users,
     PATCH /users/{username}, GET /webhooks, PUT /rules/{rule_id}/enabled and
     POST /inventory/assets. The users, webhooks, rule-switch and inventory routes
     exist only with RBAC on and need role admin. They are left out here because
@@ -287,6 +286,25 @@ paths:
     # (POST/PATCH/PUT) must send it back in the `X-CSRF-Token` header or the server answers
     # 403. Requests authenticated only by X-Api-Key are not cookie-based and need no token.
     # An operator exposing the API directly must keep this check on.
+  /api/v1/incidents/{incident_id}/evidence:
+    get:
+      summary: Build and serve the incident's evidence package
+      parameters: [ { name: incident_id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { content: { application/json: { schema: { $ref: "#/components/schemas/EvidencePackage" } } } }
+        "401": { description: unauthorized (API key or session, per whichever mode is active) }
+        "404": { description: incident not found / not visible }
+        "409": { description: "the built package fails verification (the content of a block was changed after sealing)" }
+  /api/v1/incidents/{incident_id}/report:
+    post:
+      summary: Build the evidence package, then store an incident-level draft report from it (role >= analyst)
+      parameters:
+        - { name: incident_id, in: path, required: true, schema: { type: string } }
+        - { name: lang, in: query, schema: { type: string, enum: [de, en] }, description: "Defaults to 'de'." }
+      responses:
+        "200": { content: { application/json: { schema: { $ref: "#/components/schemas/IncidentReport" } } } }
+        "404": { description: incident not found / not visible }
+        "409": { description: "the built package fails verification" }
   /api/v1/events:
     get:
       summary: Newest-first normalized-event listing (not free-text search)
@@ -342,6 +360,56 @@ components:
         status: { type: string, enum: [new, triaged, closed, false_positive, true_positive] }
         note: { type: string }
         updated_at: { type: integer, nullable: true, description: epoch milliseconds }
+    EvidencePackage:
+      type: object
+      description: >
+        The package as `fengarde-verify` reads it (services/ws3-indexer/INTERFACE.md). Listed here: the parts
+        that say what is proven. A 200 means that the hash chain is intact, not that every seal is proven.
+      properties:
+        schema: { type: string }
+        package_id: { type: string }
+        incident_id: { type: string }
+        blocks:
+          type: array
+          items:
+            type: object
+            properties:
+              type: { type: string, enum: [incident, alert, event, graph, manifest] }
+              block_id: { type: string }
+              seal:
+                type: object
+                description: alert and event blocks only
+                properties:
+                  status: { type: string, enum: [sealed, unverified, invalid, superseded, pending, unsealed, mismatch] }
+                  reason: { type: string, description: why a block is not sealed }
+        missing_events:
+          type: object
+          description: events the alerts cite that the package does not hold, and alerts that cite none
+        missing_alerts:
+          type: array
+          items: { type: string }
+          description: alerts the incident names that the package does not hold; absent when there is none
+    IncidentReport:
+      type: object
+      properties:
+        report_id: { type: string }
+        incident_id: { type: string }
+        body: { type: string, description: Markdown draft }
+        status: { type: string, enum: [draft] }
+        evidence_verified: { type: boolean, description: "chain intact, package complete and every block sealed" }
+        evidence_chain_intact: { type: boolean }
+        evidence_seals:
+          type: object
+          description: alerts and events per seal status
+          additionalProperties: { type: integer }
+        evidence_complete: { type: boolean }
+        evidence_gaps:
+          type: object
+          properties:
+            alerts: { type: array, items: { type: string } }
+            events: { type: array, items: { type: string } }
+            alerts_without_events: { type: array, items: { type: string } }
+        evidence_package_id: { type: string }
     RuleSummary:
       type: object
       description: Everything about a rule EXCEPT its detection.condition (see security note above).

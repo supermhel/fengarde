@@ -3,7 +3,7 @@
   "template": {
     "settings": { "number_of_shards": 1, "number_of_replicas": 1 },
     "mappings": {
-      "_meta": { "mapping_version": 3, "_comment": "Generated incident/NIS2 reports (reporting.py's _template_backend / nis2_template.py's build_report and build_incident_report -- both write into this same reports-* index; contracts/reporting.md's frozen alert-scoped schema plus the Phase 5 incident-report seam it documents as additive). ism-reports-365d.json attaches by index pattern, not by a template setting. Review-fix (2026-09-04, mapping_version 2): stage/language/entity/incident (build_report) and incident_id/evidence_verified/evidence_package_id (build_incident_report) were being written but were absent here -- with dynamic:false they were stored in _source but never indexed, silently unqueryable/unaggregatable. Added below; report_id's own format already disambiguates the two document kinds ({alert_id}:report vs {incident_id}:incident-report, see contracts/reporting.md). mapping_version 3 (roadmap C4, 2026-12-24): evidence_chain_intact and evidence_seals (alerts and events per seal status) next to evidence_verified." },
+      "_meta": { "mapping_version": 3, "_comment": "Generated incident/NIS2 reports (reporting.py's _template_backend / nis2_template.py's build_report and build_incident_report -- both write into this same reports-* index; contracts/reporting.md's frozen alert-scoped schema plus the Phase 5 incident-report seam it documents as additive). ism-reports-365d.json attaches by index pattern, not by a template setting. Review-fix (2026-09-04, mapping_version 2): stage/language/entity/incident (build_report) and incident_id/evidence_verified/evidence_package_id (build_incident_report) were being written but were absent here -- with dynamic:false they were stored in _source but never indexed, silently unqueryable/unaggregatable. Added below; report_id's own format already disambiguates the two document kinds ({alert_id}:report vs {incident_id}:incident-report, see contracts/reporting.md). mapping_version 3 (roadmap C4, 2026-12-24): evidence_chain_intact, evidence_seals (alerts and events per seal status), evidence_complete and evidence_gaps (ids of what the package does not hold) next to evidence_verified." },
       "dynamic": "false",
       "properties": {
         "report_id": { "type": "keyword" },
@@ -29,6 +29,14 @@
             "pending": { "type": "integer" },
             "unsealed": { "type": "integer" },
             "mismatch": { "type": "integer" }
+          }
+        },
+        "evidence_complete": { "type": "boolean" },
+        "evidence_gaps": {
+          "properties": {
+            "alerts": { "type": "keyword", "ignore_above": 1024 },
+            "events": { "type": "keyword", "ignore_above": 1024 },
+            "alerts_without_events": { "type": "keyword", "ignore_above": 1024 }
           }
         },
         "evidence_package_id": { "type": "keyword" },

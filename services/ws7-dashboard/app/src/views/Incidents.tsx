@@ -134,7 +134,7 @@ function IncidentFaceplate({ inc }: { inc: Incident }) {
               </p>
             )}
             {evidence.data.missing_events && evidence.data.missing_events.count === 0
-              && !(evidence.data.missing_events.alerts_without_evidence?.length) && (
+              && !(evidence.data.missing_events.alerts_without_evidence?.length) && !evidence.data.missing_alerts && (
               <p className="note evidence-complete">{t.eventsComplete}</p>
             )}
             {evidence.data.missing_events && evidence.data.missing_events.uncited_by_cap > 0 && (

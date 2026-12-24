@@ -141,7 +141,7 @@ only: before the evidence route calls a block `sealed` (see "What WS-3 checks it
   `/var/lib/fengarde/seal-tiles`): the newest checkpoint from WS-10's `checkpoints.jsonl` (its root checked
   against the tiles), the per-document map and the inputs WS-10 received after it. Each alert and event block
   gets a `seal` status: sealed (the map names this version), pending (WS-10 received it after the
-  checkpoint), superseded (the map names a newer version, and a receipt of this older one is on disk),
+  checkpoint), superseded (the map names a later seal entry of the document, and a receipt of this one is on disk),
   mismatch (WS-10 has no record of this version: 409), or unsealed. Receipts are queried per document,
   newest first (`find_doc_receipts`). Alerts and events of another tenant than the incident's get no block.
   Unset or unreadable store: every block is unsealed, never pending or sealed.
@@ -162,7 +162,10 @@ only: before the evidence route calls a block `sealed` (see "What WS-3 checks it
     (`WS3_SEAL_TRUSTED_KEYS` unset or unusable, or `cryptography` not installed: the state of an installation where
     nobody has set the key yet), or nothing signed says that this version is the newest (its leaf is below the
     checkpoint's `map_from`, which `seal_catchup.py` below repairs, or the checkpoint is v1). Not a sign of tampering.
-  - `superseded` with a `reason`: WS-3 cannot check the signature. The status stays, because it warns of a rollback.
+  - `superseded` with a `reason`: WS-3 cannot check the signature. The status stays.
+  `superseded` itself means that the signed map names a later seal entry of this document than the stored content's.
+  A rollback or a stale copy does that. So does the order of two seal entries for one event, the normalized copy
+  sealed after the scored one, with nothing changed in the store.
   All of these answer 200. `fengarde-verify --trusted-key` checks such a block like a sealed (or superseded) one, so the
   reader's key decides, not WS-3's. `mismatch`, `pending` and `unsealed` come from WS-10's files alone; WS-3 does not
   check the signature behind them. A signed checkpoint over an empty log covers nothing, so the package cites none and
@@ -277,15 +280,20 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   the body's `detail` reads "changed after sealing (WS-10 has no record of this version)". A version WS-10
   received but has not checkpointed reads `pending` (200), not 409. So do `invalid` and `unverified`, what WS-3
   could not confirm: a 200 means that the package's hash chain is intact, and each block's `seal.status` says whether
-  its seal is proven. The console shows the two separately. Serves the package on demand
+  its seal is proven. The console shows the two separately. The package also names what it does not hold:
+  `missing_events` (events the alerts cite) and, only when there is one, `missing_alerts` (alerts the incident
+  names). Both are recomputed from the chained blocks by `fengarde-verify`, which reports the package INCOMPLETE
+  (exit 1 under `--require-complete`). The incident document is not sealed: an alert id removed from it in the
+  store is not noticed, and past WS-8's member cap (`truncated`) older alerts are not named. Serves the package on demand
   (`evidence_package.py`'s first real HTTP consumer); 409 (never a silent
   200) if a freshly-built package fails `verify_evidence_package()`.
 - `POST /incidents/{id}/report` — builds and verifies the incident's evidence
   package, then renders and stores an incident-level draft report from it
   (`route_post_incident_report`; the same draft/disclaimer rules as the alert report). The report says two things
   apart: `evidence_chain_intact` (the package is consistent) and `evidence_seals` (alerts and events per seal
-  status). `evidence_verified` is true only when the chain is intact and every one of them is `sealed`, so it is false
-  on an installation without sealing or without `WS3_SEAL_TRUSTED_KEYS`.
+  status), plus `evidence_complete` and `evidence_gaps` (`alerts`, `events`, `alerts_without_events`: the ids).
+  `evidence_verified` is true only when the chain is intact, nothing is missing and every block is `sealed`, so it
+  is false on an installation without sealing or without `WS3_SEAL_TRUSTED_KEYS`.
 - `/api/v1/...` (M4.3) — versioned aliases for every route above (`/alerts`,
   `/incidents`, `/events`, `/rules`, `/audit`, `/auth/*`, the entity/graph/evidence
   and admin routes), alongside the unchanged bare paths. Spec-vs-code drift is

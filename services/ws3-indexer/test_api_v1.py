@@ -256,7 +256,7 @@ def test_openapi_spec_get_paths_are_actually_wired():
     srv, port = _serve(store)
     try:
         for path in get_paths:
-            concrete = re.sub(r"\{alert_id\}", "a1", path)
+            concrete = re.sub(r"\{incident_id\}", "i1", re.sub(r"\{alert_id\}", "a1", path))
             code, body = _get(port, concrete)
             check(code != 500, f"spec path {path} (-> {concrete}) must not 500")
             # "no such path" is the specific marker this codebase's dispatcher

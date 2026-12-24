@@ -33,6 +33,9 @@ What a PASS means, and what it does not (read this before quoting a result):
         cite because of its per-alert cap are reported but do not make a package
         incomplete. The list is recomputed from the chained alert and event blocks, so an
         edited `missing_events` field in the package fails verification (roadmap S11).
+        Alerts the incident block names and the package does not hold are INCOMPLETE too
+        (`missing_alerts`, a field only such a v2/v3 package has; an older verifier refuses
+        it). The incident block is not sealed, so this goes only as far as that document.
 
   NOT   proof that the stored alerts and events were unchanged since ingest. The
         package is rebuilt from the store on each request and is not signed or
@@ -46,7 +49,8 @@ PACKAGE v2 (`fengarde.evidence-package.v2`, ADR-013 WP-4: what `GET /incidents/{
 serves since then). Everything above still holds, plus:
 
   HASHED   every field of the file. A manifest block in the chain holds the envelope
-        (tenant_id, primary_alert_id, built_at_ms, provenance, missing_events) and the
+        (tenant_id, primary_alert_id, built_at_ms, provenance, missing_events,
+        missing_alerts) and the
         hash of every seal; an unknown top-level key or block key fails. That is
         consistency, not authentication: whoever re-hashes the chain end to end can change
         these fields too. The signature covers the checkpoint only; of the envelope, only
@@ -130,7 +134,7 @@ package is rebuilt from the store on each request and is not signed or externall
 anchored (roadmap S1), so a changed store, or blocks re-hashed end to end, yields a
 package that also passes.
 Every PASS states whether the package holds every event its alerts reference; missing
-events, and alerts that cite no event, are listed as INCOMPLETE (--require-complete makes
+events, missing member alerts, and alerts that cite no event, are listed as INCOMPLETE (--require-complete makes
 that a failure; events left uncited by WS-4's per-alert cap do not).
 
 A v2 package (ADR-013 WP-4) hashes every field into its chain (consistency, not a
@@ -220,14 +224,23 @@ def read_keys_file(path: Path) -> list[str]:
     return out
 
 
-def _completeness(pkg: dict, verifier: ModuleType) -> tuple[dict, list[str]]:
-    """Missing events recomputed from the chained blocks (never read from the file's own field)."""
+def _completeness(pkg: dict, verifier: ModuleType) -> tuple[bool, str, list[str]]:
+    """(incomplete, why, report lines). Missing member alerts and events are recomputed from the
+    chained blocks (never read from the file's own fields)."""
     missing = verifier.missing_events_of(pkg.get("blocks"))
+    gone = verifier.missing_alerts_of(pkg.get("blocks"))
     bare = missing.get("alerts_without_evidence") or []
+    complete = verifier.is_complete(missing, gone)
+    why = f"{missing['count']} referenced event(s) missing, {len(bare)} alert(s) citing no event"
+    if gone:
+        why += f", {len(gone)} member alert(s) missing"
     lines: list[str] = []
-    if verifier.is_complete(missing):
+    if complete:
         lines.append("      complete: every alert cites at least one event, and every event the alerts "
                      "reference is in the package")
+    if gone:
+        lines.append(f"      INCOMPLETE: {len(gone)} alert(s) the incident names are not in the package: "
+                     + ", ".join(gone[:10]) + (" ..." if len(gone) > 10 else ""))
     if missing["count"]:
         shown = ", ".join(missing["event_ids"][:10]) + (" ..." if missing["count"] > 10 else "")
         lines.append(f"      INCOMPLETE: {missing['count']} event(s) the alerts reference are not in the package "
@@ -240,7 +253,7 @@ def _completeness(pkg: dict, verifier: ModuleType) -> tuple[dict, list[str]]:
         lines.append(f"      up to {missing['uncited_by_cap']} further contributing event(s) were not cited by the "
                      "alerts (WS-4's per-alert cap), so the package cannot name them; this does not make the "
                      "package incomplete")
-    return missing, lines
+    return not complete, why, lines
 
 
 class SealContext:
@@ -344,10 +357,7 @@ def verify_file(path: Path, verifier: ModuleType, require_complete: bool = False
                    f"  - {pkg.get('schema')} package carries no seals, so a trusted key (or --require-sealed) "
                    "cannot pass it; verify it without one to check its chain only"]
     chain = pkg.get("chain") or {}
-    missing, completeness = _completeness(pkg, verifier)
-    incomplete = not verifier.is_complete(missing)
-    n_bare = len(missing.get("alerts_without_evidence") or [])
-    why = f"{missing['count']} referenced event(s) missing, {n_bare} alert(s) citing no event"
+    incomplete, why, completeness = _completeness(pkg, verifier)
     if incomplete and require_complete:
         return 1, [f"FAIL  {path}: incomplete ({why}, --require-complete)", *completeness]
     tag = f" (INCOMPLETE: {why})" if incomplete else ""
@@ -366,14 +376,11 @@ def verify_file(path: Path, verifier: ModuleType, require_complete: bool = False
 def _verify_v2_file(path: Path, pkg: dict, verifier: ModuleType, require_complete: bool,
                     seals: SealContext | None, require_sealed: bool) -> tuple[int, list[str]]:
     chain = pkg.get("chain") or {}
-    missing, completeness = _completeness(pkg, verifier)
+    incomplete, why, completeness = _completeness(pkg, verifier)
     code, seal_failures, seal_report = _seal_lines(pkg, verifier, seals, require_sealed)
     if seal_failures:
         return 1, [f"FAIL  {path}: {len(seal_failures)} failure(s)", *[f"  - {f}" for f in seal_failures],
                    *seal_report]
-    incomplete = not verifier.is_complete(missing)
-    n_bare = len(missing.get("alerts_without_evidence") or [])
-    why = f"{missing['count']} referenced event(s) missing, {n_bare} alert(s) citing no event"
     if incomplete and require_complete:
         return 1, [f"FAIL  {path}: incomplete ({why}, --require-complete)", *completeness]
     tag = f" (INCOMPLETE: {why})" if incomplete else ""
