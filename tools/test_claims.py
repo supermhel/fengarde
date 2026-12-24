@@ -525,6 +525,27 @@ def recorded_date_must_be_iso():
 
 
 @case
+def recorded_impossible_date_fails():
+    t = make_tree()
+    edit_register(t, lambda rows: _first_manual(rows)["recorded"].update(date="2026-99-99"))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "recorded.date must be YYYY-MM-DD" in out, out
+
+
+@case
+def recorded_output_that_is_a_folder_fails():
+    t = make_tree()
+    edit_register(t, lambda rows: _first_manual(rows)["recorded"].update(output="."))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "recorded.output is not a file" in out, out
+
+
+@case
+def record_pending_is_empty():
+    assert not claims.RECORD_PENDING, f"no exemption may come back: {sorted(claims.RECORD_PENDING)}"
+
+
+@case
 def recorded_backtick_fails():
     t = make_tree()
     edit_register(t, lambda rows: _first_manual(rows)["recorded"].update(cmd="make `demo`"))

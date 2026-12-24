@@ -30,6 +30,7 @@ Only dependency: pyyaml.
 from __future__ import annotations
 
 import argparse
+import datetime
 import posixpath
 import re
 import sys
@@ -60,8 +61,16 @@ ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 # `manual` rows that may still lack `recorded` / `why_manual`. Empty: the last five exemptions (roadmap H1)
 # were removed on 2026-12-24. The check fails for a listed id that is no row, no longer manual, or has started
-# to carry `recorded` / `why_manual`; adding an id is not caught here and is a review matter.
+# to carry `recorded` / `why_manual`; an added id is caught by tools/test_claims.py, which wants the set empty.
 RECORD_PENDING: frozenset[str] = frozenset()
+
+
+def _real_date(text: str) -> bool:
+    try:
+        datetime.date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
 
 
 def _recorded_errors(root: Path, where: str, row: dict) -> list[str]:
@@ -85,7 +94,7 @@ def _recorded_errors(root: Path, where: str, row: dict) -> list[str]:
         errs.append(f"{where}: a manual row needs 'recorded' (date, cmd, output) for its last recorded run")
     else:
         date = str(rec.get("date", ""))
-        if not DATE_RE.match(date):
+        if not (DATE_RE.match(date) and _real_date(date)):
             errs.append(f"{where}: recorded.date must be YYYY-MM-DD, got {date!r}")
         if not str(rec.get("cmd") or "").strip():
             errs.append(f"{where}: recorded.cmd (the command that was run) is missing")
@@ -97,6 +106,8 @@ def _recorded_errors(root: Path, where: str, row: dict) -> list[str]:
             errs.append(f"{where}: recorded.output (where the run's output is kept) is missing")
         elif not (root / out).exists():
             errs.append(f"{where}: recorded.output does not exist: {out}")
+        elif not (root / out).is_file():
+            errs.append(f"{where}: recorded.output is not a file: {out}")
     if not str(why or "").strip():
         errs.append(f"{where}: a manual row needs 'why_manual': why no gate tier or CI job runs it, and the path to one")
     return errs
