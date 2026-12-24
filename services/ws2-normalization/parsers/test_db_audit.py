@@ -15,7 +15,7 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(SERVICES))
 
 from shared.ocsf import validate  # noqa: E402
-from parsers.db_audit import DbAuditParser  # noqa: E402
+from parsers.db_audit import DbAuditParser, _switches_role  # noqa: E402
 
 PARSER = DbAuditParser()
 
@@ -137,6 +137,11 @@ class TestDbAuditParser(unittest.TestCase):
             "/*!50100 SET ROLE admin */",
             "SELECT '/*'; SET ROLE admin",
             "SELECT [a; SET ROLE admin",
+            "SELECT ARRAY[ARRAY[1]]; SET ROLE admin; SELECT a[1]",
+            "SELECT 1; # note\nSET ROLE admin",
+            "SELECT 1 AS $$; SET ROLE admin; SELECT 1 AS $$",            # MySQL: "$$" is a name there
+            "SELECT E'\\'', 'x\\'; SET ROLE admin; SELECT '1'",            # PostgreSQL E'..' beside a plain string
+            "SELECT q'[']' FROM dual; SET ROLE admin; SELECT 'x'",       # Oracle
         ):
             with self.subTest(op=op):
                 event, matched, _ = _detect(op)
@@ -156,7 +161,7 @@ class TestDbAuditParser(unittest.TestCase):
             'SELECT 1 AS "a; SET ROLE admin"',
             "SELECT 1 AS `a; SET ROLE admin`",
             "SELECT 1 AS [a; SET ROLE admin]",
-            "SELECT $$ x; SET ROLE admin $$",
+            "SELECT $tag$ set role admin $tag$",
             "SELECT 1 -- ; SET ROLE admin",
             "--x; SET ROLE admin",
             "SELECT 1 /* ; SET ROLE admin */",
@@ -167,6 +172,40 @@ class TestDbAuditParser(unittest.TestCase):
                 event, matched, _ = _detect(op)
                 self.assertNotEqual(event["activity_id"], 5)
                 self.assertNotIn(PRIV_RULE, matched)
+
+    # Quotes and comments as at least one database reads them; {} takes the words put inside.
+    CONSTRUCTS = (
+        "'{}'", "'it''s {}'", "'a\\' {}'", "'c:\\'", "e'a\\' {}'", '"{}"', '"a\\"', "`{}`",
+        "[{}]", "[a]]b {}]", "array[array[1]]", "a[1]",
+        "1 # {}\n", "1 # '\n", "1 -- {}\n", "1 --{}\n", "1 --1",
+        "1 /* {} */", "1 /* a /* b */ {} */", "1 /* /* */", "1 /* ' */",
+        "$$ {} $$", "$tag$ ' {} $tag$", "q'[ ' {} ]'",
+    )
+
+    def test_a_switch_behind_any_two_constructs_alerts(self):
+        # One literal needs "\\" to escape, the other needs it not to: no database reads both, so none runs the switch.
+        escaping, literal = {"'a\\' {}'"}, {"'c:\\'", '"a\\"'}
+        for first in self.CONSTRUCTS:
+            for second in self.CONSTRUCTS:
+                if {first, second} & escaping and {first, second} & literal:
+                    continue
+                op = (f"SELECT {first.format('x')}, {second.format('x')}; SET ROLE admin; "
+                      "SELECT b[1] /* ' \" ` ] */").lower()
+                with self.subTest(op=op):
+                    self.assertTrue(_switches_role(op))
+
+    def test_words_inside_any_two_constructs_stay_quiet(self):
+        words = "set role admin"
+        for first in self.CONSTRUCTS:
+            for second in self.CONSTRUCTS:
+                op = f"SELECT {first.format(words)}, {second.format(words)}".lower()
+                with self.subTest(op=op):
+                    self.assertFalse(_switches_role(op))
+
+    def test_a_statement_end_inside_a_string_name_or_comment_stays_quiet(self):
+        for construct in ("'{}'", '"{}"', "`{}`", "[{}]", "1 /* {} */", "1 -- {}\n"):
+            with self.subTest(construct=construct):
+                self.assertFalse(_switches_role(f"select {construct.format('x; set role admin')}"))
 
     def test_a_permission_word_in_a_comment_is_not_understood(self):
         ops = ["ALTER TABLE t ADD x int -- y; deny select on t to b"]

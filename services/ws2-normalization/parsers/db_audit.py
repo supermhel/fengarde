@@ -21,7 +21,8 @@ a CASCADE, a backslash in a quoted value or an odd comment is still a privileged
 FOREIGN KEY, REFERENCES and CHECK are not in the grammar.
 
 SET ROLE and SET SESSION AUTHORIZATION at the start of any statement are privileged ops, however little of the rest is
-understood (_switches_role). SET ROLE NONE, RESET ROLE and SET SESSION AUTHORIZATION DEFAULT are not: they only go
+understood, in any of the ways a supported database could read the text (_switches_role). SET ROLE NONE, RESET ROLE and
+SET SESSION AUTHORIZATION DEFAULT are not: they only go
 back to the rights the login already had.
 
 Raw bus payload ``raw`` is a DB-audit event dict, e.g.::
@@ -34,7 +35,8 @@ from __future__ import annotations
 import json
 import re
 import time
-from typing import Optional
+from functools import lru_cache
+from typing import Iterator, NamedTuple, Optional
 
 from .base import Parser, SEV_INFO, SEV_BY_CATEGORY, status_from_outcome
 from .timeutil import to_epoch_ms
@@ -119,64 +121,128 @@ def _statements(sql: str) -> Optional[list[list[str]]]:
 
 
 # -- role switches -------------------------------------------------------------
-# The opposite bias to the allow-list above: what is not understood is stepped over, never a reason to give up.
+# The opposite bias to the allow-list above. The parser does not know which database wrote the line, and the
+# databases disagree about where a string, a quoted name or a comment ends. So the text is read once per way of
+# reading it (_READINGS), and a switch found by ANY of them counts.
 
-_SKIP = re.compile(r"\s+|/\*m?!\d*|\*/")   # /*! .. */ is executed by MySQL: only its markers are skipped
-_WORD = re.compile(r"\w+|::|.", re.DOTALL)
-_LINE_COMMENT = re.compile(r"--[^\r\n]*")
-
-
-def _enclosed(backslash_escapes: bool) -> list[tuple[str, re.Pattern]]:
-    esc = r"|\\." if backslash_escapes else ""
-    return [(start, re.compile(pattern, re.DOTALL)) for start, pattern in (
-        ("/*", r"/\*.*?\*/"),
-        ("'", r"'(?:[^'\\]|''" + (esc or r"|\\") + r")*'"),
-        ('"', r'"(?:[^"\\]|""' + (esc or r"|\\") + r')*"'),
-        ("`", r"`[^`]*`"),
-        ("[", r"\[(?:[^\]]|\]\])*\]"),
-        ("$$", r"\$\$.*?\$\$"),
-    )]
+class _Reading(NamedTuple):
+    hash_comment: bool = False    # "#" starts a comment (MySQL)
+    dash_any: bool = True         # "--x" is a comment too; MySQL wants a space after "--"
+    escapes: bool = False         # backslash escapes in every quoted value; else only in PostgreSQL's E'..'
+    nested: bool = False          # /* /* */ */ (PostgreSQL, SQL Server)
+    bracket_name: bool = False    # [..] is a quoted name; else brackets are array syntax, which holds no ";"
+    dollar: bool = False          # $tag$..$tag$ is a string
+    executable: bool = False      # /*! .. */ is executed (MySQL)
+    q_quote: bool = False         # q'[..]' (Oracle)
 
 
-# A backslash in a quoted value is an escape in MySQL and a plain character in standard SQL: both are read.
-_ENCLOSED = (_enclosed(False), _enclosed(True))
+_READINGS = (
+    _Reading(nested=True, dollar=True),                                          # PostgreSQL
+    _Reading(nested=True, dollar=True, escapes=True),                            # .. with escape strings on
+    _Reading(hash_comment=True, dash_any=False, escapes=True, executable=True),  # MySQL, MariaDB
+    _Reading(hash_comment=True, dash_any=False, executable=True),                # .. NO_BACKSLASH_ESCAPES
+    _Reading(nested=True, bracket_name=True),                                    # SQL Server
+    _Reading(bracket_name=True),                                                 # SQLite
+    _Reading(q_quote=True),                                                      # Oracle, DB2
+    # No single database: a collector may join lines from several into one field.
+    _Reading(hash_comment=True, nested=True, bracket_name=True, dollar=True),
+    _Reading(hash_comment=True, escapes=True, bracket_name=True, dollar=True),
+    _Reading(dash_any=False, dollar=True, q_quote=True),
+    _Reading(hash_comment=True, dash_any=False, escapes=True, dollar=True, q_quote=True),
+)
+
+_HEAD = 6   # no role switch needs more leading tokens than this
+_COMMENT_EDGE = re.compile(r"/\*|\*/")
 
 
-def _lenient_statements(sql: str, enclosed: list[tuple[str, re.Pattern]]) -> list[list[str]]:
-    out: list[list[str]] = [[]]
-    unclosed: set[str] = set()   # no second search for a closer that is missing: keeps this linear
-    pos = 0
+@lru_cache(maxsize=None)   # at most 2**8 readings
+def _token_pattern(how: _Reading) -> re.Pattern:
+    """One token as ``how`` reads it. An unclosed string or comment runs to the end: that database runs nothing after
+    it, and the other readings have their own say. So no pattern ever searches twice, and reading stays linear."""
+    skip = [r"\s+"]
+    if how.executable:
+        skip.append(r"/\*m?!\d*|\*/")
+    if how.hash_comment:
+        skip.append(r"\#[^\r\n]*")
+    skip.append(r"--[^\r\n]*" if how.dash_any else r"--(?=\s|$)[^\r\n]*")
+    if not how.nested:
+        skip.append(r"/\*.*?(?:\*/|$)")
+    string = []
+    if how.dollar:
+        string.append(r"(?<!\w)\$(?P<tag>(?:[^\W\d]\w*)?)\$.*?(?:\$(?P=tag)\$|$)")
+    if how.q_quote:
+        string.append(r"(?<![^\W_])n?q'(?:\[.*?(?:\]'|$)|\{.*?(?:\}'|$)|\(.*?(?:\)'|$)|<.*?(?:>'|$)"
+                      r"|(?P<delim>.).*?(?:(?P=delim)'|$))")
+
+    def quoted(q: str) -> str:
+        if how.escapes:
+            return rf"{q}[^{q}\\]*(?:(?:{q}{q}|\\.)[^{q}\\]*)*(?:{q}|\\?$)"
+        return rf"{q}[^{q}]*(?:{q}{q}[^{q}]*)*(?:{q}|$)"
+
+    if not how.escapes:   # PostgreSQL's E'..' takes backslash escapes whatever the setting
+        string.append(r"(?<![^\W_])e'[^'\\]*(?:(?:''|\\.)[^'\\]*)*(?:'|\\?$)")
+    string += [quoted("'"), quoted('"'), r"`[^`]*(?:``[^`]*)*(?:`|$)"]
+    if how.bracket_name:
+        string.append(r"\[[^\]]*(?:\]\][^\]]*)*(?:\]|$)")
+    groups = [f"(?P<skip>{'|'.join(skip)})", f"(?P<string>{'|'.join(string)})"]
+    if how.nested:
+        groups.append(r"(?P<nest>/\*)")
+    groups.append(r"(?P<word>\w+|::|.)")
+    return re.compile("|".join(groups), re.DOTALL)
+
+
+def _readings_for(sql: str) -> set[_Reading]:
+    """The readings that can differ on this text: a way of reading "#" says nothing about a line without one."""
+    return {_Reading(hash_comment=how.hash_comment and "#" in sql, dash_any=how.dash_any or "--" not in sql,
+                     escapes=how.escapes and "\\" in sql, nested=how.nested and "/*" in sql,
+                     bracket_name=how.bracket_name and "[" in sql, dollar=how.dollar and "$" in sql,
+                     executable=how.executable and "/*" in sql, q_quote=how.q_quote and "q'" in sql)
+            for how in _READINGS}
+
+
+def _statement_heads(sql: str, pattern: re.Pattern) -> Iterator[list[str]]:
+    """The first tokens of every statement, as one reading (``pattern``) splits the text."""
+    head: list[str] = []
+    depth = pos = 0   # depth of array brackets: they hold no ";"
+    last_close = sql.rfind("]")   # ... unless nothing is left that could close them
     while pos < len(sql):
-        m = _SKIP.match(sql, pos)
-        if not m and sql.startswith("--", pos) and (not out[-1] or not sql[pos + 2:pos + 3].strip()):
-            m = _LINE_COMMENT.match(sql, pos)
-        if m:
-            pos = m.end()
-            continue
-        for start, pattern in enclosed:
-            if start not in unclosed and sql.startswith(start, pos):
-                m = pattern.match(sql, pos)
-                if m:
+        m = pattern.match(sql, pos)
+        assert m   # "." with DOTALL matches any character
+        kind, text, pos = m.lastgroup, m.group(), m.end()
+        if kind == "nest":
+            level, pos = 1, len(sql)
+            for edge in _COMMENT_EDGE.finditer(sql, m.end()):
+                level += 1 if edge.group() == "/*" else -1
+                if not level:
+                    pos = edge.end()
                     break
-                unclosed.add(start)
-        if m:
-            if m.group()[:2] != "/*":
-                out[-1].append("'")
-        else:
-            m = _WORD.match(sql, pos)
-            assert m   # "." with DOTALL matches any character
-            if m.group() == ";":
-                out.append([])
-            else:
-                out[-1].append(m.group())
-        pos = m.end()
-    return out
+            continue
+        if kind == "skip":
+            continue
+        # "--x" where a statement should start runs nowhere: a comment, or a syntax error in MySQL.
+        if text == "-" and not head and sql[pos:pos + 1] == "-":
+            end = sql.find("\n", pos)
+            pos = end if end >= 0 else len(sql)
+            continue
+        if text == ";" and (not depth or pos > last_close):
+            yield head
+            head, depth = [], 0
+            continue
+        if text == "[":
+            depth += 1
+        elif text == "]" and depth:
+            depth -= 1
+        if len(head) < _HEAD:
+            head.append("'" if kind == "string" else text)
+    yield head
 
 
 def _switches_role(sql: str) -> bool:
-    """Does any statement begin by switching whose permissions apply?"""
-    for enclosed in _ENCLOSED:
-        for t in _lenient_statements(sql, enclosed):
+    """Does any statement, in any reading, begin by switching whose permissions apply?"""
+    if "set" not in sql or ("role" not in sql and "authorization" not in sql):
+        return False
+    for how in _readings_for(sql):
+        for t in _statement_heads(sql, _token_pattern(how)):
             if t[:1] != ["set"]:
                 continue
             i = 1
