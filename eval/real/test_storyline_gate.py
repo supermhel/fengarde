@@ -31,6 +31,7 @@ import functools
 import hashlib
 import io
 import json
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -87,6 +88,10 @@ def _correlate(alerts):
 
 
 sg.rl.correlate = _correlate
+# The order controls run ws8 again for every storyline and have their own test (test_storyline_order_controls.py, which
+# puts them back); here they are given no case, so the result keeps its shape.
+ORDER_CONTROLS = sg.order_controls
+sg.order_controls = lambda _cases, attacks: ORDER_CONTROLS([], attacks)
 # The simulated captures are dated in the past (ws4 drops future events), before the plan was fixed.
 PLAN_SINCE, sg.PLAN_SINCE_MS = sg.PLAN_SINCE_MS, 0
 # Each capture gets a new Detector (new state); only the parsed rule files are shared.
@@ -223,6 +228,52 @@ def windows_capture(tmp: Path) -> Path:
     return kit.build_capture(tmp / "windows", "KITHOST-A", churn_units=0, deep_chains=0, swap_shapes=False)[0]
 
 
+def test_labels(tmp: Path, win: dict, real: dict, folder: Path):
+    """The label is the recording's own: two values allowed, anything else refused, two machines keep two labels."""
+    convs = conversations(**PLAN_NET)
+
+    def loaded(name, **more):
+        return sg.load_network(write(tmp / name, zeek_logs(convs), {**truth_doc(convs), "simulated": False, **more}), 0)
+
+    def refused(call) -> str:
+        try:
+            call()
+        except ValueError as exc:
+            return str(exc)
+        return ""
+
+    for i, label in enumerate((sg.REAL_LABEL, sg.CLOUD_LABEL)):
+        got = loaded(f"label-{i}", label=label)
+        check(got["label"] == label and sg.grade([], [got])["label"] == label, f"a network recording says {label!r}")
+    cloud = {**real, "label": sg.CLOUD_LABEL}
+    both = sg.grade([win], [cloud])["label"]
+    check(both == f"process_tree: {sg.REAL_LABEL}; network_flow: {sg.CLOUD_LABEL}", f"each half keeps its label ({both})")
+    for i, more in enumerate(({}, {"label": "real recording, independent"}, {"label": ["x"]})):
+        why = refused(lambda: loaded(f"bad-label-{i}", **more))
+        check(sg.REAL_LABEL in why and sg.CLOUD_LABEL in why and "real recording, independent" not in why,
+              f"NEGATIVE: a real network recording with label {more} is refused ({why})")
+    check(refused(lambda: sg.load_network(write(tmp / "bad-sim", zeek_logs(convs),
+                                                {**truth_doc(convs), "label": "independent"}), 0)) != "",
+          "NEGATIVE: a wrong label is refused on made-up data too")
+
+    def windows_saying(name, label):
+        out = tmp / name
+        shutil.copytree(folder, out)
+        env = json.loads((out / "environment.json").read_text(encoding="utf-8-sig"))
+        (out / "environment.json").write_text(json.dumps({**env, "label": label}), encoding="utf-8")
+        sums = out / "SHA256SUMS.txt"
+        sums.write_text("".join(
+            f"{hashlib.sha256((out / line.split(maxsplit=1)[1].strip().lstrip('*')).read_bytes()).hexdigest()}  "
+            f"{line.split(maxsplit=1)[1].strip().lstrip('*')}\n"
+            for line in sums.read_text(encoding="utf-8-sig").splitlines() if line.strip()), encoding="ascii")
+        return windows(out)
+
+    check(windows(folder)["meta"]["label"] == sg.REAL_LABEL, "a Windows capture without a label is own lab")
+    check(windows_saying("win-cloud", sg.CLOUD_LABEL)["meta"]["label"] == sg.CLOUD_LABEL, "a Windows capture's own label")
+    why = refused(lambda: windows_saying("win-bad", "independent"))
+    check(sg.CLOUD_LABEL in why, f"NEGATIVE: a wrong Windows label is refused ({why})")
+
+
 def test_gate(tmp: Path, folder: Path):
     win = windows(folder)
 
@@ -252,10 +303,12 @@ def test_gate(tmp: Path, folder: Path):
                                    "network_flow": {"planned": NET_LINKS, "gradable": NET_LINKS}},
           f"planned links beside gradable ones ({res['planned_links']})")
     truth = net["truth"]
-    real = {**net, "truth": sg.nt.FlowTruth(truth.source_sha256, truth.reader, False, truth.storylines, truth.conversations)}
+    real = {**net, "label": sg.REAL_LABEL, "truth": sg.nt.FlowTruth(
+        truth.source_sha256, truth.reader, False, truth.storylines, truth.conversations)}
     unflagged = {**win, "meta": {**win["meta"], "simulated": False}}
     check(sg.grade([unflagged], [real])["label"] == sg.REAL_LABEL and sg.grade([win], [real])["label"] == "simulated",
           "real captures are labelled own lab, not independent; one simulated half makes it simulated")
+    test_labels(tmp, unflagged, real, folder)
     print("simulated, both bases:", json.dumps({k: res["gate"][k] for k in ("verdict", "max_storyline_share", "key_shuffle")}))
 
     only, collapsed, case = alone(net)

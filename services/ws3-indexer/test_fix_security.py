@@ -12,6 +12,7 @@ Covered:
     rejected (resolve -> None; no backward-compat unsigned path), and
     RedisSessionStore refuses to construct without FENGARDE_SESSION_SECRET
     set. Live-Redis-gated.
+  * Session tokens -- a failing session store names no token in the log, the audit list or the answer.
   * FIX 6 -- require_auth_or_die exits with code 1 when FENGARDE_REQUIRE_AUTH
     is on but auth is incomplete; no-ops otherwise.
   * FIX L4 -- per-IP rate limiter is a no-op when disabled and returns 429
@@ -19,12 +20,15 @@ Covered:
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import subprocess
 import sys
 import threading
 import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -35,6 +39,9 @@ sys.path.insert(0, str(HERE.parent))
 import triage_api  # noqa: E402
 from shared.outbound_http import no_redirect_urlopen  # noqa: E402
 import shared.sessions as sessions  # noqa: E402
+from shared.testkit_redis import FakeSessionRedis  # noqa: E402
+from shared.users import UserStore  # noqa: E402
+from storage.memory import MemoryStore  # noqa: E402
 
 FAILS: list[str] = []
 
@@ -108,14 +115,16 @@ def test_sign_is_secret_and_content_dependent():
         d2 = {"username": "alice", "role": "admin", "expires_at": "999"}  # same
         d3 = {"username": "alice", "role": "admin", "expires_at": "998"}  # tampered
         # deterministic for identical content
-        check(sessions._sign(d1) == sessions._sign(d2),
+        check(sessions._sign(d1, "k") == sessions._sign(d2, "k"),
               "_sign must be deterministic for identical session data")
         # changes when the data changes
-        check(sessions._sign(d1) != sessions._sign(d3),
+        check(sessions._sign(d1, "k") != sessions._sign(d3, "k"),
               "_sign must change when the session data changes (signature must bind the data)")
+        check(sessions._sign(d1, "k") != sessions._sign(d1, "k2"),
+              "_sign must change with the row's key (signature must bind the key)")
         # changes when the secret changes (constant-time compare fails -> reject)
         other = sessions._sign.__globals__["hmac"]
-        check(not other.compare_digest(sessions._sign(d1), sessions._sign(d3)),
+        check(not other.compare_digest(sessions._sign(d1, "k"), sessions._sign(d3, "k")),
               "a tampered signature must not compare-equal the real one")
     finally:
         os.environ.pop("FENGARDE_SESSION_SECRET", None)
@@ -144,7 +153,7 @@ def test_forged_redis_session_rejected():
     store = sessions.RedisSessionStore(url=os.getenv("REDIS_URL"), ttl_s=900)
     try:
         token = store.create("mallory", "admin", "*")
-        key = "fengarde:session:" + token
+        key = sessions._redis_key(token)
         # Forge: overwrite the row to claim admin with a KNOWN-INVALID signature.
         # A real attacker cannot compute _sign (no server secret), so any
         # hand-written/mismatched `sig` must be rejected.
@@ -166,16 +175,16 @@ def test_forged_redis_session_rejected():
         # unsigned path -- a legacy row with NO sig must be REJECTED, not
         # silently accepted (accepting it would let an attacker who can write
         # to Redis directly just omit `sig` and bypass signing entirely).
-        store.r.delete("fengarde:session:" + t2)
+        store.r.delete(sessions._redis_key(t2))
         legacy = {"username": "bob", "role": "viewer", "tenant_id": "acme",
                   "expires_at": str(__import__("time").time() + 1000),
                   "csrf_token": "c"}
-        store.r.hset("fengarde:session:" + t2, mapping=legacy)
+        store.r.hset(sessions._redis_key(t2), mapping=legacy)
         check(store.resolve(t2) is None,
               "a legacy (unsigned) session row must be rejected -- signing "
               "has no backward-compat bypass")
     finally:
-        store.r.delete("fengarde:session:" + token)
+        store.r.delete(sessions._redis_key(token))
         os.environ.pop("FENGARDE_SESSION_SECRET", None)
         os.environ.pop("FENGARDE_SESSION_BACKEND", None)
 
@@ -193,6 +202,46 @@ def test_redis_session_store_refuses_without_secret():
                      "per-process random fallback)")
     except RuntimeError:
         pass
+
+
+def test_failing_session_store_logs_no_token():
+    """redis-py puts the start of the failed command into the text of a pipeline error, and WS-3 logs that text."""
+    class _Full(FakeSessionRedis):
+        def execute(self):
+            raise RuntimeError(f"Command # 1 ({self.sent[-2][:100]}) of pipeline caused error: OOM")
+
+    minted, entries = [], []
+    real_urlsafe = sessions.secrets.token_urlsafe
+    users = UserStore(":memory:")
+    users.create_user("alice", "pw-alice-1", role="analyst", tenant_id="acme")
+    store = object.__new__(sessions.RedisSessionStore)
+    store.ttl_s, store.r = 3600, _Full()
+    audit_log = type("AuditList", (), {"record": lambda self, **entry: entries.append(entry)})()
+    os.environ["FENGARDE_SESSION_SECRET"] = "unit-test-secret"
+    out = io.StringIO()
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), triage_api.make_handler(
+        MemoryStore(), users_db=users, sessions=store, audit_log=audit_log))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        sessions.secrets.token_urlsafe = lambda n: minted.append(real_urlsafe(n)) or minted[-1]
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{srv.server_address[1]}/auth/login", method="POST",
+            data=json.dumps({"username": "alice", "password": "pw-alice-1"}).encode(),
+            headers={"Content-Type": "application/json"})
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            try:
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    code, answer = resp.status, resp.read().decode()
+            except urllib.error.HTTPError as e:
+                code, answer = e.code, e.read().decode()
+    finally:
+        sessions.secrets.token_urlsafe = real_urlsafe
+        os.environ.pop("FENGARDE_SESSION_SECRET", None)
+        srv.shutdown(); srv.server_close()
+    check(code == 500 and "of pipeline caused error" in out.getvalue(), f"control: the error text is logged ({code})")
+    check(len(minted) == 2, f"control: one session token and one CSRF token, got {len(minted)}")
+    check(not any(t in out.getvalue() + answer + repr(entries) for t in minted),
+          "a failing session store must name no token in the log, the answer or the audit list")
 
 
 # -- FIX 6: require_auth_or_die ------------------------------------------------
@@ -252,6 +301,7 @@ def main():
     test_sign_is_secret_and_content_dependent()
     test_forged_redis_session_rejected()
     test_redis_session_store_refuses_without_secret()
+    test_failing_session_store_logs_no_token()
     test_require_auth_or_die_missing_key_exits_1()
     test_require_auth_or_die_noop_without_env()
     test_rate_limit_is_noop_when_off()

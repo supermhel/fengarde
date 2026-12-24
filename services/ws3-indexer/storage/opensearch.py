@@ -608,7 +608,7 @@ class OpenSearchStore(StorageAdapter):
             return None
         return index, source
 
-    def find_alerts(self, alert_ids) -> list[dict]:
+    def find_alerts(self, alert_ids, *, tenant_id: str | None = None) -> list[dict]:
         """Bulk cross-index lookup by id across all daily alerts-* indices
         (review-fix, 2026-09-04) via a single `terms` query -- one round
         trip for a whole incident's member-alert set, not one _search per
@@ -619,11 +619,18 @@ class OpenSearchStore(StorageAdapter):
         oversize the fetch and sort by time desc so, per id, the FIRST hit
         encountered is the newest -- same "newest wins" contract as
         find_alert's single-id lookup, just deduped across one bulk result
-        instead of one size-1 search per id."""
+        instead of one size-1 search per id. `tenant_id` is part of the query,
+        so it filters before the size limit and the dedup."""
         wanted = list({str(a) for a in alert_ids})
         if not wanted:
             return []
-        body = {"size": len(wanted) * 4, "query": {"terms": {"_id": wanted}},
+        query: dict = {"terms": {"_id": wanted}}
+        if tenant_id is not None:
+            tenant: dict = {"term": {"tenant_id": tenant_id}}
+            if tenant_id == "default":  # may be stored without the field, see _list
+                tenant = {"bool": {"should": [tenant, {"bool": {"must_not": [{"exists": {"field": "tenant_id"}}]}}]}}
+            query = {"bool": {"filter": [query, tenant]}}
+        body = {"size": len(wanted) * 4, "query": query,
                 "sort": [{"time": {"order": "desc", "unmapped_type": "long"}}]}
         try:
             result = self._request("POST", "/alerts-*/_search", body)

@@ -189,6 +189,8 @@ echo "== ws8 window backend: redis-sentinel/redis select the Redis-backed counte
 $PY services/ws8-correlation/test_window_backend.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws8 shared correlator state: tactics/scores/members survive a restart and converge across replicas (one incident id, no double-mint) =="; LAST_HEADER="== ws8 shared correlator state =="
 $PY services/ws8-correlation/test_shared_state.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws8 track bounds: entries and calls per alert stay flat past the member cap; redelivery, late alerts and two interleaved replicas give the same incident =="; LAST_HEADER="== ws8 track bounds =="
+$PY services/ws8-correlation/test_track_bounds.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
 echo "== ws8 timeline (owner decision WS-8 B, 2026-10-14): read-side time order of an incident's member alerts =="; LAST_HEADER="== ws8 timeline (owner decision WS-8 B, 2026-10-14): read-side time order of an incident's member alerts =="
 $PY services/ws8-correlation/test_timeline.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -588,6 +590,8 @@ $PY services/ws2-normalization/test_syslog_udp_routing.py || { fail=1; FAILED="$
 $PY services/ws2-normalization/test_siemens_syslog_e2e.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws2 RFC 5424 syslog headers (shared reader; same brute-force alert as RFC 3164) =="; LAST_HEADER="== ws2 RFC 5424 syslog headers =="
 $PY services/ws2-normalization/test_rfc5424.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws2 event time without a year or a readable date (RFC 3164 over New Year, 29 February; receipt time, never the parser's clock) =="; LAST_HEADER="== ws2 event time without a year or a readable date =="
+$PY services/ws2-normalization/test_syslog_new_year.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== M4.5 parser plugin discovery (entry points, additive, collision-safe) =="; LAST_HEADER="== M4.5 parser plugin discovery (entry points, additive, collision-safe) =="
 $PY services/ws2-normalization/parsers/test_plugins.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -695,6 +699,9 @@ $PY eval/llm_triage/test_llm_triage_eval.py || { fail=1; FAILED="${FAILED} ${LAS
 echo
 echo "== ws5 triage window-context experiment (protocol statistics, prompts, pinned cases, runner) =="; LAST_HEADER="== ws5 triage window-context experiment =="
 $PY eval/llm_triage/context/test_context_eval.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== ws5 triage unseen set (frozen hash, raw input replayed, leak and distance checks, one-run guard) =="; LAST_HEADER="== ws5 triage unseen set =="
+$PY eval/llm_triage/unseen/test_unseen_set.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ws1 syslog UDP listener (v0.2) =="; LAST_HEADER="== ws1 syslog UDP listener (v0.2) =="
 $PY services/ws1-collectors/test_syslog_udp.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -913,6 +920,9 @@ $PY eval/real/test_rd1_capture_grade.py || { fail=1; FAILED="${FAILED} ${LAST_HE
 echo
 echo "== Storyline split and network_flow truth for real captures: forged flow keys grade wrong, shuffled keys collapse, missing/ambiguous/unlisted truth never counts as correct (SIMULATED captures) =="; LAST_HEADER="== storyline split and network_flow truth (simulated captures) =="
 $PY eval/real/test_storyline_gate.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== Order controls on real captures: a linker that ignores keys, takes the earlier event as cause or drops direction turns them red, equal times are not testable, network_flow is no evidence for direction (SIMULATED captures) =="; LAST_HEADER="== order controls on captures (simulated captures) =="
+$PY eval/real/test_storyline_order_controls.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== process link gaps, D9 and D10: one process with several alerts stays unlinked, clones under one host name can link across machines (KNOWN GAPS pinned on made-up records) =="; LAST_HEADER="== process link gaps (D9, D10) =="
 $PY eval/real/test_process_link_gaps.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

@@ -203,8 +203,9 @@ Read these before you quote a result.
 - **Synthetic data.** The one-minute path, the twin storylines, the scorecard and the causal-link gate
   all run on data written by the project. No number on this page comes from real production traffic;
   [SSOT.md](../../SSOT.md) says which fixtures are real captures and which are derived.
-- **Laptop-scale capacity.** Throughput was measured on one contended laptop and on GitHub-hosted
-  4-vCPU CI runners, never on server hardware. On the laptop (Intel
+- **Laptop-scale capacity.** Throughput was measured on one contended laptop, on GitHub-hosted
+  4-vCPU CI runners and, without Docker, Redis or OpenSearch and with evidence sealing off, on one
+  shared 4-vCPU cloud machine, never on server hardware. On the laptop (Intel
   i5-8365U, 8 vCPU, 7.9 GB Docker VM): about 150 events/s for 12 minutes with one detection replica (event-path lag flat only for the
   first 6 minutes, so not a flat hold), 100
   events/s sustained with three. On the CI runners (two WS-2 and three detection replicas), one run
@@ -223,7 +224,8 @@ Read these before you quote a result.
   it unless `--allow-unsealed` is given), and superseded is not signed: whoever holds the file can relabel
   a rolled-back block sealed, so sealed means a version FENGARDE recorded, not the newest one.
 - **Stub AI in the demos.** The one-minute path and the twin use the deterministic offline stub, not a
-  model. Real triage needs a local Ollama (`OLLAMA_URL`).
+  model. A model's verdict needs a local Ollama (`OLLAMA_URL`), and all four models measured miss the quality bar
+  ([RESULTS.md](../../eval/llm_triage/RESULTS.md)).
 - **The console on the project page runs on a recording** of a lab run (plus a generated, synthetic
   AI-to-OT chain), not on live data. The site's counts and rule list are generated from the repository
   by `tools/build_site.py` and checked in the gate (claim row `page-rule-count`, PASS).

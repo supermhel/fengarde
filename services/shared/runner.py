@@ -341,7 +341,8 @@ def _make_health_handler(service_name: str, state: "HealthState | None" = None,
                     try:
                         payload["extra"] = extra_metrics_fn()
                     except Exception as exc:  # a broken provider must not break /metrics
-                        payload["extra_error"] = str(exc)
+                        payload["extra_error"] = type(exc).__name__  # the text can name a host: log only
+                        _warn_once("metrics", exc)
                 return self._send(200, payload)
             if path == "/metrics/prom":
                 extra = None
