@@ -10,8 +10,11 @@ Run: python services/shared/test_log.py
 from __future__ import annotations
 
 import io
+import json
 import os
 import sys
+import threading
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -74,7 +77,42 @@ def test_unknown_level_env_falls_back_to_info():
     check(len(lines) == 1, f"unrecognized FENGARDE_LOG_LEVEL must fall back to info gate, got {len(lines)} lines")
 
 
+class _PiecewisePipe(io.StringIO):
+    """A write that lands in two parts, as a long line into a full pipe does."""
+
+    def write(self, s):
+        super().write(s[: len(s) // 2])
+        time.sleep(0.001)
+        return super().write(s[len(s) // 2:])
+
+
+def test_threads_do_not_run_lines_together():
+    buf = _PiecewisePipe()
+    old_stdout = sys.stdout
+    sys.stdout = buf
+    try:
+        logger = log_mod.get_logger("test-svc")
+        threads = [threading.Thread(target=lambda: [logger.error("m") for _ in range(20)])
+                   for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    finally:
+        sys.stdout = old_stdout
+    broken = 0
+    lines = buf.getvalue().splitlines()
+    for line in lines:
+        try:
+            json.loads(line)
+        except ValueError:
+            broken += 1
+    check(len(lines) == 160 and not broken,
+          f"160 whole lines from 8 threads, got {len(lines)} lines, {broken} broken")
+
+
 def run():
+    test_threads_do_not_run_lines_together()
     test_default_level_emits_info_and_above_not_debug()
     test_warn_level_gates_out_info_and_debug()
     test_debug_level_emits_everything()
