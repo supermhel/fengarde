@@ -3,8 +3,9 @@
 **Result: the bar is missed, 6 of 54 correct.** Details in [Result](#result). The sections before
 "Deviations" were written before any case was sent to the model.
 
-Written on 2026-12-24 and committed before any of the 54 cases was sent to this model. The commit that
-adds this file is the code state of the run (`provenance.git_head` in the result file).
+Written on 2026-12-24 and committed before any of the 54 cases was sent to this model. Commit `37b3a396`
+added this file; the first attempt ran on it. The run that counts was made on the next commit, `26dc53c7`
+(`provenance.git_head` in the result file), which changes only this file: it records the broken first attempt.
 
 **The first complete run counts.** A fail is a valid result.
 
