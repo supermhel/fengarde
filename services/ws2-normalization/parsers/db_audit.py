@@ -25,8 +25,9 @@ understood, in any of the ways a supported database could read the text (_switch
 SET SESSION AUTHORIZATION DEFAULT are not: they only go
 back to the rights the login already had.
 
-Long text is not read: over _MAX_ROLE_READ characters the words SET and ROLE (or AUTHORIZATION) alone make it a
-privileged op; over _MAX_READ the keyword classification applies. The message then says it was too long to read.
+Long text is not read. Over _MAX_ROLE_READ characters, text with the words SET and ROLE (or AUTHORIZATION) is a
+privileged op unless it is plainly one statement that does not start with SET (_may_switch_unread). Over _MAX_READ the
+keyword classification applies. In both cases the message says it was too long to read.
 The known limits of this parser are listed in ../INTERFACE.md.
 
 Raw bus payload ``raw`` is a DB-audit event dict, e.g.::
@@ -257,6 +258,22 @@ def _names_a_switch(sql: str) -> bool:
     return bool(_SET_WORD.search(sql)) and any(w.search(sql) for w in _ROLE_WORDS)
 
 
+# Comments that end at the same place in every reading (no "/*" inside, not MySQL's /*!), then the first word.
+_FIRST_WORD = re.compile(r"(?:/\*(?!!|m!)[^*/]*(?:(?:\*(?!/)|/(?!\*))[^*/]*)*\*/\s*){0,8}([a-z]+)")
+
+
+def _may_switch_unread(sql: str) -> bool:
+    """For text too long to read. Every reading splits statements at ";" only, so without one before the end there is
+    one statement, and if that starts with a word other than SET, no reading would find a switch in it."""
+    first = _FIRST_WORD.match(sql)
+    return ";" in sql.rstrip("; \t\r\n") or not first or first.group(1) == "set"
+
+
+def _too_long_to_tell(sql: str) -> bool:
+    """A role switch cannot be ruled out, as the text is too long to read for one."""
+    return len(sql) > _MAX_ROLE_READ and _names_a_switch(sql) and _may_switch_unread(sql)
+
+
 def _switches_role(sql: str) -> bool:
     """Does any statement, in any reading, begin by switching whose permissions apply?"""
     if not _names_a_switch(sql):
@@ -474,8 +491,8 @@ class _Statement:
 
 def _by_statement(operation: str) -> Optional[tuple[int, int]]:
     """(activity_id, severity) read from the statement(s), or None to keep the keyword classification."""
-    if _names_a_switch(operation) and (len(operation) > _MAX_ROLE_READ or _switches_role(operation)):
-        return 5, SEV_BY_CATEGORY["privilege"]   # too long to read counts as a switch
+    if _too_long_to_tell(operation) or (len(operation) <= _MAX_ROLE_READ and _switches_role(operation)):
+        return 5, SEV_BY_CATEGORY["privilege"]
     if len(operation) > _MAX_READ:
         return None
     statements = _statements(operation)
@@ -529,7 +546,7 @@ class DbAuditParser(Parser):
                5: "ran a privileged op on"}[activity_id]
         message = f"{rec.get('operation') or 'DB op'}: {user or '?'} {verb} " \
                   f"{db_object or 'database'}"
-        if len(operation) > _MAX_READ or (len(operation) > _MAX_ROLE_READ and _names_a_switch(operation)):
+        if len(operation) > _MAX_READ or _too_long_to_tell(operation):
             message += " (statement too long to read)"
 
         event = self.base_event(

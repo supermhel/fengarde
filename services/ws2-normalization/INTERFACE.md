@@ -108,8 +108,10 @@ Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by def
 - `windows_eventlog` → Authentication (3002) / Kernel-Process (1002) / Account Change (3003), sector common
 - `db_audit` → Datastore Activity (6005), sector bank. Reads only the `operation` field. Limits: a bare command tag
   such as `ALTER TABLE` is a privileged op, as nothing says what it changed; so are `FOREIGN KEY`, `REFERENCES`,
-  `CHECK`, `CASCADE` and other clauses it does not know. Over 384 characters a statement is not read for a role switch:
-  the words SET and ROLE (or AUTHORIZATION) then raise the alert, whether or not it switches a role. Over 2048
+  `CHECK`, `CASCADE` and other clauses it does not know. Over 384 characters a text is not read for a role switch.
+  Holding the words SET and ROLE (or AUTHORIZATION), it then raises the alert, whether or not it switches a role, if it
+  has a `;` before its end (also one inside a string or a comment), or does not start with a word, or starts with
+  `SET`. Up to eight plain `/* */` comments before the first word are allowed for. Over 2048
   characters a structure change is not read, so a long `ALTER` alerts. Some quotings of a setting name are not
   recognised. A role switch made by a function call or inside a routine body is not necessarily seen. Not checked
   against logs from a real database.

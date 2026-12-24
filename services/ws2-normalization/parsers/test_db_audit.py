@@ -5,6 +5,7 @@ Run with:
 """
 from __future__ import annotations
 
+import random
 import sys
 import time
 import unittest
@@ -261,7 +262,7 @@ class TestDbAuditParser(unittest.TestCase):
             self.assertIn(PRIV_RULE, _detect(op)[1])   # these alert at any length
 
     def test_a_statement_too_long_to_read_alerts_and_says_so(self):
-        long_switch_words = "SELECT '" + "x" * db_audit._MAX_ROLE_READ + " set role'"   # quiet if it were read
+        long_switch_words = "SELECT '" + "x" * db_audit._MAX_ROLE_READ + "; set role'"   # quiet if it were read
         with mock.patch.object(db_audit, "_switches_role", side_effect=AssertionError("read")):
             event, matched, _ = _detect(long_switch_words)
         self.assertIn(PRIV_RULE, matched)
@@ -274,6 +275,65 @@ class TestDbAuditParser(unittest.TestCase):
                 self.assertEqual(_detect(op)[0]["activity_id"], activity)
         with mock.patch.object(db_audit, "_statements", side_effect=AssertionError("read")):
             self.assertIn("too long to read", _detect("SELECT " + "a, " * 1000 + "b")[0]["message"])
+
+    def test_long_honest_statements_do_not_alert(self):
+        orm = ("UPDATE users SET " + ", ".join(f'"column_{i}" = ${i}' for i in range(1, 22))
+               + ', "role" = $22 WHERE "users"."id" = $23')
+        insert = ('INSERT INTO "users" ("id", "role", "set") VALUES '
+                  + ", ".join(f"({i}, 'member', 'x')" for i in range(28)))
+        create = ("CREATE TABLE members (" + ", ".join(f"attribute_{i} varchar(40)" for i in range(18))
+                  + ", role text, team int REFERENCES teams (id) ON DELETE SET NULL)")
+        for op, activity in ((orm, 3), (insert, 2), (create, 4), (orm + ";\n", 3),
+                             ("/* app:web */ " + orm, 3), ("WITH x AS (SELECT 1) " + orm, 3)):
+            with self.subTest(op=op[:40]):
+                self.assertGreater(len(op), db_audit._MAX_ROLE_READ)
+                event, matched, _ = _detect(op)
+                self.assertNotIn(PRIV_RULE, matched)
+                self.assertEqual(event["activity_id"], activity)   # by keyword, as before this change
+                self.assertNotIn("too long", event["message"])
+
+    def test_a_long_alter_table_around_both_limits(self):
+        def alter(length):
+            start, end = "ALTER TABLE users ALTER COLUMN role SET DEFAULT 'member'", ", ADD z int"
+            body = ""
+            while len(start + body + end) + 14 <= length:
+                body += ", ADD c000 int"
+            return start + body + " " * (length - len(start + body + end)) + end
+
+        for length, activity in ((db_audit._MAX_ROLE_READ - 1, 3), (db_audit._MAX_ROLE_READ + 1, 3),
+                                 (db_audit._MAX_READ, 3), (db_audit._MAX_READ + 1, 5)):
+            with self.subTest(length=length):
+                self.assertEqual(len(alter(length)), length)
+                self.assertEqual(_detect(alter(length))[0]["activity_id"], activity)
+
+    def test_long_text_that_could_switch_keeps_alerting(self):
+        pad = "a, " * 200
+        for op in (f"UPDATE t SET {pad}b = 1; SET ROLE admin",
+                   f"UPDATE t SET {pad}b = 'x; y', role = 1",
+                   f"UPDATE t SET {pad}b = 1 -- ;\n, role = 1",
+                   f"SET ROLE admin /* {pad} */",
+                   f"/* /* */ SET ROLE admin /* {pad} */",
+                   f"/*! SET ROLE admin */ /* {pad} */",
+                   f"-- note\nSET ROLE admin /* {pad} */",
+                   f"/* note */ SET ROLE admin /* {pad} */",
+                   f"CREATE FUNCTION f() RETURNS void AS $$ BEGIN; SET ROLE admin; {pad} END $$",
+                   f"SELECT {pad}1;SET ROLE admin",
+                   f"GRANT SELECT ON {pad}t TO eve"):
+            with self.subTest(op=op[:40]):
+                self.assertIn(PRIV_RULE, _detect(op)[1])
+
+    def test_text_that_may_stay_unread_holds_no_switch_in_any_reading(self):
+        parts = ["'", '"', "\\", "`", "[", "]", "/*", "*/", "/*!", "#", "--", "$$", "q'[", " ", "\n", "x", ";",
+                 " set role admin ", "update ", "/* c */"]
+        rng = random.Random(1)
+        unread = 0
+        for _ in range(4000):
+            op = "".join(rng.choice(parts) for _ in range(rng.randint(2, 9)))
+            op = (rng.choice(("update ", "/* c */ insert ", "")) + op).strip()
+            if not db_audit._may_switch_unread(op):
+                unread += 1
+                self.assertFalse(_switches_role(op), op)
+        self.assertGreater(unread, 500)
 
     def test_a_permission_word_in_a_comment_is_not_understood(self):
         ops = ["ALTER TABLE t ADD x int -- y; deny select on t to b"]
