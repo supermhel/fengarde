@@ -358,6 +358,16 @@ echo "== ws10 deferred verify + tenant allow-list (owner decisions 2026-12-15: f
 $PY services/ws10-sealer/test_deferred_verify.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 seal index (ADR-013 Amendment 1: per-document map on disk = reference, replay + tamper refusal, crash cuts, gap-free catch-up) =="; LAST_HEADER="== ws10 seal index (ADR-013 Amendment 1) =="
 $PY services/ws10-sealer/test_seal_index.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 tail record (ADR-013 Amendment 3: signed bytes, slot states, newer record, no checkpoint passes as one) =="; LAST_HEADER="== ws10 tail record (ADR-013 Amendment 3) =="
+$PY services/ws10-sealer/test_tail_record.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 signed tail: starts and tampering =="; LAST_HEADER="== ws10 signed tail: starts and tampering =="
+$PY services/ws10-sealer/test_tail_start.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 signed tail: accepting an existing store =="; LAST_HEADER="== ws10 signed tail: accepting an existing store =="
+$PY services/ws10-sealer/test_tail_command.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 signed tail: a crash at every call =="; LAST_HEADER="== ws10 signed tail: a crash at every call =="
+$PY services/ws10-sealer/test_tail_crash.py --part steps || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 signed tail: disk errors and random runs =="; LAST_HEADER="== ws10 signed tail: disk errors and random runs =="
+$PY services/ws10-sealer/test_tail_crash.py --part errors || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== shared tenant allow-list (FENGARDE_TENANTS, allowed-tenants.txt, default + TENANT_ID; refusals; reload) =="; LAST_HEADER="== shared tenant allow-list =="
 $PY services/shared/test_tenant_allowlist.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws3 + ws4 tenant allow-list: unlisted tenants dead-lettered before scoring or indexing; off without a list; reload; requeue; bounded under made-up ids =="; LAST_HEADER="== ws3 + ws4 tenant allow-list =="
