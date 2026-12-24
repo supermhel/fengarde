@@ -41,6 +41,8 @@ Run: python tools/test_check_open_surfaces.py
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import re
 import shutil
@@ -894,6 +896,23 @@ def test_seal_copy_overlay() -> None:
         check(all(isinstance(v, dict) and v["bind"] == {"create_host_path": False} for v in holders.values()),
               f"seal-copy on {name}: a directory that is missing is not created: {holders}")
         check(any("seal-log:/var/lib/fengarde/seal" == v for v in ws10["volumes"]), f"seal-copy on {name}: the store stays")
+    # its drive is not mounted: `make up-hardened` says so before Docker does, because the volume guard needs the directory
+    hardened = [ROOT / "infra" / f for f in cos.PROFILES["hardened"]]
+    with tempfile.TemporaryDirectory() as tmp:
+        place = Path(tmp).resolve() / "seal-copy"
+        env_file = Path(tmp) / "hardened.env"
+        env_file.write_text("".join(f"{k}={v}\n" for k, v in {**secrets_env(), "SEAL_COPY_HOST_DIR": str(place)}.items()),
+                            encoding="utf-8")
+        for there in (False, True):
+            if there:
+                place.mkdir()
+            found = cos.missing_binds(cos.render_yaml(hardened, {**secrets_env(), "SEAL_COPY_HOST_DIR": str(place)}, set()))
+            check(found == ([] if there else [f"{place} (mounted into {cos.VOLUME_GUARD})"]), f"missing_binds: {found}")
+            said = io.StringIO()
+            with contextlib.redirect_stderr(said), contextlib.redirect_stdout(io.StringIO()):
+                code = cos.main(["--profile", "hardened", "--renderer", "yaml", "--env-file", str(env_file)])
+            check((code == 2 and "Is its drive mounted" in said.getvalue()) != there, f"up-hardened's check: {code} {said.getvalue()}")
+    check(cos.missing_binds(cos.render_yaml(hardened, secrets_env(), set())) == [], "missing_binds: nothing without a second copy")
     mk = (ROOT / "Makefile").read_text(encoding="utf-8")
     check("$(if $(SEAL_COPY),-f infra/docker-compose.seal-copy.yml)" in mk.split("HARDENED_COMPOSE :=", 1)[1].split("\n", 1)[0]
           and "$(if $(SEAL_COPY),--seal-copy)" in mk, "Makefile: SEAL_COPY=1 adds the overlay, also when secrets are rotated")

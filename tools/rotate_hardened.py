@@ -120,6 +120,7 @@ COMPOSE_FILES = ("docker-compose.yml", "docker-compose.tls.yml", "docker-compose
 MTLS_OVERLAY = "docker-compose.mtls.yml"
 #: ADR-013 Amendment 4 overlay (SEAL_COPY=1): recreated without it, ws10-sealer would refuse to start.
 SEAL_COPY_OVERLAY = "docker-compose.seal-copy.yml"
+SEAL_COPY_VAR = "SEAL_COPY_HOST_DIR"
 OS_USERS = {
     "OPENSEARCH_ADMIN_PASSWORD": "admin",
     "OPENSEARCH_DASHBOARDS_PASSWORD": "kibanaserver",
@@ -214,6 +215,7 @@ class Rotation:
         for f in COMPOSE_FILES + ((MTLS_OVERLAY,) if mtls else ()) + ((SEAL_COPY_OVERLAY,) if seal_copy else ()):
             self.compose += ["-f", str(ROOT / "infra" / f)]
         self.run, self.http, self.out = run, http, out
+        self.seal_copy = seal_copy
 
     # ---- docker helpers
     def _compose(self, *args: str, stdin: str | None = None, env_file: Path | None = None) -> tuple[int, str]:
@@ -321,6 +323,26 @@ class Rotation:
                 bad.append(f"{name} (compose project {owner!r})" if owner else f"{name} (not from compose)")
         return sorted(bad)
 
+    def check_seal_copy(self, env: dict[str, str]) -> None:
+        """ValueError if the restart would leave ws10-sealer unable to start because of its second copy (ADR-013
+        Amendment 4). Compose takes the variable from the shell first, then from the env file."""
+        place = os.environ.get(SEAL_COPY_VAR, env.get(SEAL_COPY_VAR, "")).strip("\"'")
+        if not place:
+            return
+        if not self.seal_copy:
+            raise ValueError(f"{SEAL_COPY_VAR} is set, so ws10-sealer has a second copy of its records, but --seal-copy is "
+                             "missing. The restart would drop the copy's mount, and the sealer would refuse to start. Use "
+                             "`make rotate-hardened SEAL_COPY=1` (or --seal-copy). If the copy is not set up yet, take the "
+                             "variable out until then")
+        try:
+            if os.path.isabs(place):             # another form is Compose's to resolve
+                os.stat(place)
+        except (FileNotFoundError, NotADirectoryError):
+            raise ValueError(f"{SEAL_COPY_VAR} names {place}, which is not there: is its drive mounted? Compose does not "
+                             "create it, so the restart would fail with services stopped") from None
+        except OSError:
+            pass                                 # not ours to look at, for example below a closed directory
+
     # ---- per-sender tokens (two runs: rotate, then finish)
     def execute_sender(self, sender: str, finish: bool, dry_run: bool, restart: bool) -> int:
         verb = "finish the rotation of" if finish else "rotate"
@@ -332,8 +354,9 @@ class Rotation:
                      "without --rotate-sender for the steps). Nothing done.")
             return 2
         try:
-            pairs = hardened_env.parse_sender_pairs(read_env(self.env_file.read_text(encoding="utf-8"))
-                                                    .get(hardened_env.SENDERS_VAR, ""))
+            env = read_env(self.env_file.read_text(encoding="utf-8"))
+            self.check_seal_copy(env)
+            pairs = hardened_env.parse_sender_pairs(env.get(hardened_env.SENDERS_VAR, ""))
             held = sum(1 for k, _ in pairs if k == sender)
             running = self.running()
             if "ws1-collectors" not in running:
@@ -406,6 +429,7 @@ class Rotation:
         text = self.env_file.read_text(encoding="utf-8")
         env = read_env(text)
         try:
+            self.check_seal_copy(env)
             running = self.running()
             keys = self.plan(only, env, running)
             if not restart and "OPENSEARCH_ADMIN_PASSWORD" in keys:
