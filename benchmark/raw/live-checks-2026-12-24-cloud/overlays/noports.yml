@@ -1,0 +1,12 @@
+# Several stacks side by side for the pass/fail check only: no published ports, no fixed container names.
+services:
+  redis: { container_name: !reset null, ports: !reset [] }
+  opensearch: { container_name: !reset null, ports: !reset [] }
+  dashboards: { container_name: !reset null, ports: !reset [] }
+  provision: { container_name: !reset null }
+  demo-profile-mark: { container_name: !reset null }
+  ws1-spool-init: { container_name: !reset null }
+  ws3-indexer-init: { container_name: !reset null }
+  ws1-collectors: { ports: !reset [] }
+  ws6-inventory: { ports: !reset [] }
+  ws7-dashboard: { ports: !reset [] }

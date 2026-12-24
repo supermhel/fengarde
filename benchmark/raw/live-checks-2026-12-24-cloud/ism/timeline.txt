@@ -1,0 +1,105 @@
+08:10:21Z +     0s cluster yellow
+08:10:22Z +     0s job interval 5 -> 1 min (test only) 200
+08:10:22Z +     0s create index with a creation date 91 days ago: [400, {"error": {"root_cause": [{"type": "illegal_argument_exception", "reason": "unknown setting [index.creation_date] please check that any required plugins are installed, or check the breaking changes documentation for removed settings"}], "type": "illegal_argument_exception", "reason": "unknown 
+08:10:22Z +     0s create events-common-2026.01.01 201
+08:10:22Z +     1s create events-dc-2026.01.01 201
+08:10:22Z +     1s create events-bank-2026.01.01 201
+08:10:22Z +     1s create alerts-2026.01.01 201
+08:10:23Z +     1s create incidents-2026.01.01 201
+08:10:23Z +     1s create reports-2026.01.01 201
+08:10:23Z +     2s create entities-2026.01.01 201
+08:10:24Z +     2s create incident-graphs-2026.01.01 201
+08:10:24Z +     3s create seal-checkpoints-2026.01.01 201
+08:10:25Z +     4s create seal-receipts-2026.01.01 201
+08:10:25Z +     4s waiting until ISM manages group A under the shipped policies
+08:11:50Z +    88s   before edit: alerts-2026.01.01 ('alerts-365d', 'hot', 3, 'Successfully initialized policy: alerts-365d')
+08:11:50Z +    88s   before edit: entities-2026.01.01 ('entities-365d', 'hot', 9, 'Successfully initialized policy: entities-365d')
+08:11:50Z +    88s   before edit: events-bank-2026.01.01 ('events-400d-pci', 'hot', 2, 'Successfully initialized policy: events-400d-pci')
+08:11:50Z +    88s   before edit: events-common-2025.06.15 ('events-common-90d', None, None, None)
+08:11:50Z +    88s   before edit: events-common-2026.01.01 ('events-common-90d', 'hot', 0, 'Successfully initialized policy: events-common-90d')
+08:11:50Z +    88s   before edit: events-common-2026.12.24 ('events-common-90d', None, None, None)
+08:11:50Z +    88s   before edit: events-dc-2026.01.01 ('events-90d', 'hot', 1, 'Successfully initialized policy: events-90d')
+08:11:50Z +    88s   before edit: incident-graphs-2026.01.01 ('incident-graphs-365d', 'hot', 8, 'Successfully initialized policy: incident-graphs-365d')
+08:11:50Z +    88s   before edit: incidents-2026.01.01 ('incidents-365d', 'hot', 7, 'Successfully initialized policy: incidents-365d')
+08:11:50Z +    88s   before edit: reports-2026.01.01 ('reports-365d', 'hot', 4, 'Successfully initialized policy: reports-365d')
+08:11:50Z +    88s   before edit: reports-2026.12.24 (None, None, None, None)
+08:11:50Z +    88s   before edit: seal-checkpoints-2026.01.01 ('seal-400d', 'hot', 10, 'Successfully initialized policy: seal-400d')
+08:11:50Z +    88s   before edit: seal-checkpoints-2026.12.24 ('seal-400d', None, None, None)
+08:11:50Z +    88s   before edit: seal-receipts-2026.01.01 ('seal-400d', 'hot', 10, 'Successfully initialized policy: seal-400d')
+08:11:50Z +    88s   before edit: seal-receipts-2026.12.24 ('seal-400d', None, None, None)
+08:11:50Z +    88s edited ism-alerts-365d.json ['365d'] -> 5m (1)
+08:11:50Z +    88s edited ism-entities-365d.json ['365d'] -> 5m (1)
+08:11:50Z +    88s edited ism-events-400d-pci.json ['30d', '400d'] -> 5m (2)
+08:11:50Z +    88s edited ism-events-90d.json ['7d', '90d'] -> 5m (2)
+08:11:50Z +    88s edited ism-events-common-90d.json ['90d'] -> 5m (1)
+08:11:50Z +    88s edited ism-incident-graphs-365d.json ['365d'] -> 5m (1)
+08:11:50Z +    88s edited ism-incidents-365d.json ['365d'] -> 5m (1)
+08:11:50Z +    88s edited ism-reports-365d.json ['365d'] -> 5m (1)
+08:11:50Z +    88s edited ism-seal-400d.json ['400d'] -> 5m (1)
+08:11:52Z +    91s run --rm provision: exit 0 | - policy events-common-90d updated (already existed) ; - policy events-90d updated (already existed) ; - policy events-400d-pci updated (already existed) ; - policy alerts-365d updated (already existed) ; - policy reports-365d updated (already existed) ; - policy incidents-365d updated (already existed) ; - policy incident-graphs-365d updated (already existed) ; - policy entities-365d updated (already existed) ; - policy seal-400d updated (already existed)
+08:11:52Z +    91s create events-common-2026.01.02 201
+08:11:52Z +    91s create events-dc-2026.01.02 201
+08:11:52Z +    91s create events-bank-2026.01.02 201
+08:11:52Z +    91s create alerts-2026.01.02 201
+08:11:53Z +    91s create incidents-2026.01.02 201
+08:11:53Z +    91s create reports-2026.01.02 201
+08:11:53Z +    91s create entities-2026.01.02 201
+08:11:53Z +    92s create incident-graphs-2026.01.02 201
+08:11:53Z +    92s create seal-checkpoints-2026.01.02 201
+08:11:54Z +    92s create seal-receipts-2026.01.02 201
+08:11:54Z +    92s create control 201
+08:18:00Z +   459s DELETED seal-checkpoints-2026.01.02 age 368s
+08:18:05Z +   464s DELETED alerts-2026.01.02 age 373s
+08:18:05Z +   464s DELETED reports-2026.01.02 age 373s
+08:18:15Z +   474s DELETED events-common-2026.01.02 age 383s
+08:18:15Z +   474s DELETED incidents-2026.01.02 age 383s
+08:18:20Z +   479s DELETED entities-2026.01.02 age 388s
+08:18:20Z +   479s DELETED seal-receipts-2026.01.02 age 388s
+08:18:30Z +   489s DELETED incident-graphs-2026.01.02 age 398s
+08:22:11Z +   709s DELETED events-dc-2026.01.02 age 618s
+08:23:31Z +   789s DELETED events-bank-2026.01.02 age 699s
+08:23:31Z +   789s group B left: ['zz-control-2026.01.02']
+08:23:31Z +   789s   after B: alerts-2026.01.01 ('alerts-365d', 'hot', 3, 'Evaluating transition conditions [index=alerts-2026.01.01]')
+08:23:31Z +   789s   after B: entities-2026.01.01 ('entities-365d', 'hot', 9, 'Evaluating transition conditions [index=entities-2026.01.01]')
+08:23:31Z +   789s   after B: events-bank-2026.01.01 ('events-400d-pci', 'hot', 2, 'Evaluating transition conditions [index=events-bank-2026.01.01]')
+08:23:31Z +   789s   after B: events-common-2025.06.15 ('events-common-90d', 'hot', 0, 'Evaluating transition conditions [index=events-common-2025.06.15]')
+08:23:31Z +   789s   after B: events-common-2026.01.01 ('events-common-90d', 'hot', 0, 'Evaluating transition conditions [index=events-common-2026.01.01]')
+08:23:31Z +   789s   after B: events-common-2026.12.24 ('events-common-90d', 'hot', 0, 'Evaluating transition conditions [index=events-common-2026.12.24]')
+08:23:31Z +   789s   after B: events-dc-2026.01.01 ('events-90d', 'hot', 1, 'Evaluating transition conditions [index=events-dc-2026.01.01]')
+08:23:31Z +   789s   after B: incident-graphs-2026.01.01 ('incident-graphs-365d', 'hot', 8, 'Evaluating transition conditions [index=incident-graphs-2026.01.01]')
+08:23:31Z +   789s   after B: incidents-2026.01.01 ('incidents-365d', 'hot', 7, 'Evaluating transition conditions [index=incidents-2026.01.01]')
+08:23:31Z +   789s   after B: reports-2026.01.01 ('reports-365d', 'hot', 4, 'Evaluating transition conditions [index=reports-2026.01.01]')
+08:23:31Z +   789s   after B: reports-2026.12.24 (None, None, None, None)
+08:23:31Z +   789s   after B: seal-checkpoints-2026.01.01 ('seal-400d', 'hot', 10, 'Evaluating transition conditions [index=seal-checkpoints-2026.01.01]')
+08:23:31Z +   789s   after B: seal-checkpoints-2026.12.24 ('seal-400d', 'hot', 10, 'Evaluating transition conditions [index=seal-checkpoints-2026.12.24]')
+08:23:31Z +   789s   after B: seal-receipts-2026.01.01 ('seal-400d', 'hot', 10, 'Evaluating transition conditions [index=seal-receipts-2026.01.01]')
+08:23:31Z +   789s   after B: seal-receipts-2026.12.24 ('seal-400d', 'hot', 10, 'Evaluating transition conditions [index=seal-receipts-2026.12.24]')
+08:23:31Z +   789s   after B: zz-control-2026.01.02 (None, None, None, None)
+08:25:31Z +   910s group A still there: ['alerts-2026.01.01', 'entities-2026.01.01', 'events-bank-2026.01.01', 'events-common-2026.01.01', 'events-dc-2026.01.01', 'incident-graphs-2026.01.01', 'incidents-2026.01.01', 'reports-2026.01.01', 'seal-checkpoints-2026.01.01', 'seal-receipts-2026.01.01']
+08:25:31Z +   910s change_policy events-common [200, {"updated_indices": 3, "failures": false, "failed_indices": []}]
+08:25:31Z +   910s change_policy events-dc [200, {"updated_indices": 1, "failures": false, "failed_indices": []}]
+08:25:31Z +   910s change_policy events-bank [200, {"updated_indices": 1, "failures": false, "failed_indices": []}]
+08:25:31Z +   910s change_policy alerts [200, {"updated_indices": 1, "failures": false, "failed_indices": []}]
+08:25:31Z +   910s change_policy incidents [200, {"updated_indices": 1, "failures": false, "failed_indices": []}]
+08:25:31Z +   910s change_policy reports [200, {"updated_indices": 1, "failures": true, "failed_indices": [{"index_name": "reports-2026.12.24", "index_uuid": "Zsv9HlQVQpqsP__7LMsvVg", "reason": "This index is not being managed"}]}]
+08:25:31Z +   910s change_policy entities [200, {"updated_indices": 1, "failures": false, "failed_indices": []}]
+08:25:31Z +   910s change_policy incident-graphs [200, {"updated_indices": 1, "failures": false, "failed_indices": []}]
+08:25:31Z +   910s change_policy seal-checkpoints [200, {"updated_indices": 2, "failures": false, "failed_indices": []}]
+08:25:31Z +   910s change_policy seal-receipts [200, {"updated_indices": 2, "failures": false, "failed_indices": []}]
+08:28:26Z +  1085s DELETED events-common-2026.12.24 
+08:28:26Z +  1085s DELETED reports-2026.01.01 
+08:28:31Z +  1090s DELETED entities-2026.01.01 
+08:28:36Z +  1095s DELETED incident-graphs-2026.01.01 
+08:28:36Z +  1095s DELETED seal-checkpoints-2026.01.01 
+08:28:41Z +  1100s DELETED events-common-2025.06.15 
+08:28:41Z +  1100s DELETED events-common-2026.01.01 
+08:28:41Z +  1100s DELETED incidents-2026.01.01 
+08:28:41Z +  1100s DELETED seal-receipts-2026.12.24 
+08:28:51Z +  1110s DELETED seal-checkpoints-2026.12.24 
+08:28:56Z +  1115s DELETED alerts-2026.01.01 
+08:28:56Z +  1115s DELETED seal-receipts-2026.01.01 
+08:32:42Z +  1340s DELETED events-dc-2026.01.01 
+08:33:57Z +  1415s DELETED events-bank-2026.01.01 
+08:33:57Z +  1415s group A left after change_policy: []
+08:33:57Z +  1415s everything left: ['reports-2026.12.24', 'zz-control-2026.01.02']
+08:33:57Z +  1415s DONE

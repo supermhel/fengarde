@@ -1,0 +1,4 @@
+# Slow OpenSearch start on purpose: the container starts at once, the server only after OS_DELAY seconds.
+services:
+  opensearch:
+    entrypoint: ["sh", "-c", "echo delaying start by ${OS_DELAY}s; sleep ${OS_DELAY}; exec ./opensearch-docker-entrypoint.sh opensearch"]
