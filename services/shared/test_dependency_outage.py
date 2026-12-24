@@ -251,8 +251,8 @@ def sentinel_bus(server):
 
 def test_a_slow_catch_up_gives_no_valid_message_up():
     """20 minutes of 503, then the store takes 40 messages a minute and 20 arrive: the
-    oldest wait far longer than half of the limit, but fewer and fewer do. All the time
-    others arrive that are refused for ever (negative numbers). They are given up later."""
+    oldest wait far longer than half of the limit, but older ones get through before them.
+    All the time others arrive that are refused for ever (negative numbers): given up later."""
     def run(kind, blocked, workers=1):
         rig = Rig("memory" if kind == "memory" else "redis")
         if kind == "sentinel":
@@ -292,6 +292,105 @@ def test_a_slow_catch_up_gives_no_valid_message_up():
             run(kind, blocked)
         run(kind, 20, workers=2)
     run("memory", 20, workers=3)
+
+
+def test_waiting_for_a_turn_without_an_outage():
+    """The store takes 40 messages a minute. For 20 minutes 60 arrive, otherwise 20. Each
+    waiting message is refused again and again, but only until the older ones are taken.
+    Five others are refused for ever, and one of them is older than all that wait."""
+    for kind in KINDS:
+        rig, taken = Rig(kind), {}
+        sim, start = rig.sim, rig.sim.now
+
+        def fault(n):
+            sim.sleep(0.02)
+            minute = int((sim.now - start) // 60)
+            if n < 0 or taken.get(minute, 0) >= 40:
+                return DependencyUnavailable("Store: refused")
+            taken[minute] = taken.get(minute, 0) + 1
+            return None
+        sent = 0
+        for tick in range(330):             # every 10 s for 55 minutes
+            count = 10 if 30 <= tick < 150 else 3 + (tick % 3 == 0)
+            sim.at(10 * tick + 1, lambda a=sent, b=count: rig.send(*range(a, a + b)))
+            sent += count
+        for k in range(5):
+            sim.at(290 + 240 * k, lambda k=k: rig.send(-1 - k))
+        handler = BatchHandler(fault)
+        with limited(0.1):
+            rig.go(handler, 3600)
+        dead = [d["payload"]["n"] for d in rig.dead]
+        check(not [n for n in dead if n >= 0], f"{kind}: {sum(n >= 0 for n in dead)} of {sent} valid messages given up")
+        check(len(set(handler.done)) == sent, f"{kind}: {len(set(handler.done))} of {sent} processed")
+        check(sorted(dead) == [-5, -4, -3, -2, -1], f"{kind}: given up of those refused for ever: {dead}")
+
+
+def test_refusals_at_random_give_hardly_anything_up():
+    """One try in a hundred gets through for 30 minutes, then 40 messages a minute. Only
+    the oldest may be given up, when it was unlucky all the time."""
+    for kind in KINDS:
+        for seed in range(3):
+            rig, taken, dice = Rig(kind), {}, random.Random(seed)
+            sim, start = rig.sim, rig.sim.now
+
+            def fault(n):
+                sim.sleep(0.005)
+                minute = int((sim.now - start) // 60)
+                if dice.random() >= 0.01 if minute < 30 else taken.get(minute, 0) >= 40:
+                    return DependencyUnavailable("Store: refused")
+                taken[minute] = taken.get(minute, 0) + 1
+                return None
+            for tick in range(140):         # 20 a minute for 70 minutes
+                sim.at(30 * tick + 1, lambda tick=tick: rig.send(*range(10 * tick, 10 * tick + 10)))
+            handler = BatchHandler(fault)
+            with limited(0.25):
+                rig.go(handler, 5400)
+            check(len(rig.dead) <= 2, f"{kind}, seed {seed}: {len(rig.dead)} of 1400 valid messages given up")
+            check(len(rig.dead) + len(set(handler.done)) == 1400, f"{kind}, seed {seed}: {len(set(handler.done))} processed")
+
+
+def test_how_many_tries_a_message_gets_at_least():
+    """Three sweeps, or ten when refused messages do get through at a later try."""
+    for retried, sweeps in ((False, 3), (True, 10)):
+        rig = Rig("memory")
+        rig.send(0, 1)
+        with rig.sim.clock(), limited(1), contextlib.redirect_stdout(io.StringIO()):
+            waiting = runner._Waiting(rig.bus, TOPIC, GROUP, Handler(), 60_000, 5, "x", None, None)
+            msgs = list(rig.bus.consume(TOPIC, group=GROUP))
+            waiting.judge(msgs[0], DependencyUnavailable("Store: read-only"))
+            waiting.begin_sweep()
+            count = 0
+            while waiting.give_up_to is None and count < 20:
+                waiting.new_pass(retry=retried)
+                for _ in range(4):              # 12 minutes a sweep: the time is up after three
+                    rig.sim.sleep(180)
+                    waiting.got_through([msgs[1]])
+                waiting.begin_sweep()
+                count += 1
+        check(count == sweeps, f"retried ones get through: {retried}: given up after {count} sweeps")
+
+
+def test_each_refused_message_gets_its_own_time():
+    """One that is refused right after another was given up waits as long as that one did."""
+    for kind in KINDS:
+        rig, given_up = Rig(kind), {}
+        start, produce = rig.sim.now, rig.bus.produce
+
+        def noticed(topic, key=None, payload=None):
+            if topic.endswith(".deadletter"):
+                given_up[payload["payload"]["n"]] = rig.sim.now - start
+            return produce(topic, key=key, payload=payload)
+        rig.bus.produce = noticed
+        handler = BatchHandler(lambda n: DependencyUnavailable("Store: read-only") if n < 0 else None)
+        for t in range(0, 7000, 10):
+            rig.sim.at(t, lambda t=t: rig.send(t))
+        sent = {-1: 0, -2: 1700, -3: 2400}  # -2 waits when -1 is given up, so the next time runs for it
+        for n, t in sent.items():
+            rig.sim.at(t, lambda n=n: rig.send(n))
+        with limited(1):
+            rig.go(handler, 7000)
+        waited = {n: given_up.get(n, 0) - t for n, t in sent.items()}
+        check(all(1800 <= w <= 3700 for w in waited.values()), f"{kind}: given up after (seconds): {waited}")
 
 
 def test_no_question_to_redis_while_nothing_waits():
@@ -719,7 +818,7 @@ def test_the_last_try_waits_for_the_other_consumer():
                     check(waiting.give_up_to is None, f"{kind}: given up too early")
                     rig.sim.sleep(170)
                     waiting.new_round()
-                    waiting.got_through()
+                    waiting.got_through([msgs[1]])
                     waiting.end_round(True, False)
                 for _ in range(3):              # nothing new meanwhile
                     waiting.begin_sweep()

@@ -339,16 +339,16 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
     than are waiting. Only time in which others got through counts, so it takes longer when few messages
     arrive (or very many wait). A restart begins that time anew. The same holds with several indexers: each keeps
     its own time, and none starts it again while another one is just trying the message.
-  - **While OpenSearch catches up**, the time starts again whenever fewer messages wait than when it started: a
-    valid message that is answered with 429 may only not have had its turn yet. Simulated with one indexer: two
-    hours of outage, 20 messages a minute arriving and 40 taken, none of 3,600 valid messages given up (750
-    without this rule); setting `0.25`, 15 minutes of outage, 120 arriving and 130 taken, none of 7,800 (530).
-    The price: a message that is refused for ever may be given up only after the catch-up, and until then Redis
-    keeps what came after it.
-  - **Limit: an outage in which a few still get through.** The time runs then, and more messages can wait
-    afterwards than when it started, so valid ones can still end in the dead letters: 8 of 1,400 when one try in
-    a hundred got through during 30 minutes of outage (setting `0.25`; 18 without the rule).
-    `tools/dlq_peek.py --requeue` brings such messages back.
+  - **While OpenSearch takes fewer messages than arrive or wait** (429, after an outage or in a busy hour), valid
+    messages are refused only until it is their turn. The oldest are tried first, so a message is not given up
+    as long as an older one got through at a later try in that time. One that is refused for ever is overtaken
+    by younger ones and given up, but later than usual: Redis keeps what came after it until then. Simulated
+    with the default: 60 messages a minute for an hour, otherwise 20, 40 taken, five refused for ever: none of
+    6,400 valid messages given up, the five after at most 92 minutes (101 with three indexers).
+  - **Limit: refusals at random.** The oldest waiting message can be unlucky at every try while younger ones get
+    through. Simulated with the setting at `0.25`, 30 minutes of outage in which one try in a hundred got
+    through, then 20 messages a minute arriving and 40 taken: 0 to 2 of 1,400 valid messages given up (12 random
+    seeds). `tools/dlq_peek.py --requeue` brings such messages back.
   - Every write carries `timeout`, a third of the client's own: OpenSearch would wait a minute for a missing
     shard, and the client would leave before it hears that the other documents of the request were written.
   - Every other 4xx and 500 is counted, as before: dead letter after 5 redeliveries.

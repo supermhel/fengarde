@@ -18,9 +18,9 @@ goes on with the other messages and tries the refused ones again and again, with
 pauses of up to 30 seconds. It gives up on a message, and dead-letters it, after
 half to all of ``BUS_REFUSED_MAX_WAIT_HOURS`` (default 1, 0 = never), if more
 others got through in that time than are waiting. Only time in which others got
-through counts, and it starts again while the dependency is catching up, that is
-when fewer messages wait than when it started (``runner._Waiting.begin_sweep``).
-A restart of the service begins the time anew.
+through counts, and a message is kept while older ones still get through at a later
+try: it only waits its turn (``runner._Waiting.begin_sweep``). A restart of the
+service begins the time anew.
 
 The reason for a limit: nothing behind a waiting message can be trimmed from its
 stream, so a single one keeps everything that came after it in Redis, until Redis
