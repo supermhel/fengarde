@@ -118,13 +118,14 @@ python tools/fengarde_bench.py --events 20000 --mixed             # older one-sh
 
 | Zero-infra (measured 2026-12-24 with 60 rules on one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown; without Docker, Redis or OpenSearch, evidence sealing off; in memory, synthetic realistic mix, median of 3, two runs) | Run 1 / run 2 |
 |---|---|
-| WS-2 normalize, events/s (p50 / p95 per event) | ~13,000: 13,315 / 12,816 (0.07 ms / 0.10-0.11 ms) |
-| WS-4 detect, events/s (p50 / p95 per event) | ~13,000 to 14,000: 12,891 / 14,243 (0.04 ms / 0.13 ms) |
+| WS-2 normalize, events/s (p50 / p95 per event) | ~12,800 in the slower run: 13,315 / 12,816 (0.07 ms / 0.10-0.11 ms) |
+| WS-4 detect, events/s (p50 / p95 per event) | ~12,800 in the slower run: 12,891 / 14,243 (0.04 ms / 0.13 ms) |
 | End to end, paced: highest rate sustained | 2,000 events/s for 10 s in both runs, the highest rate offered (p50 0.4 ms, p95 1.15 / 1.47 ms) |
 | End to end, unpaced ceiling | 5,241 / 4,744 events/s (range of all six repeats 4,481-6,266) |
 | Alert-heavy stress mix (~1.3 alerts per event), unpaced ceiling | 1,645 / 1,600 events/s |
 | Peak resident memory, 20,000 events | <100 MB: 98.0 / 97.8 MB |
 
+The ~ figures are the slower median of each stage, rounded down.
 These are CPU-bound single-process ceilings for this shared cloud machine (no Docker, Redis or
 OpenSearch), not a server figure and not a live-stack rate. Evidence sealing was off: the
 harness does not start it, while the stack has it on by default since 2026-12-15, and its cost

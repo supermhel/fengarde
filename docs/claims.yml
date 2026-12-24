@@ -227,7 +227,7 @@ claims:
     Machine table must still name the laptop, section 8 the GitHub-hosted runner,
     section 10 the shared cloud machine, and the README the sentence. fire_check runs in the gate (tier fast) and in CI
     job attack-scorecard.
-  exit: "A server-hardware measurement is recorded in benchmark/loadtest.md (the sentence then changes), or a throughput number in the README or in the performance summary (docs/guides/sizing.md) stops being laptop- or runner-scale without this sentence changing."
+  exit: "A server-hardware measurement is recorded in benchmark/loadtest.md (the sentence then changes), or a throughput number in the README or in the performance summary (docs/guides/sizing.md) stops being laptop-, runner- or shared-cloud-machine-scale without this sentence changing."
 
 - id: intro-pipeline
   area: pipeline-core
@@ -1638,7 +1638,7 @@ claims:
 # ------------------------------------------------------------------ Performance
 - id: perf-zero-infra
   area: performance
-  claim: "Zero-infra throughput (in memory, synthetic realistic mix), 60 rules, one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown: ~13,000 ev/s normalize, ~13,000 to 14,000 ev/s detect, 2,000 ev/s end to end for 10 s (the highest rate offered), <100 MB for 20,000 events."
+  claim: "Zero-infra throughput (one process in memory, without Docker, Redis or OpenSearch, evidence sealing off, synthetic realistic mix), 60 rules, one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown: ~12,800 ev/s normalize, ~12,800 ev/s detect (medians of the slower run), 2,000 ev/s end to end for 10 s (the highest rate offered), <100 MB for 20,000 events."
   source: docs/guides/sizing.md
   anchor: "Performance: zero-infra"
   quote: "measured 2026-12-24 with 60 rules on one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown; without Docker, Redis or OpenSearch, evidence sealing off"
@@ -1656,6 +1656,7 @@ claims:
     Measured 2026-12-24 at commit d44b158 with 60 rules, two full runs one hour apart on one boot of the machine
     (benchmark/loadtest.md section 10). Realistic mix, median of 3 repeats, run 1 / run 2: normalize 13,315 / 12,816
     events/s, detect 12,891 / 14,243, peak memory 98.0 / 97.8 MB; 2,000 events/s held in all 6 repeats.
+    The claim takes the slower median of each stage, rounded down (normalize from run 2, detect from run 1).
     Owner decision 2026-12-24: "idle inside the guest" is accepted for this row; the claim names the shared cloud
     machine and the unknown physical host. Inside the guest it was idle: at most 0.3% busy on average in the minute before
     and after each run, CPU steal at most 1.31% of the 4 vCPU during them. Run 2 also sampled every other process;

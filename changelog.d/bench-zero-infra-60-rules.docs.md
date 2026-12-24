@@ -6,5 +6,5 @@
   so it does not show a speed-up. `tools/test_claim_guards.py` knows the new
   section's host.
 - `benchmark/loadtest.md` (closing section) and `docs/guides/sizing.md`: "no load run with today's 60 rules" now
-  says live-stack run, because section 10 is one without Docker. The note of claim row `intro-limits` names the
-  shared cloud machine as the third host; its claim and status are unchanged.
+  says live-stack run, because section 10 is one without Docker. The note and the exit of claim row `intro-limits`
+  name the shared cloud machine as the third host; its claim and status are unchanged.
