@@ -669,6 +669,14 @@ def test_seal_copy() -> None:
             path.write_text(text, encoding="utf-8")
             rot = rh.Rotation(path, "fgtest", run=stack.run, http=stack.http, out=lines.append)
             check(rot.execute(["FENGARDE_INGEST_TOKEN"], dry_run=False, restart=True) == 0, f"no second copy: as before ({lines})")
+        for value in (f"{place} # the USB drive", f"{place}\t # it", f'"{place}" # it', f"'{place}'# it", "/${WHERE}/x"):
+            path.write_text(plain + f"SEAL_COPY_HOST_DIR={value}\n", encoding="utf-8")
+            rot = rh.Rotation(path, "fgtest", run=stack.run, http=stack.http, out=lines.append, seal_copy=True)
+            check(rot.execute(["FENGARDE_INGEST_TOKEN"], dry_run=False, restart=True) == 0, f"value {value!r}: goes on ({lines[-1:]})")
+        for raw, want in (("/a#b", "/a#b"), ("/a #b", "/a"), ("# none", ""), ("'/a #b' # c", "/a #b"), ('""', ""), ('"/a', '"/a')):
+            check(rh.env_value(raw) == want, f"env_value({raw!r}) is {want!r}, got {rh.env_value(raw)!r}")
+        path.write_text(plain, encoding="utf-8")
+        rot = rh.Rotation(path, "fgtest", run=stack.run, http=stack.http, out=lines.append)
         before = path.read_text(encoding="utf-8")
         with mock.patch.dict(os.environ, {"SEAL_COPY_HOST_DIR": str(place)}):    # Compose takes the shell's value first
             check(runs(rot, dry_run=False, restart=True) == [2, 2, 2] and path.read_text(encoding="utf-8") == before,

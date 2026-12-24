@@ -189,6 +189,14 @@ def read_env(text: str) -> dict[str, str]:
     return out
 
 
+def env_value(raw: str) -> str:
+    """The text after `NAME=` as Compose's documentation says it reads it: a quoted value ends at its closing quote, any
+    other at a ` #` comment. Variables and escapes in it are left as they are."""
+    if raw[:1] in ("'", '"') and raw.find(raw[0], 1) > 0:
+        return raw[1:raw.find(raw[0], 1)]
+    return (" " + raw).partition(" #")[0].strip()
+
+
 def replace_values(text: str, new: dict[str, str]) -> str:
     lines = []
     for line in text.splitlines(keepends=True):
@@ -326,7 +334,7 @@ class Rotation:
     def check_seal_copy(self, env: dict[str, str]) -> None:
         """ValueError if the restart would leave ws10-sealer unable to start because of its second copy (ADR-013
         Amendment 4). Compose takes the variable from the shell first, then from the env file."""
-        place = os.environ.get(SEAL_COPY_VAR, env.get(SEAL_COPY_VAR, "")).strip("\"'")
+        place = os.environ[SEAL_COPY_VAR] if SEAL_COPY_VAR in os.environ else env_value(env.get(SEAL_COPY_VAR, ""))
         if not place:
             return
         if not self.seal_copy:
@@ -335,7 +343,7 @@ class Rotation:
                              "`make rotate-hardened SEAL_COPY=1` (or --seal-copy). If the copy is not set up yet, take the "
                              "variable out until then")
         try:
-            if os.path.isabs(place):             # another form is Compose's to resolve
+            if os.path.isabs(place) and "$" not in place:       # another form is Compose's to resolve
                 os.stat(place)
         except (FileNotFoundError, NotADirectoryError):
             raise ValueError(f"{SEAL_COPY_VAR} names {place}, which is not there: is its drive mounted? Compose does not "
