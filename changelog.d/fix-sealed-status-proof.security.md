@@ -22,7 +22,8 @@
   that list first; otherwise genuine checkpoints read `invalid` until it is there. Blocks sealed before the per-document
   map existed read `unverified` until the opt-in catch-up (`services/ws3-indexer/seal_catchup.py`) has run.
 - A package with `invalid`, `unverified` or `missing_alerts` needs this version of `fengarde-verify`, which checks its proofs with your key; an
-  older one refuses the file.
+  older one refuses the file. If you run from `main`: tools built from `main` before this change refuse a package
+  with `missing_alerts` and say it was "edited after the build"; rebuild them.
 - `ws3-indexer` now installs `cryptography` (with `cffi` and `pycparser`), at the versions and hashes WS-10 already uses.
 - A checkpoint in WS-10's store whose signature is cut short reads `unsealed` with the reason, and a signed checkpoint
   over an empty log leaves received versions `pending`, both with HTTP 200.
