@@ -152,8 +152,11 @@ must send `X-Fengarde-Idempotency-Key`, or the accepted records are ingested twi
   text has no syslog header. If any record is refused, the whole request is a 422 and nothing of it is produced; `errors`
   says why for the first 20 records. (Before this, such a batch was accepted and every record dead-lettered in WS-2.) A
   line the declared parser does not model is normalized as a generic syslog event, not dead-lettered
-  (`declared_text_fallback` on WS-2's `/metrics`). A line with no RFC 3164 header at all still dead-letters in WS-2, as
-  it does on the syslog ports.
+  (`declared_text_fallback` on WS-2's `/metrics`). The generic parser needs a complete RFC 5424 header, or an RFC 3164 header
+  followed by a program name and a colon (`app:`, `app[42]:`). A line with neither dead-letters in WS-2 unless the
+  declared parser or another text parser recognises it (an `sshd[pid]:` or `CEF:` line with no header, for example),
+  as on a syslog port declared for the same type. One difference from an undeclared syslog port: there a header-less
+  SCALANCE sentence such as `Console: User bob logged in.` is still recognised; under a declared type it dead-letters.
 
   ```sh
   printf '%s\n' '{"message":"<38>Dec  9 10:00:00 bastion01 sshd[4242]: Failed password for invalid user admin from 198.51.100.7 port 51000 ssh2"}' |
