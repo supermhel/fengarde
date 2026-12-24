@@ -426,6 +426,10 @@ def test_later_capture(tmp: Path):
             ok(start.main(["sensors", run.name]) == 1, "NEGATIVE: start.py sensors completes it")
         ok("later capture" in said.getvalue() and not list(run.glob("*-zeek/SHA256SUMS.txt")),
            "NEGATIVE: start.py sensors sealed it, or did not say why not")
+        logs = [p.read_text(encoding="utf-8") if p.is_file() else "" for p in (home / "runs" / "attempts.log",
+                                                                               HERE / "runs" / "attempts.log")]
+        ok(f"{run.name} started" in logs[0] and run.name not in logs[1],
+           "NEGATIVE: this test wrote its made-up capture into the operator's real attempts.log")
     finally:
         start.HERE, start.images, start.record, start.compose, start.output, start.subprocess.run, check.RUNS = real
 

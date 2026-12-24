@@ -83,7 +83,8 @@ def record(env: dict, run: Path, mode: str) -> None:
         compose(env, "stop", "recorder")
 
 
-def log_attempt(text: str, runs: Path = HERE / "runs") -> None:
+def log_attempt(text: str, runs: Path | None = None) -> None:
+    runs = runs or HERE / "runs"   # looked up now, not at import: a test that moves HERE must not write into the real log
     runs.mkdir(exist_ok=True)
     with (runs / "attempts.log").open("a", encoding="utf-8", newline="\n") as f:
         f.write(f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ} {text}\n")
