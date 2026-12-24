@@ -17,7 +17,8 @@
     in Redis. `BUS_REFUSED_MAX_WAIT_HOURS` changes the hour; 0 means never.
     When OpenSearch takes fewer messages than arrive or wait, after an outage or in a busy hour, a message is not
     given up while older ones still get through before it. If it refuses at random, a very few valid messages
-    can still end there; `services/ws3-indexer/INTERFACE.md` has the numbers.
+    can still end there. One that is refused for ever waits longer in such a time, 1 to 3.2 hours in our
+    simulations; `services/ws3-indexer/INTERFACE.md` has the numbers and the limits.
   - **One index without a working shard no longer fails the whole request.** OpenSearch waited a minute for the
     shard, longer than the indexer waits for an answer, so documents that had been written counted as failed.
     The indexer now tells it to answer after a third of its own time limit.

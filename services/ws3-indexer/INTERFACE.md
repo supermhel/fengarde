@@ -342,13 +342,20 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   - **While OpenSearch takes fewer messages than arrive or wait** (429, after an outage or in a busy hour), valid
     messages are refused only until it is their turn. The oldest are tried first, so a message is not given up
     as long as an older one got through at a later try in that time. One that is refused for ever is overtaken
-    by younger ones and given up, but later than usual: Redis keeps what came after it until then. Simulated
-    with the default: 60 messages a minute for an hour, otherwise 20, 40 taken, five refused for ever: none of
-    6,400 valid messages given up, the five after at most 92 minutes (101 with three indexers).
+    by younger ones and given up, but later than usual: Redis keeps what came after it until then.
+    In our simulations with the default (memory bus, not a real OpenSearch; examples, not limits):
+    - Busy hour, 60 messages a minute for an hour, otherwise 20, 40 taken, five refused for ever: none of 6,400
+      valid messages given up. The five were given up after 62 to 137 minutes, depending on when they arrived
+      and how the 40 a minute were spread.
+    - Two hours of outage, then 20 a minute arriving and 40 taken: messages refused for ever were given up as
+      late as 191 minutes after they arrived, the outage included.
+  - **Limit: permanent overload.** If more arrives than OpenSearch takes for good, the pile of waiting messages
+    itself grows, and messages refused for ever may stay in it. Only more capacity or less input helps.
+  - **Limit: no traffic.** When nothing else gets through, the time stands still and refused messages stay.
   - **Limit: refusals at random.** The oldest waiting message can be unlucky at every try while younger ones get
-    through. Simulated with the setting at `0.25`, 30 minutes of outage in which one try in a hundred got
-    through, then 20 messages a minute arriving and 40 taken: 0 to 2 of 1,400 valid messages given up (12 random
-    seeds). `tools/dlq_peek.py --requeue` brings such messages back.
+    through. In our simulations with the setting at `0.25`, 30 minutes of outage in which one try in a hundred
+    got through, then 20 messages a minute arriving and 40 taken, 0 to 6 of 1,400 valid messages were given up
+    (0 to 2 when a try took 5 ms, 0 to 6 at 20 ms). `tools/dlq_peek.py --requeue` brings such messages back.
   - Every write carries `timeout`, a third of the client's own: OpenSearch would wait a minute for a missing
     shard, and the client would leave before it hears that the other documents of the request were written.
   - Every other 4xx and 500 is counted, as before: dead letter after 5 redeliveries.

@@ -195,11 +195,17 @@ minute.
 
 **When OpenSearch refuses only some messages** (an index that is read-only, for example), the others are stored, but Redis
 keeps everything that came after the oldest refused one. A single log line with an old date can cause that. So such a message
-goes to the dead letters after 30 to 60 minutes in which others got through, if those were more than are waiting (later while
-older ones still get through before it). An hour is
-just below the shortest time in the table; it was about six minutes before. `BUS_REFUSED_MAX_WAIT_HOURS` changes the hour:
-more leaves you more time to unblock the index, and needs more memory. From the dead letters, `tools/dlq_peek.py --requeue` brings the messages
-back once the index takes writes.
+goes to the dead letters after 30 to 60 minutes in which others got through, if those were more than are waiting.
+
+**Plan for about three hours of room, not one.** While OpenSearch catches up after an outage or a busy hour, older messages
+still get through first and a refused one waits longer: 1 to 2.3 hours around a busy hour in our simulations, and up to 3.2
+hours after a two-hour outage (outage included). These are examples, not limits. At 50 events per second the table gives 1.1 to
+2.6 hours, so Redis can be full before such a message is given up; at 5 per second or less there is room. If your row is
+shorter than three hours, unblock the index soon after `/metrics` shows `<topic>.waiting_s` rising, or send fewer events. A
+lower `BUS_REFUSED_MAX_WAIT_HOURS` (default 1) gives up sooner, but does not shorten an outage or the catch-up; a higher one
+leaves you more time to unblock the index and needs more memory. Two cases have no end at all: if more arrives than OpenSearch
+takes for good, the pile itself grows and refused messages may stay in it, and when nothing else gets through, refused
+messages stay. From the dead letters, `tools/dlq_peek.py --requeue` brings the messages back once the index takes writes.
 
 **If Redis is already full when OpenSearch comes back, the indexer cannot go on by itself**: before it may release a message it
 has to write a small sealing record to Redis, which is refused too. Nothing is lost, but Redis needs room. Raise the limit for
