@@ -235,6 +235,20 @@ off on 2026-12-22; while it is off, an advisory shows only as an alert under Sec
    everything that the `.in` file does not pin. PyYAML and redis are pinned there on purpose, because they must match
    the services: bump them in the `.in` files and all `requirements.txt` files in one PR. Without `-o`, uv only prints
    the result and the lock stays as it was.
+
+   `cryptography` is pinned in `yaml-hypothesis-redis.in` too, at the version ws10-sealer ships, and
+   `tools/check_lane_coverage.py` (A6) fails when a CI lock and a service differ on any package both pin. So a PR
+   that bumps it in ws10-sealer alone is red until the CI lock follows: `--upgrade-package` cannot move a pin that
+   stands in the `.in` file. Edit the version in `yaml-hypothesis-redis.in` and regenerate
+   `services/ws10-sealer/requirements.txt` in the same PR, then relock. The command in that file's header writes
+   the versions out itself (`printf 'cryptography==...\nredis==...\n' | uv pip compile -`), so change
+   `cryptography==` there first, or it resolves the old version again. It has no `-o` and only prints the result:
+   replace the pins below the header with the printed pins and hashes, keep the header (with its new version), and
+   keep redis's two hash lines in the order the header asks for.
+
+   `cffi` and `pycparser` come with `cryptography`. Neither is pinned in the `.in` file or named in that command, so
+   each lock resolves them on its own. When one differs, relock the CI lock with `--upgrade-package cffi` or
+   `--upgrade-package pycparser`, regenerate the ws10-sealer file, and check that both show the same version.
 2. Run `python tools/check_lock_markers.py --relock` (needs [uv](https://docs.astral.sh/uv/) and the network). It runs
    every lock's recorded command, keeps the existing pins where they still resolve, and rewrites `uv-markers.lst`.
 3. Read the diff: apart from the bump, only markers, marked pins and extras uv strips should change. A change to
