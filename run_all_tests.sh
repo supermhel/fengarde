@@ -703,6 +703,9 @@ echo
 echo "== ws5 triage improvement runs (development only: labels, prompts free of case text, scoring) =="; LAST_HEADER="== ws5 triage improvement runs =="
 $PY eval/llm_triage/improve/test_improve.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws5 triage window set (draft: rebuilt from raw records, context form, baselines current) =="; LAST_HEADER="== ws5 triage window set =="
+$PY eval/llm_triage/window_set/test_window_set.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws5 triage unseen set (frozen hash, raw input replayed, leak and distance checks, one-run guard) =="; LAST_HEADER="== ws5 triage unseen set =="
 $PY eval/llm_triage/unseen/test_unseen_set.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo

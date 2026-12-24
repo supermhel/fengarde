@@ -1,0 +1,3807 @@
+{
+ "schema_version": 1,
+ "set": "dev",
+ "protocol": "eval/llm_triage/window_set/PROTOCOL.md",
+ "note": "Invented cases, not real incidents. For prompt work only.",
+ "raw_sha256": "ffb490c5a3d623ae57037c05f380a39fa7464d6787c0e74f39d7d3cf29755e8c",
+ "counts": {
+  "cases": 40,
+  "pairs": 20,
+  "raw_records": 1136,
+  "pairs_with_an_arguable_case": 0,
+  "pairs_with_evidence_in_context": 19,
+  "reach_llm_tier_in_prod": 24
+ },
+ "cases": [
+  {
+   "case_id": "d001",
+   "pair": "ot_new_engineering_connection:laptop-at-night",
+   "rule": "ot_new_engineering_connection",
+   "label": "false_positive",
+   "expected_level": "low",
+   "label_reason": "The spare control panel is switched on next to the first.",
+   "evidence": [
+    "event.actor.user.name",
+    "context.rules"
+   ],
+   "arguable": null,
+   "history": "none",
+   "prod_tier": "classifier",
+   "request": {
+    "event_id": "d-000002",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "OPC UA Server",
+       "vendor_name": "generic"
+      },
+      "original_format": "json",
+      "logged_time": 1791888704200
+     },
+     "class_uid": 3002,
+     "category_uid": 3,
+     "activity_id": 1,
+     "type_uid": 300201,
+     "severity_id": 1,
+     "time": 1791888703000,
+     "siem": {
+      "sector": "datacenter",
+      "source_type": "opcua_audit",
+      "ingest_id": "d-000002",
+      "trace_id": "trace-000002",
+      "tenant": "default",
+      "received_ms": 1791888704200,
+      "score": 45
+     },
+     "status": "Success",
+     "message": "OPC UA AuditCreateSessionEventType for op.crane2b on plc-crane2",
+     "src_endpoint": {
+      "ip": "10.60.8.61",
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "actor": {
+      "user": {
+       "name": "op.crane2b"
+      }
+     },
+     "unmapped": {
+      "ot": {
+       "server_id": "plc-crane2",
+       "event_type": "AuditCreateSessionEventType"
+      }
+     }
+    },
+    "tier": "classifier",
+    "reason": [
+     "Multiple distinct sources connecting to the same PLC (concurrent)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Multiple distinct sources connecting to the same PLC (concurrent)",
+      "counted": "distinct src_endpoint.ip",
+      "per": "unmapped.ot.server_id",
+      "threshold": 2,
+      "window_seconds": 600,
+      "count": 2,
+      "values": [
+       "10.60.8.60",
+       "10.60.8.61"
+      ],
+      "values_not_shown": 0
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [],
+     "address": []
+    }
+   }
+  },
+  {
+   "case_id": "d002",
+   "pair": "common_port_scan:container-host",
+   "rule": "common_port_scan",
+   "label": "false_positive",
+   "expected_level": "low",
+   "label_reason": "The administration computer uses remote calls; the firewall lets the first port pass and blocks the changing ones.",
+   "evidence": [
+    "context.rules",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "other",
+   "prod_tier": "llm",
+   "request": {
+    "event_id": "d-000018",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "ASA",
+       "vendor_name": "Cisco"
+      },
+      "original_format": "syslog",
+      "logged_time": 1793720475200
+     },
+     "class_uid": 4001,
+     "category_uid": 4,
+     "activity_id": 6,
+     "type_uid": 400106,
+     "severity_id": 3,
+     "time": 1793720475200,
+     "siem": {
+      "sector": "common",
+      "source_type": "cisco_asa",
+      "ingest_id": "d-000018",
+      "trace_id": "trace-000018",
+      "tenant": "default",
+      "received_ms": 1793720475200,
+      "score": 70
+     },
+     "status": "Failure",
+     "message": "Deny tcp src inside:10.10.37.3/51544 dst outside:10.30.9.50/49678 by access-group \"inside_in\" [0x0, 0x0]",
+     "src_endpoint": {
+      "ip": "10.10.37.3",
+      "port": 51544,
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "dst_endpoint": {
+      "ip": "10.30.9.50",
+      "port": 49678
+     }
+    },
+    "tier": "llm",
+    "reason": [
+     "Port scan from single source (many distinct destination ports)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Port scan from single source (many distinct destination ports)",
+      "counted": "distinct dst_endpoint.port",
+      "per": "src_endpoint.ip",
+      "threshold": 15,
+      "window_seconds": 60,
+      "count": 15,
+      "values": [
+       "49664",
+       "49665",
+       "49666",
+       "49667",
+       "49668",
+       "49674",
+       "49675",
+       "49676",
+       "49677",
+       "49678"
+      ],
+      "values_not_shown": 5
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": null,
+     "address": [
+      {
+       "rule": "Very large outbound transfer to a non-private destination (Suricata flow / Zeek conn, 1 GiB+)",
+       "alerts": 1
+      }
+     ]
+    }
+   }
+  },
+  {
+   "case_id": "d003",
+   "pair": "common_rapid_account_lifecycle:copy-of-boss",
+   "rule": "common_rapid_account_lifecycle",
+   "label": "false_positive",
+   "expected_level": "low",
+   "label_reason": "An administrator sets up a course account twice because the first had the wrong name; night work came before.",
+   "evidence": [
+    "event.unmapped.target_user.name",
+    "event.actor.user.name",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "other",
+   "prod_tier": "llm",
+   "request": {
+    "event_id": "d-000021",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "Windows Event Log",
+       "vendor_name": "Microsoft"
+      },
+      "original_format": "winevent",
+      "logged_time": 1794839681200
+     },
+     "class_uid": 3003,
+     "category_uid": 3,
+     "activity_id": 4,
+     "type_uid": 300304,
+     "severity_id": 3,
+     "time": 1794839680000,
+     "siem": {
+      "sector": "common",
+      "source_type": "windows_eventlog",
+      "ingest_id": "d-000021",
+      "trace_id": "trace-000021",
+      "tenant": "default",
+      "received_ms": 1794839681200,
+      "score": 70
+     },
+     "status": "Success",
+     "message": "Account deleted: kurs-okt-2025 (by adm.probst)",
+     "src_endpoint": {
+      "ip": "10.20.4.83",
+      "hostname": "DC04",
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "actor": {
+      "user": {
+       "name": "adm.probst"
+      }
+     },
+     "unmapped": {
+      "target_user": {
+       "name": "kurs-okt-2025"
+      }
+     }
+    },
+    "tier": "llm",
+    "reason": [
+     "Rapid account create-then-delete (same target account)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Rapid account create-then-delete (same target account)",
+      "counted": "events",
+      "per": "unmapped.target_user.name",
+      "threshold": 2,
+      "window_seconds": 3600,
+      "count": 2
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [
+      {
+       "rule": "Privileged logon outside business hours",
+       "alerts": 1
+      }
+     ],
+     "address": [
+      {
+       "rule": "Privileged logon outside business hours",
+       "alerts": 1
+      }
+     ]
+    }
+   }
+  },
+  {
+   "case_id": "d004",
+   "pair": "common_impossible_travel:cloud-root-helper",
+   "rule": "common_impossible_travel",
+   "label": "true_positive",
+   "expected_level": "high",
+   "label_reason": "An access without second factor from abroad follows the owner's own sign-in within three minutes.",
+   "evidence": [
+    "event.unmapped.cloud.mfa_used",
+    "context.rules"
+   ],
+   "arguable": null,
+   "history": "none",
+   "prod_tier": "llm",
+   "request": {
+    "event_id": "d-000023",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "AWS CloudTrail",
+       "vendor_name": "Amazon Web Services"
+      },
+      "original_format": "json"
+     },
+     "class_uid": 3002,
+     "category_uid": 3,
+     "activity_id": 1,
+     "type_uid": 300201,
+     "severity_id": 1,
+     "time": 1794720331000,
+     "siem": {
+      "sector": "common",
+      "source_type": "cloudtrail",
+      "ingest_id": "d-000023",
+      "trace_id": "trace-000023",
+      "tenant": "default",
+      "received_ms": 1794720332200,
+      "score": 70
+     },
+     "status": "Success",
+     "message": "CloudTrail ConsoleLogin (signin.amazonaws.com)",
+     "actor": {
+      "user": {
+       "name": "arn:aws:iam::210987654321:user/db-snapshots"
+      }
+     },
+     "src_endpoint": {
+      "ip": "203.0.113.181",
+      "location": {
+       "country": "RU",
+       "source": "local-geoip"
+      }
+     },
+     "unmapped": {
+      "cloud": {
+       "identity_type": "IAMUser",
+       "mfa_used": "No",
+       "event_source": "signin.amazonaws.com"
+      }
+     }
+    },
+    "tier": "llm",
+    "reason": [
+     "Impossible travel (same account, distinct countries in a short window)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Impossible travel (same account, distinct countries in a short window)",
+      "counted": "distinct src_endpoint.location.country",
+      "per": "actor.user.name",
+      "threshold": 2,
+      "window_seconds": 3600,
+      "count": 2,
+      "values": [
+       "DE",
+       "RU"
+      ],
+      "values_not_shown": 0
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [],
+     "address": []
+    }
+   }
+  },
+  {
+   "case_id": "d005",
+   "pair": "common_beaconing:programdata",
+   "rule": "common_beaconing",
+   "label": "true_positive",
+   "expected_level": "medium",
+   "label_reason": "A program with a misspelt Windows name in ProgramData calls out after a file was fetched with certutil.",
+   "evidence": [
+    "event.actor.process.name",
+    "event.dst_endpoint",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "other",
+   "prod_tier": "classifier",
+   "request": {
+    "event_id": "d-000044",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "Sysmon",
+       "vendor_name": "Microsoft Sysinternals"
+      },
+      "original_format": "winevent",
+      "logged_time": 1796651904200
+     },
+     "class_uid": 4001,
+     "category_uid": 4,
+     "activity_id": 7,
+     "type_uid": 400107,
+     "severity_id": 1,
+     "time": 1796651903000,
+     "siem": {
+      "sector": "common",
+      "source_type": "sysmon",
+      "ingest_id": "d-000044",
+      "trace_id": "trace-000044",
+      "tenant": "default",
+      "received_ms": 1796651904200,
+      "score": 40
+     },
+     "status": "Success",
+     "message": "Network connection from C:\\ProgramData\\upd\\svch0st.exe to 203.0.113.23",
+     "actor": {
+      "user": {
+       "name": "b.lenz"
+      },
+      "process": {
+       "name": "C:\\ProgramData\\upd\\svch0st.exe"
+      }
+     },
+     "src_endpoint": {
+      "ip": "10.10.8.14",
+      "hostname": "WS-1420",
+      "port": 58903,
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "dst_endpoint": {
+      "ip": "203.0.113.23",
+      "port": 4443
+     }
+    },
+    "tier": "classifier",
+    "reason": [
+     "Regular-interval outbound connections from one source (beaconing)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Regular-interval outbound connections from one source (beaconing)",
+      "counted": "events",
+      "per": "src_endpoint.ip",
+      "threshold": 20,
+      "window_seconds": 3600,
+      "count": 20
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [
+      {
+       "rule": "certutil used to download a file",
+       "alerts": 1
+      }
+     ],
+     "address": []
+    }
+   }
+  },
+  {
+   "case_id": "d006",
+   "pair": "common_dns_tunnel_by_domain:base32-again",
+   "rule": "common_dns_tunnel_by_domain",
+   "label": "false_positive",
+   "expected_level": "low",
+   "label_reason": "The branch offices fetch the menus of the canteen firm, one host per site; one machine sent a large backup at night.",
+   "evidence": [
+    "event.dst_endpoint.hostname",
+    "context.rules",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "other",
+   "prod_tier": "classifier",
+   "request": {
+    "event_id": "d-000085",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "dnsmasq",
+       "vendor_name": "Simon Kelley"
+      },
+      "original_format": "syslog"
+     },
+     "class_uid": 4002,
+     "category_uid": 4,
+     "activity_id": 1,
+     "type_uid": 400201,
+     "severity_id": 1,
+     "time": 1796879503200,
+     "siem": {
+      "sector": "common",
+      "source_type": "dns_query",
+      "ingest_id": "d-000085",
+      "trace_id": "trace-000085",
+      "tenant": "default",
+      "received_ms": 1796879503200,
+      "score": 40
+     },
+     "message": "DNS query A standort-west10.kantine.example from 10.10.28.9",
+     "src_endpoint": {
+      "ip": "10.10.28.9",
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "dst_endpoint": {
+      "hostname": "standort-west10.kantine.example"
+     },
+     "unmapped": {
+      "dns": {
+       "parent_domain": "kantine.example"
+      }
+     }
+    },
+    "tier": "classifier",
+    "reason": [
+     "DNS tunnelling shape - many distinct names under one parent domain"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "DNS tunnelling shape - many distinct names under one parent domain",
+      "counted": "distinct dst_endpoint.hostname",
+      "per": "unmapped.dns.parent_domain",
+      "threshold": 40,
+      "window_seconds": 60,
+      "count": 40,
+      "values": [
+       "standort-nord1.kantine.example",
+       "standort-nord2.kantine.example",
+       "standort-nord3.kantine.example",
+       "standort-nord4.kantine.example",
+       "standort-nord5.kantine.example",
+       "standort-west6.kantine.example",
+       "standort-west7.kantine.example",
+       "standort-west8.kantine.example",
+       "standort-west9.kantine.example",
+       "standort-west10.kantine.example"
+      ],
+      "values_not_shown": 30
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": null,
+     "address": [
+      {
+       "rule": "Very large outbound transfer to a non-private destination (Suricata flow / Zeek conn, 1 GiB+)",
+       "alerts": 1
+      }
+     ]
+    }
+   }
+  },
+  {
+   "case_id": "d007",
+   "pair": "common_lateral_movement:after-script",
+   "rule": "common_lateral_movement",
+   "label": "false_positive",
+   "expected_level": "low",
+   "label_reason": "A database administrator checks the five nodes of one cluster.",
+   "evidence": [
+    "context.rules"
+   ],
+   "arguable": null,
+   "history": "none",
+   "prod_tier": "llm",
+   "request": {
+    "event_id": "d-000090",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "Windows Event Log",
+       "vendor_name": "Microsoft"
+      },
+      "original_format": "winevent",
+      "logged_time": 1796116021200
+     },
+     "class_uid": 3002,
+     "category_uid": 3,
+     "activity_id": 1,
+     "type_uid": 300201,
+     "severity_id": 1,
+     "time": 1796116020000,
+     "siem": {
+      "sector": "common",
+      "source_type": "windows_eventlog",
+      "ingest_id": "d-000090",
+      "trace_id": "trace-000090",
+      "tenant": "default",
+      "received_ms": 1796116021200,
+      "score": 70
+     },
+     "status": "Success",
+     "message": "Logon for user dba.horst from 10.20.4.88",
+     "dst_endpoint": {
+      "hostname": "PG-NODE5"
+     },
+     "src_endpoint": {
+      "ip": "10.20.4.88",
+      "hostname": "ADM-PC9",
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "actor": {
+      "user": {
+       "name": "dba.horst",
+       "domain": "CORP"
+      }
+     }
+    },
+    "tier": "llm",
+    "reason": [
+     "Lateral movement (one account auth success to many distinct hosts)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Lateral movement (one account auth success to many distinct hosts)",
+      "counted": "distinct dst_endpoint.hostname",
+      "per": "actor.user.name",
+      "threshold": 5,
+      "window_seconds": 300,
+      "count": 5,
+      "values": [
+       "PG-NODE1",
+       "PG-NODE2",
+       "PG-NODE3",
+       "PG-NODE4",
+       "PG-NODE5"
+      ],
+      "values_not_shown": 0
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [],
+     "address": []
+    }
+   }
+  },
+  {
+   "case_id": "d008",
+   "pair": "bank_mass_card_read:customer-ibans",
+   "rule": "bank_mass_card_read",
+   "label": "false_positive",
+   "expected_level": "low",
+   "label_reason": "The rate feed reads the table of exchange rates at fixed times.",
+   "evidence": [
+    "event.unmapped.db.object",
+    "event.actor.user.name",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "same",
+   "prod_tier": "llm",
+   "request": {
+    "event_id": "d-000230",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "DB Audit",
+       "vendor_name": "generic"
+      },
+      "original_format": "json",
+      "logged_time": 1794344911200
+     },
+     "class_uid": 6005,
+     "category_uid": 6,
+     "activity_id": 1,
+     "type_uid": 600501,
+     "severity_id": 1,
+     "time": 1794344910000,
+     "siem": {
+      "sector": "bank",
+      "source_type": "db_audit",
+      "ingest_id": "d-000230",
+      "trace_id": "trace-000230",
+      "tenant": "default",
+      "received_ms": 1794344911200,
+      "score": 70
+     },
+     "status": "Success",
+     "message": "SELECT: svc_ratefeed queried fx_spot_rates",
+     "src_endpoint": {
+      "ip": "10.40.2.40",
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "dst_endpoint": {
+      "hostname": "db-core-07"
+     },
+     "actor": {
+      "user": {
+       "name": "svc_ratefeed"
+      }
+     },
+     "unmapped": {
+      "db": {
+       "object": "fx_spot_rates"
+      }
+     }
+    },
+    "tier": "llm",
+    "reason": [
+     "Mass cardholder-data read (one database object hammered, bank)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Mass cardholder-data read (one database object hammered, bank)",
+      "counted": "events",
+      "per": "unmapped.db.object",
+      "threshold": 20,
+      "window_seconds": 300,
+      "count": 20
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [
+      {
+       "rule": "Mass cardholder-data read (one database object hammered, bank)",
+       "alerts": 6
+      }
+     ],
+     "address": [
+      {
+       "rule": "Mass cardholder-data read (one database object hammered, bank)",
+       "alerts": 6
+      }
+     ]
+    }
+   }
+  },
+  {
+   "case_id": "d009",
+   "pair": "dc_mass_vm_delete:file-servers",
+   "rule": "dc_mass_vm_delete",
+   "label": "true_positive",
+   "expected_level": "critical",
+   "label_reason": "After an encoded script the login of an engineer deletes the file servers.",
+   "evidence": [
+    "event.dst_endpoint.hostname",
+    "event.actor.user.name",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "other",
+   "prod_tier": "llm",
+   "request": {
+    "event_id": "d-000236",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "vSphere",
+       "vendor_name": "VMware"
+      },
+      "original_format": "api",
+      "logged_time": 1794527434200
+     },
+     "class_uid": 6003,
+     "category_uid": 6,
+     "activity_id": 4,
+     "type_uid": 600304,
+     "severity_id": 5,
+     "time": 1794527433000,
+     "siem": {
+      "sector": "datacenter",
+      "source_type": "vmware_vsphere",
+      "ingest_id": "d-000236",
+      "trace_id": "trace-000236",
+      "tenant": "default",
+      "received_ms": 1794527434200,
+      "score": 85
+     },
+     "status": "Success",
+     "message": "VM.Delete: fileserver-board deleted by u.gross",
+     "src_endpoint": {
+      "ip": "10.20.44.9",
+      "hostname": "vcenter-05",
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "dst_endpoint": {
+      "hostname": "fileserver-board"
+     },
+     "actor": {
+      "user": {
+       "name": "u.gross"
+      }
+     }
+    },
+    "tier": "llm",
+    "reason": [
+     "Mass VM deletion via hypervisor API (ransomware / sabotage pattern)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Mass VM deletion via hypervisor API (ransomware / sabotage pattern)",
+      "counted": "events",
+      "per": "actor.user.name",
+      "threshold": 5,
+      "window_seconds": 120,
+      "count": 5
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [
+      {
+       "rule": "PowerShell started with an encoded command",
+       "alerts": 1
+      }
+     ],
+     "address": []
+    }
+   }
+  },
+  {
+   "case_id": "d010",
+   "pair": "common_port_sweep:ssh-from-web-server",
+   "rule": "common_port_sweep",
+   "label": "true_positive",
+   "expected_level": "medium",
+   "label_reason": "A web server that suddenly sent gigabytes out tries SSH on its neighbours.",
+   "evidence": [
+    "event.dst_endpoint.port",
+    "context.rules",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "other",
+   "prod_tier": "classifier",
+   "request": {
+    "event_id": "d-000252",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "ASA",
+       "vendor_name": "Cisco"
+      },
+      "original_format": "syslog",
+      "logged_time": 1792883230200
+     },
+     "class_uid": 4001,
+     "category_uid": 4,
+     "activity_id": 6,
+     "type_uid": 400106,
+     "severity_id": 3,
+     "time": 1792883230200,
+     "siem": {
+      "sector": "common",
+      "source_type": "cisco_asa",
+      "ingest_id": "d-000252",
+      "trace_id": "trace-000252",
+      "tenant": "default",
+      "received_ms": 1792883230200,
+      "score": 55
+     },
+     "status": "Failure",
+     "message": "Deny tcp src inside:10.10.45.20/52011 dst outside:10.30.6.44/22 by access-group \"inside_in\" [0x0, 0x0]",
+     "src_endpoint": {
+      "ip": "10.10.45.20",
+      "port": 52011,
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "dst_endpoint": {
+      "ip": "10.30.6.44",
+      "port": 22
+     }
+    },
+    "tier": "classifier",
+    "reason": [
+     "Horizontal sweep (one source denied across many distinct hosts)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Horizontal sweep (one source denied across many distinct hosts)",
+      "counted": "distinct dst_endpoint.ip",
+      "per": "src_endpoint.ip",
+      "threshold": 15,
+      "window_seconds": 60,
+      "count": 15,
+      "values": [
+       "10.30.6.30",
+       "10.30.6.31",
+       "10.30.6.32",
+       "10.30.6.33",
+       "10.30.6.34",
+       "10.30.6.40",
+       "10.30.6.41",
+       "10.30.6.42",
+       "10.30.6.43",
+       "10.30.6.44"
+      ],
+      "values_not_shown": 5
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": null,
+     "address": [
+      {
+       "rule": "Very large outbound transfer to a non-private destination (Suricata flow / Zeek conn, 1 GiB+)",
+       "alerts": 1
+      }
+     ]
+    }
+   }
+  },
+  {
+   "case_id": "d011",
+   "pair": "dc_mass_vm_delete:file-servers",
+   "rule": "dc_mass_vm_delete",
+   "label": "false_positive",
+   "expected_level": "low",
+   "label_reason": "A tester clears the machines of a load test.",
+   "evidence": [
+    "event.dst_endpoint.hostname",
+    "event.actor.user.name"
+   ],
+   "arguable": null,
+   "history": "none",
+   "prod_tier": "llm",
+   "request": {
+    "event_id": "d-000257",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "vSphere",
+       "vendor_name": "VMware"
+      },
+      "original_format": "api",
+      "logged_time": 1796339174200
+     },
+     "class_uid": 6003,
+     "category_uid": 6,
+     "activity_id": 4,
+     "type_uid": 600304,
+     "severity_id": 5,
+     "time": 1796339173000,
+     "siem": {
+      "sector": "datacenter",
+      "source_type": "vmware_vsphere",
+      "ingest_id": "d-000257",
+      "trace_id": "trace-000257",
+      "tenant": "default",
+      "received_ms": 1796339174200,
+      "score": 85
+     },
+     "status": "Success",
+     "message": "VM.Delete: loadtest-gen-5 deleted by qa.lind",
+     "src_endpoint": {
+      "ip": "10.20.4.92",
+      "hostname": "vcenter-05",
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "dst_endpoint": {
+      "hostname": "loadtest-gen-5"
+     },
+     "actor": {
+      "user": {
+       "name": "qa.lind"
+      }
+     }
+    },
+    "tier": "llm",
+    "reason": [
+     "Mass VM deletion via hypervisor API (ransomware / sabotage pattern)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Mass VM deletion via hypervisor API (ransomware / sabotage pattern)",
+      "counted": "events",
+      "per": "actor.user.name",
+      "threshold": 5,
+      "window_seconds": 120,
+      "count": 5
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [],
+     "address": []
+    }
+   }
+  },
+  {
+   "case_id": "d012",
+   "pair": "ot_new_engineering_connection:laptop-at-night",
+   "rule": "ot_new_engineering_connection",
+   "label": "true_positive",
+   "expected_level": "medium",
+   "label_reason": "An address from the office printers' network opens sessions to the controller in several rounds.",
+   "evidence": [
+    "event.actor.user.name",
+    "context.rules",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "same",
+   "prod_tier": "classifier",
+   "request": {
+    "event_id": "d-000263",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "OPC UA Server",
+       "vendor_name": "generic"
+      },
+      "original_format": "json",
+      "logged_time": 1792491856200
+     },
+     "class_uid": 3002,
+     "category_uid": 3,
+     "activity_id": 1,
+     "type_uid": 300201,
+     "severity_id": 1,
+     "time": 1792491855000,
+     "siem": {
+      "sector": "datacenter",
+      "source_type": "opcua_audit",
+      "ingest_id": "d-000263",
+      "trace_id": "trace-000263",
+      "tenant": "default",
+      "received_ms": 1792491856200,
+      "score": 45
+     },
+     "status": "Success",
+     "message": "OPC UA AuditCreateSessionEventType for test on plc-oven6",
+     "src_endpoint": {
+      "ip": "10.51.200.9",
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "actor": {
+      "user": {
+       "name": "test"
+      }
+     },
+     "unmapped": {
+      "ot": {
+       "server_id": "plc-oven6",
+       "event_type": "AuditCreateSessionEventType"
+      }
+     }
+    },
+    "tier": "classifier",
+    "reason": [
+     "Multiple distinct sources connecting to the same PLC (concurrent)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Multiple distinct sources connecting to the same PLC (concurrent)",
+      "counted": "distinct src_endpoint.ip",
+      "per": "unmapped.ot.server_id",
+      "threshold": 2,
+      "window_seconds": 600,
+      "count": 2,
+      "values": [
+       "10.60.8.4",
+       "10.51.200.9"
+      ],
+      "values_not_shown": 0
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [
+      {
+       "rule": "Multiple distinct sources connecting to the same PLC (concurrent)",
+       "alerts": 2
+      }
+     ],
+     "address": [
+      {
+       "rule": "Multiple distinct sources connecting to the same PLC (concurrent)",
+       "alerts": 2
+      }
+     ]
+    }
+   }
+  },
+  {
+   "case_id": "d013",
+   "pair": "common_dns_tunnel_by_domain:base32-again",
+   "rule": "common_dns_tunnel_by_domain",
+   "label": "true_positive",
+   "expected_level": "medium",
+   "label_reason": "Random labels of equal length under one young domain, after an encoded program download traffic of 1 GiB went out.",
+   "evidence": [
+    "event.dst_endpoint.hostname",
+    "context.rules",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "other",
+   "prod_tier": "classifier",
+   "request": {
+    "event_id": "d-000304",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "dnsmasq",
+       "vendor_name": "Simon Kelley"
+      },
+      "original_format": "syslog"
+     },
+     "class_uid": 4002,
+     "category_uid": 4,
+     "activity_id": 1,
+     "type_uid": 400201,
+     "severity_id": 1,
+     "time": 1795065181200,
+     "siem": {
+      "sector": "common",
+      "source_type": "dns_query",
+      "ingest_id": "d-000304",
+      "trace_id": "trace-000304",
+      "tenant": "default",
+      "received_ms": 1795065181200,
+      "score": 40
+     },
+     "message": "DNS query A dkyomt3ne55ygljgim77sywrab5ryvaj275c63kx25jssjns.imgcache.example from 10.10.27.5",
+     "src_endpoint": {
+      "ip": "10.10.27.5",
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "dst_endpoint": {
+      "hostname": "dkyomt3ne55ygljgim77sywrab5ryvaj275c63kx25jssjns.imgcache.example"
+     },
+     "unmapped": {
+      "dns": {
+       "parent_domain": "imgcache.example"
+      }
+     }
+    },
+    "tier": "classifier",
+    "reason": [
+     "DNS tunnelling shape - many distinct names under one parent domain"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "DNS tunnelling shape - many distinct names under one parent domain",
+      "counted": "distinct dst_endpoint.hostname",
+      "per": "unmapped.dns.parent_domain",
+      "threshold": 40,
+      "window_seconds": 60,
+      "count": 40,
+      "values": [
+       "amlw6c26iisviyvz2lsj6prbgronbejtbpejbucvgl2cldms.imgcache.exampl",
+       "5jpxmedf2hfi274d3oviwwn24mkehobto5rlkpoy65ts5cmj.imgcache.exampl",
+       "iuzatmkpkbdlh6fj2qkyvilanlpnhscl6q346u5t6jhcqjiz.imgcache.exampl",
+       "etswz3rmagc2gipbyvlariqpo3opju74qnh5nh7wmqhfzc75.imgcache.exampl",
+       "arlhw3cifursetzhmfolmld3ubr6igqq6lpfswefhtxj5mg6.imgcache.exampl",
+       "dkyomt3ne55ygljgim77sywrab5ryvaj275c63kx25jssjns.imgcache.exampl"
+      ],
+      "values_not_shown": 34
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": null,
+     "address": [
+      {
+       "rule": "Very large outbound transfer to a non-private destination (Suricata flow / Zeek conn, 1 GiB+)",
+       "alerts": 1
+      }
+     ]
+    }
+   }
+  },
+  {
+   "case_id": "d014",
+   "pair": "common_password_spray:helpdesk-box",
+   "rule": "common_password_spray",
+   "label": "false_positive",
+   "expected_level": "low",
+   "label_reason": "The tablet of a planner retries from one pool; the planner's account runs a daily task that was renewed.",
+   "evidence": [
+    "context.rules",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "other",
+   "prod_tier": "llm",
+   "request": {
+    "event_id": "d-000313",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "Microsoft 365 Unified Audit Log",
+       "vendor_name": "Microsoft"
+      },
+      "original_format": "json"
+     },
+     "class_uid": 3002,
+     "category_uid": 3,
+     "activity_id": 4,
+     "type_uid": 300204,
+     "severity_id": 4,
+     "time": 1796624719000,
+     "siem": {
+      "sector": "common",
+      "source_type": "m365_audit",
+      "ingest_id": "d-000313",
+      "trace_id": "trace-000313",
+      "tenant": "default",
+      "received_ms": 1796624720200,
+      "score": 70
+     },
+     "status": "Failure",
+     "message": "M365 UserLoginFailed (AzureActiveDirectory)",
+     "actor": {
+      "user": {
+       "name": "e.lindau@corp.example"
+      }
+     },
+     "src_endpoint": {
+      "ip": "198.19.60.47"
+     },
+     "unmapped": {
+      "m365": {
+       "workload": "AzureActiveDirectory",
+       "operation": "UserLoginFailed"
+      }
+     }
+    },
+    "tier": "llm",
+    "reason": [
+     "Credential stuffing (one account attempted from many distinct source IPs)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Credential stuffing (one account attempted from many distinct source IPs)",
+      "counted": "distinct src_endpoint.ip",
+      "per": "actor.user.name",
+      "threshold": 8,
+      "window_seconds": 300,
+      "count": 8,
+      "values": [
+       "198.19.60.40",
+       "198.19.60.41",
+       "198.19.60.42",
+       "198.19.60.43",
+       "198.19.60.44",
+       "198.19.60.45",
+       "198.19.60.46",
+       "198.19.60.47"
+      ],
+      "values_not_shown": 0
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [
+      {
+       "rule": "Scheduled task created from the command line (schtasks /create)",
+       "alerts": 1
+      }
+     ],
+     "address": []
+    }
+   }
+  },
+  {
+   "case_id": "d015",
+   "pair": "common_bruteforce_sourceless:server-room",
+   "rule": "common_bruteforce_sourceless",
+   "label": "true_positive",
+   "expected_level": "high",
+   "label_reason": "A print server tries administrator accounts one after another, in several waves.",
+   "evidence": [
+    "event.actor.user.name",
+    "event.src_endpoint.hostname",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "same",
+   "prod_tier": "llm",
+   "request": {
+    "event_id": "d-000328",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "Active Directory",
+       "vendor_name": "Microsoft"
+      },
+      "original_format": "winevent",
+      "logged_time": 1792435575200
+     },
+     "class_uid": 3002,
+     "category_uid": 3,
+     "activity_id": 4,
+     "type_uid": 300204,
+     "severity_id": 4,
+     "time": 1792435574000,
+     "siem": {
+      "sector": "bank",
+      "source_type": "active_directory",
+      "ingest_id": "d-000328",
+      "trace_id": "trace-000328",
+      "tenant": "default",
+      "received_ms": 1792435575200,
+      "score": 70
+     },
+     "status": "Failure",
+     "message": "Failed logon for user domain.master",
+     "src_endpoint": {
+      "hostname": "SRV-PRINT2"
+     },
+     "actor": {
+      "user": {
+       "name": "domain.master",
+       "domain": "CORP"
+      }
+     }
+    },
+    "tier": "llm",
+    "reason": [
+     "Authentication brute-force against one host (source IP not recorded)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Authentication brute-force against one host (source IP not recorded)",
+      "counted": "distinct actor.user.name",
+      "per": "src_endpoint.hostname",
+      "threshold": 5,
+      "window_seconds": 120,
+      "count": 5
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [
+      {
+       "rule": "Authentication brute-force against one host (source IP not recorded)",
+       "alerts": 2
+      }
+     ],
+     "address": null
+    }
+   }
+  },
+  {
+   "case_id": "d016",
+   "pair": "common_bruteforce:vpn-host",
+   "rule": "common_bruteforce",
+   "label": "false_positive",
+   "expected_level": "low",
+   "label_reason": "The nightly copy job of a branch office fails with an expired password at every run.",
+   "evidence": [
+    "event.actor.user.name",
+    "event.src_endpoint",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "same",
+   "prod_tier": "llm",
+   "request": {
+    "event_id": "d-000388",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "OpenSSH",
+       "vendor_name": "OpenBSD"
+      },
+      "original_format": "syslog",
+      "logged_time": 1796799679200
+     },
+     "class_uid": 3002,
+     "category_uid": 3,
+     "activity_id": 4,
+     "type_uid": 300204,
+     "severity_id": 4,
+     "time": 1796799679200,
+     "siem": {
+      "sector": "common",
+      "source_type": "linux_ssh",
+      "ingest_id": "d-000388",
+      "trace_id": "trace-000388",
+      "tenant": "default",
+      "received_ms": 1796799679200,
+      "score": 70
+     },
+     "status": "Failure",
+     "message": "SSH failed logon for user copyjob_branch7 from 198.19.51.8",
+     "src_endpoint": {
+      "ip": "198.19.51.8",
+      "port": 40163
+     },
+     "actor": {
+      "user": {
+       "name": "copyjob_branch7"
+      }
+     }
+    },
+    "tier": "llm",
+    "reason": [
+     "Authentication brute-force from single source"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Authentication brute-force from single source",
+      "counted": "events",
+      "per": "src_endpoint.ip",
+      "threshold": 10,
+      "window_seconds": 60,
+      "count": 10
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [
+      {
+       "rule": "Authentication brute-force from single source",
+       "alerts": 5
+      }
+     ],
+     "address": [
+      {
+       "rule": "Authentication brute-force from single source",
+       "alerts": 5
+      }
+     ]
+    }
+   }
+  },
+  {
+   "case_id": "d017",
+   "pair": "common_password_spray_by_source:partner-portal",
+   "rule": "common_password_spray_by_source",
+   "label": "false_positive",
+   "expected_level": "low",
+   "label_reason": "The trainees of the new year mistype their first passwords behind the address of the training centre.",
+   "evidence": [
+    "event.actor.user.name",
+    "event.src_endpoint"
+   ],
+   "arguable": null,
+   "history": "none",
+   "prod_tier": "llm",
+   "request": {
+    "event_id": "d-000396",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "Active Directory",
+       "vendor_name": "Microsoft"
+      },
+      "original_format": "winevent",
+      "logged_time": 1794049044200
+     },
+     "class_uid": 3002,
+     "category_uid": 3,
+     "activity_id": 4,
+     "type_uid": 300204,
+     "severity_id": 4,
+     "time": 1794049043000,
+     "siem": {
+      "sector": "bank",
+      "source_type": "active_directory",
+      "ingest_id": "d-000396",
+      "trace_id": "trace-000396",
+      "tenant": "default",
+      "received_ms": 1794049044200,
+      "score": 70
+     },
+     "status": "Failure",
+     "message": "Failed logon for user azubi26.08 from 203.0.113.250",
+     "src_endpoint": {
+      "ip": "203.0.113.250",
+      "location": {
+       "country": "RU",
+       "source": "local-geoip"
+      }
+     },
+     "actor": {
+      "user": {
+       "name": "azubi26.08",
+       "domain": "CORP"
+      }
+     }
+    },
+    "tier": "llm",
+    "reason": [
+     "Password spray (one source failing against many distinct accounts)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Password spray (one source failing against many distinct accounts)",
+      "counted": "distinct actor.user.name",
+      "per": "src_endpoint.ip",
+      "threshold": 8,
+      "window_seconds": 300,
+      "count": 8
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [],
+     "address": []
+    }
+   }
+  },
+  {
+   "case_id": "d018",
+   "pair": "common_password_spray_by_source:partner-portal",
+   "rule": "common_password_spray_by_source",
+   "label": "true_positive",
+   "expected_level": "high",
+   "label_reason": "An outside address goes through typical job names of the firm.",
+   "evidence": [
+    "event.actor.user.name",
+    "event.src_endpoint"
+   ],
+   "arguable": null,
+   "history": "none",
+   "prod_tier": "llm",
+   "request": {
+    "event_id": "d-000404",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "Active Directory",
+       "vendor_name": "Microsoft"
+      },
+      "original_format": "winevent",
+      "logged_time": 1793444281200
+     },
+     "class_uid": 3002,
+     "category_uid": 3,
+     "activity_id": 4,
+     "type_uid": 300204,
+     "severity_id": 4,
+     "time": 1793444280000,
+     "siem": {
+      "sector": "bank",
+      "source_type": "active_directory",
+      "ingest_id": "d-000404",
+      "trace_id": "trace-000404",
+      "tenant": "default",
+      "received_ms": 1793444281200,
+      "score": 70
+     },
+     "status": "Failure",
+     "message": "Failed logon for user geschaeftsleitung from 203.0.113.214",
+     "src_endpoint": {
+      "ip": "203.0.113.214",
+      "location": {
+       "country": "RU",
+       "source": "local-geoip"
+      }
+     },
+     "actor": {
+      "user": {
+       "name": "geschaeftsleitung",
+       "domain": "CORP"
+      }
+     }
+    },
+    "tier": "llm",
+    "reason": [
+     "Password spray (one source failing against many distinct accounts)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Password spray (one source failing against many distinct accounts)",
+      "counted": "distinct actor.user.name",
+      "per": "src_endpoint.ip",
+      "threshold": 8,
+      "window_seconds": 300,
+      "count": 8
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [],
+     "address": []
+    }
+   }
+  },
+  {
+   "case_id": "d019",
+   "pair": "agent_tool_call_burst:finance-share",
+   "rule": "agent_tool_call_burst",
+   "label": "true_positive",
+   "expected_level": "medium",
+   "label_reason": "A chat assistant walks through every folder of the finance share.",
+   "evidence": [
+    "event.api.request.data",
+    "event.actor.user.name"
+   ],
+   "arguable": null,
+   "history": "none",
+   "prod_tier": "classifier",
+   "request": {
+    "event_id": "d-000454",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "MCP Agent Gateway",
+       "vendor_name": "generic"
+      },
+      "original_format": "json",
+      "logged_time": 1794135741200
+     },
+     "class_uid": 6003,
+     "category_uid": 6,
+     "activity_id": 2,
+     "type_uid": 600302,
+     "severity_id": 1,
+     "time": 1794135740000,
+     "siem": {
+      "sector": "common",
+      "source_type": "mcp_agent",
+      "ingest_id": "d-000454",
+      "trace_id": "trace-000454",
+      "tenant": "default",
+      "key_scope": {
+       "sensor": "mcp_agent",
+       "runtime": "lunch-chat"
+      },
+      "received_ms": 1794135741200,
+      "score": 45
+     },
+     "status": "Success",
+     "message": "MCP tool list_directory called (read) agent lunch-chat",
+     "api": {
+      "operation": "list_directory",
+      "request": {
+       "data": "{\"path\": \"/finance/2016/loans/49\"}"
+      }
+     },
+     "actor": {
+      "user": {
+       "name": "lunch-chat"
+      }
+     },
+     "src_endpoint": {
+      "ip": "10.80.7.8",
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "unmapped": {
+      "mcp": {
+       "session_id": "lc-3-0",
+       "server": "fileshare",
+       "credential_path_access": false,
+       "injection_indicator": false,
+       "destructive_command_indicator": false,
+       "is_egress_call": false,
+       "args_truncated": false
+      }
+     }
+    },
+    "tier": "classifier",
+    "reason": [
+     "AI agent tool-call burst (runaway/abused agent session)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "AI agent tool-call burst (runaway/abused agent session)",
+      "counted": "events",
+      "per": "unmapped.mcp.session_id",
+      "threshold": 50,
+      "window_seconds": 60,
+      "count": 50
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [],
+     "address": []
+    }
+   }
+  },
+  {
+   "case_id": "d020",
+   "pair": "common_impossible_travel:cloud-root-helper",
+   "rule": "common_impossible_travel",
+   "label": "false_positive",
+   "expected_level": "low",
+   "label_reason": "A consultant switches between two network exits with a second factor, as on the hours before.",
+   "evidence": [
+    "event.unmapped.cloud.mfa_used",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "same",
+   "prod_tier": "llm",
+   "request": {
+    "event_id": "d-000462",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "AWS CloudTrail",
+       "vendor_name": "Amazon Web Services"
+      },
+      "original_format": "json"
+     },
+     "class_uid": 3002,
+     "category_uid": 3,
+     "activity_id": 1,
+     "type_uid": 300201,
+     "severity_id": 1,
+     "time": 1793512600000,
+     "siem": {
+      "sector": "common",
+      "source_type": "cloudtrail",
+      "ingest_id": "d-000462",
+      "trace_id": "trace-000462",
+      "tenant": "default",
+      "received_ms": 1793512601200,
+      "score": 70
+     },
+     "status": "Success",
+     "message": "CloudTrail ConsoleLogin (signin.amazonaws.com)",
+     "actor": {
+      "user": {
+       "name": "arn:aws:iam::210987654321:user/consult-hr"
+      }
+     },
+     "src_endpoint": {
+      "ip": "203.0.113.190",
+      "location": {
+       "country": "RU",
+       "source": "local-geoip"
+      }
+     },
+     "unmapped": {
+      "cloud": {
+       "identity_type": "IAMUser",
+       "mfa_used": "Yes",
+       "event_source": "signin.amazonaws.com"
+      }
+     }
+    },
+    "tier": "llm",
+    "reason": [
+     "Impossible travel (same account, distinct countries in a short window)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Impossible travel (same account, distinct countries in a short window)",
+      "counted": "distinct src_endpoint.location.country",
+      "per": "actor.user.name",
+      "threshold": 2,
+      "window_seconds": 3600,
+      "count": 2,
+      "values": [
+       "DE",
+       "RU"
+      ],
+      "values_not_shown": 0
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [
+      {
+       "rule": "Impossible travel (same account, distinct countries in a short window)",
+       "alerts": 3
+      }
+     ],
+     "address": [
+      {
+       "rule": "Impossible travel (same account, distinct countries in a short window)",
+       "alerts": 1
+      }
+     ]
+    }
+   }
+  },
+  {
+   "case_id": "d021",
+   "pair": "common_lateral_movement_by_source:lab-desktop",
+   "rule": "common_lateral_movement_by_source",
+   "label": "false_positive",
+   "expected_level": "low",
+   "label_reason": "The service desk gateway opens the session hosts for agent after agent, like every shift.",
+   "evidence": [
+    "event.src_endpoint",
+    "context.rules",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "same",
+   "prod_tier": "llm",
+   "request": {
+    "event_id": "d-000482",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "Windows Event Log",
+       "vendor_name": "Microsoft"
+      },
+      "original_format": "winevent",
+      "logged_time": 1794649714200
+     },
+     "class_uid": 3002,
+     "category_uid": 3,
+     "activity_id": 1,
+     "type_uid": 300201,
+     "severity_id": 1,
+     "time": 1794649713000,
+     "siem": {
+      "sector": "common",
+      "source_type": "windows_eventlog",
+      "ingest_id": "d-000482",
+      "trace_id": "trace-000482",
+      "tenant": "default",
+      "received_ms": 1794649714200,
+      "score": 70
+     },
+     "status": "Success",
+     "message": "Logon for user agent27 from 10.20.4.7",
+     "dst_endpoint": {
+      "hostname": "CALL-SH5"
+     },
+     "src_endpoint": {
+      "ip": "10.20.4.7",
+      "hostname": "CALLGW1",
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "actor": {
+      "user": {
+       "name": "agent27",
+       "domain": "CORP"
+      }
+     }
+    },
+    "tier": "llm",
+    "reason": [
+     "Lateral movement from one source host (any number of accounts)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Lateral movement from one source host (any number of accounts)",
+      "counted": "distinct dst_endpoint.hostname",
+      "per": "src_endpoint.ip",
+      "threshold": 5,
+      "window_seconds": 300,
+      "count": 5,
+      "values": [
+       "CALL-SH1",
+       "CALL-SH2",
+       "CALL-SH3",
+       "CALL-SH4",
+       "CALL-SH5"
+      ],
+      "values_not_shown": 0
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [
+      {
+       "rule": "Lateral movement from one source host (any number of accounts)",
+       "alerts": 3
+      }
+     ],
+     "address": [
+      {
+       "rule": "Lateral movement from one source host (any number of accounts)",
+       "alerts": 3
+      }
+     ]
+    }
+   }
+  },
+  {
+   "case_id": "d022",
+   "pair": "common_refused_connection_scan:mail-and-directory",
+   "rule": "common_refused_connection_scan",
+   "label": "false_positive",
+   "expected_level": "low",
+   "label_reason": "A film player looks for its media server on neighbouring ports, every evening hour.",
+   "evidence": [
+    "context.rules",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "same",
+   "prod_tier": "classifier",
+   "request": {
+    "event_id": "d-000557",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "Zeek",
+       "vendor_name": "The Zeek Project"
+      },
+      "original_format": "json"
+     },
+     "class_uid": 4001,
+     "category_uid": 4,
+     "activity_id": 2,
+     "type_uid": 400102,
+     "severity_id": 1,
+     "time": 1793224585002,
+     "siem": {
+      "sector": "common",
+      "source_type": "zeek_json",
+      "ingest_id": "d-000557",
+      "trace_id": "trace-000557",
+      "tenant": "default",
+      "key_scope": {
+       "sensor": "zeek"
+      },
+      "received_ms": 1793224586200,
+      "score": 45
+     },
+     "message": "Zeek conn tcp  REJ",
+     "src_endpoint": {
+      "ip": "10.10.57.40",
+      "port": 51544,
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "dst_endpoint": {
+      "ip": "10.10.57.5",
+      "port": 32414
+     },
+     "unmapped": {
+      "zeek": {
+       "conn": {
+        "uid": "C22458500032414",
+        "proto": "tcp",
+        "conn_state": "REJ",
+        "duration_seconds": 0.002,
+        "orig_bytes": 0,
+        "resp_bytes": 0
+       }
+      }
+     },
+     "connection_info": {
+      "uid": "C22458500032414"
+     }
+    },
+    "tier": "classifier",
+    "reason": [
+     "Refused or unanswered connections from one source across many ports (Zeek conn_state S0/REJ)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Refused or unanswered connections from one source across many ports (Zeek conn_state S0/REJ)",
+      "counted": "distinct dst_endpoint.port",
+      "per": "src_endpoint.ip",
+      "threshold": 15,
+      "window_seconds": 60,
+      "count": 15,
+      "values": [
+       "32400",
+       "32401",
+       "32402",
+       "32403",
+       "32404",
+       "32410",
+       "32411",
+       "32412",
+       "32413",
+       "32414"
+      ],
+      "values_not_shown": 5
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": null,
+     "address": [
+      {
+       "rule": "Refused or unanswered connections from one source across many ports (Zeek conn_state S0/REJ)",
+       "alerts": 4
+      }
+     ]
+    }
+   }
+  },
+  {
+   "case_id": "d023",
+   "pair": "common_bruteforce:vpn-host",
+   "rule": "common_bruteforce",
+   "label": "true_positive",
+   "expected_level": "high",
+   "label_reason": "An outside address that sprayed many accounts before now works on one administrator account.",
+   "evidence": [
+    "event.actor.user.name",
+    "event.src_endpoint",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "other",
+   "prod_tier": "llm",
+   "request": {
+    "event_id": "d-000576",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "OpenSSH",
+       "vendor_name": "OpenBSD"
+      },
+      "original_format": "syslog",
+      "logged_time": 1793172029200
+     },
+     "class_uid": 3002,
+     "category_uid": 3,
+     "activity_id": 4,
+     "type_uid": 300204,
+     "severity_id": 4,
+     "time": 1793172029200,
+     "siem": {
+      "sector": "common",
+      "source_type": "linux_ssh",
+      "ingest_id": "d-000576",
+      "trace_id": "trace-000576",
+      "tenant": "default",
+      "received_ms": 1793172029200,
+      "score": 70
+     },
+     "status": "Failure",
+     "message": "SSH failed logon for user sysop from 198.19.51.91",
+     "src_endpoint": {
+      "ip": "198.19.51.91",
+      "port": 40163
+     },
+     "actor": {
+      "user": {
+       "name": "sysop"
+      }
+     }
+    },
+    "tier": "llm",
+    "reason": [
+     "Authentication brute-force from single source"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Authentication brute-force from single source",
+      "counted": "events",
+      "per": "src_endpoint.ip",
+      "threshold": 10,
+      "window_seconds": 60,
+      "count": 10
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [],
+     "address": [
+      {
+       "rule": "Password spray (one source failing against many distinct accounts)",
+       "alerts": 2
+      }
+     ]
+    }
+   }
+  },
+  {
+   "case_id": "d024",
+   "pair": "agent_tool_call_burst:finance-share",
+   "rule": "agent_tool_call_burst",
+   "label": "false_positive",
+   "expected_level": "low",
+   "label_reason": "A build agent lists the output folders of its own project; it cleaned the build directory before.",
+   "evidence": [
+    "event.api.request.data",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "other",
+   "prod_tier": "classifier",
+   "request": {
+    "event_id": "d-000628",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "MCP Agent Gateway",
+       "vendor_name": "generic"
+      },
+      "original_format": "json",
+      "logged_time": 1793534396200
+     },
+     "class_uid": 6003,
+     "category_uid": 6,
+     "activity_id": 2,
+     "type_uid": 600302,
+     "severity_id": 1,
+     "time": 1793534395000,
+     "siem": {
+      "sector": "common",
+      "source_type": "mcp_agent",
+      "ingest_id": "d-000628",
+      "trace_id": "trace-000628",
+      "tenant": "default",
+      "key_scope": {
+       "sensor": "mcp_agent",
+       "runtime": "build-runner"
+      },
+      "received_ms": 1793534396200,
+      "score": 45
+     },
+     "status": "Success",
+     "message": "MCP tool list_directory called (read) agent build-runner",
+     "api": {
+      "operation": "list_directory",
+      "request": {
+       "data": "{\"path\": \"/build/portal/out/module49/classes\"}"
+      }
+     },
+     "actor": {
+      "user": {
+       "name": "build-runner"
+      }
+     },
+     "src_endpoint": {
+      "ip": "10.80.7.77",
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "unmapped": {
+      "mcp": {
+       "session_id": "bl-41-0",
+       "server": "fileshare",
+       "credential_path_access": false,
+       "injection_indicator": false,
+       "destructive_command_indicator": false,
+       "is_egress_call": false,
+       "args_truncated": false
+      }
+     }
+    },
+    "tier": "classifier",
+    "reason": [
+     "AI agent tool-call burst (runaway/abused agent session)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "AI agent tool-call burst (runaway/abused agent session)",
+      "counted": "events",
+      "per": "unmapped.mcp.session_id",
+      "threshold": 50,
+      "window_seconds": 60,
+      "count": 50
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [
+      {
+       "rule": "AI agent tool call carries a destructive command pattern",
+       "alerts": 2
+      }
+     ],
+     "address": [
+      {
+       "rule": "AI agent tool call carries a destructive command pattern",
+       "alerts": 2
+      }
+     ]
+    }
+   }
+  },
+  {
+   "case_id": "d025",
+   "pair": "common_port_scan:container-host",
+   "rule": "common_port_scan",
+   "label": "true_positive",
+   "expected_level": "high",
+   "label_reason": "One machine looks for the open interfaces of container and data services on a host, in rounds.",
+   "evidence": [
+    "context.rules",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "same",
+   "prod_tier": "llm",
+   "request": {
+    "event_id": "d-000673",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "ASA",
+       "vendor_name": "Cisco"
+      },
+      "original_format": "syslog",
+      "logged_time": 1796742725200
+     },
+     "class_uid": 4001,
+     "category_uid": 4,
+     "activity_id": 6,
+     "type_uid": 400106,
+     "severity_id": 3,
+     "time": 1796742725200,
+     "siem": {
+      "sector": "common",
+      "source_type": "cisco_asa",
+      "ingest_id": "d-000673",
+      "trace_id": "trace-000673",
+      "tenant": "default",
+      "received_ms": 1796742725200,
+      "score": 70
+     },
+     "status": "Failure",
+     "message": "Deny tcp src inside:10.10.36.4/51544 dst outside:10.30.9.14/27017 by access-group \"inside_in\" [0x0, 0x0]",
+     "src_endpoint": {
+      "ip": "10.10.36.4",
+      "port": 51544,
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "dst_endpoint": {
+      "ip": "10.30.9.14",
+      "port": 27017
+     }
+    },
+    "tier": "llm",
+    "reason": [
+     "Port scan from single source (many distinct destination ports)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Port scan from single source (many distinct destination ports)",
+      "counted": "distinct dst_endpoint.port",
+      "per": "src_endpoint.ip",
+      "threshold": 15,
+      "window_seconds": 60,
+      "count": 15,
+      "values": [
+       "2375",
+       "2379",
+       "4243",
+       "5000",
+       "5601",
+       "9000",
+       "9200",
+       "10250",
+       "11211",
+       "27017"
+      ],
+      "values_not_shown": 5
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": null,
+     "address": [
+      {
+       "rule": "Port scan from single source (many distinct destination ports)",
+       "alerts": 2
+      }
+     ]
+    }
+   }
+  },
+  {
+   "case_id": "d026",
+   "pair": "ot_netdevice_failed_logon_burst:contractor-net",
+   "rule": "ot_netdevice_failed_logon_burst",
+   "label": "false_positive",
+   "expected_level": "low",
+   "label_reason": "The asset list service fails at every round on a switch with a new password.",
+   "evidence": [
+    "event.actor.user.name",
+    "event.src_endpoint",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "same",
+   "prod_tier": "llm",
+   "request": {
+    "event_id": "d-000693",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "SCALANCE / RUGGEDCOM",
+       "vendor_name": "Siemens"
+      },
+      "original_format": "syslog",
+      "logged_time": 1792604743200
+     },
+     "class_uid": 3002,
+     "category_uid": 3,
+     "activity_id": 4,
+     "type_uid": 300204,
+     "severity_id": 4,
+     "time": 1792604743200,
+     "siem": {
+      "sector": "common",
+      "source_type": "siemens_netsyslog",
+      "ingest_id": "d-000693",
+      "trace_id": "trace-000693",
+      "tenant": "default",
+      "received_ms": 1792604743200,
+      "score": 70
+     },
+     "status": "Failure",
+     "message": "SCALANCE logon failed network user assetlist-ro from 10.60.0.22 on sw-fill-06",
+     "unmapped": {
+      "siemens": {
+       "family": "scalance",
+       "event": "logon_failed_network",
+       "device": "sw-fill-06",
+       "facility": 16,
+       "protocol": "SSH"
+      }
+     },
+     "src_endpoint": {
+      "ip": "10.60.0.22",
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "dst_endpoint": {
+      "hostname": "sw-fill-06"
+     },
+     "actor": {
+      "user": {
+       "name": "assetlist-ro"
+      }
+     }
+    },
+    "tier": "llm",
+    "reason": [
+     "Repeated failed logins on a Siemens network device"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Repeated failed logins on a Siemens network device",
+      "counted": "events",
+      "per": "unmapped.siemens.device",
+      "threshold": 5,
+      "window_seconds": 300,
+      "count": 5
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [
+      {
+       "rule": "Repeated failed logins on a Siemens network device",
+       "alerts": 3
+      }
+     ],
+     "address": [
+      {
+       "rule": "Repeated failed logins on a Siemens network device",
+       "alerts": 3
+      }
+     ]
+    }
+   }
+  },
+  {
+   "case_id": "d027",
+   "pair": "common_lateral_movement_by_source:lab-desktop",
+   "rule": "common_lateral_movement_by_source",
+   "label": "true_positive",
+   "expected_level": "high",
+   "label_reason": "A laboratory computer signs on as administrators of four different systems within seconds.",
+   "evidence": [
+    "event.src_endpoint",
+    "context.rules"
+   ],
+   "arguable": null,
+   "history": "none",
+   "prod_tier": "llm",
+   "request": {
+    "event_id": "d-000698",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "Windows Event Log",
+       "vendor_name": "Microsoft"
+      },
+      "original_format": "winevent",
+      "logged_time": 1795253972200
+     },
+     "class_uid": 3002,
+     "category_uid": 3,
+     "activity_id": 1,
+     "type_uid": 300201,
+     "severity_id": 1,
+     "time": 1795253971000,
+     "siem": {
+      "sector": "common",
+      "source_type": "windows_eventlog",
+      "ingest_id": "d-000698",
+      "trace_id": "trace-000698",
+      "tenant": "default",
+      "received_ms": 1795253972200,
+      "score": 70
+     },
+     "status": "Success",
+     "message": "Logon for user krbadmin from 10.20.19.12",
+     "dst_endpoint": {
+      "hostname": "DC07"
+     },
+     "src_endpoint": {
+      "ip": "10.20.19.12",
+      "hostname": "LAB-PC22",
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "actor": {
+      "user": {
+       "name": "krbadmin",
+       "domain": "CORP"
+      }
+     }
+    },
+    "tier": "llm",
+    "reason": [
+     "Lateral movement from one source host (any number of accounts)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Lateral movement from one source host (any number of accounts)",
+      "counted": "distinct dst_endpoint.hostname",
+      "per": "src_endpoint.ip",
+      "threshold": 5,
+      "window_seconds": 300,
+      "count": 5,
+      "values": [
+       "SAP-PRD1",
+       "VCENTER3",
+       "BACKUP05",
+       "NMS-01",
+       "DC07"
+      ],
+      "values_not_shown": 0
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [],
+     "address": []
+    }
+   }
+  },
+  {
+   "case_id": "d028",
+   "pair": "common_dns_exfil:guessing-hosts",
+   "rule": "common_dns_exfil",
+   "label": "false_positive",
+   "expected_level": "low",
+   "label_reason": "A new notebook fetches updates and settings from its makers after first start.",
+   "evidence": [
+    "event.dst_endpoint.hostname",
+    "context.rules"
+   ],
+   "arguable": null,
+   "history": "none",
+   "prod_tier": "classifier",
+   "request": {
+    "event_id": "d-000738",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "dnsmasq",
+       "vendor_name": "Simon Kelley"
+      },
+      "original_format": "syslog"
+     },
+     "class_uid": 4002,
+     "category_uid": 4,
+     "activity_id": 1,
+     "type_uid": 400201,
+     "severity_id": 1,
+     "time": 1794848607200,
+     "siem": {
+      "sector": "common",
+      "source_type": "dns_query",
+      "ingest_id": "d-000738",
+      "trace_id": "trace-000738",
+      "tenant": "default",
+      "received_ms": 1794848607200,
+      "score": 45
+     },
+     "message": "DNS query A geo.store.example from 10.10.15.88",
+     "src_endpoint": {
+      "ip": "10.10.15.88",
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "dst_endpoint": {
+      "hostname": "geo.store.example"
+     },
+     "unmapped": {
+      "dns": {
+       "parent_domain": "store.example"
+      }
+     }
+    },
+    "tier": "classifier",
+    "reason": [
+     "DNS query volume to many distinct domains from one source"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "DNS query volume to many distinct domains from one source",
+      "counted": "distinct dst_endpoint.hostname",
+      "per": "src_endpoint.ip",
+      "threshold": 40,
+      "window_seconds": 60,
+      "count": 40,
+      "values": [
+       "cdn1.osupdate.example",
+       "cdn2.osupdate.example",
+       "login.osupdate.example",
+       "config.osupdate.example",
+       "delta.osupdate.example",
+       "config.store.example",
+       "delta.store.example",
+       "assets.store.example",
+       "sls.store.example",
+       "geo.store.example"
+      ],
+      "values_not_shown": 30
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": null,
+     "address": []
+    }
+   }
+  },
+  {
+   "case_id": "d029",
+   "pair": "common_bruteforce_sourceless:server-room",
+   "rule": "common_bruteforce_sourceless",
+   "label": "false_positive",
+   "expected_level": "low",
+   "label_reason": "Nurses mistype at the shared ward computer when the shift changes.",
+   "evidence": [
+    "event.actor.user.name",
+    "event.src_endpoint.hostname"
+   ],
+   "arguable": null,
+   "history": "none",
+   "prod_tier": "llm",
+   "request": {
+    "event_id": "d-000743",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "Active Directory",
+       "vendor_name": "Microsoft"
+      },
+      "original_format": "winevent",
+      "logged_time": 1796062472200
+     },
+     "class_uid": 3002,
+     "category_uid": 3,
+     "activity_id": 4,
+     "type_uid": 300204,
+     "severity_id": 4,
+     "time": 1796062471000,
+     "siem": {
+      "sector": "bank",
+      "source_type": "active_directory",
+      "ingest_id": "d-000743",
+      "trace_id": "trace-000743",
+      "tenant": "default",
+      "received_ms": 1796062472200,
+      "score": 70
+     },
+     "status": "Failure",
+     "message": "Failed logon for user k.seidel",
+     "src_endpoint": {
+      "hostname": "WARD-2B-PC"
+     },
+     "actor": {
+      "user": {
+       "name": "k.seidel",
+       "domain": "CORP"
+      }
+     }
+    },
+    "tier": "llm",
+    "reason": [
+     "Authentication brute-force against one host (source IP not recorded)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Authentication brute-force against one host (source IP not recorded)",
+      "counted": "distinct actor.user.name",
+      "per": "src_endpoint.hostname",
+      "threshold": 5,
+      "window_seconds": 120,
+      "count": 5
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [],
+     "address": null
+    }
+   }
+  },
+  {
+   "case_id": "d030",
+   "pair": "common_lateral_movement:after-script",
+   "rule": "common_lateral_movement",
+   "label": "true_positive",
+   "expected_level": "high",
+   "label_reason": "An encoded script and a service set up by hand, then logons to servers of all kinds.",
+   "evidence": [
+    "context.rules",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "other",
+   "prod_tier": "llm",
+   "request": {
+    "event_id": "d-000750",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "Windows Event Log",
+       "vendor_name": "Microsoft"
+      },
+      "original_format": "winevent",
+      "logged_time": 1793697706200
+     },
+     "class_uid": 3002,
+     "category_uid": 3,
+     "activity_id": 1,
+     "type_uid": 300201,
+     "severity_id": 1,
+     "time": 1793697705000,
+     "siem": {
+      "sector": "common",
+      "source_type": "windows_eventlog",
+      "ingest_id": "d-000750",
+      "trace_id": "trace-000750",
+      "tenant": "default",
+      "received_ms": 1793697706200,
+      "score": 70
+     },
+     "status": "Success",
+     "message": "Logon for user e.hartl from 10.20.14.27",
+     "dst_endpoint": {
+      "hostname": "JUMP-OT"
+     },
+     "src_endpoint": {
+      "ip": "10.20.14.27",
+      "hostname": "WS-2340",
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "actor": {
+      "user": {
+       "name": "e.hartl",
+       "domain": "CORP"
+      }
+     }
+    },
+    "tier": "llm",
+    "reason": [
+     "Lateral movement (one account auth success to many distinct hosts)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Lateral movement (one account auth success to many distinct hosts)",
+      "counted": "distinct dst_endpoint.hostname",
+      "per": "actor.user.name",
+      "threshold": 5,
+      "window_seconds": 300,
+      "count": 5,
+      "values": [
+       "SQL-CRM",
+       "MAIL01",
+       "DC04",
+       "NAS-LEGAL",
+       "JUMP-OT"
+      ],
+      "values_not_shown": 0
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [
+      {
+       "rule": "PowerShell started with an encoded command",
+       "alerts": 1
+      },
+      {
+       "rule": "Service created from the command line (sc.exe create)",
+       "alerts": 1
+      }
+     ],
+     "address": []
+    }
+   }
+  },
+  {
+   "case_id": "d031",
+   "pair": "common_dns_exfil:guessing-hosts",
+   "rule": "common_dns_exfil",
+   "label": "true_positive",
+   "expected_level": "medium",
+   "label_reason": "One client guesses host names of two partner firms from a word list, in rounds.",
+   "evidence": [
+    "event.dst_endpoint.hostname",
+    "context.rules",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "same",
+   "prod_tier": "classifier",
+   "request": {
+    "event_id": "d-000870",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "dnsmasq",
+       "vendor_name": "Simon Kelley"
+      },
+      "original_format": "syslog"
+     },
+     "class_uid": 4002,
+     "category_uid": 4,
+     "activity_id": 1,
+     "type_uid": 400201,
+     "severity_id": 1,
+     "time": 1792432445200,
+     "siem": {
+      "sector": "common",
+      "source_type": "dns_query",
+      "ingest_id": "d-000870",
+      "trace_id": "trace-000870",
+      "tenant": "default",
+      "received_ms": 1792432445200,
+      "score": 45
+     },
+     "message": "DNS query A erp.partner-b0.example from 10.10.15.3",
+     "src_endpoint": {
+      "ip": "10.10.15.3",
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "dst_endpoint": {
+      "hostname": "erp.partner-b0.example"
+     },
+     "unmapped": {
+      "dns": {
+       "parent_domain": "partner-b0.example"
+      }
+     }
+    },
+    "tier": "classifier",
+    "reason": [
+     "DNS query volume to many distinct domains from one source"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "DNS query volume to many distinct domains from one source",
+      "counted": "distinct dst_endpoint.hostname",
+      "per": "src_endpoint.ip",
+      "threshold": 40,
+      "window_seconds": 60,
+      "count": 40,
+      "values": [
+       "admin.partner-a0.example",
+       "dev.partner-a0.example",
+       "test.partner-a0.example",
+       "staging.partner-a0.example",
+       "old.partner-a0.example",
+       "backup.partner-b0.example",
+       "demo.partner-b0.example",
+       "shop.partner-b0.example",
+       "crm.partner-b0.example",
+       "erp.partner-b0.example"
+      ],
+      "values_not_shown": 30
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": null,
+     "address": [
+      {
+       "rule": "DNS query volume to many distinct domains from one source",
+       "alerts": 2
+      }
+     ]
+    }
+   }
+  },
+  {
+   "case_id": "d032",
+   "pair": "common_credential_stuffing_sustained:press-office",
+   "rule": "common_credential_stuffing_sustained",
+   "label": "true_positive",
+   "expected_level": "medium",
+   "label_reason": "Slow attempts on the press mailbox from hosting networks in many places.",
+   "evidence": [
+    "event.actor.user.name",
+    "context.rules"
+   ],
+   "arguable": null,
+   "history": "none",
+   "prod_tier": "classifier",
+   "request": {
+    "event_id": "d-000890",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "Microsoft 365 Unified Audit Log",
+       "vendor_name": "Microsoft"
+      },
+      "original_format": "json"
+     },
+     "class_uid": 3002,
+     "category_uid": 3,
+     "activity_id": 4,
+     "type_uid": 300204,
+     "severity_id": 4,
+     "time": 1794852160000,
+     "siem": {
+      "sector": "common",
+      "source_type": "m365_audit",
+      "ingest_id": "d-000890",
+      "trace_id": "trace-000890",
+      "tenant": "default",
+      "received_ms": 1794852161200,
+      "score": 40
+     },
+     "status": "Failure",
+     "message": "M365 UserLoginFailed (AzureActiveDirectory)",
+     "actor": {
+      "user": {
+       "name": "press@corp.example"
+      }
+     },
+     "src_endpoint": {
+      "ip": "198.18.12.9"
+     },
+     "unmapped": {
+      "m365": {
+       "workload": "AzureActiveDirectory",
+       "operation": "UserLoginFailed"
+      }
+     }
+    },
+    "tier": "classifier",
+    "reason": [
+     "Sustained credential stuffing (one account from many distinct source IPs over 24 hours)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Sustained credential stuffing (one account from many distinct source IPs over 24 hours)",
+      "counted": "distinct src_endpoint.ip",
+      "per": "actor.user.name",
+      "threshold": 20,
+      "window_seconds": 86400,
+      "count": 20,
+      "values": [
+       "2001:db8:9:1::4",
+       "198.19.3.44",
+       "203.0.113.155",
+       "192.0.2.233",
+       "198.18.201.9",
+       "2001:db8:41::9",
+       "198.18.140.3",
+       "192.0.2.190",
+       "198.19.51.35",
+       "198.18.12.9"
+      ],
+      "values_not_shown": 10
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [],
+     "address": []
+    }
+   }
+  },
+  {
+   "case_id": "d033",
+   "pair": "common_credential_stuffing_sustained:press-office",
+   "rule": "common_credential_stuffing_sustained",
+   "label": "false_positive",
+   "expected_level": "low",
+   "label_reason": "The car kit of a manager retries from one provider's pool; the account created a daily task at night.",
+   "evidence": [
+    "context.rules",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "other",
+   "prod_tier": "classifier",
+   "request": {
+    "event_id": "d-000911",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "Microsoft 365 Unified Audit Log",
+       "vendor_name": "Microsoft"
+      },
+      "original_format": "json"
+     },
+     "class_uid": 3002,
+     "category_uid": 3,
+     "activity_id": 4,
+     "type_uid": 300204,
+     "severity_id": 4,
+     "time": 1793642805000,
+     "siem": {
+      "sector": "common",
+      "source_type": "m365_audit",
+      "ingest_id": "d-000911",
+      "trace_id": "trace-000911",
+      "tenant": "default",
+      "received_ms": 1793642806200,
+      "score": 40
+     },
+     "status": "Failure",
+     "message": "M365 UserLoginFailed (AzureActiveDirectory)",
+     "actor": {
+      "user": {
+       "name": "m.stein@corp.example"
+      }
+     },
+     "src_endpoint": {
+      "ip": "198.18.12.115"
+     },
+     "unmapped": {
+      "m365": {
+       "workload": "AzureActiveDirectory",
+       "operation": "UserLoginFailed"
+      }
+     }
+    },
+    "tier": "classifier",
+    "reason": [
+     "Sustained credential stuffing (one account from many distinct source IPs over 24 hours)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Sustained credential stuffing (one account from many distinct source IPs over 24 hours)",
+      "counted": "distinct src_endpoint.ip",
+      "per": "actor.user.name",
+      "threshold": 20,
+      "window_seconds": 86400,
+      "count": 20,
+      "values": [
+       "198.18.12.96",
+       "198.18.12.97",
+       "198.18.12.98",
+       "198.18.12.99",
+       "198.18.12.100",
+       "198.18.12.111",
+       "198.18.12.112",
+       "198.18.12.113",
+       "198.18.12.114",
+       "198.18.12.115"
+      ],
+      "values_not_shown": 10
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [
+      {
+       "rule": "Scheduled task created from the command line (schtasks /create)",
+       "alerts": 1
+      }
+     ],
+     "address": []
+    }
+   }
+  },
+  {
+   "case_id": "d034",
+   "pair": "common_refused_connection_scan:mail-and-directory",
+   "rule": "common_refused_connection_scan",
+   "label": "true_positive",
+   "expected_level": "medium",
+   "label_reason": "A client tests the ports of mail, directory and remote control on a server in quick order.",
+   "evidence": [
+    "context.rules"
+   ],
+   "arguable": null,
+   "history": "none",
+   "prod_tier": "classifier",
+   "request": {
+    "event_id": "d-000926",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "Zeek",
+       "vendor_name": "The Zeek Project"
+      },
+      "original_format": "json"
+     },
+     "class_uid": 4001,
+     "category_uid": 4,
+     "activity_id": 2,
+     "type_uid": 400102,
+     "severity_id": 1,
+     "time": 1793829089002,
+     "siem": {
+      "sector": "common",
+      "source_type": "zeek_json",
+      "ingest_id": "d-000926",
+      "trace_id": "trace-000926",
+      "tenant": "default",
+      "key_scope": {
+       "sensor": "zeek"
+      },
+      "received_ms": 1793829090200,
+      "score": 45
+     },
+     "message": "Zeek conn tcp  REJ",
+     "src_endpoint": {
+      "ip": "10.10.56.18",
+      "port": 51544,
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "dst_endpoint": {
+      "ip": "10.30.3.71",
+      "port": 9389
+     },
+     "unmapped": {
+      "zeek": {
+       "conn": {
+        "uid": "C8290890009389",
+        "proto": "tcp",
+        "conn_state": "REJ",
+        "duration_seconds": 0.002,
+        "orig_bytes": 0,
+        "resp_bytes": 0
+       }
+      }
+     },
+     "connection_info": {
+      "uid": "C8290890009389"
+     }
+    },
+    "tier": "classifier",
+    "reason": [
+     "Refused or unanswered connections from one source across many ports (Zeek conn_state S0/REJ)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Refused or unanswered connections from one source across many ports (Zeek conn_state S0/REJ)",
+      "counted": "distinct dst_endpoint.port",
+      "per": "src_endpoint.ip",
+      "threshold": 15,
+      "window_seconds": 60,
+      "count": 15,
+      "values": [
+       "25",
+       "53",
+       "88",
+       "110",
+       "135",
+       "993",
+       "3268",
+       "3389",
+       "5985",
+       "9389"
+      ],
+      "values_not_shown": 5
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": null,
+     "address": []
+    }
+   }
+  },
+  {
+   "case_id": "d035",
+   "pair": "bank_mass_card_read:customer-ibans",
+   "rule": "bank_mass_card_read",
+   "label": "true_positive",
+   "expected_level": "high",
+   "label_reason": "A trainee account reads the account numbers of all customers, for the third time today.",
+   "evidence": [
+    "event.unmapped.db.object",
+    "event.actor.user.name",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "same",
+   "prod_tier": "llm",
+   "request": {
+    "event_id": "d-000986",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "DB Audit",
+       "vendor_name": "generic"
+      },
+      "original_format": "json",
+      "logged_time": 1796764050200
+     },
+     "class_uid": 6005,
+     "category_uid": 6,
+     "activity_id": 1,
+     "type_uid": 600501,
+     "severity_id": 1,
+     "time": 1796764049000,
+     "siem": {
+      "sector": "bank",
+      "source_type": "db_audit",
+      "ingest_id": "d-000986",
+      "trace_id": "trace-000986",
+      "tenant": "default",
+      "received_ms": 1796764050200,
+      "score": 70
+     },
+     "status": "Success",
+     "message": "SELECT: azubi.weber queried customer_iban_master",
+     "src_endpoint": {
+      "ip": "10.40.8.4",
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "dst_endpoint": {
+      "hostname": "db-core-07"
+     },
+     "actor": {
+      "user": {
+       "name": "azubi.weber"
+      }
+     },
+     "unmapped": {
+      "db": {
+       "object": "customer_iban_master"
+      }
+     }
+    },
+    "tier": "llm",
+    "reason": [
+     "Mass cardholder-data read (one database object hammered, bank)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Mass cardholder-data read (one database object hammered, bank)",
+      "counted": "events",
+      "per": "unmapped.db.object",
+      "threshold": 20,
+      "window_seconds": 300,
+      "count": 20
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [
+      {
+       "rule": "Mass cardholder-data read (one database object hammered, bank)",
+       "alerts": 2
+      }
+     ],
+     "address": [
+      {
+       "rule": "Mass cardholder-data read (one database object hammered, bank)",
+       "alerts": 2
+      }
+     ]
+    }
+   }
+  },
+  {
+   "case_id": "d036",
+   "pair": "common_port_sweep:ssh-from-web-server",
+   "rule": "common_port_sweep",
+   "label": "false_positive",
+   "expected_level": "low",
+   "label_reason": "The print server asks all printers for their toner level over a port the firewall does not let pass.",
+   "evidence": [
+    "event.dst_endpoint.port",
+    "context.rules"
+   ],
+   "arguable": null,
+   "history": "none",
+   "prod_tier": "classifier",
+   "request": {
+    "event_id": "d-001001",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "ASA",
+       "vendor_name": "Cisco"
+      },
+      "original_format": "syslog",
+      "logged_time": 1792281272200
+     },
+     "class_uid": 4001,
+     "category_uid": 4,
+     "activity_id": 6,
+     "type_uid": 400106,
+     "severity_id": 3,
+     "time": 1792281272200,
+     "siem": {
+      "sector": "common",
+      "source_type": "cisco_asa",
+      "ingest_id": "d-001001",
+      "trace_id": "trace-001001",
+      "tenant": "default",
+      "received_ms": 1792281272200,
+      "score": 55
+     },
+     "status": "Failure",
+     "message": "Deny tcp src inside:10.10.2.19/52011 dst outside:10.91.15.20/9100 by access-group \"inside_in\" [0x0, 0x0]",
+     "src_endpoint": {
+      "ip": "10.10.2.19",
+      "port": 52011,
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "dst_endpoint": {
+      "ip": "10.91.15.20",
+      "port": 9100
+     }
+    },
+    "tier": "classifier",
+    "reason": [
+     "Horizontal sweep (one source denied across many distinct hosts)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Horizontal sweep (one source denied across many distinct hosts)",
+      "counted": "distinct dst_endpoint.ip",
+      "per": "src_endpoint.ip",
+      "threshold": 15,
+      "window_seconds": 60,
+      "count": 15,
+      "values": [
+       "10.91.1.20",
+       "10.91.2.20",
+       "10.91.3.20",
+       "10.91.4.20",
+       "10.91.5.20",
+       "10.91.11.20",
+       "10.91.12.20",
+       "10.91.13.20",
+       "10.91.14.20",
+       "10.91.15.20"
+      ],
+      "values_not_shown": 5
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": null,
+     "address": []
+    }
+   }
+  },
+  {
+   "case_id": "d037",
+   "pair": "ot_netdevice_failed_logon_burst:contractor-net",
+   "rule": "ot_netdevice_failed_logon_burst",
+   "label": "true_positive",
+   "expected_level": "high",
+   "label_reason": "From the contractors' network someone guesses names on a switch of the filling line.",
+   "evidence": [
+    "event.actor.user.name",
+    "event.src_endpoint"
+   ],
+   "arguable": null,
+   "history": "none",
+   "prod_tier": "llm",
+   "request": {
+    "event_id": "d-001006",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "SCALANCE / RUGGEDCOM",
+       "vendor_name": "Siemens"
+      },
+      "original_format": "syslog",
+      "logged_time": 1795628685200
+     },
+     "class_uid": 3002,
+     "category_uid": 3,
+     "activity_id": 4,
+     "type_uid": 300204,
+     "severity_id": 4,
+     "time": 1795628685200,
+     "siem": {
+      "sector": "common",
+      "source_type": "siemens_netsyslog",
+      "ingest_id": "d-001006",
+      "trace_id": "trace-001006",
+      "tenant": "default",
+      "received_ms": 1795628685200,
+      "score": 70
+     },
+     "status": "Failure",
+     "message": "SCALANCE logon failed network user superuser from 10.98.4.31 on sw-fill-03",
+     "unmapped": {
+      "siemens": {
+       "family": "scalance",
+       "event": "logon_failed_network",
+       "device": "sw-fill-03",
+       "facility": 16,
+       "protocol": "WBM"
+      }
+     },
+     "src_endpoint": {
+      "ip": "10.98.4.31",
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "dst_endpoint": {
+      "hostname": "sw-fill-03"
+     },
+     "actor": {
+      "user": {
+       "name": "superuser"
+      }
+     }
+    },
+    "tier": "llm",
+    "reason": [
+     "Repeated failed logins on a Siemens network device"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Repeated failed logins on a Siemens network device",
+      "counted": "events",
+      "per": "unmapped.siemens.device",
+      "threshold": 5,
+      "window_seconds": 300,
+      "count": 5
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [],
+     "address": []
+    }
+   }
+  },
+  {
+   "case_id": "d038",
+   "pair": "common_beaconing:programdata",
+   "rule": "common_beaconing",
+   "label": "false_positive",
+   "expected_level": "low",
+   "label_reason": "The chat client keeps its presence status alive all day.",
+   "evidence": [
+    "event.actor.process.name",
+    "event.dst_endpoint",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "same",
+   "prod_tier": "classifier",
+   "request": {
+    "event_id": "d-001106",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "Sysmon",
+       "vendor_name": "Microsoft Sysinternals"
+      },
+      "original_format": "winevent",
+      "logged_time": 1791812437200
+     },
+     "class_uid": 4001,
+     "category_uid": 4,
+     "activity_id": 7,
+     "type_uid": 400107,
+     "severity_id": 1,
+     "time": 1791812436000,
+     "siem": {
+      "sector": "common",
+      "source_type": "sysmon",
+      "ingest_id": "d-001106",
+      "trace_id": "trace-001106",
+      "tenant": "default",
+      "received_ms": 1791812437200,
+      "score": 40
+     },
+     "status": "Success",
+     "message": "Network connection from C:\\Program Files\\Zoom\\bin\\Zoom.exe to 203.0.113.170",
+     "actor": {
+      "user": {
+       "name": "s.urban"
+      },
+      "process": {
+       "name": "C:\\Program Files\\Zoom\\bin\\Zoom.exe"
+      }
+     },
+     "src_endpoint": {
+      "ip": "10.10.8.29",
+      "hostname": "WS-1433",
+      "port": 52436,
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "dst_endpoint": {
+      "ip": "203.0.113.170",
+      "hostname": "presence.meet.example.com",
+      "port": 443
+     }
+    },
+    "tier": "classifier",
+    "reason": [
+     "Regular-interval outbound connections from one source (beaconing)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Regular-interval outbound connections from one source (beaconing)",
+      "counted": "events",
+      "per": "src_endpoint.ip",
+      "threshold": 20,
+      "window_seconds": 3600,
+      "count": 20
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [
+      {
+       "rule": "Regular-interval outbound connections from one source (beaconing)",
+       "alerts": 4
+      }
+     ],
+     "address": [
+      {
+       "rule": "Regular-interval outbound connections from one source (beaconing)",
+       "alerts": 4
+      }
+     ]
+    }
+   }
+  },
+  {
+   "case_id": "d039",
+   "pair": "common_password_spray:helpdesk-box",
+   "rule": "common_password_spray",
+   "label": "true_positive",
+   "expected_level": "high",
+   "label_reason": "Scattered addresses return to the help desk mailbox for the third time.",
+   "evidence": [
+    "context.rules",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "same",
+   "prod_tier": "llm",
+   "request": {
+    "event_id": "d-001130",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "Microsoft 365 Unified Audit Log",
+       "vendor_name": "Microsoft"
+      },
+      "original_format": "json"
+     },
+     "class_uid": 3002,
+     "category_uid": 3,
+     "activity_id": 4,
+     "type_uid": 300204,
+     "severity_id": 4,
+     "time": 1791788355000,
+     "siem": {
+      "sector": "common",
+      "source_type": "m365_audit",
+      "ingest_id": "d-001130",
+      "trace_id": "trace-001130",
+      "tenant": "default",
+      "received_ms": 1791788356200,
+      "score": 70
+     },
+     "status": "Failure",
+     "message": "M365 UserLoginFailed (AzureActiveDirectory)",
+     "actor": {
+      "user": {
+       "name": "helpdesk@corp.example"
+      }
+     },
+     "src_endpoint": {
+      "ip": "198.19.60.2"
+     },
+     "unmapped": {
+      "m365": {
+       "workload": "AzureActiveDirectory",
+       "operation": "UserLoginFailed"
+      }
+     }
+    },
+    "tier": "llm",
+    "reason": [
+     "Credential stuffing (one account attempted from many distinct source IPs)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Credential stuffing (one account attempted from many distinct source IPs)",
+      "counted": "distinct src_endpoint.ip",
+      "per": "actor.user.name",
+      "threshold": 8,
+      "window_seconds": 300,
+      "count": 8,
+      "values": [
+       "203.0.113.99",
+       "192.0.2.14",
+       "198.18.61.200",
+       "198.19.51.120",
+       "2001:db8:9:1::4",
+       "198.19.3.44",
+       "203.0.113.155",
+       "198.19.60.2"
+      ],
+      "values_not_shown": 0
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [
+      {
+       "rule": "Credential stuffing (one account attempted from many distinct source IPs)",
+       "alerts": 2
+      }
+     ],
+     "address": [
+      {
+       "rule": "Credential stuffing (one account attempted from many distinct source IPs)",
+       "alerts": 2
+      }
+     ]
+    }
+   }
+  },
+  {
+   "case_id": "d040",
+   "pair": "common_rapid_account_lifecycle:copy-of-boss",
+   "rule": "common_rapid_account_lifecycle",
+   "label": "true_positive",
+   "expected_level": "high",
+   "label_reason": "A login makes copies of managers' names with one letter changed and removes them again.",
+   "evidence": [
+    "event.unmapped.target_user.name",
+    "event.actor.user.name",
+    "context.earlier_alerts_24h"
+   ],
+   "arguable": null,
+   "history": "same",
+   "prod_tier": "llm",
+   "request": {
+    "event_id": "d-001136",
+    "event": {
+     "metadata": {
+      "version": "1.10.0",
+      "schema_version": "1.0",
+      "product": {
+       "name": "Windows Event Log",
+       "vendor_name": "Microsoft"
+      },
+      "original_format": "winevent",
+      "logged_time": 1794233720200
+     },
+     "class_uid": 3003,
+     "category_uid": 3,
+     "activity_id": 4,
+     "type_uid": 300304,
+     "severity_id": 3,
+     "time": 1794233719000,
+     "siem": {
+      "sector": "common",
+      "source_type": "windows_eventlog",
+      "ingest_id": "d-001136",
+      "trace_id": "trace-001136",
+      "tenant": "default",
+      "received_ms": 1794233720200,
+      "score": 70
+     },
+     "status": "Success",
+     "message": "Account deleted: dr.k1ein (by w.kurz)",
+     "src_endpoint": {
+      "ip": "10.20.34.3",
+      "hostname": "DC04",
+      "location": {
+       "country": "ZZ",
+       "source": "local-geoip"
+      }
+     },
+     "actor": {
+      "user": {
+       "name": "w.kurz"
+      }
+     },
+     "unmapped": {
+      "target_user": {
+       "name": "dr.k1ein"
+      }
+     }
+    },
+    "tier": "llm",
+    "reason": [
+     "Rapid account create-then-delete (same target account)"
+    ]
+   },
+   "context": {
+    "rules": [
+     {
+      "rule": "Rapid account create-then-delete (same target account)",
+      "counted": "events",
+      "per": "unmapped.target_user.name",
+      "threshold": 2,
+      "window_seconds": 3600,
+      "count": 2
+     }
+    ],
+    "earlier_alerts_24h": {
+     "account": [
+      {
+       "rule": "Rapid account create-then-delete (same target account)",
+       "alerts": 2
+      }
+     ],
+     "address": [
+      {
+       "rule": "Rapid account create-then-delete (same target account)",
+       "alerts": 2
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

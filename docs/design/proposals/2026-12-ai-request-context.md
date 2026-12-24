@@ -2,6 +2,7 @@
 
 **Status, 2026-12-24: the owner chose option A, test first, with the stop rule of section 4 as written. No product code,
 contract or claim has changed.** Protocol: [`window_set/PROTOCOL.md`](../../../eval/llm_triage/window_set/PROTOCOL.md).
+**The first build of the test set was stopped before any model: word counting solves too much of it** (Deviations there).
 Code read at `50d9c41`. Numbers: `python eval/llm_triage/improve/window_facts.py` (known cases, no model) and
 [`RESULTS.md`](../../../eval/llm_triage/improve/RESULTS.md).
 

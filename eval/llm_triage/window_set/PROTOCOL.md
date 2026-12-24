@@ -135,4 +135,17 @@ record through today's parsers and rules. After the freeze no case, label, reaso
 
 ## Deviations
 
-None yet.
+1. **2026-12-24, first build: a baseline broke its limit; stopped, not frozen, no model run.** Counting words *and
+   numbers* on event plus `context`, tested on the rule left out, gets 85 of 120 cases right; the limit is fewer than 84.
+   Pairs with both right: 26, limit fewer than 34. All other baselines hold ([`BASELINES.md`](BASELINES.md)).
+   - Section 6 says "word counting" without saying whether numbers count. The counter of the unseen set skips them; that
+     variant gets at most 79. Both were computed, and the stricter one counts, because it broke after the limit was set.
+   - It is not chance: with the labels swapped at random inside the pairs, 200 times, this counter never got above 74.
+   - Cause: the titles of the *other* earlier alerts were not balanced. Among the 40 cases with that history,
+     "Privileged logon outside business hours" came before 8 false alarms and 1 attack, "Very large outbound transfer"
+     before 6 and 0, "Horizontal sweep" before 0 and 5. The counter gets 35 of these 40 right. The kind of history was
+     balanced, its content was not.
+   - The scored cases were not touched after this result. Only the owner can allow a rewrite: this row of the table says stop.
+2. **2026-12-24:** five names or values stood in both the scored and the development pairs (section 3 forbids it). Changed
+   in the development pairs only. One generated account name in the hours before a scored case ended in `c2`, a listed
+   giveaway word, and was renamed; the 120 cases are the same byte for byte.
