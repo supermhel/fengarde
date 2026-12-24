@@ -50,10 +50,17 @@ Deliberately not mapped (``None``):
   no such local user, logged in over, assigned to groups, logged out) accompany the ``login failed`` /
   ``username: ... started|stopped`` lines above. Mapping both would count every failure twice, so only the
   line that carries the source address is mapped.
-* Account lockout, brute-force-protection alarms, VPN (IPsec/OpenVPN/SINEMA RC), user-specific firewall,
-  WLAN, session lock/limits, group management, backup/restore, firmware integrity and audit-log-cleared
-  messages: no class in contracts/ocsf-classes.md fits them without stretching it. Path to yes: map them
-  when a class (or a project-local activity) is agreed for each, with its own test.
+* Account lockout (``<u> account is locked for <n> minutes after <m> unsuccessful login attempts.``): the
+  document gives the wording, but no activity in contracts/ocsf-classes.md means "locked" (Account Change, 3003,
+  lists no lock or disable), and a lockout is not one more login attempt (the attempts have their own lines).
+* Configuration changes (``Device configuration changed.`` and a loaded configuration file): the wording is
+  documented, but the class table lists no activity for a changed device configuration.
+* Port security: the document has no wired port-security or 802.1X message (its client authentication messages
+  are about WLAN clients), so there is nothing to read here; ruggedcom_ros reads the ones ROS documents.
+* Brute-force-protection alarms, VPN (IPsec/OpenVPN/SINEMA RC), user-specific firewall, WLAN, session
+  lock/limits, group management, backup/restore, firmware integrity and audit-log-cleared messages: no class in
+  the table fits them without stretching it.
+  Path to yes: an owner decision on the class table, then each mapping with its own test.
 
 Routing. ``source_type=siemens_netsyslog`` is taken as given. On the ``generic_syslog`` path (what the ws1 syslog
 listener stamps on every line) WS-2 hands a line to this parser only when the parser fully parses it (see

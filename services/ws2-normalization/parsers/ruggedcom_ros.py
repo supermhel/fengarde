@@ -35,6 +35,9 @@ What the documents leave open, and how this parser reads it:
   public-key logon's ``{role}`` is read as one of the three access levels.
 * The account-delete template prints ``new:-`` at a line break, so the dash may be a hyphenation artefact:
   ``new: - MODIFIED.``, ``new:- MODIFIED.`` and ``new:MODIFIED.`` all read as an emptied user name.
+* The port-security templates print ``port 1`` where the port goes and ``{VLAN ID}`` for the VLAN: both are read as
+  plain numbers. The success template prints ``{protocol}``; only ``802.1X`` is read, the word the failure template
+  and the success entry's condition name. A port or VLAN written any other way (``1/1``, ``VLAN 5``) is not read.
 
 Covered (everything else returns ``None``, so WS-2 dead-letters it instead of guessing):
 
@@ -54,6 +57,13 @@ Covered (everything else returns ``None``, so WS-2 dead-letters it instead of gu
                                                                   -> 3003 Account Change, 3 Password Change
     <proto> user <u> <ip>, Passwords <Level> Username, old: <old>, new: - MODIFIED.
                                                                   -> 3003/4 Delete (the account name was emptied)
+    802.1X port <n> authorized addr <mac>, <vlan>                -> 3002/1 Logon (a device admitted on a port)
+    802.1X port <n> auth failed, addr <mac>, <vlan>              -> 3002/4 Failure
+
+The two port-security events name no account: the client is ``src_endpoint.mac``, the port and VLAN are
+``unmapped.siemens.switch_port`` and ``vlan``, and ``unmapped.siemens.event`` (``port_authorized`` /
+``port_auth_failed``) tells a rule they are not an account logon (``ot_netdevice_failed_logon_burst`` leaves
+``port_auth_failed`` out).
 
 ``<level>`` is one of ROS's three access levels (admin, operator, guest) and is kept in
 ``unmapped.siemens.access_level``. ROS keeps one account per access level (the Passwords form's Admin, Operator
@@ -66,11 +76,16 @@ Deliberately not mapped (``None``):
   change but carries no acting user; mapping both would count one change twice.
 * A user name renamed to a non-empty value (``new: <name>``): no Account Change activity in
   contracts/ocsf-classes.md fits a rename.
-* ``Excessive failed <proto> access/login attempts, service locked.`` (the brute-force lockout),
-  ``closing connection``, 802.1X port authorisation, RADIUS unreachable, ``clearlogs``, configuration changes,
-  factory reset, firmware-signature failures and backups: the same choice as the siemens_netsyslog parser (no
-  class in contracts/ocsf-classes.md fits them without stretching it). Path to yes: map each when a class (or a
-  project-local activity) is agreed for it, with its own test.
+* ``Secure port <n> learned addr <mac>, <vlan>``: the manual writes it next to the ``authorized addr`` line for the
+  same admission; mapping both would count one device twice.
+* ``Excessive failed <proto> access/login attempts, service locked.`` (the brute-force lockout): the wording is
+  documented, but no activity in contracts/ocsf-classes.md means "locked". Account Change (3003) lists no lock or
+  disable, and a lockout is not one more login attempt (3002/4): the attempts have their own lines.
+* Configuration changes (``... - MODIFIED`` on a setting, ``Configuration changed``, factory defaults): the wording
+  is documented, but the class table lists no activity for a changed device configuration.
+* ``closing connection``, RADIUS unreachable, ``clearlogs``, firmware-signature failures and backups: no class in
+  the table fits them without stretching it.
+  Path to yes for each of these: an owner decision on the class table, then the mapping with its own test.
 
 RFC 5424 headers (``rfc5424.read_header``): the documents describe RFC 3164 only, so such a line is what a relay
 that re-frames the device's message would send. MSG is read with the templates above, HOSTNAME and the facility come
@@ -79,8 +94,8 @@ Not read: an APP-NAME a relay filled in, and an RFC 3164 header left inside MSG.
 with no device and no relay.
 
 Device identity: the syslog header's HOSTNAME (or ``meta.host``) is written to ``unmapped.siemens.device`` (the same key the
-siemens_netsyslog parser writes, with ``family = "ruggedcom_ros"``) and, for authentication and account events,
-to ``dst_endpoint`` (the device is the target of the logon). Event time is ``meta.received_at`` when present,
+siemens_netsyslog parser writes, with ``family = "ruggedcom_ros"``) and to ``dst_endpoint`` (the device is the
+target of the logon). Event time is ``meta.received_at`` when present,
 else now: RFC 3164 timestamps carry no year, the ROS date format is not documented, and an RFC 5424 timestamp is
 not used (as in linux_ssh).
 """
@@ -94,6 +109,7 @@ from typing import Optional
 from .base import Parser, SEV_HIGH, SEV_INFO, SEV_MEDIUM
 from .rfc5424 import read_header
 from .timeutil import to_epoch_ms
+from shared.ip_utils import canonical_mac
 from shared.ocsf import valid_ip
 
 _AUTH = 3002
@@ -150,6 +166,13 @@ _USERNAME = re.compile(_PROTO + r"\s+user\s+(?:" + _QUSER + r"|(?P<user_bare>[^\
                        # optional group leaves no two blank runs side by side (PR #326 review: no quadratic backtracking)
                        + r"(?:[ \t]*(?P<new>[^\s,-][^\s,]{0,127}))?\s*(?:-\s*)?MODIFIED\s*\.?", _I)
 
+# 802.1X port security: no account and no address, the client is a MAC on a switch port (module docstring).
+_PORT_HEAD = r"802\.1X\s+port\s+(?P<port>\d{1,3})\s+"
+_PORT_TAIL = (r"\s+addr\s+(?P<mac>[0-9A-Fa-f]{2}(?P<sep>[:-])[0-9A-Fa-f]{2}(?:(?P=sep)[0-9A-Fa-f]{2}){4})"
+              r"\s*,\s*(?P<vlan>\d{1,4})\s*\.?")
+_PORT_AUTHORIZED = re.compile(_PORT_HEAD + "authorized" + _PORT_TAIL, _I)
+_PORT_FAILED = re.compile(_PORT_HEAD + r"auth\s+failed\s*," + _PORT_TAIL, _I)
+
 
 class RuggedcomRosParser(Parser):
     SOURCE_TYPE = "ruggedcom_ros"
@@ -174,8 +197,8 @@ class RuggedcomRosParser(Parser):
         return None
 
     def _build(self, hit: dict, facility: Optional[int], host: Optional[str], meta: dict) -> Optional[dict]:
-        user = hit["user"].strip()
-        if not user:
+        user = hit["user"].strip() if "user" in hit else None  # the port-security templates name none
+        if user == "":
             return None  # an account event with no account is not one of these templates
         src_ip = valid_ip(hit["ip"]) if hit.get("ip") else None
         if hit.get("ip") and (src_ip is None or ipaddress.ip_address(src_ip).is_unspecified):
@@ -202,7 +225,7 @@ class RuggedcomRosParser(Parser):
         if facility is not None:
             siemens["facility"] = facility
         for key in ("protocol", "interface", "access_level", "account_level", "ros_level", "key_id",
-                    "key_fingerprint"):
+                    "key_fingerprint", "switch_port", "vlan"):
             if hit.get(key):
                 siemens[key] = hit[key]
         event["unmapped"] = {"siemens": siemens}
@@ -211,10 +234,13 @@ class RuggedcomRosParser(Parser):
 
         if src_ip:
             event["src_endpoint"] = {"ip": src_ip}
+        elif hit.get("mac"):
+            event["src_endpoint"] = {"mac": hit["mac"]}
         if host:
             dev_ip = valid_ip(host)
             event["dst_endpoint"] = {"ip": dev_ip} if dev_ip else {"hostname": host}
-        event["actor"] = {"user": {"name": user}}
+        if user:
+            event["actor"] = {"user": {"name": user}}
         return event
 
 
@@ -259,13 +285,15 @@ def _classify(body: str) -> Optional[dict]:
     if not rest:
         return None
 
-    hit = _match(rest)
+    hit = _match_port(rest)
     if hit is None:
-        return None
-    # The documented templates carry the source address exactly when the user came in over the network: the
-    # Console forms have none, every protocol form has one. A line that breaks this pairing is not a template.
-    if (hit.get("interface") == "Console") != (not hit.get("ip")):
-        return None
+        hit = _match(rest)
+        if hit is None:
+            return None
+        # The user templates carry the source address exactly when the user came in over the network: the Console
+        # forms have none, every protocol form has one. A line that breaks this pairing is not a template.
+        if (hit.get("interface") == "Console") != (not hit.get("ip")):
+            return None
     if ros_level:
         hit["ros_level"] = ros_level
     return hit
@@ -284,6 +312,20 @@ def _fullmatch(rx: re.Pattern, rest: str) -> Optional[re.Match]:
     if m is not None and "lp" in rx.groupindex and (m.group("lp") is None) != (m.group("rp") is None):
         return None
     return m
+
+
+def _match_port(rest: str) -> Optional[dict]:
+    m = _PORT_FAILED.fullmatch(rest)
+    if m:
+        event, activity_id, status, severity = "port_auth_failed", 4, "Failure", SEV_MEDIUM
+    else:
+        m = _PORT_AUTHORIZED.fullmatch(rest)
+        if not m:
+            return None
+        event, activity_id, status, severity = "port_authorized", 1, "Success", SEV_INFO
+    return {"event": event, "class_uid": _AUTH, "activity_id": activity_id, "status": status,
+            "severity_id": severity, "protocol": "802.1X", "switch_port": m.group("port"), "vlan": m.group("vlan"),
+            "mac": canonical_mac(m.group("mac"))}
 
 
 def _match(rest: str) -> Optional[dict]:
@@ -332,8 +374,12 @@ def _match(rest: str) -> Optional[dict]:
     return None
 
 
-def _message(hit: dict, user: str, src_ip: Optional[str], host: Optional[str]) -> str:
-    parts = ["RUGGEDCOM ROS " + hit["event"].replace("_", " "), f"user {user}"]
+def _message(hit: dict, user: Optional[str], src_ip: Optional[str], host: Optional[str]) -> str:
+    parts = ["RUGGEDCOM ROS " + hit["event"].replace("_", " ")]
+    if user:
+        parts.append(f"user {user}")
+    if hit.get("mac"):
+        parts.append(f"{hit['mac']} port {hit['switch_port']} vlan {hit['vlan']}")
     if hit.get("target"):
         parts.append(f"target {hit['target']}")
     if src_ip:

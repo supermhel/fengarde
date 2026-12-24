@@ -361,6 +361,11 @@ FIXTURES: dict[str, list[dict]] = {
                 "level 198.51.100.7", "meta": {}},
         {"raw": "<190>Dec 15 10:00:00 rsg-cell2 2026-12-15 10:00:00 INFO 37C HTTPS user 'tech1' (198.51.100.7) "
                 "Passwords Admin Password - MODIFIED.", "meta": {}},
+        # 802.1X port security, the two templates without an account (also the fuzz seeds, tools/fuzz/make_seeds.py)
+        {"raw": "<188>Dec 15 10:00:00 rsg-cell2 2026-12-15 10:00:00 WARN 43C 802.1X port 1 auth failed, addr "
+                "00-0A-DC-12-30-00, 1", "meta": {}},
+        {"raw": "<190>Dec 15 10:00:00 rsg-cell2 2026-12-15 10:00:00 INFO 37C 802.1X port 1 authorized addr "
+                "00-0A-DC-12-30-00, 1", "meta": {}},
     ],
 }
 

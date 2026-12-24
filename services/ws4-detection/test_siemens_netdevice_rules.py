@@ -1,5 +1,5 @@
 """ot_netdevice_failed_logon_burst + ot_netdevice_default_credential_logon fire on siemens_netsyslog output;
-the burst rule also counts ruggedcom_ros failed logons (2026-12-16).
+the burst rule also counts ruggedcom_ros failed logons (2026-12-16) and leaves 802.1X port failures out.
 
 Loads the REAL rule YAML and feeds it events produced by the REAL siemens_netsyslog and ruggedcom_ros parsers. The
 syslog lines are SYNTHETIC (documentation addresses, made-up users and hostnames, in the shapes the two parsers'
@@ -10,6 +10,7 @@ Run: python services/ws4-detection/test_siemens_netdevice_rules.py
 """
 from __future__ import annotations
 
+import copy
 import sys
 from pathlib import Path
 
@@ -19,7 +20,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "services"))
 sys.path.insert(0, str(ROOT / "services" / "ws2-normalization"))
 
-from engine import load_rules  # noqa: E402
+from engine import Rule, load_rules  # noqa: E402
 from parsers.ruggedcom_ros import RuggedcomRosParser  # noqa: E402
 from parsers.siemens_netsyslog import SiemensNetSyslogParser  # noqa: E402
 
@@ -64,9 +65,9 @@ def ruggedcom_fail(host, user, src, n):
 ROS = RuggedcomRosParser()
 
 
-def ros_ev(line, n):
+def ros_ev(line, n, t0=T0, step_ms=10_000):
     e = ROS.parse({"source_type": "ruggedcom_ros", "raw": line,
-                   "meta": {"received_at": T0 + n * 10_000, "ingest_id": f"ros-{n}-{hash(line)}"}})
+                   "meta": {"received_at": t0 + n * step_ms, "ingest_id": f"ros-{n}-{hash(line)}"}})
     assert e is not None, f"ROS parser dropped: {line}"
     return e
 
@@ -109,6 +110,49 @@ def run_ros():
                  "SSH user 'opsadmin' logged in with admin level 198.51.100.7", i) for i in range(10)]
     check(all(e["activity_id"] == 1 for e in ok), "sanity: the success lines parse as logons")
     check(not any(r.evaluate(e) for e in ok), "10 successful ROS logons must NOT fire")
+
+
+def ros_port(host, failed, n, t0=T0, step_ms=10_000):
+    what = "auth failed," if failed else "authorized"
+    return ros_ev(f"<188>Dec 16 10:00:00 {host} 2026-12-16 10:00:00 WARN 43C 802.1X port {n % 4 + 1} {what} "
+                  f"addr 00-0A-DC-12-30-{n % 3:02X}, 1", n, t0, step_ms)
+
+
+def run_ros_ports():
+    """802.1X port security is not a login to the device: the burst rule leaves the failures out, and no other rule
+    in contracts/rules fires on either event."""
+    failures = [ros_port("rsg-cell2", True, i) for i in range(20)]
+    check(all(e["activity_id"] == 4 and e["unmapped"]["siemens"]["event"] == "port_auth_failed" for e in failures),
+          "sanity: the port lines parse as failures")
+    r = rule(BURST_ID)
+    check(not any(r.evaluate(e) for e in failures), "20 port failures on one switch must NOT fire the burst rule")
+
+    # Negative control: without the exclusion the same events fire on the 5th, so the exclusion is what keeps it quiet.
+    raw = copy.deepcopy(rule(BURST_ID).raw)
+    check(raw["detection"]["condition"] == "failed_device_logon and not port_access_failed",
+          f"burst condition changed: {raw['detection']['condition']!r}")
+    raw["detection"]["condition"] = "failed_device_logon"
+    open_rule = Rule(raw)
+    got = [open_rule.evaluate(e) for e in failures[:5]]
+    check(got == [False] * 4 + [True], f"control: without the exclusion the 5th port failure fires, got {got}")
+
+    # Port failures do not count towards the threshold either: the 5th LOGON failure fires, not earlier.
+    r = rule(BURST_ID)
+    got = [r.evaluate(ros_fail("rsg-cell2", "admin", i)) for i in range(4)]
+    got += [r.evaluate(ros_port("rsg-cell2", True, i)) for i in range(4, 14)]
+    check(not any(got), f"4 logon failures plus 10 port failures must NOT fire, got {got}")
+    check(r.evaluate(ros_fail("rsg-cell2", "admin", 14)) is True, "the 5th logon failure must still fire")
+
+    # Every rule, day and night, 1 s apart: nothing fires on port events. The control proves the sweep can fire.
+    for t0 in (T0, T0 + 12 * 3_600_000):
+        rules = load_rules(RULES_DIR)
+        events = [ros_port("rsg-cell2", i % 2 == 0, i, t0, 1_000) for i in range(60)]
+        fired = sorted({x.id for e in events for x in rules if x.evaluate(e)})
+        check(len(rules) >= 60 and not fired, f"no rule may fire on 802.1X events ({len(rules)} rules): {fired}")
+    rules = load_rules(RULES_DIR)
+    logons = [ros_fail("rsg-cell2", "admin", i) for i in range(5)]
+    fired = {x.id for e in logons for x in rules if x.evaluate(e)}
+    check(BURST_ID in fired, f"control: the same sweep over logon failures fires the burst rule, got {sorted(fired)}")
 
 
 def run():
@@ -170,6 +214,7 @@ def run():
 def main():
     run()
     run_ros()
+    run_ros_ports()
     if FAILS:
         print(f"[FAIL] siemens netdevice rules: {len(FAILS)} problem(s)")
         for f in FAILS:

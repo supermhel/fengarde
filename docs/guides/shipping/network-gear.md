@@ -197,22 +197,36 @@ stricter setting drops them. If a relay re-sends the lines with an RFC 5424 head
 the relay leaves APP-NAME nil (`-`) and does not leave the old header inside MSG. This was not run with a relay.
 
 WS-2 routes a ROS line to `services/ws2-normalization/parsers/ruggedcom_ros.py` by its content, whatever the
-facility: the documented templates carry a quoted account next to ROS wording (`logged in with admin level`,
-`Failed SSH user '<u>' login attempt <ip>`, `cmd: Logged out`, `Passwords Admin Password - MODIFIED`), and the
-line is claimed only when the parser fully parses it. A port of its own declared `ruggedcom_ros` also works
+facility: most documented templates carry a quoted account next to ROS wording (`logged in with admin level`,
+`Failed SSH user '<u>' login attempt <ip>`, `cmd: Logged out`, `Passwords Admin Password - MODIFIED`), the two
+802.1X ones say `port <n> authorized addr` or `auth failed, addr`, and a line is claimed only when the parser fully
+parses it. A port of its own declared `ruggedcom_ros` also works
 (`SYSLOG_EXTRA_LISTENERS=5519/udp=ruggedcom_ros`). [HTTP ingest](../ingest-http.md) accepts
 `source_type=ruggedcom_ros` too, for a relay that posts the lines as JSON with their header.
 
 What is mapped: console and network logons (password or SSH public key), failed logons and logouts, manual or
 timed out (Authentication, 3002; ROS prints the console session-locked-after-inactivity entry with the logout's own
 text, so it maps as a logout), password changes per access level and an account deleted by emptying its user name
-(Account Change, 3003). The brute-force lockout (`Excessive failed ... service locked.`), `closing connection`, 802.1X,
-RADIUS, `clearlogs`,
-configuration, firmware and backup messages are not mapped yet: no class in `contracts/ocsf-classes.md` fits them.
+(Account Change, 3003). Since 2026-12-24 also the two 802.1X port-security messages, port authorized and
+authentication failed (Authentication, 3002): they name no account, the client's MAC is `src_endpoint.mac`, and the
+port and VLAN are in `unmapped.siemens`. The manual prints `port 1` and `{VLAN ID}` where these go, so reading both
+as plain numbers is inferred, not proven.
+
+What is dropped, and why:
+
+| ROS message | Why it is not mapped |
+|---|---|
+| Account lockout (`Excessive failed ... service locked.`) | No activity in `contracts/ocsf-classes.md` means "locked": Account Change (3003) lists no lock or disable, and a lockout is not one more login attempt (the attempts have their own lines). Open owner decision. |
+| Configuration changes, factory defaults | The class table lists no activity for a changed device configuration. Open owner decision. |
+| `Secure port <n> learned addr` | Written next to `authorized addr` for the same admission; counting both would count one device twice. |
+| User rename, `'<level>' level password changed` | No activity fits a rename; the second line repeats a password change and names no acting user. |
+| `closing connection`, RADIUS unreachable, `clearlogs`, firmware signature, backups | No class in the table fits them. |
+
 The device's hostname goes to `unmapped.siemens.device` like the SCALANCE lines. Since 2026-12-16
 `ot_netdevice_failed_logon_burst` counts ROS failed logons on that key too (5 in 300 s on one device, console
-attempts included); `ot_netdevice_default_credential_logon` still selects `siemens_netsyslog` only. ROS failures that
-carry a source address are also counted by `common_bruteforce`.
+attempts included) and leaves 802.1X port failures out, since a refused device on a switch port is not a login to
+the switch; no rule in `contracts/rules/` fires on the 802.1X events. `ot_netdevice_default_credential_logon` still
+selects `siemens_netsyslog` only. ROS failures that carry a source address are also counted by `common_bruteforce`.
 
 The templates come from the public "RUGGEDCOM ROS v5.5 Configuration Manual" (C79000-G8976-1472-01, 10/2020,
 section 1.3 "Logged Security Events"; remote logging in section 4.6.4). The manual prints no concrete date or time
@@ -221,7 +235,8 @@ parser accepts the message with or without that prefix.
 
 **Not verified:** no ROS device was available. The parser and its routing are tested on synthetic lines written from
 the manual's templates (`parsers/test_ruggedcom_ros.py`, `test_contract.py`, and `test_ruggedcom_ros_e2e.py` for
-ws1's syslog dispatcher -> WS-2 -> WS-4 with `common_bruteforce` firing), not on real firmware output.
+ws1's syslog dispatcher -> WS-2 -> WS-4: `common_bruteforce` fires on logon failures, 802.1X failures raise no
+alert), not on real firmware output.
 
 ## Not covered
 

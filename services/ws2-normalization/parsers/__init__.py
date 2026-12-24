@@ -75,10 +75,14 @@ _SIEMENS_SNIFF_RE = re.compile(
 # stays generic. Plain substring tests, not a regex: this runs on every generic_syslog line, and a lazy
 # "user '...'" regex here cost about 128 steps per character on a line repeating "user '" (PR #326 review r2, #7).
 _ROS_SNIFF_WORDS = ("logged in with", "login attempt", "logged out", "loggd out", "passwords")
+# the two 802.1X port-security templates name no user
+_ROS_PORT_SNIFF_WORDS = ("auth failed, addr ", "authorized addr ")
 
 
 def _ros_sniff(raw: str) -> bool:
     low = raw[:4096].lower()
+    if any(word in low for word in _ROS_PORT_SNIFF_WORDS):
+        return True
     return "user" in low and any(word in low for word in _ROS_SNIFF_WORDS)
 
 
