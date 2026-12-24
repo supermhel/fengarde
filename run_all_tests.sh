@@ -742,6 +742,8 @@ $PY tools/integration_e2e.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== acceptance e2e (brute-force -> alert, idempotent) =="; LAST_HEADER="== acceptance e2e (brute-force -> alert, idempotent) =="
 $PY tools/demo_e2e.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== demo feeder (current burst, one alert, fixed dates on request) =="; LAST_HEADER="== demo feeder =="
+$PY services/devkit-feeder/test_feed.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== R2 one-minute path (raw -> incident -> verified evidence -> NIS2 DE+EN; every stage required) =="; LAST_HEADER="== R2 one-minute path =="
 $PY tools/fengarde_demo.py > /dev/null || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
