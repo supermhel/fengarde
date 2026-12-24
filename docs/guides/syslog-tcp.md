@@ -129,7 +129,10 @@ must not be able to pick any date. A timestamp outside that window is still reco
 rsyslog, syslog-ng and real sshd logins were run against ws1's listeners over UDP, TCP and TLS on 2026-12-24
 ([report](../reports/real-syslog-senders-2026-12-24.md)). The gate's own test sends hand-written lines in process
 (`services/ws2-normalization/test_rfc5424.py`), **not with a running syslog-ng** and not on the compose stack.
-`ruggedcom_ros` reads RFC 3164 and header-less lines only.
+`ruggedcom_ros` reads such a line too when APP is nil (`-`): the ROS documents describe RFC 3164 only, so this is
+the case of a relay that re-frames the message. A line with a program name, or with an RFC 3164 header left inside
+MSG, is not read as ROS. Lines passed on by a
+relay that fills in APP-NAME itself were not tried. Tested with synthetic lines, with no ROS device and no relay.
 
 ## Verified against the compose stack
 
