@@ -31,6 +31,9 @@ after the other. The last two blocks hold pass/fail checks only, so their stacks
 
 ## Verdict
 
+The WS-8 figures in the first two rows were measured on `d44b158`, before `main` limited WS-8's window list to the member
+cap, and were not measured again.
+
 | Check | Result |
 |---|---|
 | Cost of a hot track on a quiet machine | **measured**: 164 / 171 / 182 alerts/s for two WS-8 replicas alone, 91 / 101 / 111 alerts/s for one replica in the full stack |
@@ -177,7 +180,10 @@ WS-3 is not. Alerts already on the stream at that moment are gone for the index.
 indexed: 16 of 16 in the ten starts, these three included, whose count was read late enough to tell. It needs a new or
 emptied Redis; a restart keeps WS-3's registration.
 
-- Three more default starts at 11:28 and 11:34Z (section 3a) all had the alert, so 3 of 16 in total.
+- Three more default starts at 11:28 and 11:34Z (section 3a) all had the alert. The stack of the deletion test (section 3)
+  did not: the index of the demo events was there, but none for the demo alert after 88 s or after 13 minutes
+  (`ism/timeline.txt`). That makes **4 of 17** in total; for this fourth start WS-3's log was not kept, so the cause is not
+  shown.
 - **Waiting for `provision` alone is not a remedy.** Of seven starts with WS-3 waiting for `provision` (section 3a), six
   had the alert. In the seventh (`ism-first-start/fgsa-provfirst.txt`) there was no `alerts` index four minutes after
   the start. WS-3's log of that start was not kept, so it looks like the same loss but is not shown to be.

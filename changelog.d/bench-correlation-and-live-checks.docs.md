@@ -12,7 +12,7 @@
   policies with their ages cut to 5 minutes, and a `compose up` that survives an OpenSearch start delayed by 160 s. The limit
   is about 270 s: with a delay of 300 s `compose up` still aborts, and a second `up -d` finishes the start. Found and not
   fixed: the `make demo` alert is outside the console's time ranges. On a first start of the
-  default compose the first alerts can be lost before they are indexed (3 of 16 starts), and the first indices can get no
+  default compose the first alerts can be lost before they are indexed (4 of 17 starts), and the first indices can get no
   deletion policy (9 of 10 countable starts).
 - `docs/guides/running-the-stack.md`, `docs/guides/homelab.md`, `docs/guides/sizing.md`: how to see a demo alert in the console,
   how to apply a changed retention age to existing indices, how to find and repair indices without a policy, and why alerts
