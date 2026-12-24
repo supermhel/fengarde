@@ -68,7 +68,8 @@ def outage(changes: list, since: float, stable_s: float = 2.0) -> dict:
     `changes` is the sampler's list of [time, result, master, Sentinel answers]. It ends at the first `ok` that holds
     for `stable_s`; one that never does is reported with recovered_at None.
     """
-    began, reasons, recovered = None, {}, None
+    began, recovered = None, None
+    reasons: dict[str, float] = {}
     end = changes[-1][0] if changes else since
     for n, (at, result, _master, _answers) in enumerate(changes):
         until = changes[n + 1][0] if n + 1 < len(changes) else end
@@ -149,8 +150,11 @@ def verdict(run: dict) -> tuple[list[str], dict]:
         sent.setdefault(s["i"], set()).add(s["second"])
     n["devices"], n["sightings"] = len(sent), len(ledger["sightings"])
     slot, inventory = run["slot"], run["inventory"]
-    gone, no_asset, wrong_ip, lost_interval, extra_interval, not_announced, twice_announced = ([] for _ in range(7))
-    no_alert, two_alerts = [], []
+    gone, no_asset, wrong_ip, lost_interval, extra_interval = ([] for _ in range(5))
+    not_announced: list[str] = []
+    twice_announced: list[str] = []
+    no_alert: list[str] = []
+    two_alerts: list[str] = []
     for i, which in sorted(sent.items()):
         mac, addresses = probe.device_mac(slot, i), probe.device_ips(i)
         expected = [addresses[0]] if which == {False} else list(addresses)
@@ -280,7 +284,8 @@ class Syslog(threading.Thread):
 
     def __init__(self, tag: str):
         super().__init__(daemon=True)
-        self.tag, self.sent, self.halt = tag, [], threading.Event()
+        self.tag, self.halt = tag, threading.Event()
+        self.sent: list = []
 
     def run(self) -> None:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
@@ -325,7 +330,7 @@ def _start_probe(tag: str, slot: int) -> None:
                     *[a for k in passed for a in ("-e", k)],
                     "-v", f"{Path(probe.__file__).resolve()}:/probe.py:ro", _inspect(cft.WS4, "{{.Image}}"),
                     "python", "/probe.py", "load", "--tag", tag, "--slot", str(slot)],
-                   check=True, capture_output=True, text=True, env={**os.environ, **{k: env[k] for k in passed}})
+                   check=True, capture_output=True, text=True, env=dict(os.environ) | {k: env[k] for k in passed})
     cft.sh("docker", "start", PROBE)
 
 

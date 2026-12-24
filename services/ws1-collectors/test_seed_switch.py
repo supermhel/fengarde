@@ -67,8 +67,13 @@ class _ReadOnlyBus:
 def reaches_serve(bus) -> str:
     """'' when main() gets to serve() on this bus, else what ended it."""
     reached = []
+
+    def serve(*args, shutdown, **kwargs):
+        reached.append(True)
+        shutdown.set()
+
     saved = main.Bus, shared.runner.serve
-    main.Bus, shared.runner.serve = lambda: bus, lambda *a, **k: (reached.append(k), k["shutdown"].set())
+    main.Bus, shared.runner.serve = lambda: bus, serve
     os.environ.update(SYSLOG_UDP_HOST="127.0.0.1", SYSLOG_UDP_PORT="0", SYSLOG_TCP_HOST="127.0.0.1", SYSLOG_TCP_PORT="0")
     try:
         main.main()
