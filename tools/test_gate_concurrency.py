@@ -51,7 +51,7 @@ COPIES = 2
 TIMEOUT_S = 300
 # Bounds of a failed copy's report: lines that name a failure, last lines, characters per line.
 MAX_FAIL_LINES = 10
-TAIL_LINES = 15
+TAIL_LINES = 25
 MAX_LINE_CHARS = 300
 # "[FAIL] name" (this repo's suites), "FAIL name", and unittest's "FAIL: name" / "ERROR: name".
 _FAIL_LINE = re.compile(r"^\s*(\[FAIL\]|FAIL[: ]|ERROR: )")

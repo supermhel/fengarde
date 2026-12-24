@@ -356,10 +356,12 @@ def main() -> int:
         # sent before that is refused too (and counted), so wait for the server to hand the slots back.
         let_go = wait_for(lambda: not peers)
         ok_after = post(c.port, pki.client_context(alpha))[0] == 200
+        timed_out = [w for w, done in (("the server holding both slots", held), ("the refusal count", refused_peer),
+                                       ("the server freeing the slots", let_go)) if not done]
         check(held and st[0] is None and refused_peer and let_go and ok_after and len(fresh.new()) == 1
               and c.metrics().get("http_conn_refused_peer") == 1,
               "3 an address holding its connection cap without finishing a handshake gets no further slot "
-              f"(counted); once it lets go, a certificate POST passes ({st})")
+              f"(counted); once it lets go, a certificate POST passes ({st}; timed out waiting for: {timed_out or 'nothing'})")
     finally:
         for h in holders:
             h.close()

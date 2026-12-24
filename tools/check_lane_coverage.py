@@ -728,7 +728,7 @@ def _require_hashes(pins: dict[str, str], req: Path) -> list[str]:
 
 
 CI_REQUIREMENTS = ROOT / ".github" / "ci-requirements"
-_ANY_PIN_RE = re.compile(r"^([A-Za-z0-9_.-]+)==([\w.+!]+)\s*(?:;[^\\]*)?[\\]?\s*$")
+_ANY_PIN_RE = re.compile(r"^([A-Za-z0-9_.-]+)\s*(?:\[[^\]]*\])?\s*==\s*([\w.+!]+)\s*(?:;.*)?$")
 
 
 def _dist_name(name: str) -> str:
@@ -736,14 +736,24 @@ def _dist_name(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
+def _read_pin(line: str) -> tuple[str, str] | str | None:
+    """(name, version) of a requirement line; the line itself when it looks like a pin but cannot be read (a pin that
+    is skipped is a pin that is not compared); None for anything else (comment, option, hash, unpinned)."""
+    text = re.sub(r"(^|\s)#.*$", "", line).strip().rstrip("\\").strip()
+    if text.startswith("-") or "==" not in text.split(";")[0]:
+        return None
+    m = _ANY_PIN_RE.match(text)
+    return (m.group(1), m.group(2)) if m else text
+
+
 def _shipped_pins() -> dict[str, set[str]]:
     """package -> every version any services/*/requirements*.txt pins."""
     shipped: dict[str, set[str]] = {}
     for req in SERVICES.rglob("requirements*.txt"):
         for line in req.read_text(encoding="utf-8", errors="ignore").splitlines():
-            m = _ANY_PIN_RE.match(line)
-            if m:
-                shipped.setdefault(_dist_name(m.group(1)), set()).add(m.group(2))
+            pin = _read_pin(line)
+            if isinstance(pin, tuple):
+                shipped.setdefault(_dist_name(pin[0]), set()).add(pin[1])
     return shipped
 
 
@@ -755,18 +765,33 @@ def _check_ci_requirements() -> list[str]:
         return ["[FAIL] A6(ci): .github/ci-requirements/*.txt not found -- CI installs are not hash-pinned"]
     problems: list[str] = []
     shipped = _shipped_pins()
+    for req in [*files, *sorted(SERVICES.rglob("requirements*.txt"))]:
+        for line in req.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if isinstance(_read_pin(line), str):
+                problems.append(f"[FAIL] A6(unread-pin): {req.parent.name}/{req.name}: cannot read the pin "
+                                f"`{line.strip()[:80]}` -- write it as name==version")
+    installed: set[str] = set()
     for req in files:
         lines = req.read_text(encoding="utf-8", errors="ignore").splitlines()
         for i, line in enumerate(lines):
-            m = _ANY_PIN_RE.match(line)
-            if m is None:
+            pin = _read_pin(line)
+            if not isinstance(pin, tuple):
                 continue
+            name, version = pin
+            installed.add(_dist_name(name))
             if not (i + 1 < len(lines) and "--hash=" in lines[i + 1]):
-                problems.append(f"[FAIL] A6(ci-hash): {m.group(1)}=={m.group(2)} in {req.name} has NO --hash= pin")
-            versions = shipped.get(_dist_name(m.group(1)))
-            if versions and m.group(2) not in versions:
-                problems.append(f"[FAIL] A6(ci-drift): {m.group(1)} {m.group(2)} in {req.name} but services ship "
-                                f"{', '.join(sorted(versions))} -- CI would test a different build")
+                problems.append(f"[FAIL] A6(ci-hash): {name}=={version} in {req.name} has NO --hash= pin")
+            versions = shipped.get(_dist_name(name))
+            if versions and version not in versions:
+                problems.append(f"[FAIL] A6(ci-drift): {name} {version} in {req.name} but services ship "
+                                f"{', '.join(sorted(versions))} -- CI would test a different build. Bring the CI "
+                                f"lock and the service's requirements.txt to one version "
+                                f"(CONTRIBUTING.md, \"Dependabot relocks\")")
+    for package in sorted(installed & set(shipped)):
+        if len(shipped[package]) > 1:
+            problems.append(f"[FAIL] A6(ci-split): services ship {package} at "
+                            f"{', '.join(sorted(shipped[package]))} -- CI can test only one of them; align the "
+                            f"requirements files")
     return problems
 
 
@@ -1026,6 +1051,19 @@ def run_self_test() -> int:
     if not any("[FAIL] A6(ci-drift): cryptography" in x for x in p):
         fails.append("A6(ci-drift) injection did not produce a [FAIL] -- a CI lock can drift from the version the "
                      "services ship")
+
+    # A6(ci-split): two services ship different versions of a package CI installs.
+    def fake_split(_orig=_shipped_pins):
+        shipped = _orig()
+        return {**shipped, "cryptography": shipped.get("cryptography", set()) | {"0.0.1"}}
+    p = _check_injected("A6(ci-split)", [("_shipped_pins", fake_split)])
+    if not any("[FAIL] A6(ci-split): services ship cryptography" in x for x in p):
+        fails.append("A6(ci-split) injection did not produce a [FAIL] -- services can ship versions CI never tests")
+
+    # A6(unread-pin): the spellings a pin can take are read; one that cannot be read fails.
+    spellings = ("pkg==1.0", "pkg[extra]==1.0 \\", "pkg == 1.0", "pkg==1.0  # why", "pkg==1.0 ; os_name == 'nt'")
+    if any(_read_pin(s) != ("pkg", "1.0") for s in spellings) or not isinstance(_read_pin("pkg==1.*"), str):
+        fails.append("A6(unread-pin): a pin spelling is skipped instead of compared or reported")
 
     # A6(completeness): fake a service with a Dockerfile but no requirements.
     def fake_svcs():
