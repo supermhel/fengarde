@@ -14,21 +14,39 @@ WS-10 now signs what waits for a checkpoint (The signed tail, below), and refuse
 records. A store from before needs one command, once. Until it has run nothing is sealed: new documents wait on the bus
 and are sealed afterwards.
 
+**Every `docker compose` below needs the compose files that your stack runs with:** the same `-f ...` (and `--env-file`,
+`-p`) as at its start, or `COMPOSE_FILE` set once, for example
+`export COMPOSE_FILE=infra/docker-compose.yml:infra/docker-compose.homelab.yml`. With other files Compose means another
+volume. Run everything in the root of the checkout, in one shell. The two blocks that copy the store ask the container of
+`ws10-sealer` which volume it uses; after a `down`, `docker compose up --no-start ws10-sealer` creates one. Git Bash on
+Windows: `export MSYS_NO_PATHCONV=1` first, and `$(pwd -W)` in place of `$PWD` (these steps were not run on Windows).
+
 1. **Get the new image first, without starting it:** check out the new version, then `docker compose build ws10-sealer`
-   (with your compose files, here and below; `docker compose pull ws10-sealer` if you run an image from a registry).
-   An older image does not know the command, see step 4.
+   (`docker compose pull ws10-sealer` if you run an image from a registry). An older image does not know the command, see
+   step 4.
 2. **Stop WS-10** (`docker compose stop ws10-sealer`). Otherwise Compose restarts the refused sealer in a loop, and each
    try takes the store lock.
 3. Copy the store if you may want to go back. **There is no way back to an older WS-10 on the same store,** only to a
-   copy from before the upgrade: after step 5 an older WS-10 refuses to start on it. The store is the volume
-   `<project>_seal-log` (`docker volume ls` shows the name; without `-p` the project is `infra`):
+   copy from before the upgrade: after step 5 an older WS-10 refuses to start on it. The first line reads the volume's
+   name from your compose files (`<project>_seal-log`, with the homelab profile `<prefix>-seal-log`), and the copy is made
+   only if the sealer's container uses that volume:
 
    ```sh
+   VOL=$(docker compose config | sed -n '/^volumes:/,$s/^    name: \(.*seal-log\)$/\1/p')
    mkdir -p stage/seal-log
-   docker run --rm -v <project>_seal-log:/src:ro -v "$PWD/stage/seal-log":/dst alpine cp -a /src/. /dst/
+   { docker inspect "$(docker compose ps -aq ws10-sealer)" | grep -q "\"$VOL\"" && echo "volume: $VOL"; } ||
+   { echo "refusing: ws10-sealer does not use the volume '$VOL' (wrong compose files or project?)"; false; } &&
+   docker run --rm -v "$VOL":/src:ro -v "$PWD/stage/seal-log":/dst alpine sh -ec '
+     no() { echo "refusing, nothing was copied: $1"; exit 1; }
+     ls /src/*/leaves.bin >/dev/null 2>&1 || no "this volume holds no sealing log"
+     [ -z "$(ls -A /dst)" ] || no "stage/seal-log already holds files"
+     cp -a /src/. /dst/
+     echo "copied"'
    ```
 
-   The upgrade does not change the signing key (volume `<project>_seal-key`), and this copy does not hold it.
+   Go on only after `copied`. If the directory already holds files, they may be the copy from before the upgrade: keep
+   them, and use another directory. The upgrade does not change the signing key (its volume has the same name with
+   `seal-key`), and this copy does not hold it.
 4. List what would be accepted; this changes nothing:
    `docker compose run --rm ws10-sealer python main.py --accept-unsigned`. For each log it prints the leaves, how many
    of them wait for a checkpoint, the time of the last one, and everything that `--yes` would cut, move or write again
@@ -48,26 +66,49 @@ and are sealed afterwards.
    Compose keeps the images it built from the old version.
 
 If you upgraded the whole stack first (step 7 before step 1), the sealer refuses and restarts in a loop, and the store is
-not changed: go on at step 2.
+not changed: go on at step 2. Leave out step 3 if you made the copy before that, as in `docs/guides/upgrade.md`.
 
 **Going back to the copy.** Everything sealed after the copy is lost to the log: those documents are not sealed again,
 their evidence blocks read `unsealed`, and `fengarde-verify` with a trusted key fails their packages, and also the package
 of a later incident if one of its alerts cites an event from that time. So first export the evidence packages you need (an
 exported package keeps verifying), and keep the upgraded store, which is the only log of that time. Its later checkpoints
-stay in OpenSearch, beside those that the older WS-10 now signs from the copy on. Then, with the older version checked out:
+stay in OpenSearch, beside those that the older WS-10 now signs from the copy on. Then, with the older version checked out,
+and with the compose files as above:
 
 ```sh
-docker compose stop ws10-sealer
+VOL=$(docker compose config | sed -n '/^volumes:/,$s/^    name: \(.*seal-log\)$/\1/p')
 mkdir -p stage/seal-log-upgraded
-docker run --rm -v <project>_seal-log:/src:ro -v "$PWD/stage/seal-log-upgraded":/dst alpine cp -a /src/. /dst/
-# empties the volume first: with the new marker left in it, the older WS-10 refuses to start
-docker run --rm -v <project>_seal-log:/dst -v "$PWD/stage/seal-log":/src:ro alpine \
-    sh -c 'find /dst -mindepth 1 -delete && cp -a /src/. /dst/'
+{ docker inspect "$(docker compose ps -aq ws10-sealer)" | grep -q "\"$VOL\"" && echo "volume: $VOL"; } ||
+{ echo "refusing: ws10-sealer does not use the volume '$VOL' (wrong compose files or project?)"; false; } &&
+docker compose stop ws10-sealer &&
+docker run --rm -v "$VOL":/vol -v "$PWD/stage/seal-log":/copy:ro -v "$PWD/stage/seal-log-upgraded":/keep alpine sh -ec '
+  M=00000000000000000000000000000000
+  no() { echo "refusing, nothing was changed: $1"; exit 1; }
+  ls /copy/*/leaves.bin >/dev/null 2>&1 || no "stage/seal-log holds no sealing log (wrong directory?)"
+  [ ! -e /copy/$M ] || no "stage/seal-log is a copy from after the upgrade"
+  [ -e /vol/$M ] || no "this volume holds no upgraded store (wrong name?)"
+  [ -z "$(ls -A /keep)" ] || no "stage/seal-log-upgraded already holds files"
+  cp -a /vol/. /keep/
+  echo "upgraded store saved"
+  echo "going back, not finished" > /vol/$M
+  find /vol -mindepth 1 ! -name $M -delete
+  cp -a /copy/. /vol/
+  chown -R 10001 /vol
+  rm /vol/$M
+  echo "copy restored"' &&
 docker compose up -d --build
 ```
 
-A later upgrade of that store starts again at step 1. These steps were run on a live stack
-(`docs/reports/sealer-upgrade-live-2026-12-24.md`, with what that run does not prove).
+It checks both sides before it changes the store. After a refusal WS-10 stays stopped: put right what the line names and
+run it again. If it stops before `upgraded store saved`, the store is unchanged; if it stops after that line and before
+`copy restored`, both directories are complete and only the volume is not. No WS-10 starts on it then, neither the older
+nor the newer one: the marker file `$M` says that it is not finished, and goes last. Run the block again with another
+directory in place of `stage/seal-log-upgraded`, and keep the first one if it was complete.
+
+A later upgrade of that store starts again at step 1, with new directories. These steps were run on live stacks (Linux,
+Docker Engine 29.10.2, Compose v5.8.1; the base file and the homelab profile) from `1adf5bdf`, the last `main` before the
+signed tail, to `d44b1581` and `a53149d1`, and back: `docs/reports/sealer-upgrade-live-2026-12-24.md`, with what that does
+not prove.
 
 Run it only for an upgrade that you know about. If a start asks for it at any other time, the records of this store
 were removed: find out why first. A new store needs nothing.

@@ -17,8 +17,9 @@ whatever the hosting style.
 > section 4, on branch `live-2026-11-19`; it lands with that integration). That
 > run found the Windows Git Bash defect and the persistence defects documented
 > below. On 2026-12-24 a **Linux** host ran the upgrade itself and the copy out and
-> back for one volume, the sealer's `seal-log`
-> (`docs/reports/sealer-upgrade-live-2026-12-24.md`). **Still untested: the other
+> back for one volume, the sealer's `seal-log`, from `1adf5bdf` to `d44b1581` and
+> `a53149d1` (Docker Engine 29.10.2, Compose v5.8.1; the base file and the homelab
+> profile; `docs/reports/sealer-upgrade-live-2026-12-24.md`). **Still untested: the other
 > volumes' commands on Linux, `backup.py` / `restore.py` against a live Linux
 > stack, and the HA profile (`infra/docker-compose.ha.yml`).** Rehearse on a
 > throwaway stack before relying on it.
@@ -93,7 +94,10 @@ heading is mandatory once any release adds a migration or a breaking change.
 > Plain `docker compose ... down` (no `-v`) keeps them.
 
 ```sh
-# 1. stop the stack (services only; keep names/volumes -- NO `-v`, NOT `make down`)
+# 1. note which volume the evidence sealer uses, for step 2 (same shell), then
+#    stop the stack (services only; keep names/volumes -- NO `-v`, NOT `make down`)
+VOL=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/fengarde/seal"}}{{.Name}}{{end}}{{end}}' \
+  "$(docker compose -f infra/docker-compose.yml -f <overlays...> ps -aq ws10-sealer)"); echo "sealer's volume: $VOL"
 docker compose -f infra/docker-compose.yml -f <overlays...> down
 
 # 2. back up the local stores. backup.py runs on the HOST and cannot see
@@ -101,28 +105,46 @@ docker compose -f infra/docker-compose.yml -f <overlays...> down
 #    stack's volumes. `docker volume ls` shows the real names
 #    (<compose-project>_ws3-indexer-data, <project>_inventory-data,
 #    <project>_ws1-spool). Run live only on Windows Docker Desktop -- see the note above.
+#    HOMELAB PROFILE: the volumes have other names there, without the project:
+#    <prefix>-ws3-data, <prefix>-inventory, <prefix>-ws1-spool, <prefix>-seal-log
+#    (<prefix> is FENGARDE_HOMELAB_VOL_PREFIX, by default fengarde-homelab).
+#    A `<project>_...` volume may exist beside them and be empty or old.
 mkdir -p stage/ws3 stage/inventory stage/spool
 docker run --rm -v <project>_ws3-indexer-data:/src:ro -v "$PWD/stage/ws3":/dst alpine cp -a /src/. /dst/
 docker run --rm -v <project>_inventory-data:/src:ro   -v "$PWD/stage/inventory":/dst alpine cp -a /src/. /dst/
 docker run --rm -v <project>_ws1-spool:/src:ro        -v "$PWD/stage/spool":/dst alpine cp -a /src/. /dst/
 #    The evidence sealer's log is not in backup.py's archive: this copy IS the
-#    backup. Leave its owner as it is (no chown), it goes back with `cp -a`.
+#    backup. $VOL comes from step 1 (stack already down: set it to the name from
+#    `docker volume ls`). Go on only after `copied`. A directory that already holds
+#    files is refused: they may be an older copy that you still need, so keep them
+#    and use another directory. (v0.13.0 and older have no ws10-sealer, and $VOL is
+#    empty: leave this block out.)
 mkdir -p stage/seal-log
-docker run --rm -v <project>_seal-log:/src:ro         -v "$PWD/stage/seal-log":/dst alpine cp -a /src/. /dst/
+docker volume inspect -f 'volume: {{.Name}}' "$VOL" &&
+{ [ -z "$(docker ps -q --filter volume="$VOL")" ] ||
+  { echo "refusing: a running container uses this volume (is the stack down?)"; false; }; } &&
+docker run --rm -v "$VOL":/src:ro -v "$PWD/stage/seal-log":/dst alpine sh -ec '
+  no() { echo "refusing, nothing was copied: $1"; exit 1; }
+  ls /src/*/leaves.bin >/dev/null 2>&1 || no "this volume holds no sealing log"
+  [ -z "$(ls -A /dst)" ] || no "stage/seal-log already holds files"
+  cp -a /src/. /dst/
+  echo "copied"'
 
 #    `cp -a` keeps the container owner (uid 10001), so the host user cannot
 #    read the copies and backup.py would fail with PermissionError. Hand the
 #    staging copies to yourself first (not stage/seal-log):
 sudo chown -R "$(id -u):$(id -g)" stage/ws3 stage/inventory stage/spool
 
-#    WINDOWS (Git Bash) VARIANT -- the three commands above do NOT work there.
+#    WINDOWS (Git Bash) VARIANT -- the four copy commands above do NOT work there.
 #    MSYS rewrites the in-container `/src/.` into
 #    `C:/Program Files/Git/src/.`, `cp` fails with "can't stat", and the
 #    staging dirs stay EMPTY (a later backup.py then backs up nothing). Turn
 #    path conversion off and give Docker a Windows host path (`pwd -W`):
 #      export MSYS_NO_PATHCONV=1
 #      docker run --rm -v <project>_ws3-indexer-data:/src:ro -v "$(pwd -W)/stage/ws3":/dst alpine cp -a /src/. /dst/
-#      (same for inventory-data -> stage/inventory and ws1-spool -> stage/spool)
+#      (same for inventory-data -> stage/inventory and ws1-spool -> stage/spool;
+#      for the sealer's log the whole block above, from its mkdir on, with
+#      -v "$(pwd -W)/stage/seal-log":/dst -- that one was not run on Windows)
 #    Check the dirs are non-empty before continuing. `sudo chown` does NOT
 #    apply on Windows (no sudo; Docker Desktop bind mounts come out owned by
 #    the host user and backup.py read them fine). Use the same
@@ -160,7 +182,9 @@ docker compose -f infra/docker-compose.yml -f <overlays...> up -d --build
 #    tail (ADR-013 Amendment 3) needs a command now. Until then ws10-sealer
 #    restarts in a loop ("refusing to start") and nothing is sealed. Go on at
 #    step 2 of "Upgrading a store from before the signed tail" in
-#    services/ws10-sealer/INTERFACE.md.
+#    services/ws10-sealer/INTERFACE.md, without its step 3 (the copy is made above).
+#    Give every `docker compose` there the same `-f ...` (and `--env-file`) as
+#    here: with other files Compose works on another volume.
 
 # 4. verify: console loads, /api/ops/ws* all healthy, a test ingest round-trips
 ```
