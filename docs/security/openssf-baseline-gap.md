@@ -129,9 +129,11 @@ Agent-doable. Each is a small PR of its own, none is in this one:
 - **F5** OSPS-SA-02.01: an external-interface index, and a test that WS-3 routes match
   `contracts/triage-api.yaml`.
 - **F6** OSPS-SA-03.01: a dated per-release threat assessment, plus a release-checklist step.
-- **F7** Refresh the stale Scorecard entry and dates in `SECURITY-INSIGHTS.yml`.
+- **F7** Refresh the stale Scorecard entry and dates in `SECURITY-INSIGHTS.yml`. **Done 2026-12-24** (on
+  `main` once merged): read against specification v2.2.0 and Scorecard 8.7 at `d44b1581`.
 - **F8** Scorecard CII-Best-Practices: review the OpenSSF Best Practices **Silver**
-  criteria against the repository (the owner submits the form).
+  criteria against the repository (the owner submits the form). **Review done 2026-12-24** (on `main` once
+  merged): [best-practices-silver-review.md](best-practices-silver-review.md). Silver itself is **not** met.
 - **F9** OSPS-VM-04.01: a "where vulnerabilities are published" section in `SECURITY.md`.
 
 Owner-only:

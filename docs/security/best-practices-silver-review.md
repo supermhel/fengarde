@@ -1,0 +1,94 @@
+# OpenSSF Best Practices, level Silver: review against the repository (2026-12-24)
+
+A dated self-review of repository commit `d44b1581`. It is not refreshed automatically, it is not an
+assessment by OpenSSF or anyone outside the project, and **no form was submitted**. The project holds the
+level **passing** only.
+
+**Result:** of 55 criteria, **29 are met, 17 not met, 3 need the owner and 6 do not apply**.
+Silver is not reached. Among the open ones, 14 are MUST, 5 SHOULD and 1 SUGGESTED.
+A MUST has to be met (or N/A where the form allows it); a SHOULD may be left unmet with a written reason.
+
+**How it was judged.** Criteria from <https://www.bestpractices.dev/en/criteria/1> (read 2026-12-24, short
+requirement texts; the extended explanations were not read). Strict rule: without evidence that was looked at,
+a criterion is not met. Evidence was read, not executed, except where a CI run or a count is named. Whether the
+form accepts each N/A and justification is decided when it is filled in.
+
+**Cheapest open ones:** `documentation_current` (correct two places), `coding_standards` (one section in
+`CONTRIBUTING.md`), `vulnerability_report_credit` (one confirmation by the owner).
+
+**Not countable as met until merged:** documents that exist only on unmerged branches are not used here.
+
+## Basics and oversight
+
+| Criterion | Level | Status | Evidence | Smallest step |
+|---|---|---|---|---|
+| `achieve_passing` | MUST | Met | Project 14443 on bestpractices.dev: level passing, achieved 2026-10-21 (project JSON read 2026-12-24); badge in `README.md`. | - |
+| `contribution_requirements` | MUST | Met | `CONTRIBUTING.md` "Pull request expectations". | - |
+| `dco` | SHOULD | Met | `CONTRIBUTING.md` requires `git commit -s`; `.github/workflows/dco.yml` checks each commit on a PR. Whether the check is *required* is a separate point (gap analysis, OSPS-LE-01.01). | - |
+| `governance` | MUST | Met | `GOVERNANCE.md` "Roles" and "Decisions". | - |
+| `code_of_conduct` | MUST | Met | `CODE_OF_CONDUCT.md` at the root. | - |
+| `roles_responsibilities` | MUST | Met | `GOVERNANCE.md` roles table and contributor ladder; `MAINTAINERS.md`; `.github/CODEOWNERS`. | - |
+| `access_continuity` | MUST | Not met | `MAINTAINERS.md`: one maintainer, no reviewer. No document says who could merge and release without that person. | Owner: give a second person the access needed to manage issues, merge and release within a week, and record it in `GOVERNANCE.md`. |
+| `bus_factor` | SHOULD | Not met | `MAINTAINERS.md`: one person. | Owner: a second maintainer (`GOVERNANCE.md` ladder). On the form, a SHOULD may be answered "unmet" with a reason. |
+
+## Documentation
+
+| Criterion | Level | Status | Evidence | Smallest step |
+|---|---|---|---|---|
+| `documentation_roadmap` | MUST | Not met | `README.md` points to `SSOT.md` for "status and roadmap", but `SSOT.md` states current state; no document found says what is planned for the next year. | Owner decides the content; add a short public `ROADMAP.md` covering 12 months, including what will not be done. |
+| `documentation_architecture` | MUST | Met | `docs/design/architecture.md`, `README.md` "Architecture". | - |
+| `documentation_security` | MUST | Met | `SECURITY.md` "Threat boundary" and "Out of scope". | - |
+| `documentation_quick_start` | MUST | Met | `README.md` "Quickstart". | - |
+| `documentation_current` | MUST | Not met | Known differences from the current version: the `SECURITY.md` "Supported versions" table calls v0.11.x the latest line (latest release: v0.13.0); `CONTRIBUTING.md` says 21 parsers ship (the parser registry has 23). | Correct those two places. |
+| `documentation_achievements` | MUST | Met | `README.md` links the Best Practices and Scorecard badges. | - |
+| `accessibility_best_practices` | SHOULD | Not met | The console has some ARIA attributes, but no accessibility statement and no automated check was found. | Run an automated accessibility check on the console build in CI and fix what it reports. |
+| `internationalization` | SHOULD | Met | Console strings are separated by language (EN, DE): `services/ws7-dashboard/app/src/lib/i18n.ts`, `views/events.i18n.ts`, language switch in `App.tsx`. | - |
+| `sites_password_security` | MUST | N/A | The project sites (GitHub repository, static Pages site) store no passwords of their own. | - |
+
+## Change control, reporting, quality
+
+| Criterion | Level | Status | Evidence | Smallest step |
+|---|---|---|---|---|
+| `maintenance_or_update` | MUST | Met | `docs/guides/upgrade.md` (upgrade, migration, rollback; its own header says what was not tested). | - |
+| `report_tracker` | MUST | Met | GitHub Issues, templates in `.github/ISSUE_TEMPLATE/`. | - |
+| `vulnerability_report_credit` | MUST | Needs owner | `SECURITY.md` offers credit. No security advisory is published (API read 2026-12-24). The repository cannot show whether a private report by email arrived in the last 12 months. | Owner: confirm. No outside report: N/A. Otherwise name the reporter (unless they declined) in `CHANGELOG.md`. |
+| `vulnerability_response_process` | MUST | Met | `SECURITY.md` "Reporting a vulnerability": private channel, what to include, acknowledgement, assessment and disclosure, credit. The timeframes are not concrete (OSPS-VM-01.01), which this criterion does not ask for. | - |
+| `coding_standards` | MUST | Not met | `CONTRIBUTING.md` says "match the existing style" and names no style guide for Python or TypeScript. | Add a "Coding style" section to `CONTRIBUTING.md` naming the guide per language (for Python: PEP 8 with the exceptions in `pyproject.toml`) and requiring it. |
+| `coding_standards_enforced` | MUST | Not met | CI runs `ruff` (rule sets E and F) on `services/` and `tools/`, not on `eval/`. The console has a type check but no style checker; `black` is configured and not enforced. | After naming the style: add `eval/` to `ruff` and add one linter for the console to CI. |
+| `build_standard_variables` | MUST | N/A | No native binaries are built (Python, TypeScript). | - |
+| `build_preserve_debug` | SHOULD | N/A | No native binaries are built. | - |
+| `build_non_recursive` | MUST | N/A | `Makefile` does not build subdirectories recursively. | - |
+| `build_repeatable` | MUST | Not met | `SECURITY.md` calls the source tarball a deterministic `git archive`. Nothing shows that the service images or the console bundle rebuild bit for bit (`tools/check_console_build.py` compares a source stamp, not output bytes). | Build each artifact twice in CI and compare; fix the differences (for images: fixed timestamps). |
+| `installation_common` | MUST | Met | Docker Compose: `make up` / `make down` (`docs/guides/running-the-stack.md`); the demo command installs and uninstalls with `pip` (`pyproject.toml`). | - |
+| `installation_standard_variables` | MUST | N/A | The stack runs from the checkout in containers; no own installer places files in system locations. The demo command uses `pip`, which has its own location options. | - |
+| `installation_development_quick` | MUST | Met | `CONTRIBUTING.md` "The zero-infra inner loop"; `docs/guides/testing.md` names the pinned packages for `make test`. | - |
+| `external_dependencies` | MUST | Met | `services/*/requirements.txt`, `pyproject.toml`, `package.json` with `package-lock.json`, `sbom.json`. | - |
+| `dependency_monitoring` | MUST | Not met | `ci.yml` runs `pip-audit --strict` on the service requirements only. No step in the repository checks the npm packages or the container images (Dependabot alerts are switched on in the settings, read 2026-12-24, which is not repository evidence and does not cover all images). | Add `npm audit` and an image scan to CI, on a schedule as well as on PRs. |
+| `updateable_reused_components` | MUST | Met | Components come through pip and npm with pinned versions; `.github/dependabot.yml` proposes pip and Actions updates. | - |
+| `interfaces_current` | SHOULD | Not met | No check for deprecated APIs was found in `ci.yml`, `pyproject.toml` or `run_all_tests.sh`. | Run the Python tests with deprecation warnings as errors in one CI job. |
+| `automated_integration_testing` | MUST | Met | `.github/workflows/ci.yml` runs on every PR and every push to `main`. | - |
+| `regression_tests_added50` | MUST | Met | Since 2026-06-24, 403 of 497 non-merge commits with a `fix` subject also change a test file (count at `d44b1581`). A commit is not the same as a bug; the margin over 50% is wide. | - |
+| `test_statement_coverage80` | MUST | Not met | `tools/coverage_gate.py` in CI run 51534180627 (commit `902ef572`): ws2 96, ws3 76, shared 52, ws4 94, ws6 86, ws8 94, ws9 75 percent (branch coverage on). ws1, ws5, ws10, `tools/` and the console are not measured, and there is no total. | Report one statement-coverage total over all services; then add tests where it is below 80%. |
+| `test_policy_mandated` | MUST | Met | `CONTRIBUTING.md`: new behavior needs a contract test or sample. | - |
+| `tests_documented_added` | MUST | Met | `CONTRIBUTING.md` "Pull request expectations" and `.github/PULL_REQUEST_TEMPLATE.md`. | - |
+| `warnings_strict` | MUST | Not met | `ruff` selects E and F only; `mypy` is not in strict mode; the console's `tsconfig.json` is strict. The project's badge entry already says "Unmet". | Add more `ruff` rule sets (B, W) and fix or justify each finding. |
+
+## Security and analysis
+
+| Criterion | Level | Status | Evidence | Smallest step |
+|---|---|---|---|---|
+| `implement_secure_design` | MUST | Needs owner | Some principles are visible (fail-closed rules, ADR-005; least-privilege workflow tokens; hardened profile). The demo profile leaves authentication off by default (`SECURITY.md`), which goes against fail-safe defaults. No document goes through the principles. | Owner: decide whether the demo default is an accepted justification; then write the mapping as part of the assurance case. |
+| `crypto_weaknesses` | MUST | Needs owner | TOTP uses HMAC-SHA1 (`services/shared/mfa.py`), the default of RFC 6238. The criterion names SHA-1 as an example of a known weakness. | Owner: either justify it on the form (HMAC use, authenticator compatibility) or have SHA-256 added. |
+| `crypto_algorithm_agility` | SHOULD | Not met | One algorithm each was found for TOTP (HMAC-SHA1) and password hashing (scrypt); no switch is offered. | Answer "unmet" with a reason, or store an algorithm name with each secret and accept a second one. |
+| `crypto_credential_agility` | MUST | Met | Secrets come from environment variables, key files and a separate user database, not from code; `tools/rotate_hardened.py` rotates the hardened ones. | - |
+| `crypto_used_network` | SHOULD | Not met | The demo profile, which is the default, serves plain HTTP and syslog without TLS (`SECURITY.md`). TLS is opt-in. | Answer "unmet" with a reason, or make the hardened profile the default. |
+| `crypto_tls12` | SHOULD | Met | `services/ws1-collectors/collectors/tls_identity.py` sets TLS 1.2 as minimum; outgoing calls use the Python defaults. | - |
+| `crypto_certificate_verification` | MUST | Met | No switch that turns verification off was found in the service code; `storage/opensearch.py` uses `ssl.create_default_context`. Node-to-node hostname checking inside the OpenSearch cluster is off (`infra/opensearch/opensearch.hardened.yml`); that is not the product's client. | - |
+| `crypto_verification_private` | MUST | Met | Same: the standard library verifies the certificate during the handshake, before headers are sent. | - |
+| `signed_releases` | MUST | Met | `release.yml` signs keyless with cosign; `SECURITY.md` "Verifying release artifacts"; `verify-release.yml`. No private signing key exists. Releases before v0.11.3 cannot be verified this way. | - |
+| `version_tags_signed` | SUGGESTED | Not met | The tags v0.1.0 to v0.13.0 are annotated and carry no signature. | Owner: sign the next tag (`git tag -s`) and document how to verify it. |
+| `input_validation` | MUST | Not met | Single inputs are checked (rule validation, OCSF schema, triage status values, size caps), but nothing lists every untrusted input with its allowlist. | Write that list, one row per input with the check and its test; close the gaps it shows. |
+| `hardening` | SHOULD | Met | Service images run as a non-root user (`services/*/Dockerfile`); console security headers (`services/ws7-dashboard/templates/default.conf.template`); hardened profile. | - |
+| `assurance_case` | MUST | Not met | `SECURITY.md` has a threat boundary and ADR-013 a threat model. No document joins threat model, trust boundaries, design principles and countered weaknesses into one argument. | Write `docs/security/assurance-case.md` with those four parts, linking the existing texts. |
+| `static_analysis_common_vulnerabilities` | MUST | Met | CodeQL with `security-extended` for Python (`codeql.yml`). It does not analyse the console's TypeScript. | - |
+| `dynamic_analysis_unsafe` | MUST | N/A | No memory-unsafe language in the project's code. | - |
