@@ -219,7 +219,7 @@ class WindowsEventLogParser(Parser):
             return None
         class_uid, activity_id, status, severity_id, verb = mapping
 
-        time_ms = self._epoch_ms(rec.get("TimeCreated") or meta.get("received_at"))
+        time_ms = to_epoch_ms(rec.get("TimeCreated")) or self._epoch_ms(meta.get("received_at"))
 
         # Subject = the account performing the action; Target = affected account
         # (4624/4672 carry both; logon classes prefer Target identity).

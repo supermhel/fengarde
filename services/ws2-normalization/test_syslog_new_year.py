@@ -9,6 +9,7 @@ Run: python services/ws2-normalization/test_syslog_new_year.py
 from __future__ import annotations
 
 import contextlib
+import copy
 import datetime
 import sys
 import unittest
@@ -17,10 +18,13 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 SERVICES = HERE.parent
-sys.path.insert(0, str(SERVICES))  # for `shared`
-sys.path.insert(0, str(HERE))      # ws2 `main` / `parsers` win
+sys.path.insert(0, str(SERVICES.parent / "tools"))  # for the producer fixtures
+sys.path.insert(0, str(SERVICES))                   # for `shared`
+sys.path.insert(0, str(HERE))                       # ws2 `main` / `parsers` win
 
+from check_rule_producers import FIXTURES  # noqa: E402
 from parsers import get_parser  # noqa: E402
+from parsers.test_extreme_values import leaf_paths, set_path  # noqa: E402
 import main as ws2  # noqa: E402
 
 
@@ -120,6 +124,32 @@ class TestUnreadableTime(unittest.TestCase):
         for stamp in ("Feb 30 12:00:00", "Apr 31 12:00:00", "Dec 31 29:00:00", "Dec 31 23:59:60"):
             event = normalize(line(stamp), self.RECEIVED, self.PARSED)
             self.assertEqual(event["time"], ms(self.RECEIVED), stamp)
+
+    def test_an_unreadable_time_created(self):
+        for source_type in ("sysmon", "windows_eventlog"):
+            record = next(f["raw"] for f in FIXTURES[source_type] if isinstance(f["raw"], dict))
+            for value in ("yesterday", "2026-02-30T12:00:00Z", -1, True, {"SystemTime": "x"}):
+                event = normalize({**record, "TimeCreated": value}, self.RECEIVED, self.PARSED, source_type)
+                self.assertEqual(event["time"], ms(self.RECEIVED), (source_type, value))
+
+    def test_no_parser_takes_a_time_from_the_clock(self):
+        """Every source type, as it is and with each field in turn unreadable, parsed at receipt and a year later."""
+        def events(source_type, raw):
+            payload = {"source_type": source_type, "raw": raw,
+                       "meta": {"received_at": ms(self.RECEIVED), "ingest_id": "i-1", "trace_id": "t-1"}}
+            for parsed in (self.RECEIVED, "2028-01-02T00:00:00"):
+                with clock(parsed):
+                    yield get_parser(source_type).parse(copy.deepcopy(payload))
+
+        for source_type, fixtures in FIXTURES.items():
+            for fixture in fixtures:
+                raws = [fixture["raw"]]
+                for path in leaf_paths(fixture["raw"]) if isinstance(fixture["raw"], dict) else ():
+                    raws.append(copy.deepcopy(fixture["raw"]))
+                    set_path(raws[-1], path, "no date")
+                for raw in raws:
+                    at_receipt, later = events(source_type, raw)
+                    self.assertEqual(at_receipt, later, (source_type, raw))
 
 
 if __name__ == "__main__":
