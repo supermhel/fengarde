@@ -1505,8 +1505,8 @@ wait on the bus and are sealed afterwards. The upgrade notes have to say it at t
 **Status:** proposed, with the owner's answers. Steps 1, 3 and 4 are built; step 4 (the courier, `services/ws10-courier/`)
 runs in the gate against a test server and ran once by hand against MinIO on the same machine; what that showed, also for
 the points marked [UNVERIFIED] in Part B, is in its `INTERFACE.md`, "The live run". Revised the same day after an
-independent review. The owner has answered five questions (at the end); none is open. The fifth replaces parts of decisions 2 and 3. Checked
-again on 2026-12-24 against PR #363 as merged; code facts are for 59d385af.
+independent review. The owner has answered five questions (at the end); none is open. The fifth replaces parts of
+decisions 2 and 3. Checked again on 2026-12-24 against PR #363 as merged; code facts are for 59d385af.
 
 ### In short
 
