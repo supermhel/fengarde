@@ -115,29 +115,23 @@ and says which host it talks to, whether the sign-in service answers, and warns
 on plain HTTP. What each role may do is listed on the sign-in page.
 
 If you open the page before the stack is up, it reports that the sign-in service is
-not reachable and does not retry by itself: reload it. New alerts then appear by
-themselves; the page asks every 10 seconds.
+not reachable and asks again every 2 seconds. New alerts appear by themselves; the page
+asks for them every 10 seconds.
 
-**The demo alert of `make demo` is not shown in the console.** `devkit-feeder` stamps
-its events with a fixed date in June 2025, and the longest time range of the console is
-30 days. The alert is in OpenSearch (`alerts-2025.06.15`). To see one in the console,
-send the same burst with the current time (needs the demo stack running, Linux or
-macOS shell):
+The burst of `make demo` carries the current time, so its alert is in every time range
+of the console: visible 20-21 s after `docker compose up -d` on a shared cloud machine
+(`docs/reports/first-alert-2026-12-24-cloud.md`). To send another burst later (needs the
+demo stack running):
 
 ```sh
-docker compose -f infra/docker-compose.yml run --rm \
-  -e FEEDER_BASE_S=$(( $(date +%s) / 60 * 60 )) devkit-feeder
+docker compose -f infra/docker-compose.yml run --rm devkit-feeder
 ```
 
-Checked on 2026-12-24: visible after 10.5 s
-(`docs/reports/live-checks-2026-12-24-correlation-cloud.md` section 2).
-
-**Alerts from the first seconds of a new install can be missing.** On the very first
-start (empty Redis) `ws3-indexer` begins its stream clean-up before it has registered
-its own readers, so the clean-up can remove alerts it has not read yet: in 4 of 17 default starts on 2026-12-24 the demo alert
-never reached OpenSearch (same report, section 2b; for one of them the cause is not shown). The events themselves were stored,
-under `events-*`. Later restarts are not affected. The lost alerts do not come back by
-themselves; alerts raised afterwards were stored.
+**Installs first started before
+[PR #404](https://github.com/supermhel/fengarde/pull/404)** can lack alerts from their
+first seconds: the stream clean-up could remove them before `ws3-indexer` had read them.
+Those alerts do not come back; their events are stored under `events-*`. The demo events
+of that time are dated June 2025, outside the console's longest range of 30 days.
 
 | | |
 |---|---|

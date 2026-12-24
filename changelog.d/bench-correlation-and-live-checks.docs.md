@@ -10,10 +10,11 @@
   (also in `docs/design/ws8-shared-correlator-state.md`, next to the older numbers); all before the member cap bounded WS-8's
   window list, not measured again since. Proven: index deletion by the shipped
   policies with their ages cut to 5 minutes, and a `compose up` that survives an OpenSearch start delayed by 160 s. The limit
-  is about 270 s: with a delay of 300 s `compose up` still aborts, and a second `up -d` finishes the start. Found and not
-  fixed: the `make demo` alert is outside the console's time ranges. On a first start of the
-  default compose the first alerts can be lost before they are indexed (4 of 17 starts), and the first indices can get no
-  deletion policy (9 of 10 countable starts).
-- `docs/guides/running-the-stack.md`, `docs/guides/homelab.md`, `docs/guides/sizing.md`: how to see a demo alert in the console,
-  how to apply a changed retention age to existing indices, how to find and repair indices without a policy, and why alerts
-  from the first seconds of a new install can be missing.
+  is about 270 s: with a delay of 300 s `compose up` still aborts, and a second `up -d` finishes the start. Found and
+  not fixed: on a first start of the default compose the first indices can get no deletion policy (9 of 10 countable
+  starts). Found, and fixed since by the demo's first-alert change (`docs/reports/first-alert-2026-12-24-cloud.md`): the
+  `make demo` alert was outside the console's time ranges, and the first alerts could be lost before they were indexed
+  (4 of 17 starts).
+- `docs/guides/running-the-stack.md`, `docs/guides/homelab.md`, `docs/guides/sizing.md`: how to send another demo burst, how to
+  apply a changed retention age to existing indices, how to find and repair indices without a policy, and why an install first
+  started with an older version can lack its first alerts.

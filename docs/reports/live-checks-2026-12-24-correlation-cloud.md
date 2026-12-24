@@ -134,6 +134,10 @@ loop took 5.78 / 6.39 / 6.45 ms, so measuring did not change the result.
 
 ## 2. Time until an alert is visible in the console
 
+**Measured before the fix in [PR #404](https://github.com/supermhel/fengarde/pull/404)**, which changes what 2a, 2b and 2c
+describe (date of the demo events, clean-up of unread alerts, page that does not retry); measured after it:
+`docs/reports/first-alert-2026-12-24-cloud.md`.
+
 Default compose, fresh volumes, five starts (07:53-08:02Z). A headless browser opened `http://localhost:8080` as soon as
 the page answered and looked for the attacker's address in the page text, first with the page's own settings (last 24
 hours), then with 1 hour, 7 days and 30 days.
@@ -187,8 +191,6 @@ emptied Redis; a restart keeps WS-3's registration.
 - **Waiting for `provision` alone is not a remedy.** Of seven starts with WS-3 waiting for `provision` (section 3a), six
   had the alert. In the seventh (`ism-first-start/fgsa-provfirst.txt`) there was no `alerts` index four minutes after
   the start. WS-3's log of that start was not kept, so it looks like the same loss but is not shown to be.
-- **Not fixed here** (this run builds nothing), and the order is the same on `main` at `a8ffa6da`. A separate change, not
-  merged there, registers WS-3's reader groups before the first clean-up. This report did not measure it.
 
 ### 2c. The page opened too early stays on an error
 
@@ -346,5 +348,5 @@ volumes. The control is the same stack without `start_period: 180s`, the fix fro
 | `docs/guides/upgrade.md` | Table of persistent stores | the user database line is passed through and empty, not commented out |
 | `docs/guides/homelab.md` | Retention | changing an age is confirmed; `change_policy` for existing indices |
 | `docs/guides/sizing.md` | Retention | how to find and repair first-start indices without a policy; what was and was not proven about deletion |
-| `docs/guides/running-the-stack.md` | The console | the demo alert is outside the console's time ranges, and the command that shows it; alerts of the very first start can be missing |
+| `docs/guides/running-the-stack.md` | The console | how to send another demo burst; what an install first started before PR #404 can lack |
 | `docs/guides/ops-lifecycle.md` | Backup and restore | the volume step is no longer "untested" |
