@@ -131,7 +131,8 @@ already runs them in full.
 
 **Pinned corpus commit.** The corpus is pinned at **`800ef65739e6d2ed61043ccb313623441a3778ae`**
 (splunk/attack_data; EVTX-ATTACK-SAMPLES `4ceed2f4706daf601c212a8f91c113dd85349a2c`;
-EVTX-to-MITRE-Attack unpinned, read as `474856008f037ccd42753f02a631b42690195829` by the run below). The workflow itself verifies the splunk checkout against
+EVTX-to-MITRE-Attack `474856008f037ccd42753f02a631b42690195829`, unpinned at the time of the run below and
+pinned to the commit that run read since 2026-12-24). The workflow itself verifies the splunk checkout against
 `corpus_manifest.json`'s `splunk-attack-data.pin` and fails if they differ. To obtain the actual
 commit a run read: download the `full-corpus-eval-results` artifact and read
 `full_corpus_run_commits.txt`, or read the `splunk/attack_data HEAD=<sha>` line in the
