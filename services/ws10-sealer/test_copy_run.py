@@ -432,6 +432,35 @@ def test_exchanged(tmp: Path) -> None:
                   f"exchanged for {what}: the next start says what is wrong ({got})")
 
 
+def test_unmounted_between(tmp: Path) -> None:
+    """The copy is unmounted after its mark was checked and before a new tenant's file is
+    there: the file goes into the empty mount point, and that must not count. (Here only
+    the mark goes: Windows moves no directory with an open file.)"""
+    root, copy = new_pair(tmp, "between", "t1")
+    real = tail_copy.check_mark
+    with clock() as c:
+        service, _, fatal = open_service(root, copy)
+        checks: list[Path] = []
+
+        def checked(place: Path) -> None:
+            real(place)
+            checks.append(place)
+            if len(checks) == 2:                 # the last look before the tenant's directory is made
+                (copy / MARK).unlink()
+        with mock.patch.object(tail_copy, "check_mark", checked):
+            check(service.handle_batch(of("t2", "a")) == [None], "unmounted in between: sealing goes on")
+        check(len(checks) == 2 and raw_of(copy, "t2") is not None, "unmounted in between: the record went into the mount point")
+        info = service.sealer.copy_info()
+        check(info["copy"] == "behind" and info["copy_behind_tenants"] == 1, f"unmounted in between: that does not count ({info})")
+        shutil.rmtree(log_store.tenant_dir(copy, "t2"))
+        (copy / MARK).write_bytes(tail_copy.MARK_LINE)
+        c.t += tail_copy.RETRY_S
+        service.sealer.copy_wait([])
+        check(service.sealer.copy_info()["copy"] == "ok" and not fatal, "unmounted in between: up to date once it is back")
+        same_two(root, copy, "unmounted in between", "t1", "t2")
+        service.sealer.close()
+
+
 def same_two(root: Path, copy: Path, who: str, *tenants: str) -> None:
     for t in tenants:
         check(raw_of(root, t) == raw_of(copy, t) is not None, f"{who}: both places hold the same record of {t}")
@@ -725,7 +754,7 @@ def main() -> int:
     tests: list[tuple[str, str, Callable[[Path], None]]] = [
         ("crashes", "crashes", lambda p: test_crashes(p, every)), ("crashes", "errors", lambda p: test_errors(p, every)),
         ("random", "store first", test_store_first), ("random", "trouble", test_trouble), ("random", "exchanged", test_exchanged),
-        ("random", "log lines", test_log_lines),
+        ("random", "unmounted", test_unmounted_between), ("random", "log lines", test_log_lines),
         ("random", "thread", test_thread), ("random", "seq again", test_seq_again), ("random", "limit", test_behind_limit),
         ("random", "random", lambda p: test_random(p, runs, 1e9 if "--runs" in sys.argv else 60))]
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else ""
