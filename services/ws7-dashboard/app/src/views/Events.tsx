@@ -9,7 +9,6 @@ import { E } from "./events.i18n";
 const CLASS: Record<number, string> = {
   3002: "Authentication", 4001: "Network Activity", 4003: "DNS Activity", 6003: "API Activity",
   1007: "Process Activity", 3001: "Account Change", 2004: "Detection Finding",
-  5019: "Device Config State Change",
 };
 const N = 48;
 const CAP = 300;
