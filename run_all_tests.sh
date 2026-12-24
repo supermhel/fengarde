@@ -802,6 +802,11 @@ echo "== action-pin gate: every workflow SHA-pinned, incl. workflows with no pul
 $PY tools/test_verify_action_pins.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/verify_action_pins.py --offline || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
+# == roadmap D13/D14: the nightly rule-health and determinism checks can go red; corpus pins ==
+echo
+echo "== D13/D14: nightly checks can go red (rule health, determinism, corpus pin) =="; LAST_HEADER="== D13/D14: nightly checks can go red =="
+$PY tools/test_nightly_checks.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+
 # == Detection quality canary (docs/guides/detection-quality.md): engine-vs-labels ==
 echo
 echo "== detection-quality: precision/recall/F1 canary over the labeled corpus (real engine + real rules) =="; LAST_HEADER="== detection-quality: precision/recall/F1 canary over the labeled corpus (real engine + real rules) =="
