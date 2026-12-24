@@ -379,10 +379,14 @@ def run_controls(case: dict, seed: int = 7, run: Callable = run_correlation,
 
 
 def _items_with_keys(items: list, perturbed_alerts: list) -> list:
-    """Re-point ``items`` at the perturbed alerts so ``coverage`` reflects the perturbation (match by handle)."""
+    """Re-point ``items`` at the perturbed alerts so ``coverage`` reflects the perturbation. Matched by ``alert_id``:
+    one record can raise two alerts, which share the event handle, and each must keep its own. By handle only for an
+    item whose alert has no id among the perturbed ones."""
+    by_id = {a.get("alert_id"): a for a in perturbed_alerts if a.get("alert_id") not in (None, "")}
     by_handle = {_handle(a): a for a in perturbed_alerts}
     out = []
     for it in items:
-        al = by_handle.get(_handle(it.get("alert") or {}))
+        old = it.get("alert") or {}
+        al = by_id.get(old.get("alert_id"), by_handle.get(_handle(old)))
         out.append({"step": it.get("step"), "alert": al if al is not None else it.get("alert")})
     return out
