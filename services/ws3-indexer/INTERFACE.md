@@ -50,8 +50,8 @@ Same list, variables and order as ws10-sealer: `FENGARDE_TENANTS` (comma-separat
   not listed. Refused messages above a dead-letter limit are gone. Check the list before updating.
 - Limits: the triage API's own writes are not checked against the list. A refused message leaves one
   dead-letter entry per consumer group that refuses it (two for a `normalized.events` event: ws3 and ws4;
-  two for an alert with webhooks on). WS-6 inventory does not read the list and still stores assets of
-  unlisted tenants. Requeued incidents, incident graphs and entities are written as current state, so
+  two for an alert with webhooks on). WS-6 inventory applies the list to `assets.updates`; its HTTP API
+  is not checked against it (`services/ws6-inventory/INTERFACE.md`). Requeued incidents, incident graphs and entities are written as current state, so
   requeuing an old one can overwrite a newer one.
 
 ## Produces
@@ -263,7 +263,8 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
 - `/api/v1/...` (M4.3) — versioned aliases for every route above (`/alerts`,
   `/incidents`, `/events`, `/rules`, `/audit`, `/auth/*`, the entity/graph/evidence
   and admin routes), alongside the unchanged bare paths. Spec-vs-code drift is
-  CI-tested against `contracts/triage-api.yaml`.
+  CI-tested against `contracts/triage-api.yaml` (`test_route_contract.py`: every
+  route in both, in both directions).
 - `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` (M4.2, RBAC — see
   Auth below) — session cookie + `csrf_token`. Every session-authenticated
   `POST` (including `/alerts/{id}/triage` and `/alerts/{id}/report`) must echo
