@@ -6,6 +6,7 @@
   roots and times, no documents. Setup and limits: `services/ws10-courier/INTERFACE.md`.
 - `fengarde-verify --outside DIR`: compares an evidence package with the copies an auditor downloaded from that bucket.
   Another history fails (exit 1); what cannot be compared says "cannot be checked" (exit 3), never that it is in order.
+  That includes a download that is not complete by the bucket's own list (version ids and sizes), or has no such list.
 - Proven against an S3 server written for the tests (`services/ws10-courier/test_courier.py`,
   `tools/test_verify_outside.py`) and in one run by hand against MinIO with object lock on the same machine. Not tried:
   another product, AWS S3 included, and a bucket on another host.

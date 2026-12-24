@@ -20,7 +20,7 @@ Before the first object is sent, the bucket is asked for its object lock. If it
 answers that it has none, or no default retention, the service stops (exit 2). If
 the credentials may not ask, it warns on every start, says so in `/health` and in
 the metrics, and goes on. If there is no answer, nothing is sent until there is
-one. After that it asks every hour; a lock that went away is shown and logged,
+one. After that it asks every minute; a lock that went away is shown and logged,
 and sending goes on, because stopping would only leave less outside.
 
 Exit codes: 1 prod gate, 2 startup refused.
@@ -53,7 +53,8 @@ DEFAULT_CREDENTIALS_FILE = "/run/fengarde/seal-outside/credentials"
 DEFAULT_KEYS_FILE = "/run/fengarde/seal-outside/trusted-keys"
 DEFAULT_PORT = 8011
 LOCK_NAME = ".lock"
-LOCK_RECHECK_S = 3600.0
+LOCK_RECHECK_S = 60.0
+LOCK_FRESH_S = 300.0             # an older answer about the lock is not reported as the present one
 PROPOSED_DAYS = 400              # like the receipts (ADR-013 Amendment 4, B2)
 STALLED_S = 300.0                # a pass that gives no sign of life for so long is stuck
 EXIT_REFUSED = 2
@@ -130,6 +131,7 @@ class Loop:
         self.refused: str | None = None      # why the service stops
         self.lock_failures = 0
         self._ask_again = 0.0                # time.monotonic()
+        self._lock_fresh_until = 0.0         # time.monotonic(); 0 after a question without an answer
         self._alive_until = time.monotonic() + STALLED_S
         courier.beat = self.beat
 
@@ -145,6 +147,10 @@ class Loop:
             lock = self.bucket.lock()
         except storage.BucketError as exc:
             self.lock_failures += 1
+            if self.lock is not None and self._lock_fresh_until:
+                _log.warn("the storage no longer says whether the bucket has object lock: reported as unknown until it "
+                          "answers", reason=str(exc))
+            self._lock_fresh_until = 0.0
             if self.lock is None:
                 hold = f"nothing is sent before the bucket was asked for its object lock: {exc}"
                 if hold != self.courier.hold:        # said here too: without a waiting tenant nobody else says it
@@ -160,6 +166,15 @@ class Loop:
             self._say(lock)
         self.lock, self.courier.hold = lock, None
         self._ask_again = time.monotonic() + LOCK_RECHECK_S
+        self._lock_fresh_until = time.monotonic() + LOCK_FRESH_S
+
+    def lock_now(self) -> storage.Lock:
+        """What may be reported: the last answer only while it is fresh. /health and /metrics
+        have no login, so they never send a request to the storage themselves."""
+        lock = self.lock
+        if lock is None or time.monotonic() >= self._lock_fresh_until:
+            return storage.Lock(storage.UNKNOWN, "no recent answer from the storage")
+        return lock
 
     @staticmethod
     def _say(lock: storage.Lock) -> None:
@@ -218,15 +233,15 @@ class Loop:
     def health_info(self) -> dict:
         return {"outside": self.state(), "tenants_behind": self._count(BEHIND), "tenants_conflict": self._count(CONFLICT),
                 "behind_s": self.courier.behind_ms() // 1000,
-                "bucket_lock": self.lock.state if self.lock else "not asked yet"}
+                "bucket_lock": self.lock_now().state if self.lock else "not asked yet"}
 
     def metrics(self) -> dict:
-        lock = self.lock or storage.Lock(storage.UNKNOWN, "")
+        lock = self.lock_now()
         return {"tenants": len(self.courier.states), "tenants_behind": self._count(BEHIND),
                 "tenants_conflict": self._count(CONFLICT), "behind_s": self.courier.behind_ms() // 1000,
                 "objects_sent": self.courier.sent_objects,
                 "bucket_failures_in_a_row": max(self.courier.failures, self.lock_failures),
-                # 1 only while the bucket itself says that it locks new objects
+                # 1 only if the bucket itself said so in the last LOCK_FRESH_S seconds
                 "bucket_lock_confirmed": int(lock.state == storage.ON), "bucket_retention_days": lock.days}
 
 

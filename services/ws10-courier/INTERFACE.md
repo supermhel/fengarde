@@ -72,7 +72,9 @@ Before the first object goes out, the courier asks the bucket for its object loc
 | the credentials may not ask, or the product does not know the question | **warns at every start** ("NOT KNOWN whether the bucket has object lock"), `bucket_lock_confirmed` is 0, and sends |
 | nothing (down, wrong key, no such bucket) | sends nothing, is `behind`, and asks again |
 
-It asks again every hour. A lock that went away later is an error in the log and in the metrics, and sending goes on:
+It asks again every minute, or with the next try after a failure. What `/health` and `/metrics` say about the lock is
+never older than five minutes: without a fresh answer it is `unknown`, and `bucket_lock_confirmed` and
+`bucket_retention_days` are 0. A lock that went away later is an error in the log and in the metrics, and sending goes on:
 to stop would only leave less outside. What the bucket says is all that software can know. Whether its admin helps the
 operator, it cannot.
 
@@ -126,8 +128,8 @@ histories for as long as the bucket keeps the old one. `make down` deletes the v
 | `tenants`, `tenants_behind`, `tenants_conflict` | |
 | `behind_s` | how long the tenant that waits longest has been behind; survives a restart |
 | `objects_sent`, `bucket_failures_in_a_row` | since the start |
-| `bucket_lock_confirmed` | 1 only while the bucket itself says that it locks new objects |
-| `bucket_retention_days` | its default retention |
+| `bucket_lock_confirmed` | 1 only if the bucket itself said in the last five minutes that it locks new objects |
+| `bucket_retention_days` | its default retention, 0 if not known or not fresh |
 
 Alert on `tenants_conflict > 0`, `bucket_lock_confirmed == 0` and a `behind_s` that is too long for you. Prometheus:
 add `ws10-courier:8011` to the targets in `infra/prometheus.yml`. It is not there by default, because without the
@@ -162,11 +164,12 @@ fengarde-verify --trusted-key HEX --outside outside package.json
 |---|---|
 | "also found in the copy you downloaded": the package's signed checkpoint is among the copies, and they form one history | 0 |
 | "contradicts the package" (the same size with another root), "two histories lie outside", "no consistency outside" | 1 |
-| "cannot be checked": no copies; the package is newer than the newest copy; its checkpoint is not among them; checkpoints in between or listed versions are missing | 3 |
+| "cannot be checked": no copies; the package is newer than the newest copy; its checkpoint is not among them; checkpoints in between are missing; the download is not complete: no usable `versions.json`, a listed version is not there with its version id and size, or a signed copy is not in the list | 3 |
 
 It also prints how old the newest copy is and the longest pause between two arrivals, **from the bucket's list only**.
 The time inside a checkpoint is the sealer's own clock, and a courier that was switched off sends everything later.
-Without the list: "arrival time unknown". A pause can also mean that the tenant had no new entries.
+Without the list: "arrival time unknown", and exit 3. A plain sync, without version ids in the paths, is enough only while
+every name has one version. A pause can also mean that the tenant had no new entries.
 
 The warning "local, not write-once" stays on every package. WS-10 signs before a copy is outside, so no package can say
 more; only somebody who has looked at the copies can.
@@ -178,7 +181,11 @@ more; only somebody who has looked at the copies can.
 - A courier that is switched off. It sends everything later, so nothing is missing then. Only the arrival times show
   the pause, if somebody looks.
 - Whoever may bypass governance mode, and a storage admin who helps the operator.
-- Somebody with the courier's credentials can add objects. Without the signing key they change no verdict.
+- Somebody with the courier's credentials can add objects. Without the signing key they cannot make another history
+  pass, but they can spoil the check: an object that the commands above do not download, under a name that ends like the
+  courier's, gives "cannot be checked", and a signed checkpoint sent again with a changed previous size or proof, which
+  are not signed, can turn a "two histories" into "cannot be checked" or give "no consistency outside" where the
+  courier's own copy is not there yet. Then look at the versions by hand.
 
 ## The live run
 

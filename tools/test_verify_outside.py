@@ -82,6 +82,7 @@ class Outside:
         path = path / vid if self.version_paths else path
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(body)
+        self.write_list()
 
     def write_list(self, **over) -> None:
         (self.dir / "versions.json").write_text(json.dumps({"Versions": self.versions, "RequestCharged": None, **over}))
@@ -169,10 +170,16 @@ def test_found(c: Case) -> None:
         code, text = run(c, pkg, c.out)
         check(code == 0 and FOUND in text and f"(size {size_of(pkg)}) is {FOUND}" in text and CANNOT not in text,
               f"package {i}: {code} {text}")
-        check("arrival time unknown (there is no versions.json)" in text and " ago" not in text and "pause between" not in text,
-              f"no list: no age and no pause: {text}")
         check(text.startswith("PASS"), f"a pass is a pass: {text[:80]}")
         check("only if they could not change that bucket" in text, "what it does not show is said")
+        # the copies alone do not show that they are all of them
+        bare = c.out.copy()
+        (bare.dir / "versions.json").unlink()
+        code, text = run(c, pkg, bare)
+        check(code == 3 and text.startswith("NOT CHECKED OUTSIDE") and "PASS" not in text
+              and "cannot be checked completely: there is no versions.json" in text, f"no list, no pass: {code} {text}")
+        check("arrival time unknown (there is no versions.json)" in text and " ago" not in text and "pause between" not in text,
+              f"no list: no age and no pause: {text}")
     # not one word of it without the option
     plain = io.StringIO()
     path = c.tmp / "plain.json"
@@ -207,15 +214,21 @@ def test_arrivals(c: Case) -> None:
                                                                                 % out.versions[0]["Key"].encode()),
                        ("a time without a zone", json.dumps({"Versions": [
                            {**out.versions[0], "LastModified": "2026-01-01T00:00:00"}]}).encode()),
+                       ("no size", json.dumps({"Versions": [{k: x for k, x in v.items() if k != "Size"}
+                                                            for v in out.versions]}).encode()),
+                       ("a size in words", json.dumps({"Versions": [{**v, "Size": "9"} for v in out.versions]}).encode()),
+                       ("one version twice", json.dumps({"Versions": [*out.versions, out.versions[0]]}).encode()),
                        ("a part of the list", json.dumps({"Versions": out.versions, "NextToken": "x"}).encode()),
                        ("one page", json.dumps({"Versions": out.versions, "IsTruncated": True}).encode())):
         (out.dir / "versions.json").write_bytes(data)
         code, text = run(c, pkg, out)
-        check(code == 0 and "arrival time unknown" in text and " ago" not in text, f"{what}: {code} {text}")
+        check(code == 3 and "cannot be checked completely: versions.json" in text and "PASS" not in text
+              and "arrival time unknown" in text and " ago" not in text, f"{what}: {code} {text}")
     # a list that does not name a copy that is there
     out.write_list(Versions=out.versions[1:])
     code, text = run(c, pkg, out)
-    check("arrival time unknown (versions.json does not name 1 of them)" in text, f"{text}")
+    check(code == 3 and "1 signed copy or copies are not in the bucket's list" in text
+          and "arrival time unknown (versions.json does not name 1 of them)" in text, f"{text}")
     # copied by the sealer's clock? the time inside the checkpoint is never shown as an arrival
     check(str(pkg["seal"]["checkpoint"]["time_ms"]) not in "".join(x for x in text.splitlines() if "OUTSIDE" in x), "its time")
 
@@ -239,6 +252,24 @@ def test_versions(c: Case) -> None:
     code, text = run(c, pkg, out)
     check(code == 3 and "cannot be checked completely: 1 version(s)" in text and f"arrived {first['LastModified']}" in text,
           f"the version that is there is the one that counts: {text}")
+    # as many files as versions, but not the listed ones: another version id, or another size
+    last = path.parent / out.versions[-1]["VersionId"]
+    last.with_name("v999").write_bytes(sealing.canonical_json(msg))
+    code, text = run(c, pkg, out)
+    check(code == 3 and "cannot be checked completely: 1 version(s)" in text and "1 signed copy or copies" in text,
+          f"another version id does not stand for the listed one: {code} {text}")
+    last.with_name("v999").unlink()
+    for what, body in (("cut off", sealing.canonical_json(msg)[:-9]), ("empty", b""), ("longer", sealing.canonical_json(msg) + b" ")):
+        last.write_bytes(body)
+        code, text = run(c, pkg, out)
+        check(code == 3 and "cannot be checked completely: 1 version(s)" in text, f"a version {what}: {code} {text}")
+    last.write_bytes(sealing.canonical_json(msg))
+    check(run(c, pkg, out)[0] == 0, "whole again")
+    last.unlink()
+    flat = c.out.copy()
+    flat.message(size_of(c.packages[0]))[0].write_bytes(b"{}")
+    code, text = run(c, pkg, flat)
+    check(code == 3 and "cannot be checked completely: 1 version(s)" in text, f"a plain sync with a wrong size: {code} {text}")
     # without version ids in the paths (a plain sync) it can be either: the later one claims less
     plain = c.out.copy()
     plain.versions = out.versions
@@ -429,11 +460,26 @@ def test_added_by_somebody(c: Case) -> None:
         body = bytearray(sealing.canonical_json(msg))
         for _ in range(rnd.randint(1, 3)):
             body[rnd.randrange(len(body))] = rnd.choice(b'0123456789abcdef",:[]{}')
-        (path.parent / f"{path.stem.split('-')[0]}-{rnd.randrange(16**60):064x}.json").write_bytes(bytes(body))
+        noisy.put(f"{path.parent.name}/{path.stem.split('-')[0]}-{rnd.randrange(16**60):064x}.json", bytes(body))
         failures, lines = ve.check_outside(pkg, noisy.dir, c.w.trusted)
         check(not failures and FOUND in "".join(lines) and CANNOT not in "".join(lines),
               f"a changed copy changes the verdict: {bytes(body)!r} {failures} {lines}")
         shutil.rmtree(noisy.dir.parent)
+    # what the courier's credentials can do without the key (INTERFACE.md, "What it cannot stop"): spoil the check, not pass it
+    out = c.out.copy()
+    out.versions.append({**out.versions[0], "Key": "x/" + out.versions[0]["Key"], "VersionId": "other"})
+    out.write_list()
+    code, text = run(c, pkg, out)
+    check(code == 3 and "cannot be checked completely: 1 version(s)" in text, f"a name that is not downloaded: {code} {text}")
+    out = c.out.copy()
+    fork = c.message(size_of(pkg) - 1)
+    add(out, fork)
+    check(run(c, pkg, out)[0] == 1, "two histories")
+    again = {**genuine, "prev_tree_size": size_of(pkg) - 1, "consistency_proof": []}
+    add(out, again)
+    add(out, {**fork, "prev_tree_size": size_of(pkg) + 5})
+    code, text = run(c, pkg, out)
+    check(code != 0 and "PASS" not in text, f"signed copies sent again with other unsigned fields: {code} {text}")
     # a package whose own checkpoint is not signed is not helped by copies
     bad = copy.deepcopy(pkg)
     bad["seal"]["checkpoint"]["root_hash"] = "0" * 64
@@ -557,7 +603,7 @@ def main() -> int:
         return 1
     print("[OK] verify --outside: another root at one size, two histories and no consistency fail; newer than the newest copy, "
           "a gap, no copies and an incomplete download are \"cannot be checked\" (exit 3); arrival times only from the "
-          "bucket's list; the warning always; what is not signed changes no verdict")
+          "bucket's list; the warning always; what is not signed is never a pass")
     return 0
 
 

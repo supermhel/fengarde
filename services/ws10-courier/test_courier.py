@@ -972,6 +972,23 @@ def test_loop(tmp: Path) -> None:
     asked = len(w.server.requests)
     lp.step()
     check(len(w.server.requests) == asked, "it does not ask before every pass")
+    # what is reported is never an old answer: asked again after a minute, unknown without a fresh one
+    now = time.monotonic()
+    with mock.patch.object(entry.time, "monotonic", lambda: now + 61):
+        lp.step()
+    check(len(w.server.requests) == asked + 1, "a minute later it asks again")
+    with mock.patch.object(entry.time, "monotonic", lambda: now + 400):
+        check(lp.health_info()["bucket_lock"] == "unknown" and lp.metrics()["bucket_lock_confirmed"] == 0
+              and lp.metrics()["bucket_retention_days"] == 0, f"an old answer is not reported: {lp.health_info()} {lp.metrics()}")
+    w.server.lock_answer, lp._ask_again = (503, b""), 0.0
+    with logged() as out:
+        lp.step()
+        lp.step()
+    check(lp.health_info()["bucket_lock"] == "unknown" and lp.metrics()["bucket_lock_confirmed"] == 0
+          and out.getvalue().count("no longer says") == 1, f"no answer now: unknown at once, said once: {lp.health_info()}")
+    w.server.lock_answer = (200, DAY_LOCK)
+    lp.step()
+    check(lp.health_info()["bucket_lock"] == "on" and lp.metrics()["bucket_lock_confirmed"] == 1, "it answers again")
     for answer, word, state in (((200, LOCK_ONLY), "NO LONGER", "off"), ((403, error % b"AccessDenied"), "NOT KNOWN", "unknown")):
         w.server.lock_answer, lp._ask_again = answer, 0.0
         w.seal()

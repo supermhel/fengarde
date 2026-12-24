@@ -93,11 +93,12 @@ serves since then). Everything above still holds, plus:
         It FAILS (exit 1) if the copies contradict the package (the same size with another
         root) or each other (two histories, or no consistency between two sizes).
         "cannot be checked" (exit 3) if they cannot tell: none is there, the package is
-        newer than the newest copy, its own checkpoint is not among them, or some are
-        missing. Only if its checkpoint is there: "also found in the copy you downloaded".
+        newer than the newest copy, its own checkpoint is not among them, or the download is
+        not complete: versions.json is missing or not usable, a version in it is not in
+        objects/ with the size it names, or a signed copy is not in it. Only if its checkpoint is there: "also found in the copy you downloaded".
         How old the newest copy is and how long the longest pause was comes from the
         arrival times in versions.json only, never from the times inside the checkpoints
-        (the sealer's clock); without that list: "arrival time unknown". It proves
+        (the sealer's clock); without that list: "arrival time unknown", exit 3. It proves
         something against whoever runs the sealer only if they could not change that
         bucket, which no software can see.
 
@@ -369,6 +370,7 @@ class _Listed(NamedTuple):
     """The entries of versions.json for one tenant."""
 
     times: dict[str, dict[str, datetime.datetime]]      # name -> version id -> arrival
+    sizes: dict[str, dict[str, int]]                    # name -> version id -> size in bytes
     delete_markers: int
 
 
@@ -381,53 +383,75 @@ def _read_list(directory: Path, tenant_dir: str) -> tuple[_Listed | None, str]:
             return None, f"{OUTSIDE_LIST} is only a part of the bucket's list"
         versions, markers = obj.get("Versions") or [], obj.get("DeleteMarkers") or []
         times: dict[str, dict[str, datetime.datetime]] = {}
+        sizes: dict[str, dict[str, int]] = {}
         for v in versions:
             m = _KEY_TAIL.search(v["Key"])
             if m and m.end() == len(v["Key"]) and m.group(1) == tenant_dir:
                 when = datetime.datetime.fromisoformat(v["LastModified"])
                 if when.tzinfo is None:
                     raise ValueError("a time without a time zone")
-                times.setdefault(m.group(0).lstrip("/"), {})[str(v["VersionId"])] = when
+                name, version, size = m.group(0).lstrip("/"), v["VersionId"], v["Size"]
+                if not isinstance(version, str) or not version or version in times.get(name, {}):
+                    raise ValueError("a version id that names no single version")
+                if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+                    raise ValueError("a size that is none")
+                times.setdefault(name, {})[version] = when
+                sizes.setdefault(name, {})[version] = size
         deleted = sum(1 for d in markers if f"{tenant_dir}/" in d["Key"])
     except FileNotFoundError:
         return None, f"there is no {OUTSIDE_LIST}"
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
         return None, f"{OUTSIDE_LIST} is not a list as `aws s3api list-object-versions` prints it ({type(exc).__name__})"
-    return _Listed(times, deleted), ""
+    return _Listed(times, sizes, deleted), ""
+
+
+def _not_there(listed: _Listed, there: dict[str, dict[str, int]]) -> int:
+    """How many listed versions are not among the files, by version id and size. A file without
+    a version id in its path (a plain sync) stands for one version of its size."""
+    missing = 0
+    for name, sizes in listed.sizes.items():
+        files = there.get(name, {})
+        open_sizes = [size for version, size in sizes.items() if files.get(version) != size]
+        missing += len(open_sizes) - (files.get("") in open_sizes)
+    return missing
 
 
 def _objects(root: Path):
-    """Every regular file below `root`, links not followed: (relative name, content or
-    None if it is too large or cannot be read)."""
+    """Every file below `root`, links not followed: (relative name, content or None if it is
+    too large, cannot be read or is no regular file, size or None if it is not a file that
+    could be read)."""
     for where, dirs, names in os.walk(root):
         dirs.sort()
         for name in sorted(names):
             path = Path(where) / name
-            data = None
+            data = size = None
             try:
                 st = os.lstat(path)
                 if stat.S_ISREG(st.st_mode) and st.st_size <= MAX_OBJECT:
                     data = path.read_bytes()
+                    size = len(data)
+                elif stat.S_ISREG(st.st_mode):
+                    size = st.st_size
             except OSError:
                 pass
-            yield path.relative_to(root).as_posix(), data
+            yield path.relative_to(root).as_posix(), data, size
 
 
 def _copies(root: Path, tenant: str, sealing: ModuleType, trusted,
-            listed: _Listed | None) -> tuple[list[_Copy], dict[str, set[str]], dict[str, int]]:
-    """(the tenant's signed checkpoints, the names and versions that are there, what was left
-    out and why)."""
+            listed: _Listed | None) -> tuple[list[_Copy], dict[str, dict[str, int]], dict[str, int]]:
+    """(the tenant's signed checkpoints, the names, versions and sizes that are there, what was
+    left out and why)."""
     tenant_dir = hashlib.sha256(tenant.encode("utf-8")).hexdigest()[:32]
     out: list[_Copy] = []
-    there: dict[str, set[str]] = {}
+    there: dict[str, dict[str, int]] = {}
     left_out = {"unsigned": 0, "unreadable": 0}
-    for rel, data in _objects(root):
+    for rel, data, file_size in _objects(root):
         m = _KEY_TAIL.search(rel)
         name = m.group(0).lstrip("/") if m else None
         version = rel[m.end():].lstrip("/") if m else ""
         mine = m is not None and m.group(1) == tenant_dir
-        if mine and name is not None and data is not None:
-            there.setdefault(name, set()).add(version)
+        if mine and name is not None and file_size is not None:
+            there.setdefault(name, {})[version] = file_size
         try:
             if data is None:
                 raise ValueError("not read")
@@ -546,9 +570,16 @@ def check_outside(pkg: dict, directory: Path, trusted) -> tuple[list[str], list[
         if listed.delete_markers:
             lines.append(f"{listed.delete_markers} delete marker(s) in the bucket's list: somebody deleted there. Locked "
                          "versions stay, download them by their version id")
-        missing = sum(max(0, len(ids) - len(there.get(name, ()))) for name, ids in listed.times.items())
+        missing = _not_there(listed, there)
         if missing:
-            lines.append(f"{CANNOT} completely: {missing} version(s) in the bucket's list are not in {OUTSIDE_OBJECTS}/")
+            lines.append(f"{CANNOT} completely: {missing} version(s) in the bucket's list are not in {OUTSIDE_OBJECTS}/ "
+                         "with the size that the list names")
+        unlisted = sum(1 for c in copies if c.arrived is None)
+        if unlisted:
+            lines.append(f"{CANNOT} completely: {unlisted} signed copy or copies are not in the bucket's list, so the list "
+                         "and the files do not belong together")
+    else:
+        lines.append(f"{CANNOT} completely: {no_list}, so nothing shows that the download is complete")
     if not copies:
         return [], [*lines, f"{CANNOT}: no checkpoint of tenant {tenant} that a key you trust signed is in {objects}"]
     failures, gaps = _history(copies, sealing)

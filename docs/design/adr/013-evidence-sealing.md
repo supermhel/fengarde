@@ -1926,8 +1926,9 @@ it says so and does not fail, as decided. It is a second file next to the packag
 root, or no consistency), and says "newer than the newest copy outside" if the bucket is not that far yet. How old the
 newest copy is, and how long the longest pause between two copies was, it takes **only from the arrival times in the
 bucket's own list** **[UNVERIFIED: format per product]**. The time inside a checkpoint comes from WS-10's clock, and a
-courier that was switched off sends everything afterwards. Without that list it prints "arrival time unknown", and no
-age and no pause. A pause can also mean that a tenant had no new entries.
+courier that was switched off sends everything afterwards. Without that list it prints "arrival time unknown", no age
+and no pause, and "cannot be checked": only the list shows, by version id and size, that the download is complete. A
+pause can also mean that a tenant had no new entries.
 
 **The warning stays** (answer 5). WS-10 signs `store: local` also when a bucket is configured, because it signs before
 the object is there. So every package keeps "local, not write-once". Only when the verifier has checked DIR itself does
