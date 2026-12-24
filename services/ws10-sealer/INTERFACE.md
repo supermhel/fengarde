@@ -295,7 +295,8 @@ case `keys` is swapped later. It is a deny-list on that marker; the allow-list a
 - `fengarde-verify` needs **verify** only, for evidence package v2 (WP-4). It is the optional extra
   `sealed` (`pip install -e ".[sealed]"`), so v1 verification keeps its single PyYAML dependency. A v2 signature
   that cannot be checked because the extra is missing is reported as "SEALS NOT CHECKED", never as a pass.
-- ws3 needs nothing: it carries signatures and never checks them. It reads the tiles read-only
+- ws3 needs **verify** only, with public keys from `WS3_SEAL_TRUSTED_KEYS`: it checks a checkpoint before it calls
+  a block `sealed` (roadmap C4), and holds no signing key. It reads the tiles read-only
   (`services/shared/seal_tiles.py`) to compute inclusion proofs and to pick a checkpoint whose root they reproduce.
 
 ## Storage guarantee

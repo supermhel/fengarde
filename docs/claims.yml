@@ -2032,6 +2032,8 @@ claims:
   evidence:
     - path: services/ws3-indexer/test_evidence_v2.py
       cmd: python services/ws3-indexer/test_evidence_v2.py
+    - path: services/ws3-indexer/test_seal_status.py
+      cmd: python services/ws3-indexer/test_seal_status.py
     - path: services/ws10-sealer/test_seal_index.py
       cmd: python services/ws10-sealer/test_seal_index.py
     - path: services/shared/test_sealing.py
@@ -2085,7 +2087,10 @@ claims:
     revocation list yet (path: --later-checkpoint and a signed revocations file); (8) leaves after the last
     checkpoint read pending and are listed, not verified, until the next checkpoint (SEAL_TICK_S, default 5
     s); with a pinned key they fail unless --allow-unsealed is given. Without the optional cryptography
-    extra the verifier says SEALS NOT CHECKED, never PASS for seals.
+    extra the verifier says SEALS NOT CHECKED, never PASS for seals. Since roadmap C4 (2026-12-24) the evidence
+    API runs the verifier's own check before it states a status: with the public key in WS3_SEAL_TRUSTED_KEYS a
+    changed or foreign-signed checkpoint and a damaged tree node read invalid; without the key, the default,
+    blocks read unverified, never sealed (test_seal_status.py). Only the reader's own key makes it a proof.
   exit: "Any check in test_evidence_v2.py or test_seal_index.py fails, a block is reported sealed without a proof, a block below map_from is reported proven newest, or the README or capability table states tamper evidence beyond sealed blocks and a pinned key."
 
 - id: nis2-draft-causal-heading

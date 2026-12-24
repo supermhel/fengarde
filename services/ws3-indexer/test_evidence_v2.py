@@ -191,11 +191,13 @@ class World:
 
     def build(self) -> tuple[dict, list[str]]:
         os.environ[evidence_seal.TILES_ENV] = str(self.tmp)
+        os.environ[evidence_seal.KEYS_ENV] = self.key_hex()
         try:
             return triage_api._build_incident_evidence(SimpleNamespace(deps=SimpleNamespace(store=self.store)),
                                                        self.incident)
         finally:
             os.environ.pop(evidence_seal.TILES_ENV, None)
+            os.environ.pop(evidence_seal.KEYS_ENV, None)
 
     def key_hex(self) -> str:
         return self.signer.public_key.hex()
@@ -727,8 +729,8 @@ def test_mutants(pkg: dict, world: World):
     finally:
         triage_api.evidence_seal = orig
     st = next(b for b in p["blocks"] if b["block_id"] == "alert:a-1")["seal"]["status"]
-    check(st == "sealed", f"source mutant (planner ignores the signed map): with the newer receipt removed the "
-                          f"rollback would read sealed, the WP-4 limit: {st}")
+    check(st == "invalid", f"source mutant (planner ignores the signed map): with the newer receipt removed the "
+                           f"rollback is planned as sealed, the WP-4 limit, and WS-3's own check refuses it: {st}")
 
 
 def _superseded_package(world: "World | None" = None) -> dict:

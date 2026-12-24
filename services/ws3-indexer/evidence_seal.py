@@ -5,8 +5,20 @@ For each alert and event of an incident, :func:`plan` reads WS-10's store,
 mounted read-only (``WS3_SEAL_TILES_DIR``; ``shared/seal_tiles.py``): the
 checkpoint the package cites is WS-10's newest one from its own
 ``checkpoints.jsonl`` (its root checked against the tiles), never one from
-OpenSearch (review finding F6). WS-3 checks nothing cryptographic and never
-holds a key; ``evidence_package.verify_seals`` checks what it states.
+OpenSearch (review finding F6).
+
+Before a block reads ``sealed``, WS-3 checks it with the offline verifier's own
+function (``evidence_package.verify_seals``: content hash, leaf, inclusion proof,
+map lookup, checkpoint signature), once per package, with the public keys in
+``WS3_SEAL_TRUSTED_KEYS``. It never holds a signing key. What it could not confirm
+keeps its proofs and carries a ``reason`` (roadmap C4):
+
+* ``invalid``: checked, and it does not hold (a proof does not match, or no
+  trusted key signed the checkpoint);
+* ``unverified``: the proofs match, but the signature could not be checked
+  (no key set, an unusable key, no crypto library). Not an alarm.
+
+The statuses below are what the store says, before that check.
 
 With a v2 checkpoint (it signs the per-document map: Amendment 1) a block
 with stored hash ``h`` is, in this order:
@@ -38,14 +50,23 @@ reads as having no matching receipt.
 from __future__ import annotations
 
 import os
+import re
 from typing import Any, Iterable
 
+import evidence_package
 import seal
 from router import route_with_tenant
 from shared import sealing
+from shared.log import get_logger
 from shared.seal_tiles import IndexReader, TileError
 
+_LOG = get_logger("ws3-indexer")
+
 TILES_ENV = "WS3_SEAL_TILES_DIR"
+#: The public keys (64 hex characters each, separated by commas or spaces) WS-3 trusts to
+#: have signed WS-10's checkpoints; `ws10-seal-keygen` prints it as `public_key=`.
+KEYS_ENV = "WS3_SEAL_TRUSTED_KEYS"
+_SIGNATURE = re.compile(r"[0-9a-f]{128}")
 RECEIPT_PAGE = 100
 RECEIPT_PAGES = 10
 _CP_FIELDS = ("tenant_id", "kind", "store", "tree_size", "root_hash", "time_ms", "key_id", "signature")
@@ -56,6 +77,22 @@ def tiles_root() -> str | None:
     """`WS3_SEAL_TILES_DIR`: WS-10's store root, mounted read-only (unset: no proofs)."""
     v = os.getenv(TILES_ENV, "").strip()
     return v or None
+
+
+def trusted_keys() -> tuple[Any, str | None]:
+    """The keys in `WS3_SEAL_TRUSTED_KEYS`, or (None, why no signature can be checked).
+    One unusable entry makes the whole list unusable: a typo must show, not shrink the list."""
+    texts = os.getenv(KEYS_ENV, "").replace(",", " ").split()
+    if not texts:
+        return None, f"{KEYS_ENV} is not set"
+    try:
+        from shared.ed25519_trust import TrustedKeys
+    except ImportError:
+        return None, "cryptography is not installed"
+    try:
+        return TrustedKeys([bytes.fromhex(t) for t in texts]), None
+    except ValueError as exc:
+        return None, f"{KEYS_ENV} is not usable: {exc}"
 
 
 class SealPlan:
@@ -252,6 +289,35 @@ class _Planner:
         return out
 
 
+def _confirm(tenant: str, seals: dict[tuple[str, str], dict], checkpoint: dict, v3: bool) -> None:
+    """Keep `sealed` only on the blocks the offline verifier would pass with WS-3's own
+    keys; the others become `invalid` or `unverified`, with their proofs and a reason."""
+    claimed = {f"{t}:{d}": (t, d) for (t, d), s in seals.items() if s["status"] == "sealed"}
+    if not claimed:
+        return
+    keys, no_keys = trusted_keys()
+    report = evidence_package.verify_seals(
+        {"schema": evidence_package.SCHEMA_V3 if v3 else evidence_package.SCHEMA_V2,
+         "seal": {"checkpoint": checkpoint},
+         "blocks": [{"type": key[0], "block_id": bid, "seal": seals[key]} for bid, key in claimed.items()]},
+        sealing, keys if keys is not None else ())      # no keys: the proofs are still checked
+    invalid: list[str] = []
+    for bid, key in claimed.items():
+        status, reason = "invalid", report["failed_blocks"].get(bid)
+        if reason is None and report["signed"]:
+            continue
+        if reason is None and keys is None:
+            status, reason = "unverified", f"the checkpoint's signature was not checked: {no_keys}"
+        elif reason is None:
+            reason = report["failures"][0].replace("--trusted-key", KEYS_ENV)   # the checkpoint's own failure
+        seals[key] = {**seals[key], "status": status, "reason": reason}
+        if status == "invalid":
+            invalid.append(reason)
+    if invalid:
+        _LOG.error("seal check failed: WS-10's store does not prove what it states", tenant_id=tenant,
+                   blocks=len(invalid), tree_size=checkpoint["tree_size"], reason=invalid[0])
+
+
 def plan(store, tenant_id: str | None, docs: Iterable[tuple[str, dict]], *,
          tiles_dir: str | None = None) -> SealPlan:
     """Seal information for `docs` (``(block_type, content)`` pairs: the alerts
@@ -289,6 +355,8 @@ def plan(store, tenant_id: str | None, docs: Iterable[tuple[str, dict]], *,
         try:
             reader = IndexReader(root, tenant)
             cp = reader.latest_checkpoint()
+            if cp is not None and not _SIGNATURE.fullmatch(cp["signature"]):
+                raise TileError("the last checkpoint's signature is not 64 bytes of hex")
             planner = _Planner(store, tenant, reader, cp)
         except TileError as exc:
             reason = f"WS-10's store could not be read: {exc}"
@@ -302,4 +370,5 @@ def plan(store, tenant_id: str | None, docs: Iterable[tuple[str, dict]], *,
     checkpoint = None
     if cp is not None:
         checkpoint = {k: cp.get(k) for k in _CP_FIELDS + (_MAP_FIELDS if planner.v2 else ())}
+        _confirm(tenant, seals, checkpoint, planner.v2)
     return SealPlan(checkpoint, seals, None)

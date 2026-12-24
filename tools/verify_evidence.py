@@ -84,6 +84,11 @@ serves since then). Everything above still holds, plus:
         are listed, and fail with a pinned key unless --allow-unsealed is given. The
         incident and graph blocks are never sealed (ADR-013 seals events and alerts).
 
+  UNVERIFIED, INVALID  what WS-3 wrote when it built the package and could not check the
+        checkpoint's signature (unverified), or checked and refused the proof or the
+        signature (invalid). Both keep their proofs, and with a pinned key they are
+        checked here as sealed blocks: your key decides, not WS-3's.
+
   NOT   detected: a change made before the document's checkpoint was signed; a source that
         lied; whoever holds the signing key and can rewrite the checkpoint store (the
         package says so when the store is "local, not write-once"); and, for a block
@@ -260,7 +265,8 @@ def _seal_lines(pkg: dict, verifier: ModuleType, seals: SealContext | None,
         why = seals.unavailable if seals is not None and seals.unavailable else "no --trusted-key given"
         lines.append(f"      SEALS NOT CHECKED ({why}): {counts.get('sealed', 0)} of {total} alert/event "
                      f"block(s) are marked sealed, {counts.get('superseded', 0)} superseded, "
-                     f"{counts.get('pending', 0)} pending, {counts.get('unsealed', 0)} unsealed. Nothing about "
+                     f"{counts.get('pending', 0)} pending, {counts.get('unsealed', 0)} unsealed, "
+                     f"{counts.get('unverified', 0)} unverified, {counts.get('invalid', 0)} invalid. Nothing about "
                      "the stored data is proven without a pinned key.")
         if require_sealed:
             return 1, [f"seals not checked ({why}), but a trusted key requires them (--allow-unsealed to "
