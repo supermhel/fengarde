@@ -1,0 +1,428 @@
+{
+ "_comment": "Strict OCSF 1.10.0 errors per parser, kind and attribute. Written by tools/test_ocsf_strict.py --record; the test fails when a number rises. `raised` keeps every rise that was accepted, with its reason.",
+ "sources": {
+  "active_directory": {
+   "events": 100,
+   "errors": {
+    "constraint_failed": {
+     "event: at_least_one of service, dst_endpoint": 100
+    },
+    "required_missing": {
+     "user": 100
+    },
+    "unknown_attribute": {
+     "metadata.original_format": 100,
+     "metadata.schema_version": 100,
+     "siem": 100
+    }
+   }
+  },
+  "cef": {
+   "events": 12,
+   "errors": {
+    "required_missing": {
+     "user": 12
+    },
+    "unknown_attribute": {
+     "metadata.original_format": 12,
+     "metadata.schema_version": 12,
+     "siem": 12
+    }
+   }
+  },
+  "cisco_asa": {
+   "events": 71,
+   "errors": {
+    "unknown_attribute": {
+     "metadata.original_format": 71,
+     "metadata.schema_version": 71,
+     "siem": 71
+    }
+   }
+  },
+  "cloudtrail": {
+   "events": 55,
+   "errors": {
+    "constraint_failed": {
+     "event: at_least_one of service, dst_endpoint": 12
+    },
+    "required_missing": {
+     "api": 43,
+     "user": 12
+    },
+    "unknown_attribute": {
+     "metadata.original_format": 55,
+     "metadata.schema_version": 55,
+     "siem": 55
+    }
+   }
+  },
+  "db_audit": {
+   "events": 29,
+   "errors": {
+    "constraint_failed": {
+     "event: at_least_one of database, databucket, table": 29
+    },
+    "unknown_attribute": {
+     "metadata.original_format": 29,
+     "metadata.schema_version": 29,
+     "siem": 29
+    }
+   }
+  },
+  "dns_query": {
+   "events": 52,
+   "errors": {
+    "class_mismatch": {
+     "class_uid 4002 -> 4003": 52
+    },
+    "enum_violation": {
+     "class_uid=4002": 52,
+     "type_uid=400201": 52
+    },
+    "type_uid_mismatch": {
+     "type_uid 400201 -> 400301": 52
+    },
+    "unknown_attribute": {
+     "metadata.original_format": 52,
+     "metadata.schema_version": 52,
+     "siem": 52
+    }
+   }
+  },
+  "generic_syslog": {
+   "events": 1,
+   "errors": {
+    "class_mismatch": {
+     "class_uid 1002 -> 0": 1
+    },
+    "enum_violation": {
+     "activity_id=1": 1,
+     "category_uid=1": 1,
+     "class_uid=1002": 1,
+     "type_uid=100201": 1
+    },
+    "profile_undeclared": {
+     "actor (host)": 1
+    },
+    "type_uid_mismatch": {
+     "type_uid 100201 -> 1": 1
+    },
+    "unknown_attribute": {
+     "metadata.original_format": 1,
+     "metadata.schema_version": 1,
+     "siem": 1,
+     "src_endpoint": 1
+    }
+   }
+  },
+  "inventory_diff": {
+   "events": 1,
+   "errors": {
+    "class_mismatch": {
+     "class_uid 4001 -> 5001": 1
+    },
+    "enum_violation": {
+     "category_uid=4": 1,
+     "class_uid=4001": 1,
+     "type_uid=400101": 1
+    },
+    "required_missing": {
+     "device": 1
+    },
+    "type_uid_mismatch": {
+     "type_uid 400101 -> 500101": 1
+    },
+    "unknown_attribute": {
+     "metadata.original_format": 1,
+     "metadata.schema_version": 1,
+     "siem": 1,
+     "src_endpoint": 1
+    }
+   }
+  },
+  "k8s_audit": {
+   "events": 2,
+   "errors": {
+    "required_missing": {
+     "api": 2
+    },
+    "unknown_attribute": {
+     "metadata.original_format": 2,
+     "metadata.schema_version": 2,
+     "siem": 2
+    }
+   }
+  },
+  "linux_ssh": {
+   "events": 26,
+   "errors": {
+    "constraint_failed": {
+     "event: at_least_one of service, dst_endpoint": 26
+    },
+    "required_missing": {
+     "user": 26
+    },
+    "unknown_attribute": {
+     "metadata.original_format": 26,
+     "metadata.schema_version": 26,
+     "siem": 26
+    }
+   }
+  },
+  "m365_audit": {
+   "events": 1,
+   "errors": {
+    "unknown_attribute": {
+     "metadata.original_format": 1,
+     "metadata.schema_version": 1,
+     "siem": 1
+    }
+   }
+  },
+  "mail_gateway": {
+   "events": 1,
+   "errors": {
+    "required_missing": {
+     "direction_id": 1
+    },
+    "unknown_attribute": {
+     "metadata.original_format": 1,
+     "metadata.schema_version": 1,
+     "siem": 1
+    }
+   }
+  },
+  "mcp_agent": {
+   "events": 65,
+   "errors": {
+    "required_missing": {
+     "api.request.uid": 65
+    },
+    "unknown_attribute": {
+     "metadata.original_format": 65,
+     "metadata.schema_version": 65,
+     "siem": 65
+    }
+   }
+  },
+  "modbus_anomaly": {
+   "events": 4,
+   "errors": {
+    "unknown_attribute": {
+     "metadata.original_format": 4,
+     "metadata.schema_version": 4,
+     "siem": 4
+    }
+   }
+  },
+  "n8n_audit": {
+   "events": 1,
+   "errors": {
+    "unknown_attribute": {
+     "metadata.original_format": 1,
+     "metadata.schema_version": 1,
+     "siem": 1
+    }
+   }
+  },
+  "opcua_audit": {
+   "events": 7,
+   "errors": {
+    "constraint_failed": {
+     "event: at_least_one of service, dst_endpoint": 5
+    },
+    "required_missing": {
+     "user": 5
+    },
+    "unknown_attribute": {
+     "metadata.original_format": 7,
+     "metadata.schema_version": 7,
+     "siem": 7
+    }
+   }
+  },
+  "ruggedcom_ros": {
+   "events": 1,
+   "errors": {
+    "required_missing": {
+     "user": 1
+    },
+    "unknown_attribute": {
+     "metadata.original_format": 1,
+     "metadata.schema_version": 1,
+     "siem": 1
+    }
+   }
+  },
+  "siemens_netsyslog": {
+   "events": 1,
+   "errors": {
+    "required_missing": {
+     "user": 1
+    },
+    "unknown_attribute": {
+     "metadata.original_format": 1,
+     "metadata.schema_version": 1,
+     "siem": 1
+    }
+   }
+  },
+  "suricata_eve": {
+   "events": 136,
+   "errors": {
+    "activity_name_missing": {
+     "activity_name for 4001/99": 42
+    },
+    "class_mismatch": {
+     "class_uid 4002 -> 4003": 87
+    },
+    "enum_violation": {
+     "class_uid=4002": 87,
+     "type_uid=400201": 87
+    },
+    "required_missing": {
+     "connection_info.direction_id": 136
+    },
+    "type_uid_mismatch": {
+     "type_uid 400201 -> 400301": 87
+    },
+    "unknown_attribute": {
+     "metadata.original_format": 136,
+     "metadata.schema_version": 136,
+     "siem": 136
+    }
+   }
+  },
+  "sysmon": {
+   "events": 256,
+   "errors": {
+    "class_mismatch": {
+     "class_uid 1002 -> 1007": 87
+    },
+    "constraint_failed": {
+     "actor.process: at_least_one of pid, uid, cpid": 56
+    },
+    "enum_violation": {
+     "class_uid=1002": 87,
+     "type_uid=100201": 81,
+     "type_uid=100205": 6
+    },
+    "profile_undeclared": {
+     "actor (host)": 113
+    },
+    "required_missing": {
+     "device": 143,
+     "file": 56,
+     "process": 87
+    },
+    "type_uid_mismatch": {
+     "type_uid 100201 -> 100701": 81,
+     "type_uid 100205 -> 100705": 6
+    },
+    "unknown_attribute": {
+     "metadata.original_format": 256,
+     "metadata.schema_version": 256,
+     "siem": 256,
+     "src_endpoint": 143
+    }
+   }
+  },
+  "vmware_vsphere": {
+   "events": 18,
+   "errors": {
+    "required_missing": {
+     "api": 18
+    },
+    "unknown_attribute": {
+     "metadata.original_format": 18,
+     "metadata.schema_version": 18,
+     "siem": 18
+    }
+   }
+  },
+  "windows_eventlog": {
+   "events": 83,
+   "errors": {
+    "class_mismatch": {
+     "class_uid 1002 -> 1008": 7,
+     "class_uid 1002 -> 1009": 10,
+     "class_uid 1002 -> 201004": 4,
+     "class_uid 1002 -> 3003": 2,
+     "class_uid 3003 -> 3004": 3,
+     "class_uid 3003 -> 3006": 8,
+     "class_uid 3003 -> 3007": 4
+    },
+    "constraint_failed": {
+     "event: at_least_one of file, log_name, log_provider, log_type, log_type_id": 7,
+     "event: at_least_one of privileges, groups, iam_roles": 2
+    },
+    "enum_violation": {
+     "activity_id=6": 10,
+     "category_uid=1": 2,
+     "class_uid=1002": 23,
+     "class_uid=3003": 15,
+     "type_uid=100202": 2,
+     "type_uid=100203": 4,
+     "type_uid=100204": 7,
+     "type_uid=100206": 10,
+     "type_uid=300301": 2,
+     "type_uid=300304": 2,
+     "type_uid=300305": 8,
+     "type_uid=300306": 3
+    },
+    "required_missing": {
+     "device": 14,
+     "entity": 3,
+     "group": 8,
+     "script": 10,
+     "user": 51,
+     "win_service": 4
+    },
+    "type_uid_mismatch": {
+     "type_uid 100202 -> 300302": 2,
+     "type_uid 100203 -> 20100403": 4,
+     "type_uid 100204 -> 100804": 7,
+     "type_uid 100206 -> 100906": 10,
+     "type_uid 300301 -> 300701": 2,
+     "type_uid 300304 -> 300704": 2,
+     "type_uid 300305 -> 300605": 8,
+     "type_uid 300306 -> 300406": 3
+    },
+    "unknown_attribute": {
+     "metadata.original_format": 83,
+     "metadata.schema_version": 83,
+     "siem": 83,
+     "src_endpoint": 14
+    }
+   }
+  },
+  "zeek_json": {
+   "events": 322,
+   "errors": {
+    "activity_name_missing": {
+     "activity_name for 4001/99": 40
+    },
+    "class_mismatch": {
+     "class_uid 4002 -> 4003": 263
+    },
+    "enum_violation": {
+     "class_uid=4002": 263,
+     "type_uid=400201": 263
+    },
+    "required_missing": {
+     "connection_info.direction_id": 322
+    },
+    "type_uid_mismatch": {
+     "type_uid 400201 -> 400301": 263
+    },
+    "unknown_attribute": {
+     "metadata.original_format": 322,
+     "metadata.schema_version": 322,
+     "siem": 322
+    }
+   }
+  }
+ },
+ "raised": []
+}
