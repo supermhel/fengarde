@@ -130,24 +130,24 @@ rule_sets:
       from: 4620.011
       reason: 'Q15 owner decision 2026-10-14: common_beaconing threshold 6 -> 20 beats,
         so a slower regular beacon now evades (the declared cost of the noise-floor
-        fix, docs/archive/handoff/2026-10-14-q15-q16-measurements.md); Q16 adds the 24 h tier
-        to the password-spray set'
+        fix, docs/archive/handoff/2026-10-14-q15-q16-measurements.md); Q16 adds the
+        24 h tier to the password-spray set'
       to: 907.902
     - date: '2026-10-14'
       field: stealth_rate
       from: 0.001389
       reason: 'Q15 owner decision 2026-10-14: common_beaconing threshold 6 -> 20 beats,
         so a slower regular beacon now evades (the declared cost of the noise-floor
-        fix, docs/archive/handoff/2026-10-14-q15-q16-measurements.md); Q16 adds the 24 h tier
-        to the password-spray set'
+        fix, docs/archive/handoff/2026-10-14-q15-q16-measurements.md); Q16 adds the
+        24 h tier to the password-spray set'
       to: 0.005278
     - date: '2026-10-14'
       field: min_keys.ip
       from: 3
       reason: 'Q15 owner decision 2026-10-14: common_beaconing threshold 6 -> 20 beats,
         so a slower regular beacon now evades (the declared cost of the noise-floor
-        fix, docs/archive/handoff/2026-10-14-q15-q16-measurements.md); Q16 adds the 24 h tier
-        to the password-spray set'
+        fix, docs/archive/handoff/2026-10-14-q15-q16-measurements.md); Q16 adds the
+        24 h tier to the password-spray set'
       to: 2
     params:
       common_beaconing:
@@ -866,7 +866,7 @@ rule_sets:
         basis: harness-measured
         better: min
         value: 0.013333
-    fingerprint: 410243b73b00e902273f65ca6e8ae5ddcc2eb2d8a4059249be599f86e7df3d2b
+    fingerprint: 139b05fe9bc0a63b4974de635f651bd786dbdcb5e472d3aba5e9e64496e9d425
     params:
       ot_netdevice_failed_logon_burst:
         companion_of: null

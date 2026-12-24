@@ -20,9 +20,10 @@ parser's own key convention (EventID, TimeCreated, ...) -- input ADAPTERS
 for real shipper shapes are WP-1.3's job, not this listener's.
 
 Text-line source types (``TEXT_LINE_SOURCE_TYPES``: ``generic_syslog``,
-``linux_ssh``, ``cisco_asa``, ``dns_query``, ``cef``) are the exception: their
-parsers read ``raw`` as ONE string, so a JSON object there dead-lettered every
-record after a 202. For these types the record's text line becomes ``raw``:
+``linux_ssh``, ``cisco_asa``, ``dns_query``, ``cef``, ``ruggedcom_ros``,
+``siemens_netsyslog``) are the exception: their parsers read ``raw`` as ONE
+string, so a JSON object there dead-lettered every record after a 202. For these
+types the record's text line becomes ``raw``:
 
   * a bare JSON string record (``"<38>Jan  1 ... sshd[1]: ..."``) is the line;
   * an object WS-2's shipper adapters WILL rewrite (a full journald or Docker
@@ -183,19 +184,9 @@ REGISTERED_SOURCE_TYPES: frozenset[str] = frozenset({
     "active_directory", "cef", "cisco_asa", "cloudtrail", "db_audit",
     "dns_query", "generic_syslog", "inventory_diff", "k8s_audit", "linux_ssh",
     "m365_audit", "mail_gateway", "mcp_agent", "modbus_anomaly", "n8n_audit",
-    "opcua_audit", "suricata_eve", "sysmon", "vmware_vsphere", "windows_eventlog",
-    "zeek_json",
+    "opcua_audit", "ruggedcom_ros", "siemens_netsyslog", "suricata_eve", "sysmon",
+    "vmware_vsphere", "windows_eventlog", "zeek_json",
 })
-
-#: ws2 parsers deliberately NOT accepted over HTTP (400). siemens_netsyslog reads a plain syslog text line; when PR #304
-#: added it, HTTP handed the JSON object itself to WS-2 as ``raw``, so every record would have been accepted here and
-#: dead-lettered there. The text-line unwrap (TEXT_LINE_SOURCE_TYPES, PR #309) would now carry its lines, but the type
-#: stays syslog-only: those devices ship over the syslog listeners, routed by a claim-checked content sniff or by a
-#: port declared ``siemens_netsyslog`` (SYSLOG_EXTRA_LISTENERS). Path to yes for HTTP: move it to
-#: REGISTERED_SOURCE_TYPES with an HTTP text-line test for it. The drift check in test_http_json_ingest.py subtracts this
-#: set from the ws2 registry before comparing.
-#: ruggedcom_ros (RUGGEDCOM ROS switches, which send RFC 3164 over UDP) is kept syslog-only for the same reason.
-NOT_HTTP_SOURCE_TYPES: frozenset[str] = frozenset({"ruggedcom_ros", "siemens_netsyslog"})
 
 FORMATS = ("ndjson", "json-array")
 

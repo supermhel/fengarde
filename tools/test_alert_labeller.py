@@ -658,6 +658,121 @@ def test_review_findings():
               f"5 {what}: learned name still readable: {out['message']!r}")
 
 
+def _gets_out(record: dict, name: str) -> str:
+    """What publish would accept although ``name`` is still in it, else ""."""
+    out = lab.Scrubber(b"k").scrub_doc(record)
+    dump = json.dumps(out, ensure_ascii=False).lower()
+    return dump if name.lower() in dump and not lab.find_private(out) else ""
+
+
+def test_a_second_word_or_a_bracketed_name_never_gets_out():
+    second = ("user=Anna Zedmann logged on", "User: Anna Zedmann", "Display Name: Anna Zedmann", "Full Name: Anna Zedmann ok",
+              "owner: Anna Zedmann", r"ZEDCORP\Anna Zedmann", "User Name: anna zedmann", "Full Name: anna zedmann",
+              "login failed for user=Anna  Zedmann", "acct=Anna Zedmann")
+    for text in second:
+        check(not _gets_out({"message": text}, "zedmann"), f"second word of a name gets out: {text!r}")
+    bracketed = ("user=<annazed>", "owner=(annazed)", "acct={annazed}", "login user = < annazed > ok", 'user: ("annazed")',
+                 "user=<Anna Zedmann>", "Account Name: [Anna Zedmann]", "host=<annazed>", "hostname: (annazed)")
+    for text in bracketed:
+        name = "zedmann" if "Zedmann" in text else "annazed"
+        out = lab.Scrubber(b"k").scrub_doc({"message": text})
+        check(name not in out["message"].lower(), f"bracketed name survived: {out['message']!r}")
+        check(lab.find_private({"message": text}), f"re-scan does not see {text!r}")
+
+
+def test_a_spelled_or_broken_name_never_gets_out():
+    letters = list("annazed")
+    records = {f"known name broken by {ascii(sign)}": {"user": "annazed", "message": f"dir {sign.join(letters)} x"}
+               for sign in ("\u25a0", "\ufe0f", "\U000e0100", "\n", " ", "_")}
+    for sign in ("\u25a0", "\U000e0100", "\ufe00"):
+        records[f"known name, one {ascii(sign)} inside"] = {"user": "annazed", "message": f"dir anna{sign}zed x"}
+    records.update({
+        "letters joined by a square": {"message": "note " + "\u25a0".join(letters)},
+        "one letter per line": {"message": "\r\n".join(letters)},
+        "one letter per field": {"unmapped": {f"f{i}": c for i, c in enumerate(letters)}},
+        "one letter per field, gaps": {"unmapped": {f"f{i}": c for i, c in enumerate(["a", "-", "n", "n", "", "a"])}},
+        "one letter per list item": {"process": {"argv": letters}},
+    })
+    for what, record in records.items():
+        out = lab.Scrubber(b"k").scrub_doc(record)
+        dump = json.dumps(out, ensure_ascii=False)
+        spelled = any(x in dump for x in ("annazed", "\u25a0".join(letters[1:]), "a\\r\\nn\\r\\nn", '"f2": "n"', '"n", "n"',
+                                          "anna\u25a0zed", "anna\U000e0100zed", "anna\ufe00zed"))
+        spelled = spelled or any(sign.join(letters) in out.get("message", "") for sign in ("\ufe0f", "\U000e0100", "\n", " ", "_"))
+        check(not spelled or lab.find_private(out), f"{what} gets out: {ascii(dump)}")
+
+
+def test_the_new_refusals_leave_ordinary_lines_alone():
+    for text in ("user=annazed logged on", "user=annazed Failed password", "User: annazed Logon Type: 3",
+                 "owner: annazed Status: ok", r"ZEDCORP\annazed From 10.0.0.1", "user=<unknown>", "caller: (null)",
+                 "owner=(none)", "user=<%s>", "exit codes 1 2 3 4", "see a, b and c", "User Name: annazed is locked"):
+        out = lab.Scrubber(b"k").scrub_doc({"message": text})
+        check(lab.find_private(out) == [], f"wrongly refused: {text!r} -> {out['message']!r} {lab.find_private(out)}")
+
+
+def test_the_review_of_the_first_push():
+    second = ("user=Anna \u0141azed", "user=\u0410\u043d\u043d\u0430 \u0417\u0435\u0434\u043c\u0430\u043d",
+              "user=Anna Zedmann: denied", "user=Anna   Zedmann", "user=Anna\tZedmann", r"ZEDCORP\Anna \u017dedmann",
+              "SourceUserName: annazed Zedmann")
+    for text in second:
+        name = text.split(":")[0].split()[-1] if text.endswith(": denied") else text.split()[-1]
+        check(not _gets_out({"message": text}, name), f"second word gets out: {ascii(text)}")
+    for text in ("owner=<<Zedmann>>", "SourceUserName: <Zedmann>", "TargetUserName=(Zedmann)", "user=< <Zedmann> >",
+                 "DestinationUserName: <Zedmann>"):
+        out = lab.Scrubber(b"k").scrub_doc({"message": text})
+        check("zedmann" not in out["message"].lower(), f"bracketed name survived: {out['message']!r}")
+        check(lab.find_private({"message": text}), f"re-scan does not see {text!r}")
+    for text in ("user=annazed Permission denied", "user=root Executing command", "tar -x -z -v -f a.tgz", "cd /a/b/c/d",
+                 "Account Name:\t\tannazed\t\tSecurity ID:\t\tS-1-5-18", "user=annazed C:\\x",
+                 "username:annazed usid:1 started from 198.51.100.7"):
+        out = lab.Scrubber(b"k").scrub_doc({"message": text})
+        check(lab.find_private(out) == [], f"wrongly refused: {text!r} -> {out['message']!r} {lab.find_private(out)}")
+
+
+def test_second_words_are_judged_word_by_word():
+    for text in ("user=bob owner: alice Zedmann", "user=Anna Zedmann type: x", "user=Anna Zedmann id: 4", "user=Anna Zedmann7",
+                 "user=Anna, Zedmann", "user=Anna (Zedmann)", 'user="Anna" Zedmann', "user=Anna Zed Name: x",
+                 "user=Anna de Zedmann logged on", "user=Anna Zedmann: denied", "Full Name: bob owner: alice Zedmann",
+                 r"owner=ZEDCORP\bob acct: alice Zedmann", "user=anna login: bob Zedmann port: 4"):
+        out = lab.Scrubber(b"k").scrub_doc({"message": text})
+        check(not re.search("zed", out["message"], re.I) or lab.find_private(out), f"gets out: {out['message']!r}")
+    for text in ("user=annazed usid:41 started cli session", "username:annazed usid:1 started from 198.51.100.7",
+                 r"user=annazed C:\x", "User: annazed Logon Type: 3", "owner: annazed Status: ok",
+                 "owner: annazed SubjectLogonId: 0x3e7", "user=annazed Failed password for root from 198.51.100.7"):
+        out = lab.Scrubber(b"k").scrub_doc({"message": text})
+        check(lab.find_private(out) == [], f"wrongly refused: {text!r} -> {out['message']!r} {lab.find_private(out)}")
+
+
+def test_the_new_checks_stay_linear():
+    mark = lab._MARK
+    checks = [("brackets", lambda s: sum(1 for _ in lab._BRACKET_RE.finditer(s))),
+              ("bracket re-scan", lambda s: sum(1 for _ in lab._SCAN_BRACKET_RE.finditer(s))),
+              ("spelled", lambda s: sum(1 for _ in lab._SCAN_SPELLED_RE.finditer(s))),
+              ("second words", lab._second_words)]
+
+    def spent(run, line: str) -> float:
+        best = 1e9
+        for _ in range(3):
+            start = time.monotonic()
+            run(line)
+            best = min(best, time.monotonic() - start)
+            if best < 0.1:
+                break
+        return best
+
+    for head in ("", "user=<", "user=anna ", f"user={mark} "):
+        for piece in (" ", "aAaA", "a=", "a:", '"', "'", ".", "\\"):
+            for what, run in checks:
+                once = spent(run, head + piece * (100_000 // len(piece)))
+                twice = spent(run, head + piece * (200_000 // len(piece)))
+                check(once < 0.5, f"{what}: {once:.2f} s for {head!r} + {piece!r}")
+                check(twice < 3 * once + 0.2, f"{what}: {once:.2f} s, twice the length {twice:.2f} s: {head!r} + {piece!r}")
+    for line in ("user=anna " + "aAaA" * 25_000, "user=<" + " " * 100_000, "owner=(" + "\t " * 50_000, "user=<" * 16_000):
+        start = time.monotonic()
+        lab.find_private(lab.Scrubber(b"k").scrub_doc({"message": line}))
+        check(time.monotonic() - start < 10, f"{line[:12]!r}: {time.monotonic() - start:.0f} s")
+
+
 def test_ordinary_text_still_publishes():
     for text in _ORDINARY:
         out = lab.Scrubber(b"k").scrub_doc({"message": text})
@@ -1058,6 +1173,9 @@ def main() -> int:
              test_no_random_shape_leaves_a_name_behind_a_user_label,
              test_a_rewritten_value_behind_a_label_never_stays, test_no_random_value_behind_a_label_stays,
              test_output_paths_must_be_ignored,
+             test_a_second_word_or_a_bracketed_name_never_gets_out, test_a_spelled_or_broken_name_never_gets_out,
+             test_the_new_refusals_leave_ordinary_lines_alone,
+             test_the_review_of_the_first_push, test_second_words_are_judged_word_by_word, test_the_new_checks_stay_linear,
              test_lane_end_to_end_and_grade_cli,
              test_grade_precision_n_ci_orphans_dupes, test_grade_fails_loudly]
     try:

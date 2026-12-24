@@ -4,7 +4,7 @@
 
 COMPOSE := docker compose -f infra/docker-compose.yml
 
-.PHONY: help preflight demo up-hardened down-hardened rotate-hardened check-surfaces test adversarial e2e one-minute nis2-demo up down ha-up ha-down chaos test-live ha-verify attack-scorecard eval-detection eval-blind-recall mutation-test bench loadtest scorecard scorecard-run
+.PHONY: help preflight demo up-hardened down-hardened rotate-hardened check-surfaces test adversarial e2e one-minute nis2-demo up down ha-up ha-down chaos test-live ha-verify ha-recovery attack-scorecard eval-detection eval-blind-recall mutation-test bench loadtest scorecard scorecard-run
 
 PYTHON ?= python3
 
@@ -22,6 +22,7 @@ help:
 	@echo "  make check-surfaces - list open surfaces of the demo and hardened profiles (reads config, starts nothing)"
 	@echo "  make down       - stop the stack and remove volumes"
 	@echo "  make ha-up      - OPT-IN: Sentinel + 3-node OpenSearch HA profile (needs REDIS_PASSWORD)"
+	@echo "  make ha-recovery - kill and restart the HA stack under traffic, count losses (about 40 min)"
 	@echo "  make ha-down    - stop the HA profile and remove its volumes"
 	@echo "  make chaos      - M1 correctness gate: kill each service mid-replay,"
 	@echo "                    assert zero lost/duplicate alerts (needs 'make up' first)"
@@ -178,6 +179,12 @@ test-live:
 ha-verify:
 	@$(PYTHON) tools/sentinel_failover_live.py
 	@$(PYTHON) tools/chaos_failover_test.py
+
+# What is lost or doubled at each service after a failover, and after the whole cluster is restarted then. Counts
+# numbered messages, five rounds per scenario (about 40 minutes for all four), so it is not part of ha-verify.
+# Boot the profile with INVENTORY_BASELINE_SECONDS=0. One scenario: tools/ha_recovery_live.py --scenario failover
+ha-recovery:
+	@$(PYTHON) tools/ha_recovery_live.py --rounds $${HA_RECOVERY_ROUNDS:-5}
 
 # P3-2 (2026-07-21 audit fix plan) -- declared ATT&CK/ATLAS coverage
 # scorecard + MITRE ATT&CK Navigator layer export. Zero infra, zero

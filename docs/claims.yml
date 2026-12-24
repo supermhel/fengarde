@@ -210,8 +210,9 @@ claims:
       cmd: python eval/attack/fire_check.py
   note: >-
     A limit statement, true as worded: every throughput number in the README, the performance summary in
-    docs/guides/sizing.md and benchmark/loadtest.md comes from one laptop or a GitHub-hosted 4-vCPU runner
-    (CI runner envelope, labelled as such), none from server hardware. The rule
+    docs/guides/sizing.md and benchmark/loadtest.md comes from one laptop, a GitHub-hosted 4-vCPU runner
+    (CI runner envelope, labelled as such) or a shared 4-vCPU cloud machine (loadtest section 10, without
+    Docker, labelled as such), none from server hardware. The rule
     count in the sentence is checked by tools/check_counts.py. Path to the
     stronger claim (claim exactly, build boldly): the perf-live exit (idle-host
     re-measure with the current rule set) and a server-hardware run; new rules go
@@ -221,12 +222,12 @@ claims:
     (docs/guides/sizing.md; the README's Performance section until 2026-12-16).
     H1, 2026-12-15: gate-checked (tools/test_claim_guards.py, tier fast). Every
     numbered measurement section of benchmark/loadtest.md is classified there as
-    laptop or CI runner; a new section fails the gate until its host is classified,
+    laptop, CI runner or shared cloud machine; a new section fails the gate until its host is classified,
     and a server-hardware section means this sentence changes in the same PR. The
     Machine table must still name the laptop, section 8 the GitHub-hosted runner,
-    and the README the sentence. fire_check runs in the gate (tier fast) and in CI
+    section 10 the shared cloud machine, and the README the sentence. fire_check runs in the gate (tier fast) and in CI
     job attack-scorecard.
-  exit: "A server-hardware measurement is recorded in benchmark/loadtest.md (the sentence then changes), or a throughput number in the README or in the performance summary (docs/guides/sizing.md) stops being laptop- or runner-scale without this sentence changing."
+  exit: "A server-hardware measurement is recorded in benchmark/loadtest.md (the sentence then changes), or a throughput number in the README or in the performance summary (docs/guides/sizing.md) stops being laptop-, runner- or shared-cloud-machine-scale without this sentence changing."
 
 - id: intro-pipeline
   area: pipeline-core
@@ -253,7 +254,7 @@ claims:
 
 - id: intro-built-for
   area: pipeline-core
-  claim: "Draft NIS2 path, German/English report generator, opt-in RBAC/MFA/audit/multi-tenancy, opt-in HA profile (live-kill-tested), AI triage that never leaves your network."
+  claim: "Draft NIS2 path, German/English report generator, opt-in RBAC/MFA/audit/multi-tenancy, opt-in HA profile (live-kill-tested), optional AI triage helper that never leaves your network, quality not proven."
   source: README.md
   readme: intro
   quote: "an opt-in HA profile (live-kill-tested, not just wired)"
@@ -336,21 +337,23 @@ claims:
     - path: eval/llm_triage/RESULTS.md
     - path: eval/llm_triage/README.md
     - path: eval/llm_triage/run_eval.py
-  note: "qwen2.5:3b 1 of 54, qwen2.5:7b 7 of 54 (2026-10-28); llama3.1:8b 7 and 9 of 54 in two runs (production / --direct; 2026-12-02, roadmap A1; --direct: abstain 13 %, error 0 %, stub share 0 %; 35 and 38 of the 44 attacks called benign, none malicious; results/2026-12-02_llama3.1-8b.json). None is above the stub (13/54; the Wilson intervals overlap) and all are far below always-malicious (44/54). The README says so; FAIL is the measured result."
+    - path: eval/llm_triage/results/2026-12-24_qwen2.5-14b.json
+    - path: eval/llm_triage/PLAN_qwen2.5-14b.md
+  note: "Four local models measured on the same 54 labelled alerts, all four miss the bar. qwen2.5:3b 1 of 54, qwen2.5:7b 7 of 54 (2026-10-28). llama3.1:8b 7 and 9 of 54 in two runs (production / --direct; 2026-12-02, roadmap A1; --direct: abstain 13 %, error 0 %, stub share 0 %; 35 and 38 of the 44 attacks called benign, none malicious; results/2026-12-02_llama3.1-8b.json). qwen2.5:14b 5 and 6 of 54 in two passes (production / --direct; 2026-12-24; --direct: abstain 85 % (46 of 54), error 0 %, stub share 0 %; 37 of the 44 attacks answered suspicious, 2 called benign, 5 malicious; results/2026-12-24_qwen2.5-14b.json). None is above the stub (13/54): the Wilson interval of qwen2.5:3b lies below the stub's, those of the other three overlap it. All are far below always-malicious (44/54). The README says so; FAIL is the measured result. The 54 cases are synthetic, public and known, so even a pass would still need unseen cases."
   recorded:
-    date: "2026-12-02"
-    cmd: "python eval/llm_triage/run_eval.py --ollama-url http://localhost:11434 --model llama3.1:8b --direct --timeout 120 --out <file>"
-    output: eval/llm_triage/results/2026-12-02_llama3.1-8b.json
+    date: "2026-12-24"
+    cmd: "python eval/llm_triage/run_eval.py --ollama-url http://localhost:11434 --model qwen2.5:14b --direct --timeout 120"
+    output: eval/llm_triage/results/2026-12-24_qwen2.5-14b.json
   why_manual: >-
-    It needs a running Ollama with the model already pulled (llama3.1:8b is a 4.9 GB download; the harness
-    never pulls a model). On the recorded CPU-only laptop the two model passes took 3084.1 s and 2192.3 s.
-    The gate runs without Ollama and tests only the harness, with the stub and a fake Ollama
-    (eval/llm_triage/test_llm_triage_eval.py), and no CI job runs a model. The recorded run was made on
-    commit 609b8b51 with OLLAMA_TIMEOUT_SECONDS=120; --out was a scratch path and the file was copied to the
-    output named here; a notes field was then added. Path: a CI job started by hand that pulls a pinned model, runs
-    run_eval.py --direct and checks the bar. Not tried; whether a hosted runner can hold the >=14B model the
-    exit asks for is not measured.
-  exit: "A model beats both baselines with abstain < 20 %, error < 5 % and 0 % stub share, measured --direct. Next step: a >=14B model (e.g. qwen2.5:14b, or a ~30B MoE) measured --direct. The 14B model is downloaded; the measurement has not run, because it needs about 10 GB of free memory. Prompt work on the benign bias is a separate item."
+    It needs a running Ollama with the model already pulled (qwen2.5:14b is a 9.0 GB download; the harness
+    never pulls a model). On the recorded cloud VM (4 vCPUs, 15.7 GiB memory, no graphics card) the two model
+    passes took 1634.6 s and 1035.7 s, and up to 2.2 GB of a swap file was in use. The gate runs without Ollama
+    and tests only the harness, with the stub and a fake Ollama (eval/llm_triage/test_llm_triage_eval.py), and no
+    CI job runs a model. The recorded run was made on commit 26dc53c7, with the plan and the bar committed before
+    it; the file was then renamed to the output named here and a notes field was added. An earlier attempt broke
+    off without a result, most likely because the machine stopped (eval/llm_triage/PLAN_qwen2.5-14b.md). Path: a
+    CI job started by hand that pulls a pinned model, runs run_eval.py --direct and checks the bar. Not tried.
+  exit: "A model beats both baselines with abstain < 20 %, error < 5 % and 0 % stub share, measured --direct. The step named here before, a >=14B model, was measured on 2026-12-24 (qwen2.5:14b) and missed the bar. Not measured: a larger model (e.g. a ~30B MoE). Prompt work on the abstentions and the benign bias is a separate item."
 
 - id: why-evidence
   area: evidence
@@ -599,7 +602,7 @@ claims:
     - path: tools/check_counts.py
     - path: tools/test_ocsf_profile.py
       cmd: python tools/test_ocsf_profile.py
-  note: "The count is checked against the parser registry by check_counts.py; test_ocsf_profile.py checks every parser's metadata.version and (class_uid, activity_id) against the profile. siemens_netsyslog (added 2026-12-08) is tested on synthetic lines written from Siemens doc 109805218 V1.0, not on a device capture (the capability table says so). Its lines reach it through the ws1 syslog listener (test_siemens_syslog_e2e.py), not over HTTP ingest. ruggedcom_ros (added 2026-12-15) is tested on synthetic lines written from the public RUGGEDCOM ROS v5.5 Configuration Manual (C79000-G8976-1472-01, section 1.3), not on a device capture; it reads logon, logoff, failed logon, password change and account delete, is reached through the ws1 syslog listener by a claim-checked content sniff or a port declared ruggedcom_ros (parsers/test_ruggedcom_ros.py, test_contract.py), and is refused over HTTP ingest."
+  note: "The count is checked against the parser registry by check_counts.py; test_ocsf_profile.py checks every parser's metadata.version and (class_uid, activity_id) against the profile. siemens_netsyslog (added 2026-12-08) is tested on synthetic lines written from Siemens doc 109805218 V1.0, not on a device capture (the capability table says so). Its lines reach it through the ws1 syslog listener (test_siemens_syslog_e2e.py) or HTTP ingest (test_port_source_type.py). ruggedcom_ros (added 2026-12-15) is tested on synthetic lines written from the public RUGGEDCOM ROS v5.5 Configuration Manual (C79000-G8976-1472-01, section 1.3), not on a device capture; it reads logon, logoff, failed logon, password change, account delete, two 802.1X port-security messages, the service lockout and 'Configuration changed' (other setting lines and factory defaults are not mapped), is reached through the ws1 syslog listener by a claim-checked content sniff or a port declared ruggedcom_ros (parsers/test_ruggedcom_ros.py, test_contract.py), and is accepted over HTTP ingest (ws1 test_port_source_type.py)."
   exit: "A parser stops producing valid OCSF, emits an undeclared class/activity pair, or the count drifts."
 
 - id: cap-live-syslog
@@ -779,6 +782,11 @@ claims:
     - path: services/ws3-indexer/storage/test_opensearch_ha_failover_live.py
       cmd: "FENGARDE_E2E_STRICT=1 OPENSEARCH_URL=http://127.0.0.1:9201,http://127.0.0.1:9202,http://127.0.0.1:9203 python services/ws3-indexer/storage/test_opensearch_ha_failover_live.py"
     - path: docs/archive/handoff/live-proof-ha-2026-10-23.md
+    - path: docs/reports/ha-recovery-2026-12-24.md
+    - path: tools/ha_recovery_live.py
+      cmd: "make ha-recovery  # needs the running HA stack (INVENTORY_BASELINE_SECONDS=0 make ha-up)"
+    - path: tools/test_redis_node_entrypoint.py
+      cmd: python tools/test_redis_node_entrypoint.py
   note: >-
     Reworded 2026-12-15 (owner decision on the PR #327 review): the row states what CI enforces,
     "promotion under 8 s, CI-enforced", with the values of the first CI run, instead of the recorded
@@ -811,6 +819,12 @@ claims:
     with #319, so sealing on): stack 26/26 healthy, promotions 6.29 s and 6.21 s, window count 5 then 6
     after the move, 21 of 21 acked writes on the new master (1 refused), OpenSearch node kill PASS, no
     skip; the job took 3 min 33 s.
+    2026-12-24: docs/reports/ha-recovery-2026-12-24.md measures what this row does not claim: every service, not the
+    probes' own writes, across a master kill and across a full restart after it (tools/ha_recovery_live.py, recorded
+    run in one cloud container with all nodes on it, not in CI). It found that a full restart after a failover brought the old master back
+    with its old data. If the old master was still down at the restart, every write acknowledged since the failover was
+    gone from the bus (15 of 15 rounds); if it had already rejoined and copied the new data, 1 of 4638 events was lost
+    in 5 rounds. infra/redis-node-entrypoint.sh fixes that. The row's own wording and its level (live-ci) are unchanged.
   exit: "CI job ha-live fails: a promotion of 8 s or more, an acked write or window count lost across the failover, or the store failing to index after an OpenSearch node kill."
 
 # ------------------------------------------------------ What is real: analyst workflow
@@ -903,29 +917,29 @@ claims:
 
 - id: cap-ai-triage
   area: ai-triage
-  claim: "AI triage (local Ollama): wired and local-only; verdict quality poor in the three models measured."
+  claim: "AI triage (local Ollama): optional helper, wired and local-only; quality not proven, all four models measured miss the bar."
   source: docs/guides/capabilities.md
   anchor: "AI triage (local Ollama)"
-  quote: "| AI triage (local Ollama) | ⚠️ Wired and local-only; verdict quality poor in the three models measured |"
+  quote: "| AI triage (local Ollama) | ⚠️ Optional helper, wired and local-only; quality not proven, all four models measured miss the bar |"
   status: FAIL
   runs_in: manual
   evidence:
     - path: eval/llm_triage/RESULTS.md
+    - path: eval/llm_triage/results/2026-12-24_qwen2.5-14b.json
     - path: services/ws5-ai/test_llm_adapter.py
-  note: "The wiring is gate-tested (why-ai-local, PASS). The capability, triage verdicts, fails its bar in all three local models measured (qwen2.5:3b, qwen2.5:7b, llama3.1:8b; see why-ai-quality); the README states this."
+  note: "The wiring is gate-tested (why-ai-local, PASS). The capability, triage verdicts, fails its bar in all four local models measured (qwen2.5:3b, qwen2.5:7b, llama3.1:8b, qwen2.5:14b; see why-ai-quality); qwen2.5:14b abstained on 46 of 54 alerts (--direct). The README states this."
   recorded:
-    date: "2026-12-02"
-    cmd: "python eval/llm_triage/run_eval.py --ollama-url http://localhost:11434 --model llama3.1:8b --direct --timeout 120 --out <file>"
-    output: eval/llm_triage/results/2026-12-02_llama3.1-8b.json
+    date: "2026-12-24"
+    cmd: "python eval/llm_triage/run_eval.py --ollama-url http://localhost:11434 --model qwen2.5:14b --direct --timeout 120"
+    output: eval/llm_triage/results/2026-12-24_qwen2.5-14b.json
   why_manual: >-
-    This is the last of the three model measurements and covers llama3.1:8b only; the qwen2.5 runs are the
-    2026-10-28 files in eval/llm_triage/results/. It needs a running Ollama with the model already pulled
-    (llama3.1:8b is a 4.9 GB download; the harness never pulls a model). On the recorded CPU-only laptop the
-    two model passes took 3084.1 s and 2192.3 s. The gate runs without Ollama and tests only the harness,
-    with the stub and a fake Ollama (eval/llm_triage/test_llm_triage_eval.py), and no CI job runs a model.
-    The recorded run was made on commit 609b8b51 with OLLAMA_TIMEOUT_SECONDS=120; --out was a scratch path
-    and the file was copied to the
-    output named here; a notes field was then added. Path: the same CI job as why-ai-quality.
+    This is the last of the four model measurements and covers qwen2.5:14b only; the other runs are the
+    2026-10-28 and 2026-12-02 files in eval/llm_triage/results/. It needs a running Ollama with the model already
+    pulled (qwen2.5:14b is a 9.0 GB download; the harness never pulls a model). On the recorded cloud VM (4 vCPUs,
+    no graphics card) the two model passes took 1634.6 s and 1035.7 s. The gate runs without Ollama and tests only
+    the harness, with the stub and a fake Ollama (eval/llm_triage/test_llm_triage_eval.py), and no CI job runs a
+    model. The recorded run was made on commit 26dc53c7; the file was then renamed to the output named here and a
+    notes field was added. Path: the same CI job as why-ai-quality.
   exit: "Same as why-ai-quality."
 
 - id: cap-reports
@@ -1637,32 +1651,50 @@ claims:
 # ------------------------------------------------------------------ Performance
 - id: perf-zero-infra
   area: performance
-  claim: "Zero-infra throughput: ~2,100 ev/s normalize, ~4,500 ev/s detect, 500 ev/s sustained end to end, <100 MB for 20,000 events."
+  claim: "Zero-infra throughput (one process in memory, without Docker, Redis or OpenSearch, evidence sealing off, synthetic realistic mix), 60 rules, one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown: ~12,800 ev/s normalize, ~12,800 ev/s detect (the slower median of each stage), 2,000 ev/s end to end for 10 s (the highest rate offered), <100 MB for 20,000 events."
   source: docs/guides/sizing.md
   anchor: "Performance: zero-infra"
-  quote: "not re-measured on the 60-rule set"
-  status: INSUFFICIENT
+  quote: "measured 2026-12-24 with 60 rules on one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown; without Docker, Redis or OpenSearch, evidence sealing off"
+  status: PASS
   runs_in: manual
   evidence:
     - path: benchmark/loadtest.md
+    - path: benchmark/raw/zero-infra-2026-12-24-cloud.json
+    - path: benchmark/raw/zero-infra-2026-12-24-cloud.host.jsonl
+    - path: benchmark/raw/zero-infra-2026-12-24-cloud-run2.json
+    - path: benchmark/raw/zero-infra-2026-12-24-cloud-run2.host.jsonl
     - path: tools/fengarde_loadtest.py
       cmd: python tools/fengarde_loadtest.py --repeat 3 --max-events 20000
   note: >-
-    Measured 2026-10-28 on the 46-rule build on one shared laptop; the shipped set is now 60 rules.
-    D1, 2026-12-02: a re-measure was started and stopped on purpose. A live Docker stack and a lane replay were running on the same laptop, so it was contended; its numbers are NOT recorded and NOT comparable with benchmark/loadtest.md section 1. Its first repeat did show WS-4 detect far below the 46-rule figure, which is a reason to measure again on an idle host, not a result.
-    The re-measure is a separate follow-up, run only when no fengarde stack and no run_all_tests or lane replay is running, with the host load recorded next to the numbers.
+    Measured 2026-12-24 at commit d44b158 with 60 rules, two full runs one hour apart on one boot of the machine
+    (benchmark/loadtest.md section 10). Realistic mix, median of 3 repeats, run 1 / run 2: normalize 13,315 / 12,816
+    events/s, detect 12,891 / 14,243, peak memory 98.0 / 97.8 MB; 2,000 events/s held in all 6 repeats.
+    The claim takes the slower median of each stage, rounded down (normalize from run 2, detect from run 1).
+    Owner decision 2026-12-24: "idle inside the guest" is accepted for this row; the claim names the shared cloud
+    machine and the unknown physical host. Inside the guest it was idle: at most 0.3% busy on average in the minute before
+    and after each run, CPU steal at most 1.31% of the 4 vCPU during them. Run 2 also sampled every other process;
+    run 1 has no samples per process, only totals at its end.
+    Evidence sealing was off: the harness does not start it, while the stack has it on by default since 2026-12-15.
+    Its cost is not measured here.
+    Not known: how busy the physical host was, what server hardware does, whether a paced rate holds for longer than
+    10 s, and whether FENGARDE became faster (the 46-rule build was not run on this machine).
+    The laptop figures of 2026-10-28 (46-rule build, loadtest section 1: ~2,100 normalize, ~4,500 detect, 500 end to
+    end) are a separate, older measurement on another machine and not part of this claim. They were this row's claim,
+    INSUFFICIENT, until 2026-12-24.
+    tools/check_counts.py ties the rule count in the claim to the raw file and, while the row is PASS, to the
+    repo. It compares the number of rules, not their content.
   recorded:
-    date: "2026-10-28"
-    cmd: "python tools/fengarde_loadtest.py --repeat 3 --max-events 20000 --out benchmark/raw/zero-infra-2026-10-28.json"
-    output: benchmark/raw/zero-infra-2026-10-28.json
+    date: "2026-12-24"
+    cmd: "python tools/fengarde_loadtest.py --repeat 3 --max-events 20000 --out benchmark/raw/zero-infra-2026-12-24-cloud.json"
+    output: benchmark/raw/zero-infra-2026-12-24-cloud.json
   why_manual: >-
-    The numbers are wall-clock throughput of one laptop, so they depend on the machine and on its load; a
+    The numbers are wall-clock throughput of one machine, so they depend on that machine and on its load; a
     shared CI runner or a busy gate host measures something else. The gate runs the harness's own tests
-    (tools/test_fengarde_loadtest.py), not the measurement. Later runs do not replace this one: the
-    2026-12-02 re-measure was stopped and not recorded, and the 2026-12-08 runs
-    (loadtest section 9) were on a contended host: a finding, not the claim measure. Path: a CI job on a reserved, idle reference host that runs
-    the full harness and fails below a stated bound.
-  exit: "Re-measured on the current rule set on an idle host and recorded in benchmark/loadtest.md with the host load."
+    (tools/test_fengarde_loadtest.py), not the measurement. The recorded run is run 1; run 2 is the second raw
+    file under evidence. The 2026-12-02 re-measure on the laptop was stopped and not recorded, and the 2026-12-08
+    runs (loadtest section 9) were on a contended host: a finding, not the claim measure. Path: a CI job on a
+    reserved, idle reference host that runs the full harness and fails below a stated bound.
+  exit: "PASS holds only while the figures are measured on the current rule set, on a host that is idle at least inside the guest, and recorded in benchmark/loadtest.md with the host load; otherwise -> INSUFFICIENT, also when the WS-2, WS-4 or MemoryStore code changes in a way that can move them and nothing is measured again. A re-run of the recorded command on a comparable machine that does not reach them -> FAIL. A run on server hardware or a reserved host gets its own figures and names its machine."
 
 - id: perf-live
   area: performance

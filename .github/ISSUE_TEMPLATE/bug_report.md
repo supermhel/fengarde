@@ -13,9 +13,10 @@ mismatch there is usually a genuine bug, not an unimplemented feature. The
 only parsers still genuinely deferred are SNMP, NetFlow, custom JSON, a
 proxy/web-gateway parser, and S7/PROFINET (see its Not done table) — a
 report about any of these five is a feature request, not a bug. WS-5 AI
-triage is real (local Ollama by default, with a documented stub fallback when
-OLLAMA_URL is unset/unreachable) — a wrong/missing verdict when Ollama is
-actually configured and reachable IS a bug.
+triage is an optional helper (a local Ollama model when OLLAMA_URL is set, a
+labelled stub when it is unset/unreachable) whose quality is not proven: all
+four models measured miss the bar, so a wrong verdict is a known limit, not a
+bug. A missing verdict when Ollama is configured and reachable IS a bug.
 -->
 
 ## What happened

@@ -125,8 +125,9 @@ with actual per-user identity and roles:
   `tenant_id` — a non-admin user can only reach their OWN tenant's alerts;
   cross-tenant requests get 404, never 403, so they don't confirm the
   resource exists), session cookies (`HttpOnly`, `SameSite=Strict`, 8h TTL,
-  in-memory — a restart logs everyone out, no persistence across replicas
-  yet), and per-username login rate limiting (5 failures / 5 min lockout,
+  kept in the WS-3 process by default — a restart then logs everyone out; with
+  `FENGARDE_SESSION_BACKEND=redis` (below) they are kept in Redis and shared
+  by the replicas), and per-username login rate limiting (5 failures / 5 min lockout,
   `services/shared/rbac.py::LoginRateLimiter`; wrong TOTP codes count as failures; the count is in memory, so
   a locked-out user waits out the 5 minutes or an operator restarts ws3). First boot with an empty
   user DB creates one `admin` account **only if** the operator supplies
@@ -142,7 +143,10 @@ with actual per-user identity and roles:
   `RedisSessionStore` HMAC-signs every session row it writes and rejects any
   row it reads back without a valid signature — so a process that can write
   to Redis directly (but doesn't hold this secret) cannot forge an
-  authenticated session. Unset = `RedisSessionStore` **refuses to start**
+  authenticated session. The signature covers the row's key, so a signed row
+  counts only for its own session, and that key holds the SHA-256 of the
+  session token, never the token: reading Redis gives no usable session.
+  Unset = `RedisSessionStore` **refuses to start**
   (fail loud, not a silent unsigned fallback); the default `memory` session
   backend does not need it. Generate a high-entropy value and keep it
   identical across every replica sharing the Redis session store — a
@@ -200,9 +204,10 @@ with actual per-user identity and roles:
 **What M4.2's RBAC does NOT give you:** TLS anywhere (see
 `docs/guides/deployment.md` for a reverse-proxy example), protection for
 OpenSearch/Dashboards/the syslog listener (still `FENGARDE_API_KEY`/network-
-boundary only), multi-replica session sharing (sessions are in-process —
-a real multi-replica RBAC deployment needs a shared session store, tracked
-as a follow-up, not built since it needs a live Redis to test against), or
+boundary only), session sharing between replicas by default (sessions live in
+the WS-3 process; several replicas need `FENGARDE_SESSION_BACKEND=redis` and
+`FENGARDE_SESSION_SECRET`, above; CI tests that session store against a real
+Redis, `services/shared/test_sessions.py`), or
 coverage of the WS-6 inventory API (RBAC is wired into WS-3's triage/report
 routes only this pass — WS-6 stays `FENGARDE_API_KEY`-only). If you need
 TLS or don't yet need real per-user accounts, `FENGARDE_API_KEY` behind a
@@ -354,14 +359,16 @@ sections:**
 ### 11. Metrics endpoints (`/metrics`, `/metrics/prom`) are unauthenticated — accepted open surface
 
 v0.4+ services expose a health/metrics HTTP server (`services/shared/runner.py`,
-port `HEALTH_PORT`) with `/metrics` (JSON) and `/metrics/prom` (Prometheus text)
+one port per service, set in its `serve(...)` call) with `/metrics` (JSON) and `/metrics/prom` (Prometheus text)
 routes. **They are intentionally unauthenticated** — this is a recorded, deliberate
 decision (WP-0.1-A, assertion #5, 2026-08-28), not an oversight. Why this is an
 accepted surface:
 
 - They expose **aggregate counters/gauges only** (per-service produced/dropped/shed
   counts, rule-health series like `rule_last_fired_timestamp:<id>` /
-  `rule_never_fired:<id>`, flow/health metrics). No tenant data, no event/PII
+  `rule_never_fired:<id>`, flow/health metrics). WS-1 says how many syslog
+  senders it tracks, the largest one's share of the events and how many hit the
+  rate limit, without an address. No tenant data, no event/PII
   content, no write surface — an unauthenticated reader can learn *that* traffic
   exists and roughly *how much*, nothing about *what* it contains.
 - `/ready`, on the same port and equally open, names the topics whose messages wait for a dependency, for
@@ -373,6 +380,11 @@ accepted surface:
   Compose/internal network where Prometheus lives, and never publish it to
   untrusted networks. The payload itself is aggregate counters/gauges only —
   no tenant data and no write surface.
+- **One setting widens this:** `SYSLOG_METRICS_PER_SOURCE=1` on `ws1-collectors`
+  (off by default, logged as a warning at start) adds the senders' addresses to
+  the JSON `/metrics`, for everyone who can reach the port. Turn it on to find a
+  loud sender, then off again. While events are shed (no spool set, or a full
+  one), the service's own log names a sender too.
 - Authenticating it would break the intended consumption pattern: Prometheus
   scrapes `/metrics/prom` with plain HTTP, and the monitoring/rule-health
   dashboards rely on that.
@@ -426,26 +438,60 @@ state is bounded per host and in total (ws4 `INTERFACE.md` gives the caps and
 the highest measured memory, with its inputs). What a sender can still do to it:
 
 - **Push out hosts by volume, within limits.** Eviction is fair-share per
-  sender (the authenticated token, else the peer address, else the source
-  label, always per tenant): the host that goes belongs to the sender most
-  past its reservation. Safe: a collector token with a reserved share
-  (`FENGARDE_LINEAGE_RESERVED_HOSTS`, `[<tenant>/]<sender id>=<hosts>`; a
-  pair without a tenant is the `default` tenant's)
-  while it holds no more than that share, against any number of other
-  identities, and any sender holding no more than an equal share of the
-  unreserved slots. Not safe: a sender holding more than its share can lose
-  ALL its pre-burst ancestry to another sender's burst (measured: a
-  collector with 8 000 hosts kept 0/8 000 parent links when it was quiet
-  during a 10 000-host burst and 1 000/8 000 when it kept shipping, with no
-  reservation or with only 5 000 reserved; 8 000/8 000 reserved at 8 000).
-  Colluding identities (several tokens, or several peer addresses on UDP
-  syslog, which can be spoofed; an IPv6 /64 holds many) split the
-  unreserved slots between them and the other senders. Reservations name
-  tokens, so they do not cover token-less input: token-less hosts behind one
-  forwarder share its address as one identity. Give collectors per-sender
-  tokens and reservations. That does not stop token-less or spoofed input
-  from splitting the unreserved slots. Path to yes, not built: count all
-  token-less identities as one sender.
+  sender, and the host that goes belongs to the sender most past its
+  reservation. A sender that ws1 verified (a per-sender token or a client
+  certificate) counts by itself. All the others, called token-less here,
+  count together as ONE sender, because a peer address or a source label can
+  be made up; they share that one part among themselves by peer address, else
+  source label, always per tenant. A token-less record never takes a place
+  from a verified sender. Safe in every order of arrival: a collector token
+  with a reserved share (`FENGARDE_LINEAGE_RESERVED_HOSTS`,
+  `[<tenant>/]<sender id>=<hosts>`; a pair without a tenant is the `default`
+  tenant's) while it holds no more than that share, against any number of
+  other identities; and any verified sender holding no more than its
+  reservation (if any) plus an equal share of the unreserved slots, where all
+  token-less senders together count as one sender. The memory guard applies
+  the same condition to lifetimes instead of hosts. Not safe:
+  - A verified sender holding more than that is safe from token-less senders
+    only for the hosts it holds BEFORE they fill the table (measured: a
+    collector with a token and 8 000 hosts, no reservation, then 10 000 hosts
+    from 10 000 addresses: 8 000/8 000 parent links kept; 0/8 000 before this
+    rule). When the token-less ones come first, as they can after a ws4
+    restart, or arrive mixed in, it gets its equal share and no more, and its
+    own hosts push each other out there: 5 000 slots and 0/8 000 links, as
+    before this rule. One host too many is enough: 5 000 hosts keep
+    5 000/5 000; 5 001 that send in turn keep 0/5 001. With 8 000 reserved it
+    keeps 8 000/8 000 in every order.
+  - A verified sender holding more than its share can lose ALL its pre-burst
+    ancestry to another VERIFIED sender's burst (measured: a collector with
+    8 000 hosts kept 0/8 000 parent links when it was quiet during a
+    10 000-host burst and 1 000/8 000 when it kept shipping, with no
+    reservation or with only 5 000 reserved; 8 000/8 000 reserved at 8 000).
+    Several colluding tokens split the unreserved slots with the others.
+  - Token-less senders are not protected from each other: many addresses (UDP
+    syslog addresses can be spoofed; an IPv6 /64 holds many) push out the
+    hosts of a token-less forwarder (measured: 0/3 000 links left after 10 000
+    addresses sent one host each). Token-less hosts behind one forwarder share
+    its address as one identity.
+  - **New with this rule (2026-12-24), and worse than before for token-less
+    senders:** verified senders that fill the table first leave the token-less
+    ones only the slots they hold at that moment, down to none. No attacker is
+    needed (measured: a token with 10 000 hosts, then an honest token-less
+    forwarder with 3 000 hosts: 0/3 000 parent links, 3 000/3 000 before).
+    That number does not grow back while those hosts are held, and held hosts
+    do not expire (a ws4 restart clears them). A token-less host without a slot
+    is refused or pushed out by the next one: its events are scored as usual,
+    but its alerts name no ancestors. How an operator sees it:
+    `lineage_tokenless_lost_total` counts every record refused and every
+    token-less host pushed out while verified senders hold hosts, and ws4 logs
+    one warning with that count, at most every 10 minutes.
+    `lineage_tokenless_refused_total` alone does not show it: with 100
+    token-less slots held it stays 0, because the forwarder's hosts push each
+    other out of those. `lineage_tokenless_hosts` is the number of slots held.
+
+  Give every collector a per-sender token, and a reservation to those with
+  many hosts. A deployment without any token works as before: with no verified
+  host held, the token-less senders have the whole table.
 - **Lose ancestry for good on a dropped host.** A dropped host comes back
   cold, and a child of any process started before the drop never links
   again. A returning host rejects a link when the child, or the parent
@@ -458,19 +504,23 @@ the highest measured memory, with its inputs). What a sender can still do to it:
   15 minutes just before the drop. The cost: a true parent whose start
   record arrives after the return, dated inside the covered time, never
   links either. These times are held for the last 32 768 dropped hosts,
-  shared out per sender: past the cap the oldest entry of the sender holding
-  the most is forgotten. A sender holding no more than an equal share keeps
-  its entries whatever another sender drops; one holding more can lose its
-  oldest down to that share (two senders: 20 000 entries fell to 16 384
-  after one other token's 200 000 drops). Colluding identities shrink the
-  share: about 32 768 of them dropping one host each (42 769 records from
-  distinct peer addresses, about 2 s) make the tracker forget a sender's
-  single entry. When that sender holds more, fewer make it forget its oldest
-  entry (22 769 for the oldest of 10 000; forgetting all 10 000 takes
-  65 535). The wrong-parent link is then possible again for a forgotten host.
-  Reservations do not apply to this table. Path to yes, not built: apply the
-  reserved shares to it too, and count all token-less identities as one
-  sender. Reconstructed links are never causal.
+  shared out like the hosts: all token-less senders count as one, their
+  entries never push out a verified sender's (before, 42 769 records from
+  distinct peer addresses, about 2 s, did), and a reservation covers the same
+  fraction of this table (8 000 of 10 000 hosts: 26 214 entries). Past the cap
+  the oldest entry of the sender most past its reserved entries is forgotten.
+  A verified sender holding no more than an equal share keeps its entries
+  whatever another sender drops; one holding more can lose its oldest down to
+  that share (two tokens, nothing reserved: 20 000 entries fell to 16 384
+  after the other's 200 000 drops; with 8 000 hosts reserved all 20 000 stay).
+  The same 16 384 are left when token-less entries filled the table first and
+  the 20 000 came after them; in the other order all 20 000 stay.
+  What remains: about 32 768 colluding TOKENS, each dropping one host, make
+  the tracker forget another token's single unreserved entry, and as many
+  token-less addresses do that to a token-less sender's, which is also
+  forgotten when verified senders' entries fill the table. The wrong-parent
+  link is then possible again for a forgotten host. Reconstructed links are
+  never causal.
 - **Blind its own hosts.** A sender's own records (clock steps, churn past
   the per-host caps) only ever affect hosts under its own key.
 
@@ -501,7 +551,9 @@ The following are **known** and **deferred** to later releases:
   it on with its own users, its own certificates and `make rotate-hardened`.
 - Multi-replica / HA is opt-in, not the default deployment. Redis Sentinel
   failover (`make ha-up`) is built and live-kill-tested (automatic promotion,
-  app-tier recovery with zero lost messages). 3-node OpenSearch HA ships in
+  every service resumes by itself, no acknowledged message lost from the bus in the
+  measured rounds, all nodes on one machine: `docs/reports/ha-recovery-2026-12-24.md`; replication is asynchronous,
+  so this is a measurement, not a guarantee). 3-node OpenSearch HA ships in
   the same compose profile and is now also live-kill-tested (2026-08-07,
   `services/ws3-indexer/storage/test_opensearch_ha_failover_live.py`: brought
   up the real 3-node cluster, `docker kill`'d `opensearch-1` directly,
@@ -781,6 +833,6 @@ release line only.
 | Version | Supported |
 |---------|-----------|
 | `main` (unreleased work) | ✅ |
-| v0.11.x (latest line) | ✅ |
-| v0.6.0 - v0.10.x | ❌ (superseded; upgrade to the latest v0.11.x) |
+| v0.13.x (latest line) | ✅ |
+| v0.6.0 - v0.12.x | ❌ (superseded; upgrade to the latest v0.13.x) |
 | < v0.6.0 | ❌ |

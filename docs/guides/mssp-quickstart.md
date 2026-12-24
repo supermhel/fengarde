@@ -106,12 +106,16 @@ own technical claims:
 - **OpenSearch's 3-node high-availability profile is live-kill-tested for write failover,
   not beyond it.** Node-death failover was proven live on 2026-08-11
   (`services/ws3-indexer/storage/test_opensearch_ha_failover_live.py`), as was Redis/Sentinel
-  failover. Not shown: behavior under longer outages, network partitions or rolling upgrades.
+  failover and a full restart after one ([report](../reports/ha-recovery-2026-12-24.md), 2026-12-24), with all nodes on
+  one machine. Not shown: behavior across separate hosts, under longer outages, network partitions or rolling upgrades.
   If uptime-under-failure is part of your customer promise, verify those yourself.
 - **WS-5 AI triage concurrency is bounded, not unlimited.** It runs a worker pool
   (`AI_MAX_WORKERS`, default 4) with a bounded queue (`AI_QUEUE_CAP`, default 4). Under heavy
   multi-tenant incident load the LLM is still the throughput ceiling for AI triage
   specifically (rule-based detection is unaffected).
+- **WS-5 AI triage is an optional helper whose quality is not proven.** All four models measured
+  miss the project's bar ([RESULTS.md](../../eval/llm_triage/RESULTS.md)). Do not promise its
+  verdicts to customers.
 
 ## Running this for customers today
 
