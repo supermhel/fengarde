@@ -146,13 +146,14 @@ This is a checklist, not a guard — nothing enforces it mechanically. If that
 turns out not to be good enough, the next fix is a real freshness check (e.g.
 extending `tools/check_lane_coverage.py`), not another paragraph here.
 
-- **Scorecard "accepted, not open work" wording is stale (flagged 2026-12-10):** the §1 hardening row
-  (`5a8e450`) still calls the remaining Scorecard alerts "accepted, not open work". The current per-check
-  picture, including the checks with a path to yes and the OSPS Baseline L1/L2 gaps, is the dated snapshot
-  [`docs/security/openssf-baseline-gap.md`](docs/security/openssf-baseline-gap.md) (2026-12-09, `2fa40983`).
-  The historical row is left as written; read it as history.
-  (SSOT split M2, 2026-12-16: that row, "CI (post-merge, 2026-07-19)", is now the log entry
-  [`2026-07-19-ci`](docs/status/log/2026-07-19-ci.md).)
+- **Scorecard alerts, current state (2026-12-24):** score 8.7/10 at `d44b1581` (public API). The checks below 10
+  are not written off as a block: each has its own status and path in
+  [`docs/security/openssf-baseline-gap.md`](docs/security/openssf-baseline-gap.md) (snapshot 2026-12-09), and the
+  Silver badge criteria in
+  [`docs/security/best-practices-silver-review.md`](docs/security/best-practices-silver-review.md). History: the
+  July entry [`2026-07-19-ci`](docs/status/log/2026-07-19-ci.md) calls the then 19 alerts "accepted, not open
+  work"; that no longer holds. The entry stays as written (the log is append-only) and is corrected by
+  [`2026-12-24-scorecard-wording`](docs/status/log/2026-12-24-scorecard-wording.md).
 - **Open decision, not made:** whether to rewrite git history to purge the strategy review removed in `b037962`
   (2026-07-29); rewriting shared history needs explicit sign-off. Detail in the log entry
   `2026-07-29-doc-debt-strategy-review-near-miss`.

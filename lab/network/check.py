@@ -292,7 +292,8 @@ def too_late(later: list) -> str:
 
 def check(run: Path, simulated: bool = False) -> tuple:
     """``(problems, suricata_problems)``; no problem in the first list means complete."""
-    mode = json.loads((run / "raw" / "metadata.json").read_text(encoding="utf-8"))["mode"]
+    meta = json.loads((run / "raw" / "metadata.json").read_text(encoding="utf-8"))
+    mode = meta["mode"]
     problems, data, convs = recording_problems(run)
     zeek, zeek_bad = reading(run, "zeek")
     suricata, suricata_bad = reading(run, "suricata")
@@ -326,8 +327,10 @@ def check(run: Path, simulated: bool = False) -> tuple:
         for log in logs:
             if log.is_file():
                 shutil.copyfile(log, folder / log.name)
-        (folder / "network-truth.json").write_text(
-            json.dumps(pt.truth_document(data, convs, simulated), indent=1) + "\n", encoding="utf-8")
+        doc = pt.truth_document(data, convs, simulated)
+        if "label" in meta:   # the run's own description; the grader refuses a real recording without it
+            doc["label"] = meta["label"]
+        (folder / "network-truth.json").write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
         _seal(folder, SUMS, list(folder.iterdir()))
     if recorded and zeek is None:
         suricata_bad.append("no Suricata folder for the grader: it needs Zeek's conn.log")
