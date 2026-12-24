@@ -14,7 +14,7 @@ WS-1 Collectors ─raw.events─▶ WS-2 Normalization ─normalized.events─�
 WS-8 Correlation ◀─alerts (2nd consumer group)── multi-tactic entity tracks ─incidents─▶ WS-3
                     └─ incident.graph (typed causal DAG, v2) ─▶ WS-3 (persists + serves; dashboard renders it)
 WS-9 Resolver ◀─alerts (3rd consumer group, entity extraction)── entity.updates ─▶ WS-3 (persists + serves `GET /entities/{id}`)
-WS-10 Sealer ◀─seal.leaves── WS-3 ─▶ signed seal.checkpoints / seal.receipts ─▶ WS-3 (indexes them)
+WS-3 Indexer ─seal.leaves─▶ WS-10 Sealer ─signed seal.checkpoints + seal.receipts─▶ WS-3 (indexes them)
 WS-7 Dashboard ◀── HTTP only (nginx → WS-3's triage/report/rules/incidents/entities/evidence API + WS-6's inventory API), never the bus
 ```
 

@@ -61,6 +61,7 @@ repository:
   documentation:
     contributing-guide: https://github.com/supermhel/fengarde/blob/main/CONTRIBUTING.md
     security-policy: https://github.com/supermhel/fengarde/blob/main/SECURITY.md
+    dependency-management-policy: https://github.com/supermhel/fengarde/blob/main/CONTRIBUTING.md#dependencies
     governance: https://github.com/supermhel/fengarde/blob/main/GOVERNANCE.md
     review-policy: https://github.com/supermhel/fengarde/blob/main/GOVERNANCE.md#merge-policy-while-there-is-a-single-maintainer
   license:
@@ -93,16 +94,13 @@ repository:
   security:
     assessments:
       self:
-        evidence: https://github.com/supermhel/fengarde/blob/main/SSOT.md
-        date: "2026-12-16"
-        name: SSOT.md section 2 (proven vs. claim)
+        evidence: https://github.com/supermhel/fengarde/blob/main/docs/security/threat-assessment.md
+        date: "2026-12-24"
+        name: Threat assessment
         comment: |
-          The repo's own honesty discipline: every gate/measurement is marked
-          proven-by-execution or claim, and fabricated history is labeled
-          (eval/trend.jsonl keeps its pre-fix fabricated pilot row with its
-          own comment block rather than deleting it). This is the project's own
-          status record, not an outside audit; the date is the last change to
-          section 2.
+          The project's own assessment of main at d44b1581, not a penetration test
+          or an outside audit. It is renewed for each release (changelog.d/README.md,
+          Release). Proven and unproven claims are listed in SSOT.md section 2.
       third-party:
         - evidence: https://api.securityscorecards.dev/projects/github.com/supermhel/fengarde
           date: "2026-12-24"

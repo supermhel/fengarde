@@ -7,3 +7,4 @@
 - Corrected out-of-date lines: the supported versions and health port in `SECURITY.md`, the parser count, the sealer in
   `docs/design/architecture.md`, two lines of the gap analysis. `benchmark/methodology.md` now says that its statement
   coverage figure of 2026-10-14 was not reproduced.
+- `SECURITY-INSIGHTS.yml` names the threat assessment as the self-assessment and links the dependency rules.
