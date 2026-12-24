@@ -294,6 +294,23 @@ def test_shared_key_lookup_stops_at_the_first_foreign_incident():
     check(Holders.seen <= 2, f"{Holders.seen} holders looked at, one is enough")
 
 
+def test_shared_key_lookup_passes_over_holders_of_our_own_alerts():
+    """An incident that holds only alerts of ours (the same alerts on another track) does not make a
+    key foreign, and must not end the lookup either: the foreign holder comes after it. Both lookups
+    are checked: a key of our own member, and the ancestor of one."""
+    me, ancestor = "a" * 16, "b" * 16
+    side = {"x1": {"causal_keys": [["flow", "self", "h1", "observed"]],
+                   "lineage": [me, [[ancestor, "observed"]], "observed"]}}
+    ours, other = frozenset({"x1"}), frozenset({"y1"})
+    for what, k in (("own key", ("acme", "flow", "h1")), ("ancestor", ("acme", "rproc", ancestor))):
+        for holders, want in (({"twin": ours, "foreign": other}, frozenset({k[1:]})),
+                              ({"twin": ours}, frozenset())):
+            c = _replica(None, shared=False, wc=DequeWindowCounter())
+            c._key_holders[k] = dict(holders)
+            got = c._register_causal_keys("acme", "mine", side)
+            check(got == want, f"{what}, held by {list(holders)}: foreign keys {set(got)}, expected {set(want)}")
+
+
 def main():
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):
