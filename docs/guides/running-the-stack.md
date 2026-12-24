@@ -180,6 +180,25 @@ German and English, light and dark, phone widths. Sign-in accepts an MFA code
 and says which host it talks to, whether the sign-in service answers, and warns
 on plain HTTP. What each role may do is listed on the sign-in page.
 
+If you open the page before the stack is up, it reports that the sign-in service is
+not reachable and asks again every 2 seconds. New alerts appear by themselves; the page
+asks for them every 10 seconds.
+
+The burst of `make demo` carries the current time, so its alert is in every time range
+of the console: visible 20-21 s after `docker compose up -d` on a shared cloud machine
+(`docs/reports/first-alert-2026-12-24-cloud.md`). To send another burst later (needs the
+demo stack running):
+
+```sh
+docker compose -f infra/docker-compose.yml run --rm devkit-feeder
+```
+
+**Installs first started before
+[PR #404](https://github.com/supermhel/fengarde/pull/404)** can lack alerts from their
+first seconds: the stream clean-up could remove them before `ws3-indexer` had read them.
+Those alerts do not come back; their events are stored under `events-*`. The demo events
+of that time are dated June 2025, outside the console's longest range of 30 days.
+
 | | |
 |---|---|
 | ![Alarms](../img/console-alarms.png) | ![Incidents](../img/console-incidents.png) |

@@ -1,0 +1,4 @@
+# Control: the same healthcheck without the fix (start_period back to Docker's default of 0).
+services:
+  opensearch:
+    healthcheck: { start_period: 0s }

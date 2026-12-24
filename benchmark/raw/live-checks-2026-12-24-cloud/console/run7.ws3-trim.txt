@@ -1,0 +1,4 @@
+{"ts": "2026-12-24T08:03:38Z", "level": "info", "service": "ws3-indexer", "trace_id": "-", "msg": "trimmed acked stream entries", "topic": "raw.events", "trimmed": 21}
+{"ts": "2026-12-24T08:03:38Z", "level": "info", "service": "ws3-indexer", "trace_id": "-", "msg": "trimmed acked stream entries", "topic": "normalized.events", "trimmed": 16}
+{"ts": "2026-12-24T08:03:38Z", "level": "info", "service": "ws3-indexer", "trace_id": "-", "msg": "trimmed acked stream entries", "topic": "ai.requests", "trimmed": 1}
+{"ts": "2026-12-24T08:03:39Z", "level": "info", "service": "ws3-indexer", "trace_id": "-", "msg": "trimmed acked stream entries", "topic": "assets.updates", "trimmed": 2}
