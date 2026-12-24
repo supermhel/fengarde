@@ -275,38 +275,39 @@ from `siemens_netsyslog` and `ruggedcom_ros`. The checker does not test the sche
 
 ### 2.7 The strict test in count mode, 2026-12-24 (WP1, WP4)
 
-- **Commit:** `a53149d` plus the test. The events are the same as on `d44b158`, where the server run below was made.
-  **Method:** `tools/test_ocsf_strict.py` over the same corpus, against the vendored subset. Errors are counted, not only affected events. The numbers per attribute are in `tools/ocsf_strict_counts.json`,
-  and the gate fails when one rises.
-- **Result: 0 of 1245 events pass; 7579 errors.** Nothing about the events changed: the unchanged `measure_gaps.py` still
+- **Commit:** `d391b03b` plus the test, after an outside review of the first version.
+  **Method:** `tools/test_ocsf_strict.py` over the same corpus, against the vendored subset. Errors are counted, not only affected
+  events. The numbers per attribute are in `tools/ocsf_strict_counts.json`, and the gate fails when one rises.
+- **Result: 0 of 1245 events pass; 8073 errors.** The first version counted 7579; the other 494 are the two activity
+  columns, which it did not have. Nothing about the events changed: the unchanged `measure_gaps.py` still
   gives the 2026-12-23 results on this commit, attribute by attribute.
 
-| Source | Events | Errors | `unknown_attribute` | `required_missing` | `enum_violation` | `class_mismatch` | `type_uid_mismatch` | `constraint_failed` | `profile_undeclared` | `activity_name_missing` |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `active_directory` | 100 | 500 | 300 | 100 | 0 | 0 | 0 | 100 | 0 | 0 |
-| `cef` | 12 | 48 | 36 | 12 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `cisco_asa` | 71 | 213 | 213 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `cloudtrail` | 55 | 232 | 165 | 55 | 0 | 0 | 0 | 12 | 0 | 0 |
-| `db_audit` | 29 | 116 | 87 | 0 | 0 | 0 | 0 | 29 | 0 | 0 |
-| `dns_query` | 52 | 364 | 156 | 0 | 104 | 52 | 52 | 0 | 0 | 0 |
-| `generic_syslog` | 1 | 11 | 4 | 0 | 4 | 1 | 1 | 0 | 1 | 0 |
-| `inventory_diff` | 1 | 10 | 4 | 1 | 3 | 1 | 1 | 0 | 0 | 0 |
-| `k8s_audit` | 2 | 8 | 6 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `linux_ssh` | 26 | 130 | 78 | 26 | 0 | 0 | 0 | 26 | 0 | 0 |
-| `m365_audit` | 1 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `mail_gateway` | 1 | 4 | 3 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `mcp_agent` | 65 | 260 | 195 | 65 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `modbus_anomaly` | 4 | 12 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `n8n_audit` | 1 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `opcua_audit` | 7 | 31 | 21 | 5 | 0 | 0 | 0 | 5 | 0 | 0 |
-| `ruggedcom_ros` | 1 | 4 | 3 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `siemens_netsyslog` | 1 | 4 | 3 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `suricata_eve` | 136 | 934 | 408 | 136 | 174 | 87 | 87 | 0 | 0 | 42 |
-| `sysmon` | 256 | 1714 | 911 | 286 | 174 | 87 | 87 | 56 | 113 | 0 |
-| `vmware_vsphere` | 18 | 72 | 54 | 18 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `windows_eventlog` | 83 | 526 | 263 | 90 | 88 | 38 | 38 | 9 | 0 | 0 |
-| `zeek_json` | 322 | 2380 | 966 | 322 | 526 | 263 | 263 | 0 | 0 | 40 |
-| **all** | **1245** | **7579** | **3894** | **1121** | **1073** | **529** | **529** | **237** | **114** | **82** |
+| Source | Events | Errors | `unknown_attribute` | `required_missing` | `enum_violation` | `class_mismatch` | `type_uid_mismatch` | `activity_mismatch` | `activity_ambiguous` | `constraint_failed` | `profile_undeclared` | `activity_name_missing` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `active_directory` | 100 | 599 | 300 | 100 | 0 | 0 | 0 | 99 | 0 | 100 | 0 | 0 |
+| `cef` | 12 | 58 | 36 | 12 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 |
+| `cisco_asa` | 71 | 284 | 213 | 0 | 0 | 0 | 0 | 71 | 0 | 0 | 0 | 0 |
+| `cloudtrail` | 55 | 263 | 165 | 55 | 0 | 0 | 0 | 0 | 31 | 12 | 0 | 0 |
+| `db_audit` | 29 | 145 | 87 | 0 | 0 | 0 | 0 | 29 | 0 | 29 | 0 | 0 |
+| `dns_query` | 52 | 364 | 156 | 0 | 104 | 52 | 52 | 0 | 0 | 0 | 0 | 0 |
+| `generic_syslog` | 1 | 12 | 4 | 0 | 4 | 1 | 1 | 1 | 0 | 0 | 1 | 0 |
+| `inventory_diff` | 1 | 11 | 4 | 1 | 3 | 1 | 1 | 1 | 0 | 0 | 0 | 0 |
+| `k8s_audit` | 2 | 8 | 6 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `linux_ssh` | 26 | 155 | 78 | 26 | 0 | 0 | 0 | 25 | 0 | 26 | 0 | 0 |
+| `m365_audit` | 1 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `mail_gateway` | 1 | 4 | 3 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `mcp_agent` | 65 | 325 | 195 | 65 | 0 | 0 | 0 | 65 | 0 | 0 | 0 | 0 |
+| `modbus_anomaly` | 4 | 12 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `n8n_audit` | 1 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `opcua_audit` | 7 | 36 | 21 | 5 | 0 | 0 | 0 | 0 | 5 | 5 | 0 | 0 |
+| `ruggedcom_ros` | 1 | 5 | 3 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
+| `siemens_netsyslog` | 1 | 5 | 3 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
+| `suricata_eve` | 136 | 934 | 408 | 136 | 174 | 87 | 87 | 0 | 0 | 0 | 0 | 42 |
+| `sysmon` | 256 | 1833 | 911 | 286 | 174 | 87 | 87 | 119 | 0 | 56 | 113 | 0 |
+| `vmware_vsphere` | 18 | 72 | 54 | 18 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `windows_eventlog` | 83 | 562 | 263 | 90 | 88 | 38 | 38 | 36 | 0 | 9 | 0 | 0 |
+| `zeek_json` | 322 | 2380 | 966 | 322 | 526 | 263 | 263 | 0 | 0 | 0 | 0 | 40 |
+| **all** | **1245** | **8073** | **3894** | **1121** | **1073** | **529** | **529** | **458** | **36** | **237** | **114** | **82** |
 
 **Events affected, compared with 2026-12-23.** Every difference comes from the checker, none from the events:
 
@@ -318,18 +319,40 @@ from `siemens_netsyslog` and `ruggedcom_ros`. The checker does not test the sche
 | `profile_undeclared` | 113 | 114 | `generic_syslog`: in the Base Event `actor` belongs to the `host` profile |
 | `constraint_failed` | not checked | 237 | new check, "at least one of": 3002 without `service` or `dst_endpoint` (143), Sysmon processes without an id (56), 6005 without a database (29), windows 1008 and 3003 (9) |
 | `activity_name_missing` | not checked | 82 | new check (WP0 table): 4001/99 from `suricata_eve` (42) and `zeek_json` (40) without the source's own name |
+| `activity_mismatch` | not checked | 458 | new check: the WP0 table gives the event another activity, for example 3002/4 that becomes 3002/1 |
+| `activity_ambiguous` | not checked | 36 | new check: the table splits the pair and the event does not say which part it is: `cloudtrail` 6003/2 (31), `opcua_audit` 3002/1 (5) |
 
 For the 38 `windows_eventlog` events in moving classes the class also differs from 2.3: 1002 goes to 1008, 1009, 3003 or
 201004 and 3003 to 3004, 3006 or 3007, where `measure_gaps.py` used 1007 and 3007 for all. New checks without a hit
 today: number ranges, text lengths, null in a required attribute, unknown profiles, `metadata.version`.
 
-**`activity_id` 99.** The 82 events are recorded, not accepted: the gate fails on one more, in any parser. They need a
-name before zero-error mode (WP7); WP1 changes no parser.
+**`activity_id` 99.** The 82 events are recorded, not accepted. They need a name before zero-error mode (WP7); WP1
+changes no parser. The gate fails when one more *corpus* event has 99 without a name, in any parser. It does not see an
+event kind that has no event in the corpus: a parser can gain a new nameless 99 and stay green.
+
+**What the gate sees, and what it does not.** It sees the 1245 corpus events. They cover 49 of the 94 (source, class,
+activity) pairs of the WP0 table; for the other 45 nothing is checked, and each run lists them. The way to
+close this is a corpus event for each pair, at the latest when WP5 moves its row; nothing enforces that yet. For the
+pairs it sees:
+
+- An event must have a pair that the table gives its source: today's, or the proposed one once its row is named in
+  `MOVED_ROWS`. Any other pair is an error (`pair_not_in_table`), so DNS sent to 4001, or to 4003/6, turns the gate red.
+- The record holds the number of events per pair. Events that leave a pair for one that their row does not give them turn
+  the gate red, even when their errors fall: failed logons (3002/4) cannot become logoffs (3002/2).
+- `--record` and `--guard` compare with the record on `main`, not with the file in the working tree. Every number above
+  `main`'s needs an entry with a reason in `raised`, and that log only grows. The guard runs in the gate tier
+  `eval-gates`, which has the history; until this is on `main` it has nothing to compare with. Whether a reason is a good
+  one, the reviewer decides.
+- Not seen: which events of a split pair move (`cloudtrail` 6003/2: reads stay, unknown actions become 99); two groups of
+  the same size that swap places; an error traded for the same one in another event of the same parser.
 
 **Cross-check with `ocsf-server`** (one run by hand in Docker, 2026-12-24, server commit `b573f347`): both validators
-report the same errors, kind and path, on all 1791 cases: the 1245 events as emitted, the 529 moving events in their WP0
-class, and the 17 planted faults. The same holds with the full official export in place of the subset. Two differences are
-intended: the server accepts 99 without a name, and it only warns about an older `metadata.version`.
+report the same errors, kind and path, on all 1793 cases: the 1245 events as emitted, the 529 moving events in their WP0
+class, 18 planted faults, and one malformed address that both accept. The same holds with the full official export in
+place of the subset. Three differences are intended: the server accepts 99 without a name, it accepts a null where one of
+several attributes is needed (`constraint_null` here, for example `service: null` on a logon), and it only warns about an
+older `metadata.version`. The server does not know the WP0 table, so it says nothing about the class, activity and pair
+checks.
 
 A one-off probe (its script is not in the repository) sent 18,000 randomly damaged events the same way: 17,906 identical
 verdicts. On 88 the server gave none, it answers 500 when an enum attribute holds an object or a very long text
@@ -339,6 +362,8 @@ Limits.
 **Limits.**
 - The limits of 2.6 hold for the corpus. The WP0 table gives two classes for `cisco_asa` 4001/7; no corpus event has that
   pair, and the test reports one instead of guessing.
+- The form of a value is not checked, here or in the server, although the schema has patterns: `999.1.2.3` passes as an
+  address. All 1747 corpus values whose type has a pattern match it today (checked once, not in the gate).
 - Not checked by our validator, but by the server: names inside `observables`, and the sibling names of enum arrays. No
   corpus event has either.
 - In that run the server was built without its Dockerfile's `apk` steps (the host was blocked). The nightly job
@@ -386,8 +411,9 @@ meaning. Conversely, the caption check does not see a missing `user`. The gate t
    - S6's caption test runs next to it, and its deviation set and `source_mismatches` must both be empty (L3).
    - While WP2-WP5 are in flight, the gate runs in **count mode**: per-kind error counts are pinned and may only fall.
      This is the ratchet pattern the twin uses, so every WP lands without waiting for the rest.
-2. **Cross-check layer**: CI job `ocsf-server-crosscheck`, Docker, nightly and on any PR that touches `parsers/` or
-   `contracts/`.
+2. **Cross-check layer**: CI job `ocsf-server-crosscheck`, Docker, nightly and on any PR that touches `parsers/`, the
+   vendored schema (`contracts/ocsf/`) or the tools of this section. (First planned for all of `contracts/`; narrowed on
+   2026-12-24, because a detection rule cannot change the result.)
    - It builds `ocsf/ocsf-server` from a **pinned commit**, loads the same vendored compiled schema, and POSTs every
      corpus event to `/api/v2/validate`.
    - The job fails if the server reports any error, or if the server and the gate layer disagree about any event.

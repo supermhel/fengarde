@@ -22,8 +22,14 @@ the categories are left out.
 
 The official server writes JSON keys in an order that is not fixed, so the bytes changed.
 
-- **Data types: the same content, proven.** With its keys put in another order, the 2026-12-24 file has exactly the
-  sha256 of 2026-12-04.
+- **Data types: the same content, proven.** Written without spaces and in the key order below, the 2026-12-24 content has
+  exactly the sha256 of 2026-12-04. `tools/test_ocsf_strict.py` repeats this from the vendored file on every run
+  (`types_2026_12_04` in `tools/ocsf_schema_pin.py`).
+  - Types: `boolean_t`, `float_t`, `integer_t`, `json_t`, `long_t`, `string_t`, `bytestring_t`, `datetime_t`, `email_t`,
+    `file_hash_t`, `file_name_t`, `file_path_t`, `hostname_t`, `ip_t`, `mac_t`, `port_t`, `process_name_t`,
+    `resource_uid_t`, `subnet_t`, `timestamp_t`, `url_t`, `username_t`, `uuid_t`, `reg_key_path_t`.
+  - Keys inside each type: `values`, `type`, `description`, `url`, `range`, `regex`, `extension`, `references`,
+    `extension_id`, `caption`, `max_len`, `type_name`, `observable`.
 - **Export: the same for FENGARDE's events, not proven beyond them.** `measure_gaps.py` with the 2026-12-24 files gives
   exactly the committed results of 2026-12-04 (on `c77b5fb2`) and 2026-12-23 (on `891030c6`), attribute by attribute.
   Whoever still has the file of 2026-12-04 can settle it: `python tools/ocsf_schema_pin.py --from-files EXPORT

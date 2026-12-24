@@ -105,7 +105,7 @@ event each without `user`). The proposed class and activity per event kind is in
 [the WP0 table](../docs/design/proposals/2026-12-ocsf-conformance/wp0-mapping.md),
 accepted by the owner on 2026-12-23; the rebuild follows after the next release.
 
-The gate counts these errors per parser and attribute (`tools/test_ocsf_strict.py`, 7579 on 2026-12-24, still 0 of 1245
+The gate counts these errors per parser and attribute (`tools/test_ocsf_strict.py`, 8073 on 2026-12-24, still 0 of 1245
 events pass) and fails when a number rises. An `activity_id` 99 needs the source's own name in `activity_name`; 82
 Suricata and Zeek 4001 events without one are recorded there.
 

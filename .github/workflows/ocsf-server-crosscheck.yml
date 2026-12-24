@@ -15,7 +15,7 @@ on:
   pull_request:
     paths:
       - "services/ws2-normalization/parsers/**"
-      - "contracts/**"
+      - "contracts/ocsf/**"
       - "tools/ocsf_server_crosscheck.py"
       - "tools/ocsf_schema_pin.py"
       - "tools/test_ocsf_strict.py"

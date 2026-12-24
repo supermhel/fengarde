@@ -104,7 +104,9 @@ Now edit `acme_firewall.py`. The key pieces of a parser are:
 - The output validates: `shared.ocsf.validate(event) == []`.
 - An `activity_id` of 99 (Other) comes with the source's own name in `activity_name`.
 - No strict OCSF 1.10.0 error is added without being recorded (`tools/test_ocsf_strict.py`). Every parser still has some
-  from `base_event()`, so a new one needs `python tools/test_ocsf_strict.py --record --reason "<why>"`.
+  from `base_event()`, so a new one needs `python tools/test_ocsf_strict.py --record --reason "<why>"`. The reason is
+  compared with `main` and stays in the record. The mapping table is frozen, so a new source is not in it: its events are
+  recorded as `pair_not_in_table` until the owner accepts rows for it.
 
 ### Edit 2 — register the parser
 
