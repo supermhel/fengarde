@@ -117,7 +117,34 @@ kernel 6.18.44, Docker Engine 29.10.2, Compose 5.8.1. Recipe at commit `fe6738a5
 A complete Windows recording with the kit in `lab/windows`: 82 planned process links in four different attacks. Together
 that would be 118 links, and at most 5 of them may be wrong. The network half does not have to be recorded again.
 
-## The files
+## The files, and how to check the result
 
-33 files, 10 MB. They will be public in this repository after a check of what is in them; until then only their
-checksums are here. A copy was handed to the owner on the same day.
+The owner decided that the files of this recording are public. All 33 are in one archive,
+[`network-recording-attempt-1.tar.xz`](network-recording-attempt-1.tar.xz) (319,508 bytes, 10 MB unpacked), with
+[its own SHA-256](network-recording-attempt-1.tar.xz.sha256). The
+[checksums of the single files](network-recording-attempt-1.sha256) are the ones published before anybody looked at a
+result; they have not changed since.
+
+This unpacks the archive, compares every file with those checksums and runs the grader again. It needs Linux with
+Python 3 and PyYAML, no Docker. Run it in the main folder of the repository:
+
+```sh
+(cd docs/reports && sha256sum -c network-recording-attempt-1.tar.xz.sha256) &&
+mkdir -p lab/network/runs &&
+tar -xJf docs/reports/network-recording-attempt-1.tar.xz -C lab/network/runs &&
+(cd lab/network/runs/20261224T191917Z-capture &&
+ grep '^[0-9a-f]' ../../../../docs/reports/network-recording-attempt-1.sha256 | sha256sum -c --quiet) &&
+python eval/real/storyline_gate.py \
+  --network lab/network/runs/20261224T191917Z-capture/20261224T191917Z-capture-zeek \
+  --network lab/network/runs/20261224T191917Z-capture/20261224T191917Z-capture-suricata \
+  --out /tmp/network-recording-grade.json
+```
+
+Tried in a clean clone on 2026-12-24: it gives the same figures, and the result file was the same byte for byte as
+that of the first run. A later version of FENGARDE may give others.
+
+**What was checked before the files went public.** The only IP addresses are the six of the lab network. The five MAC
+addresses are made up by Docker, and all DNS names have the form of the plan. No name, address or id of the machine or
+of a person was found. Every byte of the packet file was assigned to a field, and none is left over. Readable strings
+of six or more characters lie in three places only: in DNS names (15,564), in packet headers (497), or across the last
+two bytes of a DNS answer, the lab address `10.213.53.53`, and the next packet's record header (42).
