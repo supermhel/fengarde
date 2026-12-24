@@ -203,10 +203,13 @@ Read these before you quote a result.
 - **Synthetic data.** The one-minute path, the twin storylines, the scorecard and the causal-link gate
   all run on data written by the project. No number on this page comes from real production traffic;
   [SSOT.md](../../SSOT.md) says which fixtures are real captures and which are derived.
-- **Laptop-scale capacity.** Every throughput number was measured on one contended laptop (Intel
+- **Laptop-scale capacity.** Throughput was measured on one contended laptop and on GitHub-hosted
+  4-vCPU CI runners, never on server hardware. On the laptop (Intel
   i5-8365U, 8 vCPU, 7.9 GB Docker VM): about 150 events/s for 12 minutes with one detection replica (event-path lag flat only for the
   first 6 minutes, so not a flat hold), 100
-  events/s sustained with three. Nothing is extrapolated to other hardware; see
+  events/s sustained with three. On the CI runners (two WS-2 and three detection replicas), one run
+  held its whole 100-800 events/s ramp, the other held through 1,200 events/s and not at 1,600, and a
+  12-minute soak at 500 events/s held on both. Nothing is extrapolated to other hardware; see
   [`docs/guides/sizing.md`](sizing.md) and [`benchmark/loadtest.md`](../../benchmark/loadtest.md).
 - **Evidence is rebuilt, not sealed as a whole: only sealed blocks are checked against the seal.** The evidence package is built
   from the store on each request. Since ADR-013 WP-4 it is v2: each alert and event block that WS-10 has
