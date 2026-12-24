@@ -382,7 +382,9 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
 - `FENGARDE_API_KEY`, `FENGARDE_REQUIRE_AUTH`, `FENGARDE_RBAC_DB`,
   `FENGARDE_ADMIN_PASSWORD` — auth (see SECURITY.md §2).
 - `FENGARDE_SESSION_BACKEND` (memory|redis) and `FENGARDE_SESSION_SECRET`
-  (required non-empty for the redis session backend — signing).
+  (required non-empty for the redis session backend — signing). A session's
+  Redis key is `fengarde:session:` + SHA-256 of its token; Redis never gets the
+  token.
 - `INVENTORY_URL` (default `http://ws6-inventory:8000`), `INVENTORY_API_KEY` —
   target of the admin add-device route (`inventory_write.py`).
 - Startup pre-creates today's `reports-*` index so the first report on a fresh

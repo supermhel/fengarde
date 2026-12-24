@@ -143,7 +143,10 @@ with actual per-user identity and roles:
   `RedisSessionStore` HMAC-signs every session row it writes and rejects any
   row it reads back without a valid signature — so a process that can write
   to Redis directly (but doesn't hold this secret) cannot forge an
-  authenticated session. Unset = `RedisSessionStore` **refuses to start**
+  authenticated session. The signature covers the row's key, so a signed row
+  counts only for its own session, and that key holds the SHA-256 of the
+  session token, never the token: reading Redis gives no usable session.
+  Unset = `RedisSessionStore` **refuses to start**
   (fail loud, not a silent unsigned fallback); the default `memory` session
   backend does not need it. Generate a high-entropy value and keep it
   identical across every replica sharing the Redis session store — a
@@ -363,7 +366,9 @@ accepted surface:
 
 - They expose **aggregate counters/gauges only** (per-service produced/dropped/shed
   counts, rule-health series like `rule_last_fired_timestamp:<id>` /
-  `rule_never_fired:<id>`, flow/health metrics). No tenant data, no event/PII
+  `rule_never_fired:<id>`, flow/health metrics). WS-1 says how many syslog
+  senders it tracks, the largest one's share of the events and how many hit the
+  rate limit, without an address. No tenant data, no event/PII
   content, no write surface — an unauthenticated reader can learn *that* traffic
   exists and roughly *how much*, nothing about *what* it contains.
 - `/ready`, on the same port and equally open, names the topics whose messages wait for a dependency, for
@@ -375,6 +380,11 @@ accepted surface:
   Compose/internal network where Prometheus lives, and never publish it to
   untrusted networks. The payload itself is aggregate counters/gauges only —
   no tenant data and no write surface.
+- **One setting widens this:** `SYSLOG_METRICS_PER_SOURCE=1` on `ws1-collectors`
+  (off by default, logged as a warning at start) adds the senders' addresses to
+  the JSON `/metrics`, for everyone who can reach the port. Turn it on to find a
+  loud sender, then off again. While events are shed (no spool set, or a full
+  one), the service's own log names a sender too.
 - Authenticating it would break the intended consumption pattern: Prometheus
   scrapes `/metrics/prom` with plain HTTP, and the monitoring/rule-health
   dashboards rely on that.
