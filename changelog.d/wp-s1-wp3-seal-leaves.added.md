@@ -16,8 +16,8 @@
   - The sealer keeps its tree on disk (`services/ws10-sealer/tile_store.py`): `nodes.bin` beside `leaves.bin`
     holds the tree's interior hashes, rebuilt from the leaves at open if it is missing or wrong, and checkpoints
     are read back from their file. Its memory stays flat however long it runs (about 20 MiB per tenant for the
-    dedupe window); disk grows by 64 bytes per leaf and every start re-verifies every leaf (4 to 8 s per
-    million on a development laptop). So sealing is on in the homelab profile too. Tests: `services/ws10-sealer/test_tile_store.py`.
+    dedupe window); disk grows with every leaf and every start re-verifies every leaf (cost:
+    `docs/guides/sizing.md`, Sealing). So sealing is on in the homelab profile too. Tests: `services/ws10-sealer/test_tile_store.py`.
   - Tests: `services/ws3-indexer/test_seal.py` (in the gate) runs WS-3, the real WS-10 service with an Ed25519
     key and WS-3 again on one memory bus: every stored event and alert verifies against a signed checkpoint
     by inclusion proof, a triaged alert still does, a document changed to content no sealed version had does

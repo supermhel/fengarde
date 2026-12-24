@@ -20,8 +20,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import sys
-import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -33,6 +33,7 @@ from shared import sealing  # noqa: E402
 import insecure_test_signer as its  # noqa: E402
 import log_store  # noqa: E402
 import sealer as sl  # noqa: E402
+from fault_disk import close_logs, temp_store  # noqa: E402
 
 FAILS: list[str] = []
 
@@ -85,7 +86,7 @@ class StubRealSigner:
         raise AssertionError("not used")
 
 
-with tempfile.TemporaryDirectory() as td:
+with temp_store() as td:
     root = Path(td)
 
     # --- 0. the test-signer guard ---------------------------------------------
@@ -110,11 +111,10 @@ with tempfile.TemporaryDirectory() as td:
     ok = sl.Sealer(root / "guard", sl.KeyMap(real, its.verifier()))
     check(ok.allow_test_signer is False, "a non-test signer starts without the flag")
     ok.keys = make_keys(K1)                        # swapped in after the startup check
-    ok.append("t1", [b"x"], T0)
-    msg = raises(sl.TestSignerRefused, ok.checkpoint, "t1", T0)
+    msg = raises(sl.TestSignerRefused, ok.append, "t1", [b"x"], T0)
     check(msg is not None, f"a test signer swapped in later is refused at signing time ({msg})")
-    check(not (log_store.tenant_dir(root / "guard", "t1") / "checkpoints.jsonl").exists(),
-          "no checkpoint file was written by the refused signer")
+    check(not log_store.tenant_dir(root / "guard", "t1").exists(),
+          "no tail record, and so no log, was written by the refused signer")
     check(its.InsecureTestSigner(b"a").key_id != its.InsecureTestSigner(b"b").key_id, "distinct test keys, distinct ids")
     check(raises(ValueError, its.InsecureTestSigner, b"") is not None, "an empty test secret is rejected")
 
@@ -165,6 +165,7 @@ with tempfile.TemporaryDirectory() as td:
     check(raises(ValueError, sl.Sealer, root, make_keys(K1), every_ms=0) is not None, "zero interval rejected")
 
     # a restart with uncovered leaves: due at once
+    p.tenant("t1").sync()
     p2 = fresh(root / "policy", every_leaves=10)
     check(p2.pending("t1") == 2 and p2.due("t1", 1), "leaves recovered after a restart are due at once, whatever the clock")
     # checkpoint time never goes backwards, even if the clock does
@@ -227,7 +228,7 @@ with tempfile.TemporaryDirectory() as td:
         def go(d: Path):
             lines = (d / "checkpoints.jsonl").read_text().splitlines()
             lines = fn(lines)
-            (d / "checkpoints.jsonl").write_text("".join(x + "\n" for x in lines))
+            (d / "checkpoints.jsonl").write_bytes("".join(x + "\n" for x in lines).encode())
         return go
 
     def set_body_field(i, field, value, resign=None):
@@ -275,18 +276,19 @@ with tempfile.TemporaryDirectory() as td:
         return lines
     msg = tampered("size-back", edit_cp(size_back))
     check(msg is not None and "backwards" in msg, f"a later checkpoint going back in size only is refused ({msg})")
-    msg = tampered("list-body", edit_cp(lambda ls: ls + [json.dumps({"body": "[1]", "sig": "00"})]))
+    msg = tampered("list-body", edit_cp(lambda ls: [ls[0], json.dumps({"body": "[1]", "sig": "00"})]))
     check(msg is not None and "unreadable" in msg, f"a JSON-list body is a LogIntegrityError (review N1) ({msg})")
-    msg = tampered("non-ascii-body", edit_cp(lambda ls: ls + [json.dumps({"body": "{é}", "sig": "00"})]))
+    msg = tampered("non-ascii-body", edit_cp(lambda ls: [ls[0], json.dumps({"body": "{é}", "sig": "00"})]))
     check(msg is not None and "unreadable" in msg, f"a non-ASCII body is a LogIntegrityError ({msg})")
     msg = tampered("tenant", lambda d: (d / "tenant").write_text("t2"))
     check(msg is not None and "belongs to tenant" in msg, f"a directory of another tenant is refused ({msg})")
     msg = tampered("truncated", lambda d: (d / "leaves.bin").write_bytes((d / "leaves.bin").read_bytes()[:5 * 32]))
-    # (the leaf stream stops at the first checkpoint past the cut: 6, not the last, 8)
-    check(msg is not None and "holds 5 leaves" in msg and "covers 6" in msg,
+    check(msg is not None and "leaves.bin ends 96 bytes before the record says" in msg,
           f"leaves cut below the last checkpoint are refused ({msg})")
-    msg = tampered("garbage", edit_cp(lambda ls: ls + ["not json"]))
+    msg = tampered("garbage", edit_cp(lambda ls: [ls[0], "not json"]))
     check(msg is not None and "unreadable" in msg, f"an unreadable checkpoint line is refused ({msg})")
+    check(tampered("one-more", edit_cp(lambda ls: ls + ["not json"])) is None,
+          "one unreadable line past those the tail record counts is a torn one: set aside")
 
     def noncanonical(lines):
         rec = json.loads(lines[0])
@@ -307,20 +309,26 @@ with tempfile.TemporaryDirectory() as td:
     msg = raises(log_store.LogIntegrityError, fresh, swap)
     check(msg is not None and "names tenant" in msg, f"another tenant's checkpoint is refused ({msg})")
 
-    # The documented limit of a local store: dropping the newest checkpoint and
-    # the leaves after the previous one is NOT detectable locally. Exactly what
-    # the owner's warning says; the object-lock store (WP-6) and the TSA/Rekor
-    # opt-ins (WP-7) are what close it.
+    # Dropping the newest checkpoint and the leaves after the previous one is refused: the signed
+    # tail record says what the log held. The limit that stays is an earlier state of the whole
+    # directory, its record included. Exactly what the owner's warning says; the object-lock store
+    # (WP-6) and the TSA/Rekor opt-ins (WP-7) are what close it.
     base = root / "limit"
     w = fresh(base)
     w.append("t1", leaves(6), T0)
     w.checkpoint("t1", T0)
+    d = log_store.tenant_dir(base, "t1")
+    shutil.copytree(d, root / "limit-earlier")
     w.append("t1", leaves(2, 6), T0 + 1)
     w.checkpoint("t1", T0 + 1)
-    d = log_store.tenant_dir(base, "t1")
-    (d / "checkpoints.jsonl").write_text((d / "checkpoints.jsonl").read_text().splitlines()[0] + "\n")
-    (d / "leaves.bin").write_bytes((d / "leaves.bin").read_bytes()[:6 * 32])
-    check(fresh(base).tenant("t1").size == 6, "local-store limit: a rollback by the host admin opens cleanly")
+    w.close()
+    for name in ("checkpoints.jsonl", "leaves.bin", "inputs.log", "map.bin"):
+        if (root / "limit-earlier" / name).exists():
+            shutil.copyfile(root / "limit-earlier" / name, d / name)
+    msg = raises(log_store.LogIntegrityError, fresh, base)
+    check(msg is not None and "the signed tail record" in msg, f"a rollback of the log files is refused ({msg})")
+    shutil.copyfile(root / "limit-earlier" / "tail.sig", d / "tail.sig")
+    check(fresh(base).tenant("t1").size == 6, "local-store limit: an earlier state with its record opens cleanly")
 
     # write-side guards
     g = fresh(root / "guards")
@@ -344,6 +352,7 @@ with tempfile.TemporaryDirectory() as td:
     st.append("t2", leaves(3), T0)
     st.checkpoint("t2", T0)
     st.append("t3", leaves(5), T0)                 # acked leaves, no checkpoint yet; then a restart
+    st.tenant("t3").sync()
     (base / "not-a-tenant").mkdir()                # unrelated entries in the root are ignored
     (base / "README").write_text("x")
     r2 = fresh(base)
@@ -483,7 +492,8 @@ with tempfile.TemporaryDirectory() as td:
     wc.append("t1", leaves(1, 3), T0 + 30)
     check(raises(ValueError, wc.checkpoint, "t1", T0 + 30) is not None and len(tl.checkpoints) == 1,
           "a sealer whose signer is not trusted fails at signing time, not at the next restart")
-    check(fresh(base).tenant("t1").size == 4, "and the log still opens")
+    t = fresh(base).tenant("t1")
+    check((t.size, t.tail_cut_leaves) == (3, 1), "and the log still opens, without the leaf no tail record could be signed for")
 
     # --- 9. crash repair runs after verification, and keeps a whole checkpoint (review S2)
     base = root / "s2"
@@ -491,10 +501,16 @@ with tempfile.TemporaryDirectory() as td:
     s2.append("t1", leaves(2), T0)
     s2.checkpoint("t1", T0)
     s2.append("t1", leaves(1, 2), T0 + 1)
-    s2.checkpoint("t1", T0 + 1)
+    s2.tenant("t1").sync()
     d = log_store.tenant_dir(base, "t1")
+    record = (d / "tail.sig").read_bytes()
+    s2.checkpoint("t1", T0 + 1)
+    s2.close()
     raw = (d / "checkpoints.jsonl").read_bytes()
     (d / "checkpoints.jsonl").write_bytes(raw[:-1])          # only the final newline is missing
+    msg = raises(log_store.LogIntegrityError, fresh, base)
+    check(msg is not None and "checkpoints is 1, not 2" in msg, f"no crash leaves that once the line is counted ({msg})")
+    (d / "tail.sig").write_bytes(record)                     # a crash before the record that counts the line
     t = fresh(base).tenant("t1")
     check(len(t.checkpoints) == 2 and (d / "checkpoints.jsonl").read_bytes() == raw,
           f"a complete signed checkpoint missing only its newline is kept, not cut ({t.repairs})")
@@ -586,14 +602,13 @@ with tempfile.TemporaryDirectory() as td:
           f"a fresh open refuses the halted log, although its fsync at open would now succeed ({halted})")
     (d / log_store.HALT).unlink()                  # the operator's step
     fresh(base)                                    # its repairs (the input line past the cut leaves) done first
-    for call, name in ((1, "inputs.log"), (2, "leaves.bin")):    # the fsyncs a log gets at open
-        os.fsync = fsync_failing_on(call)
-        try:
-            msg = raises(log_store.LogIntegrityError, fresh, base)
-        finally:
-            os.fsync = real_fsync
-        check(msg is not None and f"fsync of {name} at open failed" in msg,
-              f"an fsync that fails at open refuses the log: a retry could report success over lost pages ({msg})")
+    os.fsync = fsync_failing_on(1)                 # an fsync of the open: an I/O error, no verdict on the log
+    try:
+        msg = raises(OSError, fresh, base)
+    finally:
+        os.fsync = real_fsync
+    check(msg is not None and not (d / log_store.HALT).exists() and fresh(base).tenant("t1").size == 2,
+          f"an fsync that fails at open is an I/O error; the next start writes the record again ({msg})")
     fg = fresh(base)
     fg.append("t1", leaves(1, 2), T0)
     os.fsync = fsync_failing_on(2, 3, 4)           # the leaves sync, the fsync of the cut, then the fsync of HALT
@@ -634,7 +649,9 @@ with tempfile.TemporaryDirectory() as td:
     check(msg is not None and fd2.tenant("t1").poisoned is not None,
           f"a failed directory fsync after a new leaves.bin poisons the log ({msg})")
     fd2 = fresh(base)
-    check(fd2.tenant("t1").size == 2, "the reopen picks up the written leaves")
+    check(fd2.tenant("t1").size == 0 and fd2.tenant("t1").tail_cut_leaves == 2,
+          "the next start sets the written leaves aside: no tail record holds them")
+    fd2.append("t1", leaves(2), T0)
     log_store._fsync_dir = failing_fsync_dir
     try:
         msg = raises(log_store.LogPoisoned, fd2.checkpoint, "t1", T0)
@@ -674,7 +691,7 @@ with tempfile.TemporaryDirectory() as td:
     base = root / "n4"
     fresh(base).append("ta", leaves(1), T0)
     (log_store.tenant_dir(base, "ta") / "tenant").write_bytes(b"tb")
-    msg = raises(log_store.LogIntegrityError, log_store.TenantLog, base, "ta", make_keys(K1, K2).verify)
+    msg = raises(log_store.LogIntegrityError, log_store.TenantLog, base, "ta", make_keys(K1, K2).verify, lambda: K1)
     check(msg is not None and "belongs to tenant 'tb'" in msg,
           f"a TenantLog opened directly refuses a directory whose tenant file names another tenant ({msg})")
 
@@ -683,8 +700,12 @@ with tempfile.TemporaryDirectory() as td:
     n5.append("t1", leaves(2), T0)
     n5.checkpoint("t1", T0)
     n5.append("t1", leaves(1, 2), T0 + 1)
-    n5.checkpoint("t1", T0 + 1)
+    n5.tenant("t1").sync()
     d = log_store.tenant_dir(base, "t1")
+    record = (d / "tail.sig").read_bytes()                   # the last record before the line
+    n5.checkpoint("t1", T0 + 1)
+    n5.close()
+    (d / "tail.sig").write_bytes(record)
     lines = (d / "checkpoints.jsonl").read_bytes().split(b"\n")[:-1]
     rec = json.loads(lines[1])
     rec["sig"] = ("0" if rec["sig"][0] != "0" else "1") + rec["sig"][1:]
@@ -697,6 +718,7 @@ with tempfile.TemporaryDirectory() as td:
 
     base = root / "n1"
     fresh(base).append("t1", leaves(1), T0)
+    close_logs()
     real_dir = log_store.tenant_dir(base, "t1")
     upper = real_dir.with_name(real_dir.name.upper())
     real_dir.rename(base / "tmp")
@@ -708,7 +730,7 @@ with tempfile.TemporaryDirectory() as td:
     upper.rename(base / "tmp" / "x")
     (base / "tmp" / "x").rename(real_dir)
     (base / "tmp").rmdir()
-    (base / ("0" * 32)).write_bytes(b"")
+    (base / ("1" * 32)).write_bytes(b"")
     msg = raises(log_store.LogIntegrityError, fresh, base)
     check(msg is not None and "not a directory" in msg, f"a file with a tenant directory's name is refused ({msg})")
 

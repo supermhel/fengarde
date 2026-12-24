@@ -4,7 +4,8 @@ Operator guidance for picking a deployment size and for how long events stay.
 Every capacity number here is a **measured** number from
 [`benchmark/loadtest.md`](../../benchmark/loadtest.md) — running a live Docker
 stack on ONE contended laptop (Intel i5-8365U, 8 vCPU / 7.9 GB Docker VM,
-OpenSearch 512 MB heap). **Nothing here is extrapolated to other hardware or
+OpenSearch 512 MB heap), except the CI runner envelope below, which is labelled
+as such (loadtest section 8). **Nothing here is extrapolated to other hardware or
 to SIEM scale.** If a number for your situation is not in this file, it has
 not been measured; assume nothing between the rows.
 
@@ -13,7 +14,7 @@ not been measured; assume nothing between the rows.
 | Configuration | Rate (measured) | Evidence |
 |---|---|---|
 | 1 WS-4 replica, current engine (bulk ws3 writes, batched alert writes, single-EVALSHA window ops, capped evidence) | **~150 events/s** for 12 min, no loss — but not a flat-lag hold at the edge (event-path lag grew in the second half while the host got busier) | loadtest §5c (108,015 events) |
-| 3 WS-4 replicas (full pipeline) | **100 events/s sustained** for 12 min, no loss, alert backlog flat (the longest 3-replica hold that is a soak) | loadtest §4d (72,010 events) |
+| 3 WS-4 replicas (full pipeline) | **100 events/s sustained** for 12 min, no loss, alert backlog flat (one WS-2; the highest laptop soak with three WS-4 replicas where the whole pipeline kept up) | loadtest §4d (72,010 events) |
 | 3 WS-4 replicas (full pipeline) | **300 events/s held in a 40-second ramp step only — not a soak.** Contended host; step-end lag 279 (lag at step start 353). The 400/500/600 steps of the same ramp fell to 190-255 events/s (host CPU was rising during it) | loadtest §5b, `raw/live-ramp-lua-cap-ws4x3-2026-10-29.json` |
 
 Supporting measured points (same contended laptop, use with the caveats):
@@ -28,13 +29,21 @@ Supporting measured points (same contended laptop, use with the caveats):
   core. This is the highest rate soaks were run at; section 7's whole run is
   explicitly treated as lower bounds on a shared machine.
 
-The numbers above are NOT a sizing table for arbitrary rates. The measured
-points give you: 1 replica ≈ up to ~150 events/s for 12 min (contended);
-3 replicas ≈ 100 events/s as a 12-min soak, and 300 events/s only as a
-40-second ramp step. A later 40-second ramp (§7, WS-2 ×2, WS-4 ×3) held up to
-500 events/s (step-end lag 756), and a 12-min soak at 500 events/s (§7a) lost
-no events but the WS-8 correlation consumer fell behind (above). The
-component limiting the full pipeline moved between runs (WS-2 count, Redis,
+The numbers above are NOT a sizing table for arbitrary rates. On the contended
+laptop, by pipeline part:
+
+- **1 WS-4 replica:** 150 events/s for 12 min without loss, lag flat only for the
+  first 6 min (loadtest §5c).
+- **Whole pipeline, 3 WS-4 replicas, one WS-2:** 100 events/s for 12 min with
+  the alert backlog flat (§4d).
+- **Event path only, WS-2 ×2, WS-4 ×3:** 500 events/s for 12 min without loss
+  (§7a). Not a steady state for the whole pipeline: the single WS-8 correlation
+  consumer's backlog grew ~1,150 messages/min.
+- **40-second ramp steps, not soaks, all with WS-4 ×3:** with one WS-2,
+  300 events/s (§5b) and 400 events/s (§6b); with WS-2 ×2, 500 events/s (step-end
+  lag 49 in §6b, 756 in the §7 run).
+
+The component limiting the full pipeline moved between runs (WS-2 count, Redis,
 host contention; §6b), so "number of WS-4 replicas" alone does not predict
 capacity. What sits between or beyond (e.g. "what do I
 need for 250 events/s on an idle 8-core server?") is **not measured** — size
@@ -59,7 +68,11 @@ above and nothing more:
 - **Not measured:** a verified-idle host (every run had neighbours at 27-78%
   host CPU), runs longer than 12 minutes, a clean rate above ~500-800
   events/s, multi-node OpenSearch, real WS-1 UDP ingest, a
-  Windows/Sysmon-heavy log mix, more than one replica of ws2/ws8. "This is
+  Windows/Sysmon-heavy log mix, more than two replicas of WS-2 in the full
+  pipeline (three ran only in §6b's isolated WS-2 drain test) or more than one of
+  WS-8. loadtest's closing section still lists soaks above
+  100 events/s and more than one replica per service as not measured; its own
+  sections 4-7a report such runs. "This is
   not evidence of SIEM-scale (thousands of events/s) capacity; the live stack
   as shipped does not reach it on this host."
 - **Scale-out caveat:** with several WS-4 replicas the shared consumer group
@@ -84,7 +97,8 @@ above and nothing more:
 ## Performance summary
 
 This section was the README's Performance section until 2026-12-16, when the README was
-shortened; the wording is unchanged. The figures in it are the ones register rows `perf-zero-infra`,
+shortened; the wording is unchanged except the laptop-scale paragraph, corrected
+2026-12-23. The figures in it are the ones register rows `perf-zero-infra`,
 `perf-live` and `perf-ci-envelope` in [CLAIMS.md](../CLAIMS.md) quote from here.
 
 Measured 2026-10-28 on one laptop (Intel i5-8365U, 4C/8T, 15 GB, Windows 11,
@@ -137,11 +151,15 @@ whole 100-800 events/s ramp, the other held through 1,200 events/s and fell behi
 backlog flat. A shared virtual machine, so these are runner numbers, not a server envelope.
 
 **This is a laptop-scale result, not SIEM-scale.** One laptop shared with other
-Docker projects, one replica per service, 512 MB OpenSearch heap. The live stack
-holds on the order of 100 events/s with three WS-4 replicas (tested for 12
-minutes), not thousands. Nothing above 400 events/s offered, no multi-node
-OpenSearch, ran under other Docker projects' load, and nothing longer than 12
-minutes was tested. The older `tools/fengarde_bench_live.py` (~43.9 events/s,
+Docker projects, 512 MB OpenSearch heap (loadtest sections 2-7a). With three
+WS-4 replicas and one WS-2 the live stack held 100 events/s for 12 minutes with
+a flat alert backlog (section 4d): on the order of 100 events/s, not thousands.
+With two WS-2 replicas the event path held 500 events/s for 12 minutes without
+loss, but WS-8 correlation fell behind (section 7a). The highest rate offered to
+the live stack on this laptop was 800 events/s, in a 40-second ramp step that did
+not keep pace
+(section 7). No multi-node OpenSearch, and nothing longer than 12 minutes was
+tested. The older `tools/fengarde_bench_live.py` (~43.9 events/s,
 5,000-event drain, pre-bulk) remains a manual one-shot.
 
 **Next:** re-measure the live stack on an idle host with the current rule set,
@@ -180,8 +198,21 @@ unused. Experiment and development indices also keep no policy.
 
 **Sealing (ADR-013 WP-3).** Three costs, two of them growing with event volume.
 - **Sealer memory: flat.** `ws10-sealer` keeps its tree and checkpoints on disk (`services/ws10-sealer/INTERFACE.md`, Capacity). It holds about 20 MiB per active tenant for its dedupe window (`SEAL_DEDUPE_WINDOW`) and a few KiB per tenant beside it, however many leaves the log has; `test_tile_store.py` measures that. Only tenants on the allow-list get a log (`services/ws10-sealer/INTERFACE.md`); about 10 active tenants fill a 256 MiB limit.
-- **Sealer disk: grows.** 64 bytes per leaf (`leaves.bin` and `nodes.bin` on the `seal-log` volume), with about 2 leaves per event plus one per alert write: about 130 bytes per event. At 10 events/s that is about 110 MB a day; at 100 events/s, about 1.1 GB a day **[estimate]**. Nothing is pruned.
-- **Sealer time to vouch: grows.** The sealer takes leaves right after it starts, but signs no checkpoint until a background verify has re-read every leaf: the fast open took 8 to 28 ms and the verify 3.5 to 5.3 s per million leaves on a development laptop (three runs, 2026-12-15, `python services/ws10-sealer/test_tile_store.py --bench 1000000`, one checkpoint per 10,000 leaves; at 10 events/s the 60 s policy writes about 525,000 checkpoints a year, about 300 MB that both read once **[estimate]**, not measured). At about 2 leaves per event that is up to about 14 s per day of history at 10 events/s and 140 s per day at 100 events/s, so after a year about 85 minutes or 14 hours **[estimate]** without new checkpoints after a restart; the same re-check runs once a day at low priority. Reopening a poisoned tenant log (a failed write) re-reads that log the same way and holds up every tenant's leaves meanwhile.
+- **Sealer disk: grows.** With about 2 leaves per event plus one per alert write, a leaf took 544 bytes on the `seal-log` volume at 100,000 leaves (two leaves per document, 1,200 per checkpoint: what the 60 s policy cuts at 10 events/s), and 894 when every leaf was a new document (1,000 per checkpoint). `leaves.bin` and `nodes.bin` are 64 of those bytes; the rest is mostly the per-document index (`map.bin`, `inputs.log`), and `map.bin` grows faster than the log. At 10 events/s that is about 1 GB a day or more, at 100 events/s about 9 to 15 GB a day or more **[estimate]**. Nothing is pruned.
+- **Sealer time to vouch: grows, and it is long.** The sealer takes leaves right after it starts, but signs no checkpoint until a background verify has re-read every leaf and recomputed the per-document map. Measured on one Windows development laptop (CPU seconds, 2026-12-24, `python services/ws10-sealer/test_tile_store.py --bench-docs N`; two runs unless stated):
+
+  | Leaves | Per checkpoint | Leaves per document | Verify | Per million leaves |
+  |---|---|---|---|---|
+  | 10,000 | 10,000 | 1 | 0.9 to 1.1 s | about 100 s |
+  | 25,000 | 10,000 | 1 | 2.9 to 3.5 s | about 130 s |
+  | 50,000 | 10,000 | 1 | 6.0 to 8.3 s | about 140 s |
+  | 100,000 | 10,000 | 1 | 16.9 to 18.3 s | about 180 s |
+  | 100,000 | 1,200 | 2 | 23.7 s | about 240 s |
+  | 100,000 | 1,000 | 1 | 38 s (one run) | about 380 s |
+
+  The cost per leaf **grows with the size of the log** (the map gets deeper), and with the number of checkpoints. At 10 events/s (about 1.7 million leaves a day, one checkpoint a minute), at the 240 s per million measured at 100,000 leaves, no new checkpoint is signed after a restart for about **7 minutes with a day of history, 3.5 hours with a month, and at least 1.75 days with a year** **[estimate]**. The month and year figures are more likely low than high: nothing above 100,000 leaves was measured here. At 100 events/s they are very roughly ten times as long. A restart during the verify starts it again from the beginning.
+  - **The daily re-check** reads and recomputes the same things, plus a short pause per MiB, while signing goes on. One thread verifies one log at a time, and a log's next re-check is due one day after its last one **finished**: a re-check longer than a day does not overlap, queue or get skipped, it just comes round less often (and later for every other tenant's log). At 10 events/s it passes one day at about 360 million leaves, about seven months of history, or earlier **[estimate]**; at 100 events/s within about three weeks **[estimate]**.
+  - **Reopening a poisoned tenant log** (a failed write) re-reads and recomputes that log the same way, holding the service lock: no tenant's leaves are taken for that whole time.
   - Watch `leaves_total` on the sealer's `/metrics`. `WS3_SEAL_LEAVES=0` turns leaves off in any profile.
 - **Shards.** Each `seal-checkpoints-*` and `seal-receipts-*` index is one day per tenant (1 primary + 1 replica) kept 400 days. That makes about 800 shard copies per family per tenant, even though a checkpoint index holds only a handful of documents. Count them on a small cluster.
 

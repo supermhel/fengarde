@@ -45,6 +45,16 @@
   and `tools/check_rule_producers.py` (anti-dormancy).
 
 ## Multi-tenancy
+- Tenant allow-list (`shared/tenant_gate.py`; variables, order, reload and limits as in
+  `services/ws3-indexer/INTERFACE.md`): **enforced only when a list is configured** (`FENGARDE_TENANTS` or
+  the list file). A `normalized.events` message whose `siem.tenant or "default"` is not on it (malformed and
+  non-string values included), or whose top-level `tenant_id` names another tenant than `siem.tenant`, is not
+  scored, adds no window or lineage state and produces nothing; it goes to `normalized.events.deadletter`,
+  is acked, counted (`unknown_tenant_deadlettered`) and logged (at most 10 lines a minute); it is dropped
+  instead when larger than 16 KiB or when the stream holds `FENGARDE_TENANT_DEADLETTER_MAX` entries
+  (`services/ws3-indexer/INTERFACE.md`, "Dead-letter limits"). Without a list
+  every tenant is scored
+  (`tenant_allow_list_enforced` = 0, one warning at start).
 - Per-tenant rule enablement: `contracts/tenants/<tenant_id>.yml` lists rule ids
   DISABLED for that tenant (`tenants.py`); a missing file/tenant means every
   global rule still applies — absence never silently reduces coverage. See
@@ -104,6 +114,7 @@
 - `PORT` (default `8004`, `main.py`) — health/metrics listener port.
 - `BUS_BACKEND` / `REDIS_URL` / `REDIS_PASSWORD` / `REDIS_SENTINEL_HOSTS` /
   `REDIS_SENTINEL_MASTER` — bus backend (memory / redis / redis-sentinel).
+- `FENGARDE_TENANTS` / `FENGARDE_TENANTS_FILE` / `FENGARDE_TENANT_DEADLETTER_MAX` — the tenant allow-list (see Multi-tenancy).
 - `FENGARDE_TENANT_FAIR_CONSUME` — per-tenant fair consume ordering (PR #55).
   **Default on** (`main.py` reads it with default `"1"`); opt out with
   `=0`/`=false`/`=no`.

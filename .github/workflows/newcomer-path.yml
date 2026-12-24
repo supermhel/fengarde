@@ -32,6 +32,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR cancels that PR's older run; runs on main, schedules and manual runs are never cancelled.
+concurrency:
+  group: newcomer-path-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   newcomer-path:
     runs-on: ubuntu-latest

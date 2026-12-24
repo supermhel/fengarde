@@ -56,7 +56,11 @@ proof trail if you want to check any of it yourself):
 
 1. Decide their `tenant_id` (a short slug, e.g. `acme`). Whatever sets it upstream — a
    dedicated collector instance, or `meta["tenant_id"]` on ingest — needs to set it
-   consistently; there's no correction step downstream.
+   consistently; there's no correction step downstream. **If your deployment has a tenant
+   allow-list** (`FENGARDE_TENANTS` or `contracts/tenants/allowed-tenants.txt`, see
+   [contracts/tenants/README.md](../../contracts/tenants/README.md)), add the id to it
+   before the customer sends anything: an unlisted tenant's messages are refused by
+   detection and indexing. WS-6 inventory does not read the list.
 2. (Optional) If this customer needs fewer rules than the global set — e.g. no OT rules
    for a pure-office customer — add `contracts/tenants/acme.yml` with their
    `disabled_rules` list.

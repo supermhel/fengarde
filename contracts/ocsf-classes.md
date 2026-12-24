@@ -99,8 +99,11 @@ corpus (1243 events from 21 sources) against the sha256-pinned official 1.10.0 e
   (458), 6003 `api` / `api.request.uid` (128) and Sysmon 1001 `file` + `device` (56).
 - 113 Sysmon network events use the `host` profile attribute without declaring the profile.
 
-That measurement predates `siemens_netsyslog` and `ruggedcom_ros`; the re-measure of all 23 sources is planned
-after 2026-12-22.
+That measurement predates `siemens_netsyslog` and `ruggedcom_ros`. Re-measured on 2026-12-23 (`891030c6`, all 23
+sources, same schema): **0 of 1245 pass**, 971 events miss a required attribute (the two new sources add one 3002
+event each without `user`). The proposed class and activity per event kind is in
+[the WP0 table](../docs/design/proposals/2026-12-ocsf-conformance/wp0-mapping.md),
+accepted by the owner on 2026-12-23; the rebuild follows after the next release.
 
 ## Path to conformance
 
