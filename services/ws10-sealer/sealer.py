@@ -152,6 +152,7 @@ class Sealer:
             tid = log_store.read_tenant_id(d)
             if tid is not None:
                 found.append(tid)
+        tail_file.check_open_files(len(found))
         self._check_marker(found)
         for tid in found:
             if tid not in self._logs:
@@ -214,6 +215,7 @@ class Sealer:
         if log is not None:
             return log
         if tenant_id not in self._held:
+            tail_file.check_open_files(len({*self._logs, *self._held}) + 1)     # those that wait for a reopen too
             log_store.refuse_existing_log(self.root, tenant_id, self.keys.verify)
         return self._open(tenant_id)
 

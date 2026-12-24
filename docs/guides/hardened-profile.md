@@ -169,8 +169,8 @@ framing only: a newline-framed sender's first line closes the connection). rsysl
 `StreamDriver="gtls"`, `StreamDriverMode="1"`, `StreamDriverAuthMode="x509/name"` and
 `TCP_Framing="octet-counted"` (its default is newline framing). syslog-ng: the `syslog()` destination
 driver with `transport("tls")`, which frames by octet count (the `network()` driver does not). That
-driver sends RFC 5424 headers, which `generic_syslog` does not read (RFC 3164 only): lines that no other
-parser recognises are dead-lettered.
+driver sends RFC 5424 headers, which WS-2 reads ([RFC 5424 headers](syslog-tcp.md#rfc-5424-headers); tested with
+lines in this format, not with a running syslog-ng).
 Not tested with either shipper yet. Both require a
 client certificate chained to `client-ca.pem`; the certificate's CN is the sender id
 (`siem.sender.auth = {method: mtls | syslog_tls, id: <CN>}`), signed with `FENGARDE_SENDER_AUTH_KEY`
@@ -230,7 +230,8 @@ per stored event and alert version (ADR-013 WP-3, `WS3_SEAL_LEAVES`, on by defau
 `services/ws10-sealer/INTERFACE.md`.
 
 - **A store from before the signed tail (ADR-013 Amendment 3) needs one command after the upgrade.** Until then the
-  sealer refuses to start and nothing is sealed. The steps are at the top of `services/ws10-sealer/INTERFACE.md`.
+  sealer refuses to start and nothing is sealed. Build the new image before you run it: an older one ignores the command
+  and starts the old service. The steps are at the top of `services/ws10-sealer/INTERFACE.md`.
 - **Its disk and start time grow with event volume; its memory does not.** The sealer keeps its tree on
   disk: about 130 bytes per event on the `seal-log` volume, and after every start it re-verifies every leaf
   in the background (3.5 to 5.3 s per million, measured) before it signs again; it takes leaves meanwhile. Its memory is about 20 MiB per tenant; this profile sets no memory limit on it. Size it

@@ -14,16 +14,24 @@ WS-10 now signs what waits for a checkpoint (The signed tail, below), and refuse
 records. A store from before needs one command, once. Until it has run nothing is sealed: new documents wait on the bus
 and are sealed afterwards.
 
-1. **Stop WS-10 first** (`docker compose stop ws10-sealer`, with your compose files). Otherwise Compose restarts the
-   refused sealer in a loop, and each try takes the store lock.
-2. Copy the store if you may want to go back. **There is no way back to an older WS-10 on the same store,** only to a
-   copy from before the upgrade: after step 4 an older WS-10 refuses to start on it.
-3. List what would be accepted; this changes nothing:
+1. **Get the new image first, without starting it:** check out the new version, then `docker compose build ws10-sealer`
+   (with your compose files, here and below; `docker compose pull ws10-sealer` if you run an image from a registry).
+   An older image does not know the command, see step 4.
+2. **Stop WS-10** (`docker compose stop ws10-sealer`). Otherwise Compose restarts the refused sealer in a loop, and each
+   try takes the store lock.
+3. Copy the store if you may want to go back. **There is no way back to an older WS-10 on the same store,** only to a
+   copy from before the upgrade: after step 5 an older WS-10 refuses to start on it.
+4. List what would be accepted; this changes nothing:
    `docker compose run --rm ws10-sealer python main.py --accept-unsigned`. For each log it prints the leaves, how many
-   of them wait for a checkpoint, and the time of the last one. What waits is accepted as it stands: nothing on disk
-   can show whether it is right.
-4. The same command with `--yes`. If it is interrupted, or stops at an error, run it again.
-5. Start WS-10.
+   of them wait for a checkpoint, the time of the last one, and everything that `--yes` would cut, move or write again
+   (`with --yes: ...`). What waits is accepted as it stands: nothing on disk can show whether it is right.
+   The first line starts with `Logs without a signed tail record`, and the command ends by itself. **If the log line
+   `sealer started` appears instead and the command keeps running, the image is an old one:** it ignored the option and
+   runs as the old service. Stop it with Ctrl-C and go back to step 1.
+   If it stops at one of the logs, see "When the command refuses a log" (The signed tail, below).
+5. The same command with `--yes`. It prints the same list, then what it did (`done: ...`). If it is interrupted, or
+   stops at an error, run it again.
+6. Start WS-10.
 
 Run it only for an upgrade that you know about. If a start asks for it at any other time, the records of this store
 were removed: find out why first. A new store needs nothing.
@@ -50,9 +58,9 @@ were removed: find out why first. A new store needs nothing.
 | `test_deferred_verify.py` | Deferred signing and the tenant allow-list: a stored log opens without streaming; leaves sent during the background verify are acked and get receipts while nothing is signed or published; `/health` and `/metrics` split ingesting from vouching and show the progress; a changed leaf halts and writes `HALT`, and a consistent rewrite of `leaves.bin` and `nodes.bin` is refused by the fast open; a changed `nodes.bin` alone is rebuilt; the periodic re-check halts on a changed leaf or node; torn files fall back to the full open; unknown tenants are dead-lettered without a log, and a 20,000-id flood costs no memory or disk. |
 | `test_seal_index.py` | The per-document index: the map on disk against a reference map, `map_from`, catch-up, tampering refused at open, by the verify and by a checkpoint; what a reopened log must hold (section 12). |
 | `test_tail_record.py` | The record alone: golden bytes, the slot states (cut at every byte), which of two counts, size limits, and that no checkpoint passes as a record or the other way round. |
-| `test_tail_start.py` | What a start does with every combination of record, files and marker, in the fast and the full open; tampering while stopped; the limits of one batch; the known limits, pinned; a first message; a record that cannot be written. |
+| `test_tail_start.py` | What a start does with every combination of record, files and marker, in the fast and the full open; tampering while stopped; the limits of one batch; the known limits, pinned; a first message; a record that cannot be written; `checkpoints.jsonl` changed while WS-10 runs; more logs than files may be open. |
 | `test_tail_crash.py`, `fault_disk.py` | The product's code on a fault layer that keeps what the process sees and what is on disk apart: stopped or failed at every write, fsync, rename and directory fsync, with the page cache kept or lost; and random runs (`--every` and `--runs N` for longer ones). |
-| `test_tail_command.py` | The command on a store that the code before the signed tail wrote (from the git history), stopped at every call and run again; what it refuses; going back to the older code. |
+| `test_tail_command.py` | The command on a store that the code before the signed tail wrote (from the git history), stopped at every call and run again; what it lists and refuses; that the next start runs what it accepted; going back to the older code. |
 | `bench_tail.py` | Measures the record per batch and a start with waiting leaves (not in the gate). |
 | `test_poison_restart.py` | WP-2b: a failed fsync (not acked, no receipt, `leaves.bin` cut back, reopened, and the redelivery appended and fsynced again before its receipt), a cut-back that fails (fatal, not reopened), a poisoned log in the tick, a reopen that fails with an I/O error, a changed log on reopen (fatal), an evicted duplicate in a batch, checkpoints published in order with none skipped, the publish watermark across restarts, an fsync that fails at open, one writer per store, the allow-list, keygen, and the prod refusals. |
 
@@ -210,6 +218,11 @@ ws10-sealer`) and do the same check before starting it again.
 - **Disk:** 64 bytes per leaf (`leaves.bin` and `nodes.bin`) plus about 600 bytes per checkpoint, and 8,192 bytes per
   log for `tail.sig`. One more fsync per batch and per checkpoint (measured below, The signed tail). Nothing is
   pruned, as ADR-013 keeps the log.
+- **Open files:** one per tenant log, because `tail.sig` stays open, and a few more for a moment. The limit is `nofile`.
+  Compose sets it to 16,384, enough for the 10,000 tenants that an allow-list may name; without Compose set it yourself
+  (`ulimit -n`; not looked up on Windows). WS-10 keeps 64 files free for the rest. With more logs than that allows, a
+  start is refused (exit 2, `too many open files`, with the numbers). While it runs, the first message of one tenant too
+  many is not acked and comes again; the other tenants go on.
 - **Start time:** the service takes leaves right after the fast open (sizes, the frontier and the last
   checkpoint: O(log n) reads plus one pass over `checkpoints.jsonl` and one over the leaves and inputs that wait
   for a checkpoint, see Deferred signing above): 8 to 28 ms
@@ -311,7 +324,7 @@ that WS-10 writes after every batch and every checkpoint, before the receipts an
 | It finds | It does |
 |---|---|
 | Exactly what the record says | Opens |
-| The same, and at most one batch (500 leaves, 1,000 catch-up lines) and one checkpoint line more | No crash leaves more. Those leaves and lines were never acknowledged: they are moved to `*.torn-<ns>`, logged, and counted in the metric `tail_cut_leaves` (leaves set aside since WS-10 started, at that start or a reopen); their messages come again. A whole checkpoint line is kept and counted, a torn one set aside |
+| The same, and at most one batch (500 leaves, 1,000 catch-up lines) and one checkpoint line more | No crash leaves more. Those leaves and lines are not covered by the record: they are moved to `*.torn-<ns>`, logged, and counted in the metric `tail_cut_leaves` (leaves set aside since WS-10 started, at that start or a reopen). After a crash they were not acknowledged, and their messages come again; after an older `tail.sig` was put back they may have been (below). A whole checkpoint line is kept and counted, a torn one set aside |
 | More than that; fewer entries; an entry, a gap or the last counted checkpoint line changed; a record older than the newest checkpoint | Refuses |
 | No whole record, two with the same counter, a record of another tenant or store, or of a key that is not configured | Refuses. After a key rotation the retired key must be in `SEAL_TRUSTED_KEYS_FILE` |
 | A checkpoint line without `tail: 1` after the last counted one | Refuses: an older WS-10 wrote it |
@@ -319,8 +332,10 @@ that WS-10 writes after every batch and every checkpoint, before the receipts an
 | An I/O error | Refuses the start, but it is not a verdict: nothing is changed, try again |
 
 A fast open does not read the entries and the lines below the last checkpoint: a change there is found by the full
-verify that follows, before anything is signed as a checkpoint. Without the marker a store opens only if it is new, or if
-every log holds exactly what its record says (the marker is then written again).
+verify that follows, before anything is signed as a checkpoint (`HALT`, exit 3). That includes a checkpoint line
+replaced by a copy of another one: two lines in a row that sign the same are refused, since WS-10 never writes them, and
+any other copy goes backwards. Without the marker a store opens only if it is new, or if every log holds exactly what
+its record says (the marker is then written again).
 
 **The command.** `main.py --accept-unsigned` is for the upgrade (top of this file). It refuses a store that already had
 records (a marker `ready`, a `tail.sig`, or a line with `tail: 1`), and one with a `HALT`.
@@ -330,6 +345,27 @@ why a start refuses the log. With `--yes` the log is taken as it stands on disk,
 checkpoints fit together, and the old record is kept as `tail.sig.refused-<ns>`. Compare the log with the receipts WS-3
 stored before you use it: they name each leaf's document and hash. Both forms need the signing key and a stopped
 service, and exit with 0, or 2 when they refuse.
+
+Both forms make the checks of a fast open, so the next start opens what `--yes` accepted. They do not read what lies
+below the last checkpoint: the full verify after that start does, before anything is signed as a checkpoint (`HALT`,
+exit 3, if it was changed).
+
+**When the command refuses a log,** this run changed nothing, in no log of the store. The reason names the tenant, and the
+file or the checkpoint. The tenant's directory is the one whose `tenant` file holds the id. Keep WS-10 stopped.
+
+**If the reason is `signature does not verify (key id ...)`, check the trusted keys first,** and leave the log where it is.
+Without a retired key in `SEAL_TRUSTED_KEYS_FILE` an intact log is refused too. The key id is the one that `keygen.py`
+and the log line `sealer started` printed while that key was in use. Add its public key to the file and run the command
+again. If that key is configured and the reason stays, the checkpoint line was changed: go on as below.
+
+For any other reason (`The files of this log do not fit together`; for example `inputs.log stops after 7 leaves, but
+checkpoint 3 covers 8`, or `checkpoint 3 repeats the one before it`) there are two ways on:
+
+- Put the original files of this log back, from a copy of the store, and run the command again.
+- If they are lost, move the log's directory out of the store and keep it: it is the evidence. In an upgrade run the
+  command again for the other logs; after `--tenant` just start WS-10. The tenant gets a new, empty log with its next
+  document. Packages exported after that cannot prove what only the old log sealed: WS-3 reports those documents as
+  `unsealed`, also one that was altered after it was sealed, which read `mismatch` before.
 
 **What it does not stop** (ADR-013 Amendment 3, Part 5):
 
@@ -372,7 +408,7 @@ Beside `leaves.bin` and `tail.sig` each tenant directory holds (`seal_index.py`;
 
 | File | What |
 |---|---|
-| `inputs.log` | `#from N`, then one line per leaf from N on: `<index> <leaf input>`, or `<index> -` (a gap: no storable input). Fsynced before `leaves.bin`; what lies past the signed tail record is set aside at every open (it was never acked). |
+| `inputs.log` | `#from N`, then one line per leaf from N on: `<index> <leaf input>`, or `<index> -` (a gap: no storable input). Fsynced before `leaves.bin`; what lies past the signed tail record is set aside at every open (the record does not cover it). |
 | `catchup.log` | Inputs below N from the opt-in catch-up, in descending, contiguous leaf order (gap-free, owner answer 2). |
 | `map.bin` | The per-document map (key: tenant, doc type, doc id; value: newest leaf and hash), 81-byte records, path-copied per checkpoint, so every checkpoint's map stays readable. |
 
@@ -402,10 +438,10 @@ gives the reason.
 - **Not checked by a checkpoint:** map records it does not read (off the changed paths), and a pointer it only copies
   into a new record (a node's hash covers its children's hashes, not where they are stored). Neither can change
   what is signed. A lookup through such a record is refused, and the next background verify halts the log.
-- **When the running sealer reopens a log** (a failed write or fsync, a file of an unexpected size, a `nodes.bin` to
-  rebuild), the leaves, inputs and caught-up inputs on disk must be exactly those the open log had fsynced, which
-  it keeps in memory (`log_store.Held`: the leaves' root, where the lines end, the highest gap, the checkpoint
-  lines and the hash of the last one). This also
+- **When the running sealer reopens a log** (a failed write or fsync, a file of an unexpected size, `checkpoints.jsonl`
+  included, a `nodes.bin` to rebuild), the leaves, inputs and caught-up inputs on disk must be exactly those the open
+  log had fsynced, which it keeps in memory (`log_store.Held`: the leaves' root, where the lines end, the highest gap,
+  the checkpoint lines and the hash of the last one). This also
   holds before the verify after a start has passed, and when a reopen that failed with an I/O error on `leaves.bin`
   is tried again. An I/O error on the index files during a reopen is retried the same way. One while a checkpoint
   reads them still stops the service; the next start compares with the signed tail record. What lies beyond them was never fsynced, so never acknowledged: it is moved to a `*.torn-<ns>` file,
@@ -439,7 +475,7 @@ release is tagged until it lands (owner decision 2026-12-16).
 
 - **Map compaction.** `map.bin` keeps every checkpoint's path copies (see above); both owner thresholds are
   crossed by measurement, so compaction (a verified compacted map the replay can start from) comes next.
-- **ws3 and ws4 on the allow-list.** Only ws10 reads `shared/tenant_allowlist.py` today; WS-3 still indexes
-  any tenant its router accepts, whose documents ws10 then dead-letters (counted, logged).
+- **ws3 and ws4 on the allow-list** is built: both apply a configured list (`services/ws3-indexer/INTERFACE.md`);
+  with none configured they take every tenant, whose unlisted documents ws10 then dead-letters.
 - **Inputs.** `raw.events` raw leaves are WP-5 (`seal.leaves` from WS-3 is built, WP-3).
 - **Helm.** There is no Helm chart in this repository.

@@ -53,6 +53,7 @@ Exit codes: 1 prod gate, 2 startup refused, 3 stopped on an integrity failure.
 from __future__ import annotations
 
 import argparse
+import errno
 import math
 import os
 import stat
@@ -195,6 +196,8 @@ def open_sealer(store: Path, keys: KeyMap, *, defer_verify: bool = True) -> tupl
     except OSError as exc:
         # an I/O error while reading the store (e.g. EIO checking for HALT) refuses, exit 2, like a bad log
         lock.release()
+        if exc.errno == errno.EMFILE:
+            raise StartupRefused(f"too many open files; not starting ({exc.strerror})") from None
         raise StartupRefused(f"reading the store failed; not starting ({exc!r})") from None
     except BaseException:
         lock.release()

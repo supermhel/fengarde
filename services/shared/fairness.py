@@ -93,6 +93,8 @@ class FairConsumeBus:
                 # A malformed payload must not break delivery -- fall back to
                 # a shared bucket rather than raising out of consume().
                 tenant = "default"
+            if not isinstance(tenant, str):   # a list or an object cannot be a bucket key
+                tenant = "default"
             if tenant not in seen:
                 seen.add(tenant)
                 order.append(tenant)

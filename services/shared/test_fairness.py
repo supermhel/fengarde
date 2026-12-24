@@ -95,6 +95,17 @@ def test_flooding_tenant_does_not_starve_others_within_batch():
           f"'quiet' tenant's own messages reordered relative to each other: {quiet_order}")
 
 
+def test_non_string_tenant_does_not_abort_the_read():
+    """A tenant that is a list or an object is no bucket key: it goes to the
+    default bucket, and every message of the batch is delivered."""
+    bus = _MemoryBus()
+    tenants = [["a"], {"a": 1}, 7, "quiet", ["a"], "quiet"]
+    for i, t in enumerate(tenants):
+        bus.produce("t", key=None, payload=_event(t, i))
+    delivered = [m.payload["n"] for m in FairConsumeBus(bus, tenant_key_fn=default_tenant_key).consume("t")]
+    check(sorted(delivered) == list(range(6)), f"non-string tenants: {delivered}")
+
+
 def test_no_message_lost_or_duplicated():
     """Round-robin must be a pure reordering: same multiset in, same multiset
     out, regardless of how many tenants or how skewed the volumes are."""
@@ -196,6 +207,7 @@ def test_flood_spanning_multiple_raw_batches_still_delays_quiet():
 def main():
     test_single_tenant_order_unchanged()
     test_flooding_tenant_does_not_starve_others_within_batch()
+    test_non_string_tenant_does_not_abort_the_read()
     test_no_message_lost_or_duplicated()
     test_malformed_payload_falls_back_to_default_tenant()
     test_event_tenant_key_reads_nested_shape()

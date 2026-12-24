@@ -15,6 +15,7 @@ finds nothing to repair.
   3. An error at each write and fsync, and at one more call of the reopen, then
      a power cut.
   4. Random runs with a fixed seed (--runs N; the gate runs `RUNS`).
+What a start cuts is in a `*.torn-*` file, also after a power cut at any call.
 
 `--part steps|errors` runs 1 and 2, or 3 and 4 (two processes in the gate).
 `--every` tries every way to stop at every call, and every second error; without
@@ -25,6 +26,7 @@ Run: python services/ws10-sealer/test_tail_crash.py [--part steps|errors] [--run
 from __future__ import annotations
 
 import hashlib
+import os
 import random
 import shutil
 import sys
@@ -46,7 +48,7 @@ import insecure_test_signer as its  # noqa: E402
 import log_store  # noqa: E402
 import sealer as sl  # noqa: E402
 import service as svc  # noqa: E402
-from fault_disk import FaultDisk, Stop, accept, temp_store  # noqa: E402
+from fault_disk import FaultDisk, Stop, accept, snapshot, temp_store  # noqa: E402
 
 FAILS: list[str] = []
 T0 = 1_750_000_000_000
@@ -83,6 +85,7 @@ class World:
         self.receipts: dict[bytes, int] = {}                       # leaf hash -> index
         self.published: dict[int, str] = {}                        # tree size -> root
         self.older: list[dict] = []                                # leaves from before the index, for the catch-up
+        self.files: dict[str, bytes] = {}                          # what the files held before the step
 
     def produce(self, topic: str, key: str = "", payload: Any = None) -> None:
         if topic == svc.TOPIC_RECEIPTS:
@@ -142,7 +145,8 @@ class World:
 
     def check_log(self, who: str) -> None:
         log = self.log
-        gone = [i for h, i in self.receipts.items() if i >= log.size or log.log.leaf_hashes(i, i + 1) != [h]]
+        leaves = log.log.leaf_hashes(0, log.size)
+        gone = [i for h, i in self.receipts.items() if leaves[i:i + 1] != [h]]
         check(not gone, f"{who}: acked leaves {gone} are gone ({log.size}, {log.repairs})")
         lines = [ln for ln in (log.dir / st.INPUTS).read_bytes().splitlines(True)[1:]]
         check(len(lines) == log.size - (log.index.N or 0), f"{who}: every leaf has its input ({len(lines)}, {log.size})")
@@ -306,6 +310,7 @@ def prepare(tmp: Path, name: str, base: Callable[[World], None], left: str) -> C
         else:
             base(w0)
         w0.service.sealer.close()
+    files = {os.path.relpath(p, origin): data for p, data in snapshot(origin).items()}
     n = [0]
 
     def case() -> World:
@@ -314,8 +319,19 @@ def prepare(tmp: Path, name: str, base: Callable[[World], None], left: str) -> C
         shutil.copytree(origin, root)
         w = World(root, w0.sent)
         w.now, w.receipts, w.published, w.older = w0.now, dict(w0.receipts), dict(w0.published), w0.older
+        w.files = files
         return w
     return case
+
+
+def nothing_lost(w: World, who: str) -> None:
+    """What a stopped start has cut from a file is in a copy beside it."""
+    for name, data in w.files.items():
+        path = w.root / name
+        size = path.stat().st_size
+        if size < len(data) and path.name != log_store.NODES:
+            check(data[size:] in [p.read_bytes() for p in path.parent.glob(f"{path.name}.torn-*")],
+                  f"{who}: {path.name} was cut by {len(data) - size} bytes, and no copy holds them")
 
 
 def run_case(case: Callable[[], World], started: bool, step: Callable[[World], None], who: str,
@@ -335,6 +351,8 @@ def run_case(case: Callable[[], World], started: bool, step: Callable[[World], N
         if not stop_at:
             check(how == "done", f"{who}: without a crash: {how}")
         disk.power_cut(*cut) if cut else disk.kill()
+        if not started:
+            nothing_lost(w, who)
         if second is not None:                   # the start after it is stopped too, and the power goes
             disk.arm(stop_at=second)
             how = crashed(w, World.start)
@@ -551,12 +569,23 @@ def test_random(tmp: Path, runs: int) -> None:
     print(f"  random: {runs} runs, {steps} steps, {starts} starts")
 
 
+def test_the_layer(tmp: Path) -> None:
+    """A write past the layer is noticed: here one from inside `log_store`."""
+    try:
+        with FaultDisk():
+            exec("Path(p).write_bytes(b'')", vars(log_store), {"p": tmp / "past"})      # noqa: S102 -- the test's own text
+        check(False, "a write past the fault layer fails the test")
+    except AssertionError as exc:
+        check("log_store.<module>: open" in str(exc), f"a write past the fault layer is named ({exc})")
+
+
 def main() -> int:
     part = sys.argv[sys.argv.index("--part") + 1] if "--part" in sys.argv else ""
     runs = int(sys.argv[sys.argv.index("--runs") + 1]) if "--runs" in sys.argv else RUNS
     Logger.error = Logger.warn = Logger.info = lambda *a, **kw: None     # type: ignore[method-assign,assignment]
     every = "--every" in sys.argv
     with temp_store() as tmp:
+        test_the_layer(Path(tmp))
         for name, test in (("steps", lambda p: test_steps(p, every)), ("errors", lambda p: test_errors(p, every)),
                            ("random", lambda p: test_random(p, runs))):
             if part and part != ("errors" if name == "random" else name):

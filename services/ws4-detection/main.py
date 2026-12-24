@@ -27,6 +27,8 @@ sys.path.insert(0, str(SERVICES))
 
 from shared.bus import Bus  # noqa: E402
 from shared.envelope import valid_tenant_id  # noqa: E402
+from shared.tenant_gate import TenantGate  # noqa: E402
+from shared.tenant_allowlist import TenantListError  # noqa: E402
 import engine as _engine  # noqa: E402
 from engine import evidence_window_key, load_rules  # noqa: E402
 from causal_alert import build_causal_keys  # noqa: E402
@@ -762,7 +764,19 @@ def make_alert(event, rule, score, lineage=None):
     return alert
 
 
-def detect_one(bus, detector: "Detector", event: dict) -> None:
+def _event_tenant(event):
+    """What the tenant gate judges: ``siem.tenant``. ``tenants.tenant_of`` (rule
+    selection) prefers a top-level ``tenant_id``, so an event naming two different
+    tenants gets a value no list holds, and is refused while one is enforced."""
+    siem = event.get("siem") if isinstance(event, dict) else None
+    tenant = siem.get("tenant") if isinstance(siem, dict) else None
+    if isinstance(event, dict) and "tenant_id" in event:
+        if (event["tenant_id"] or "default") != (tenant or "default"):
+            return ("siem.tenant and tenant_id differ",)
+    return tenant
+
+
+def detect_one(bus, detector: "Detector", event: dict, gate: TenantGate | None = None) -> None:
     """Process a single normalized event and emit its derived records.
 
     Backs the shared-runner handler (daemon). Raises on any failure so the
@@ -772,15 +786,27 @@ def detect_one(bus, detector: "Detector", event: dict) -> None:
     ordering fix, BOTH entry points delegate to Detector._emit(), the single
     emission path -- the "two parallel copies that must be changed together"
     era is over (the old copies had already drifted into the
-    cooldown-before-produce bug once; that class of defect cannot recur)."""
+    cooldown-before-produce bug once; that class of defect cannot recur).
+
+    ``gate`` (``main()`` always passes one): the tenant allow-list, applied before
+    anything is scored, kept or published for the event."""
+    if gate is not None:
+        event = gate.admit(bus, "normalized.events", "cg-detect", event, _event_tenant)
+        if event is None:
+            return
     event, matched, action = detector.process(event)
     detector._emit(bus, event, matched, action)
 
 
-def run(bus, detector: "Detector") -> dict:
+def run(bus, detector: "Detector", gate: TenantGate | None = None) -> dict:
     stats = {"scored": 0, "alerts": 0, "ai_enqueued": 0, "classifier_enqueued": 0}
     for msg in bus.consume("normalized.events", group="cg-detect"):
-        event, matched, action = detector.process(msg.payload)
+        payload = msg.payload
+        if gate is not None:
+            payload = gate.admit(bus, "normalized.events", "cg-detect", payload, _event_tenant)
+            if payload is None:
+                continue
+        event, matched, action = detector.process(payload)
         # _emit also bumps detector.stats (the daemon-side counters, gap-hunt
         # 2026-08-26); the local `stats` stays the per-run() view the batch
         # harnesses assert on.
@@ -798,6 +824,12 @@ def main():
     import threading  # noqa: E402
     from shared.runner import serve, start_depth_watchdog  # noqa: E402  (lazy: keeps run() import-light)
     from shared.log import get_logger  # noqa: E402
+
+    try:
+        gate = TenantGate("ws4-detection")
+    except TenantListError as exc:
+        get_logger("ws4-detection").error("the tenant allow-list is not usable; not starting", error=str(exc))
+        sys.exit(2)
 
     detector = Detector()
 
@@ -876,7 +908,7 @@ def main():
     handler_bus = Bus()
 
     def handler(payload: dict) -> None:
-        detect_one(handler_bus, detector, payload)
+        detect_one(handler_bus, detector, payload, gate)
 
     # P2.4: watch WS-4's own output topics for backpressure buildup (signal-only;
     # see start_depth_watchdog's docstring for why internal topics aren't trimmed).
@@ -922,7 +954,7 @@ def main():
               # per-rule gauges only. detector.metrics() adds the emit-path
               # counters (scored/alerts/ai_enqueued) that used to exist only
               # in run(), the batch path the daemon never calls.
-              metrics_provider=detector.metrics,
+              metrics_provider=lambda: {**detector.metrics(), **gate.metrics()},
               bus_factory=bus_factory)
     finally:
         if watchdog is not None:

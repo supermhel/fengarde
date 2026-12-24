@@ -438,13 +438,18 @@ ASA, DNS, CloudTrail, k8s, OPC UA at present) are listed as `no_keys`, excluded
 from the link denominators, and counted in `causal_coverage`, so a high link score
 cannot hide a low coverage.
 
+Quality floors on the pooled links (**owner decision 2026-12-23**, see the amendment of that date): Wilson 95 % lower
+bound of precision >= **0.90**, recall >= **0.80**, direction accuracy >= **0.95**. These are the numbers behind
+"precision gate" and "threshold" in the table below. Enough data but one floor missed, or a metric undefined, is `fail`.
+Variants of one attack count as **one** storyline.
+
 Claim wording by outcome (to be used verbatim in README/SSOT/dashboard):
 
 | Outcome | Allowed wording |
 |---|---|
 | WP-7 not built, or n below minimum | "typed entity graph with event-time evidence" (ADR-011 wording). No "causal". |
 | Precision gate passes on a basis, controls collapse, coverage reported | "key-linked causal links for <basis> on sources that emit <key> (coverage X %)". Per basis, per source. |
-| Precision passes but `causal_direction_accuracy` below threshold or `conflict` common | "key-linked", not "ordered causal"; investigate clocks |
+| Precision passes but `causal_direction_accuracy` below threshold (0.95) or `conflict` common | "key-linked", not "ordered causal"; investigate clocks. Below 0.95 the gate verdict is `fail` |
 | `key_shuffle` does not collapse | no causal claim; defect in the linker |
 | Gate passes on process_tree only, scope `observed` (authenticated sender) | "causal on Sysmon process trees" and nothing about logons, network or cloud |
 | Gate passes but scope is only `asserted` (shared token, proxy/relay, no `siem.sender`) | "key-linked (scope asserted by the log record)"; the word "causal" is not allowed |
@@ -971,6 +976,54 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
    2016 builds) skips the reuse name check, so that hop is graded `lifetime_untracked`. ws8 links to the nearest
    alerted ancestor that is still a live member of the incident: an ancestor that was alerted but has aged out of
    the window or the member cap is skipped, so the hop count can pass over an alerted process.
+
+## Amendment 2026-12-23: quality floors, variants, own-lab captures
+
+Owner decisions of 2026-12-23 (dialog, relayed by the coordinating session), taken **before any real network capture
+exists**, so that no result could influence them.
+
+1. **Floors.** Until now the gate checked how many links there are and that `key_shuffle` collapses, not how many are
+   right. A `pass` now also needs, on the pooled links: Wilson 95 % lower bound of precision >= 0.90, recall >= 0.80,
+   direction accuracy >= 0.95. Recall and direction are the plain rates; only precision uses the interval. With 80
+   links drawn, 2 wrong ones pass (0.913) and 3 fail (0.896); with 40, none may be wrong. A run with enough data that
+   misses a floor is `fail`, not `insufficient_n`. An undefined metric never passes.
+
+   **Each basis also has to hold on its own** (owner decision 2026-12-23, after the review of PR #362, before any real
+   network capture). The pooled rates let a perfect process half carry a network half with every link wrong. A basis
+   with >= 15 gradable links counts towards the two bases, and is claimable, only if on its own links recall >= 0.80,
+   direction accuracy >= 0.95 and its own `key_shuffle` collapses to <= 0.25 x baseline. A basis that misses one makes
+   the verdict `fail`, with the basis named. The precision of one basis must also be >= 0.90 as a plain rate. There is no Wilson bound per basis, because it cannot be met at this size:
+   24 of 24 gives 0.862. A wrong link counts against the basis it was drawn on, also outside every storyline. An
+   undefined metric never counts.
+   Links in one tree, and repeated runs of one tree, are not independent. The Wilson bound is a fixed pass mark (at
+   most 5 wrong of the planned 118), not 95 % confidence about new attacks. Repeats add links, not evidence. Network
+   direction is right by construction, and an alert that FENGARDE misses shrinks the number of gradable links: the
+   result reports planned links beside gradable ones.
+2. **Variants.** Variants of one attack count as ONE storyline, for the minimum of 4 and for the 40 % share. Their
+   results may still be shown one by one. For the planned network capture, all `FBLAB-N<n>` markers are one storyline.
+3. **Own lab.** A capture from the owner's lab is enough for `why-evidence`, `cap-causal-graph`, `causal-key-linked` and
+   `causal-real-capture`, always labelled **"real recording, own lab, not independent"**.
+
+**Which capture counts** (owner decision 2026-12-23). The first complete Windows capture and the first complete network
+capture, by the start time in their own metadata, count for the gate. All others, failed or incomplete attempts
+included, are reported next to them and never pooled. Zeek is the sensor that counts; Suricata is reported separately.
+The grader lists every capture it is given with its time and state. A capture that was made and not handed to it cannot
+be noticed by it: the operator lists every attempt. The plan must not change after recording: the grader refuses a
+counted Windows capture whose `kit_plan_sha256` or per-marker attack differs from the repo's plan. The grader trusts
+these times. Captures made before 2026-12-23 do not count (owner decision 2026-12-23). A complete
+capture from the old kit, without `workload.json`, is listed and never counted. If a tie is refused and the operator
+leaves a capture out, the report names it. Two captures it cannot put in order are refused, and a
+damaged capture that would count stops the run; a later damaged one is listed.
+
+**Effect on earlier results: none changes its verdict.** The synthetic pool has 61 of 61 (lower bound 0.941, recall and
+direction 1.0; per basis 40 of 40 `process_tree` and 21 of 21 `network_flow`) and stays `pass`. The one real capture (2026-12-10) stays `insufficient_n`.
+
+**Windows storylines (owner decision 2026-12-23, second the same day).** The kit's five storylines were one process tree
+run five times, so by decision 2 they were one storyline. The owner decided to add three clearly different attacks before
+any capture. The kit's plan now holds four (takeover, document host, destruction, persistence), says which one each
+`FBLAB-S<n>` marker runs, and `storyline_gate.py` counts all runs of one attack as one storyline; a marker without an
+attack is not gradable. The plan is 8 runs, 82 process links, each tree with at least 4 parents so that `key_shuffle` still
+collapses (design note, section 4). Planned and simulated only: the Windows capture has not been run.
 
 ## Open questions
 

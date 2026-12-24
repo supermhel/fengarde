@@ -15,8 +15,9 @@ from .base import Parser
 from .cisco_asa import CiscoAsaParser
 from .active_directory import ActiveDirectoryParser
 from .vmware_vsphere import VmwareVsphereParser
-from .linux_ssh import LinuxSshParser
+from .linux_ssh import LinuxSshParser, is_sshd_app
 from .generic_syslog import GenericSyslogParser, _unwrap_syslog_message
+from .rfc5424 import read_header
 from .windows_eventlog import WindowsEventLogParser
 from .db_audit import DbAuditParser
 from .mcp_agent import McpAgentParser
@@ -225,7 +226,8 @@ def _sniffed(raw: str) -> list[Parser]:
     # sshd is checked first: a bare "%ASA" substring (no strict tag) can
     # appear inside attacker-controlled content (e.g. a crafted SSH
     # username) and must never outrank a real sshd marker.
-    if "sshd[" in raw or "pam_unix(sshd:" in raw:
+    five = read_header(raw)
+    if (five is not None and is_sshd_app(five.app)) or "sshd[" in raw or "pam_unix(sshd:" in raw:
         out.append(_REGISTRY["linux_ssh"])
     if _ASA_TAG_RE.search(raw):
         out.append(_REGISTRY["cisco_asa"])

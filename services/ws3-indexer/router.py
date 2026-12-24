@@ -99,6 +99,18 @@ def _validated_tenant(tenant: str) -> str:
     return tenant
 
 
+def claimed_tenant(doc) -> object:
+    """The raw tenant value :func:`route_with_tenant` builds the index from, before
+    its default and validation (None when absent). Same shape dispatch."""
+    if not isinstance(doc, dict):
+        return None
+    if ("incident_id" in doc or "alert_id" in doc
+            or ("entity_id" in doc and "entity_type" in doc)):
+        return doc.get("tenant_id")
+    siem = doc.get("siem")
+    return siem.get("tenant") if isinstance(siem, dict) else None
+
+
 def route(doc: dict) -> tuple[str, str]:
     """Return (index_name, doc_id) for a document. Raises ValueError if unroutable.
     See :func:`route_with_tenant`, which also returns the tenant the index was chosen for."""

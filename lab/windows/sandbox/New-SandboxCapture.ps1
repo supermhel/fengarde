@@ -35,7 +35,7 @@ Copy-Item -LiteralPath $fbDir -Destination "$staging\tools\fluent-bit" -Recurse
 Copy-Item -LiteralPath (Join-Path $here 'sandbox-capture.ps1') -Destination $staging
 Copy-Item -LiteralPath (Join-Path $labDir 'sysmon-lab.xml') -Destination $staging
 Copy-Item -LiteralPath (Join-Path $labDir 'fb-lab.conf') -Destination $staging
-foreach ($f in @('fblab-common.ps1', 'fblab-workload.ps1', 'fblab-plan.json')) { Copy-Item -LiteralPath (Join-Path $labDir $f) -Destination $staging }
+foreach ($f in @('fblab-common.ps1', 'fblab-workload.ps1', 'fblab-stoptree.ps1', 'fblab-plan.json')) { Copy-Item -LiteralPath (Join-Path $labDir $f) -Destination $staging }
 
 $stamp  = Get-Date -Format 'yyyyMMdd-HHmmss'
 $output = Join-Path $here "output\run-$stamp"
