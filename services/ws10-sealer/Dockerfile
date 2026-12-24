@@ -15,4 +15,7 @@ RUN groupadd --system app && useradd --system --gid app --uid 10001 --no-create-
     && chmod 0700 /var/lib/fengarde/seal /run/fengarde/seal-key
 USER app
 WORKDIR /app/ws10-sealer
+# OSPS-LE-03.02: the licence travels with the image (tools/test_image_licence.py checks both lines).
+LABEL org.opencontainers.image.licenses="Apache-2.0"
+COPY LICENSE /usr/share/licenses/fengarde/LICENSE
 CMD ["python", "main.py"]

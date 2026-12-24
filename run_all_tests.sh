@@ -67,6 +67,9 @@ echo
 echo "== R6: governance files (CODEOWNERS owners in MAINTAINERS.md, merge policy and ladder stated) =="; LAST_HEADER="== R6: governance files =="
 $PY tools/test_governance.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== OSPS-LE-03.02: every service Dockerfile sets the licence label and copies LICENSE (read, not built) =="; LAST_HEADER="== OSPS-LE-03.02: image licence =="
+$PY tools/test_image_licence.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== R4: issue forms + docs/guides/testing.md (forms parse, links resolve) =="; LAST_HEADER="== R4: issue forms + testing guide =="
 $PY tools/test_issue_templates.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -798,6 +801,11 @@ echo
 echo "== action-pin gate: every workflow SHA-pinned, incl. workflows with no pull_request trigger =="; LAST_HEADER="== action-pin gate: every workflow SHA-pinned, incl. workflows with no pull_request trigger =="
 $PY tools/test_verify_action_pins.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/verify_action_pins.py --offline || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+
+# == roadmap D13/D14: the nightly rule-health and determinism checks can go red; corpus pins ==
+echo
+echo "== D13/D14: nightly checks can go red (rule health, determinism, corpus pin) =="; LAST_HEADER="== D13/D14: nightly checks can go red =="
+$PY tools/test_nightly_checks.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
 # == Detection quality canary (docs/guides/detection-quality.md): engine-vs-labels ==
 echo

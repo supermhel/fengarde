@@ -24,4 +24,7 @@ RUN groupadd --system --gid 999 app && useradd --system --gid app --uid 10001 --
     && chown -R app:app /app
 USER app
 WORKDIR /app/ws1-collectors
+# OSPS-LE-03.02: the licence travels with the image (tools/test_image_licence.py checks both lines).
+LABEL org.opencontainers.image.licenses="Apache-2.0"
+COPY LICENSE /usr/share/licenses/fengarde/LICENSE
 CMD ["python", "main.py"]
