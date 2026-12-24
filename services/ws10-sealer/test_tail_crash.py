@@ -111,6 +111,8 @@ class World:
         assert self.disk is not None
         path = log_store.tenant_dir(place, "t1") / "tail.sig"
         inode = self.disk.entries.get(str(path))
+        if str(path.parent) in self.disk.new_dirs or inode is None and str(path) in self.disk.seen:
+            return log_store.EMPTY_LOG           # its name, or its directory's, is not on disk yet
         rec = newest_of(inode.disk if inode is not None else path.read_bytes() if path.exists() else b"")
         return rec.held if rec is not None else log_store.EMPTY_LOG
 

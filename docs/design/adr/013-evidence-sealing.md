@@ -2039,8 +2039,9 @@ WS-10 pass as they are.
 - **A refused start changes no log at all,** not only not the refused one. So with several logs every one but the first is
   opened twice, the first time without a write. The message names every tenant with a verdict, at most 100.
 - **A place that A1 rules out** (the store, inside it, around it) is refused as `copy not available`.
-- **A copy file opened while running:** every whole record in it must be an earlier state, not only the newest, because a
-  start checks the signature of the older one too.
+- **A copy file opened while running:** every whole record in it must be an earlier state, not only the newest. The next
+  write goes over the older one, and a foreign record there shows that somebody else writes to the copy. A start is less
+  strict: it checks both signatures, and the newest record decides.
 - **`--copy set-up` also serves a new, empty store:** row 4 lets no start set a copy up, so there is no other way.
 - **`--accept-unsigned` refuses a store whose `copy.mark` is there while the setting is gone,** like a start (row 2). If
   neither place has the mark, it reads the directory all the same and says that it is not set up.

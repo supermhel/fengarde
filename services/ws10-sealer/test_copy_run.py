@@ -46,6 +46,8 @@ sys.path.insert(0, str(HERE.parent))
 
 from shared.log import Logger  # noqa: E402
 
+from shared import tail_record  # noqa: E402
+
 import accept_unsigned  # noqa: E402
 import log_store  # noqa: E402
 import sealer as sl  # noqa: E402
@@ -112,7 +114,7 @@ def cuts_for(at: int, call: str, in_copy: bool, every: bool) -> list[tuple[str, 
         return [("power cut, half on disk", True), ("killed", True), ("power cut, the copy's drive kept everything", False)]
     if call.startswith("fsync ") and call != "fsync the directory":
         return [("power cut", False), ("killed", False), ("power cut, zeros", False)]
-    return [("power cut", False), ("power cut, the store's drive kept everything", False)]
+    return [("power cut", False), ("power cut, the store's drive kept everything", False), ("killed", False)]
 
 
 def after_a_crash(w: World, who: str, disk: FaultDisk) -> None:
@@ -348,7 +350,8 @@ def open_again(root: Path, copy: Path | None, who: str) -> Any:
 
 def test_exchanged(tmp: Path) -> None:
     """Another directory comes back in place of the copy, after an error closed the
-    files: an earlier state of it, one of another history, one without a mark."""
+    files: an earlier state of it, one of another history (as the newest record of a
+    file, or only as the older one), one without a mark."""
     root, copy = new_pair(tmp, "exchange", "t1", "t2")
     older = Path(shutil.copytree(copy, tmp / "older"))
     other_root, other = new_pair(tmp, "exchange-other", "t2")       # t2 with another history
@@ -356,7 +359,8 @@ def test_exchanged(tmp: Path) -> None:
     service.handle_batch(of("t2", "z", "y", "x"))
     service.sealer.close()
     newer = tmp / "newer"
-    for what in ("an older one", "another history of one tenant", "an unmounted one", "a newer one"):
+    for what in ("an older one", "another history of one tenant", "another history in the older slot", "an unmounted one",
+                 "a newer one"):
         case = tmp / what.replace(" ", "-")
         r, cp = Path(shutil.copytree(root, case / "store")), Path(shutil.copytree(copy, case / "copy"))
         errors: list[tuple[str, dict]] = []
@@ -364,6 +368,7 @@ def test_exchanged(tmp: Path) -> None:
                 Logger, "error", lambda self, text, **kw: errors.append((text, kw))):
             service, _, fatal = open_service(r, cp)
             service.handle_batch(of("t1", "c") + of("t2", "c"))
+            service.handle_batch(of("t2", "c2"))
             disk.trouble(cp, "error")
             service.handle_batch(of("t1", "d") + of("t2", "d"))
             disk.trouble(None)
@@ -378,10 +383,20 @@ def test_exchanged(tmp: Path) -> None:
                 s2.sealer.close()
                 swap(cp, newer / "copy")
             else:
-                swap(cp, older)
+                in_slot = what.endswith("older slot")
+                if not in_slot:
+                    swap(cp, older)
                 if what != "an older one":
                     name = log_store.tenant_dir(cp, "t2").name
-                    shutil.copyfile(other / name / TAIL, cp / name / TAIL)
+                    theirs = (other / name / TAIL).read_bytes()
+                    if in_slot:                  # the honest newest record, and beside it an older one that is not
+                        ours, size = (cp / name / TAIL).read_bytes(), tail_record.SLOT_SIZE
+                        new, old = (max((x[i:i + size] for i in (0, size)), key=lambda x: getattr(crash.newest_of(x), "seq", 0))
+                                    for x in (ours, theirs))
+                        seqs = [rec.seq for x in (old, new) if (rec := crash.newest_of(x))]
+                        check(seqs == sorted(set(seqs)) and len(seqs) == 2, f"exchanged: theirs is the older record ({seqs})")
+                        theirs = new + old
+                    (cp / name / TAIL).write_bytes(theirs)
             left = snapshot(cp)
             c.t += tail_copy.RETRY_S
             service.sealer.copy_wait([])
@@ -408,7 +423,7 @@ def test_exchanged(tmp: Path) -> None:
                       f"exchanged for {what}: sealing goes on")
             service.sealer.close()
         got = open_again(r, cp, what)
-        if what == "an older one":
+        if what == "an older one" or what.endswith("older slot"):       # at a start the newest record decides
             check(isinstance(got, svc.SealerService), f"exchanged for {what}: the next start opens ({got})")
         elif what == "an unmounted one":
             check(isinstance(got, tail_copy.CopyNotAvailable), f"exchanged for {what}: the next start is refused ({got})")

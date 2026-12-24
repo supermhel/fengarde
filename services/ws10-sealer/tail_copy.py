@@ -482,7 +482,7 @@ class CopyWriter:
                 self.errors += 1
                 if alone and t.said != why:
                     _log.error("this tenant's file in the second copy is left alone: what it holds is not an earlier state "
-                               "of the log. The next start will refuse", tenant=name, reason=why)
+                               "of the log. The next start compares it again and can refuse", tenant=name, reason=why)
                     t.said = why
                 self._fall_behind(name, why, time.monotonic() + RETRY_S)
             else:
@@ -550,8 +550,9 @@ class CopyWriter:
     def _look(self, name: str, t: _Tenant, d: Path) -> None:
         """Before a file of the copy is written to for the first time, or again after
         an error: the mark must be there, and what the file holds must be an
-        earlier state of the open log. Every whole record is asked about, because
-        a start checks the signature of the older one too."""
+        earlier state of the open log. Every whole record is asked about, not only
+        the newest: the write would go over the older one, and one that is not of
+        this log shows that somebody else writes here."""
         check_mark(self.copy)
         slots = seal_state.read_slots(d)
         check_mark(self.copy)

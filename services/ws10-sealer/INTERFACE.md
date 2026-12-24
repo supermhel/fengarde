@@ -440,7 +440,8 @@ message after `refusing to start:` (exit 2) begins with one of these:
   waits. Tenants behind are tried again every 5 s, and are `ok` when the copy has their newest record. What is acknowledged
   while a tenant is `behind` has no second copy until then.
 - A file of the copy that is opened again while WS-10 runs needs `copy.mark`, and must hold an earlier state of the open log.
-  Otherwise it is left alone, only that tenant stays `behind`, the log says so, and the next start is refused.
+  Otherwise it is left alone, only that tenant stays `behind`, the log says so, and the next start is refused. (If only the
+  older of the file's two records is foreign, and its signature is good, the next start opens: there the newest one decides.)
 - **Watch it:** `/health` stays 200 and has `copy: off | ok | behind` and `copy_behind_tenants`. `/metrics` has
   `copy_behind_tenants`, `copy_behind_s` (the longest), `copy_errors`, `copy_repairs` and `copy_same_device`. An error is logged when
   the first tenant falls behind and every hour, and one line when all are up to date.

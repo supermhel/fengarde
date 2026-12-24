@@ -361,10 +361,12 @@ def crash_everywhere(tmp: Path, name: str, build: Callable[[Path], tuple[Path, P
                 except Stop:
                     two = CUTS[how]
                     disk.kill() if two is None else disk.power_cut(*two[0], other=(copy, *two[1]))
+                check(not (root / MARK).exists() or (copy / MARK).exists(), f"{who}: the store never names a copy without a mark")
+                allowed = may_open(root, copy)   # looked at before the start, which writes to the copy
                 got = open_again(root, copy, who)
                 opened = not isinstance(got, Exception)
                 check(opened or isinstance(got, (tail_copy.CopyNotAvailable, log_store.CopyMismatch)), f"{who}: a start: {got!r}")
-                check(not opened or may_open(root, copy), f"{who}: a start opens it too early")
+                check(not opened or allowed, f"{who}: a start opens it too early")
                 code, said = command(root, copy)
                 check(code == 0 or "nothing to accept" in said, f"{who}: the same command again ({said})")
                 disk.power_cut()
@@ -399,7 +401,7 @@ def test_crashes(tmp: Path, every: bool) -> None:
         return bool(list(tdir(copy).glob(f"{TAIL}.refused-*")))
     two = {"t1": 2, "t2": 2}
     n["set-up"] = crash_everywhere(tmp, "set-up", fresh, lambda r, c: run(SET_UP, r, c), lambda r, c, w: opens(r, c, w, two),
-                                   lambda r, c: (c / MARK).exists(), every)
+                                   lambda r, c: (c / MARK).exists() and all((tdir(c, t) / TAIL).exists() for t in two), every)
     n["stop"] = crash_everywhere(tmp, "stop", lambda at: new_pair(at.parent, at.name, "t1", "t2"),
                                  lambda r, c: run(STOP, r, c), stopped, lambda r, c: True, every)
     n["accept"] = crash_everywhere(tmp, "accept", lost, lambda r, c: accept(r, c, size=5), lambda r, c, w: opens(r, c, w, two),
