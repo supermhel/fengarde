@@ -28,6 +28,8 @@ as a cross-check when the docker CLI is present, starting no container):
   refusal a configuration triggers (no per-sender tokens; ws1 exits without a usable key; ws2 without
   the same key copies no sender id; both keyed), and the base file passes FENGARDE_SENDER_AUTH_KEY to
   ws1 and ws2 only;
+- ADR-013 Amendment 4: the opt-in overlay infra/docker-compose.seal-outside.yml (make up-hardened SEAL_OUTSIDE=1) adds
+  the courier and nothing else, which can read the seal store and send, and no more;
 - ADR-012 S2-M: the opt-in overlay infra/docker-compose.mtls.yml (make up-hardened MTLS=1) adds ws1's
   client-certificate listeners with no OPEN surface, refuses to render without its directory, reports a listener
   missing its certificate, key or CA (ws1 would exit) and certificate listeners without the key as OPEN, and every
@@ -676,7 +678,8 @@ def test_volume_guard() -> None:
         r = run(chk, state)
         check(r.returncode == 0, "marked volumes pass on the next start")
     for vol, name in (("grafana-data", "grafana.db"), ("inventory-data", "inventory.db"),
-                      ("ws3-indexer-data", "rbac.sqlite"), ("redis-data", "appendonlydir")):
+                      ("ws3-indexer-data", "rbac.sqlite"), ("redis-data", "appendonlydir"),
+                      ("seal-log", ".lock"), ("seal-key", "signing-key.pem"), ("seal-outside", ".lock")):
         with tempfile.TemporaryDirectory() as t:
             chk, state = layout(Path(t), {vol: [name]})
             r = run(chk, state)
@@ -863,6 +866,75 @@ def test_client_cert_ingest() -> None:
           "rotate_hardened --mtls keeps the overlay on restart (else ws1 would lose its certificate listeners)")
 
 
+def test_seal_outside() -> None:
+    """ADR-013 Amendment 4: the opt-in overlay infra/docker-compose.seal-outside.yml (make up-hardened SEAL_OUTSIDE=1)."""
+    env = {**secrets_env(), "FENGARDE_SEAL_OBJECT_URL": "https://s3.example.org/seals",
+           "FENGARDE_SEAL_OUTSIDE_DIR": "/srv/fengarde/seal-outside"}
+
+    def rendered(profile: str = "hardened", **over) -> dict:
+        return cos.render(profile, {**env, **over}, observability=True, renderer="yaml", seal_outside=True)
+
+    plain = {p: yaml_cfg(p, secrets_env()) for p in ("demo", "hardened")}
+    for profile, cfg in plain.items():
+        check(not [n for n in cfg["services"] if "courier" in n], f"{profile}: no courier without the overlay")
+        r = by_surface(cos.evaluate(cfg))["seal-courier"]
+        check(r.status == "INFO" and "no copy" in r.detail, f"{profile}: said, not hidden: {r}")
+        # the overlay adds its own two services and changes no other one
+        with_it = rendered(profile)
+        added = set(with_it["services"]) - set(cfg["services"])
+        check(added == {"ws10-courier", "ws10-courier-init"}, f"{profile}: the overlay adds {added}")
+        base = cos.render(profile, env, observability=True, renderer="yaml")
+        check(all(with_it["services"][n] == s for n, s in base["services"].items()), f"{profile}: it changes no other service")
+    cfg = rendered()
+    f = by_surface(cos.evaluate(cfg))
+    opened = [s for s, x in f.items() if x.status == "OPEN"]
+    check(not opened, f"hardened + seal-outside must have no OPEN surface, got {opened}")
+    check(f["seal-courier"].status == "CLOSED" and "s3.example.org" in f["seal-courier"].detail
+          and "no check can see" in f["seal-courier"].detail, f"{f['seal-courier']}")
+    check(f["volumes-from-demo"].status == "CLOSED" and "ws10-courier" in f["volumes-from-demo"].detail,
+          f"the courier waits for the volume guard: {f['volumes-from-demo']}")
+    svc = cfg["services"]["ws10-courier"]
+    mounts = {m["target"]: m for m in cos._mounts(svc)}
+    check(mounts["/var/lib/fengarde/seal"]["ro"] and mounts["/run/fengarde/seal-outside"]["ro"]
+          and not mounts["/var/lib/fengarde/seal-outside"]["ro"] and len(mounts) == 3, f"mounts: {mounts}")
+    check(cfg["services"]["ws10-courier-init"].get("network_mode") == "none", "the init job has no network")
+    # fail closed: the overlay without its settings does not render
+    for drop in ("FENGARDE_SEAL_OBJECT_URL", "FENGARDE_SEAL_OUTSIDE_DIR"):
+        try:
+            rendered(**{drop: ""})
+            check(False, f"the overlay without {drop} must refuse to render")
+        except cos.RenderError:
+            pass
+    # what must be OPEN, and never prints a secret
+    for what, url in (("http", "http://s3.example.org/seals"), ("a credential", "https://key:hunter2-secret@s3.example.org/seals")):
+        r = by_surface(cos.evaluate(rendered(FENGARDE_SEAL_OBJECT_URL=url)))["seal-courier"]
+        check(r.status == "OPEN" and "WILL EXIT" in r.detail and "hunter2" not in r.detail, f"{what} in the address: {r}")
+
+    def changed(**over) -> str:
+        c = rendered()
+        c["services"]["ws10-courier"].update(over)
+        r = by_surface(cos.evaluate(c))
+        return r["seal-courier"].detail if r["seal-courier"].status == "OPEN" else r["prod-gate"].status
+
+    vols = svc["volumes"]
+    check("read-only" in changed(volumes=[str(v).replace("/fengarde/seal:ro", "/fengarde/seal") for v in vols]), "store writable")
+    check("signing key" in changed(volumes=[*vols, "seal-key:/key:ro"]), "seal-key mounted")
+    check("publishes a port" in changed(ports=["127.0.0.1:8011:8011"]), "a port")
+    e = cos._env(cfg, "ws10-courier")
+    for extra in ("REDIS_URL", "OPENSEARCH_PASSWORD", "SEAL_KEY_FILE", "AWS_SECRET_ACCESS_KEY"):
+        got = changed(environment={**e, extra: "hunter2-secret"})
+        check(extra in got and "hunter2" not in got, f"{extra}: {got}")
+    check(changed(environment={**e, "FENGARDE_PROFILE": ""}) == "OPEN", "the prod gate must be armed")
+    # wiring
+    mk = (ROOT / "Makefile").read_text(encoding="utf-8")
+    check("$(if $(SEAL_OUTSIDE),-f infra/docker-compose.seal-outside.yml)"
+          in mk.split("HARDENED_COMPOSE :=", 1)[1].split("\n", 1)[0], "Makefile: SEAL_OUTSIDE adds the overlay")
+    for target in ("up-hardened", "check-surfaces"):
+        block = mk.split(f"\n{target}:", 1)[1].split("\n\n", 1)[0]
+        line = next((ln for ln in block.splitlines() if "--profile hardened" in ln), "")
+        check("$(if $(SEAL_OUTSIDE),--seal-outside)" in line, f"Makefile {target}: passes --seal-outside")
+
+
 def test_wiring() -> None:
     check("infra/hardened.env" in (ROOT / ".gitignore").read_text(encoding="utf-8"), ".gitignore must cover infra/hardened.env")
     mk = (ROOT / "Makefile").read_text(encoding="utf-8")
@@ -905,7 +977,7 @@ if __name__ == "__main__":
                test_mutations, test_strict_exit_codes, test_docker_agrees, test_opensearch_entrypoint,
                test_provision_auth, test_opensearch_tls, test_certs_script_run, test_compose_unique_keys,
                test_hardened_env, test_dashboards_conf, test_volume_guard, test_sender_auth_integrity, test_wiring,
-               test_client_cert_ingest):
+               test_client_cert_ingest, test_seal_outside):
         fn()
     if FAILS:
         print("[FAIL] hardened profile / open-surface check:", *FAILS, sep="\n  - ")

@@ -374,6 +374,8 @@ echo "== ws10 signed tail: a crash at every call =="; LAST_HEADER="== ws10 signe
 $PY services/ws10-sealer/test_tail_crash.py --part steps || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 signed tail: disk errors and random runs =="; LAST_HEADER="== ws10 signed tail: disk errors and random runs =="
 $PY services/ws10-sealer/test_tail_crash.py --part errors || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 courier (ADR-013 Amendment 4: every counted checkpoint to a bucket with object lock, newest first, stopped at every call, conflict, outages, no secret in any output) =="; LAST_HEADER="== ws10 courier (ADR-013 Amendment 4) =="
+$PY services/ws10-courier/test_courier.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== shared tenant allow-list (FENGARDE_TENANTS, allowed-tenants.txt, default + TENANT_ID; refusals; reload) =="; LAST_HEADER="== shared tenant allow-list =="
 $PY services/shared/test_tenant_allowlist.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws3 + ws4 tenant allow-list: unlisted tenants dead-lettered before scoring or indexing; off without a list; reload; requeue; bounded under made-up ids =="; LAST_HEADER="== ws3 + ws4 tenant allow-list =="
@@ -724,6 +726,8 @@ $PY tools/test_fengarde_demo.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; 
 echo
 echo "== R3 offline evidence verifier (sample passes, one-byte tamper fails naming the block, stdlib only) =="; LAST_HEADER="== R3 offline evidence verifier =="
 $PY tools/test_verify_evidence.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== fengarde-verify --outside (ADR-013 Amendment 4: a package against the copies from the bucket; what cannot be checked never passes) =="; LAST_HEADER="== fengarde-verify --outside =="
+$PY tools/test_verify_outside.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== R5: docs/guides/reproduce.md stays runnable (links, anchors, scripts, make targets, claim rows) =="; LAST_HEADER="== R5: REPRODUCE.md =="
 $PY tools/test_reproduce_doc.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

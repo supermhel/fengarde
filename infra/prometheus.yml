@@ -20,4 +20,6 @@ scrape_configs:
           - ws8-correlation:8008
           - ws9-resolver:8009
           - ws10-sealer:8010
+          # The opt-in courier (docker-compose.seal-outside.yml) is not listed: without that overlay it would read DOWN.
+          # With it, add ws10-courier:8011 here (services/ws10-courier/INTERFACE.md, States).
     metrics_path: /metrics/prom

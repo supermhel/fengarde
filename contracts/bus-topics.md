@@ -122,7 +122,8 @@ Still planned: raw leaves from `raw.events` (WP-5).
 - **`seal.checkpoints`** (WS-10 -> WS-3, WP-2): every signed checkpoint. `kind` is `regular` or `backfill`
   (a backfill checkpoint proves the state at backfill time, not arrival). `signature` is Ed25519 over the
   checkpoint body; `key_id` names the key. `consistency_proof` links it to the tenant's previous checkpoint
-  `prev_tree_size`. `store` is `object-lock` or `local` (local = not write-once). A v2 checkpoint (ADR-013
+  `prev_tree_size`. `store` is always `local` (not write-once); `object-lock` is reserved, nobody signs it: a
+  checkpoint is signed before a copy of it is anywhere else (ADR-013 Amendment 4). A v2 checkpoint (ADR-013
   Amendment 1) also signs `map_root`, `map_size` and `map_from`: the root of WS-10's per-document map (each
   document's newest leaf and hash), its entry count, and the lowest leaf from which every input is in it.
 - **`seal.catchup`** (WS-3's `seal_catchup.py` -> WS-10, ADR-013 Amendment 1): opt-in, one-shot. Stored

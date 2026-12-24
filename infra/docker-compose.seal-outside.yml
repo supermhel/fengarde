@@ -1,0 +1,62 @@
+# ADR-013 Amendment 4, step 4: signed checkpoints of the evidence sealer to a bucket with object lock, outside this host.
+# Opt-in overlay; without this file nothing of it runs and nothing leaves the host.
+#
+#   make up-hardened SEAL_OUTSIDE=1      # adds this file, and --seal-outside to the strict surface check
+#
+# ws10-courier reads the sealer's store (volume seal-log) READ-ONLY and puts each checkpoint that the newest signed tail
+# record counts into the bucket. It never holds the signing key, uses no Redis and no OpenSearch, publishes no port, and
+# ws10-sealer does not know of it: if the storage is down, sealing goes on as before and the rest is sent later.
+#
+# Set in infra/hardened.env:
+#   FENGARDE_SEAL_OBJECT_URL=https://HOST[:PORT]/BUCKET[/PREFIX]
+#                                 a bucket with object lock AND a default retention, set on the bucket itself, on another
+#                                 host and with another admin than this one. The courier refuses to run (exit 2) if the
+#                                 bucket says that it has none.
+#   FENGARDE_SEAL_OUTSIDE_DIR=/abs/path
+#                                 a host directory with credentials (AWS file format, [default]; write and read, but no
+#                                 delete, no change of the retention, no bypass), trusted-keys (the public key that
+#                                 ws10-seal-keygen printed, one per line, retired ones too) and, for a private CA,
+#                                 ca.pem. Readable by uid 10001; credentials 0400 owned by 10001, or 0440 with a group
+#                                 of its own. Mounted read-only. The credentials never go into this file or the env file.
+#   FENGARDE_SEAL_OBJECT_CA_FILE=/run/fengarde/seal-outside/ca.pem      optional: only this CA is then trusted.
+#
+# The courier always runs with FENGARDE_PROFILE=prod: it refuses an http address and credentials that everybody can read.
+# Guide: services/ws10-courier/INTERFACE.md (the bucket, the credentials, what an auditor downloads and checks).
+services:
+  ws10-courier-init:
+    image: busybox:1.36
+    network_mode: none
+    volumes: ["seal-outside:/seal-outside"]
+    entrypoint: ["sh", "-c", "chown 10001:10001 /seal-outside && chmod 0700 /seal-outside"]
+    # ws10-seal-init gives seal-log its owner, and itself waits for the volume guard (hardened) or the marker (demo).
+    depends_on: { ws10-seal-init: { condition: service_completed_successfully } }
+    restart: "no"
+
+  ws10-courier:
+    build: { context: .., dockerfile: services/ws10-courier/Dockerfile }
+    restart: unless-stopped
+    environment:
+      FENGARDE_PROFILE: prod
+      FENGARDE_SEAL_OBJECT_URL: "${FENGARDE_SEAL_OBJECT_URL:?seal-outside overlay: set FENGARDE_SEAL_OBJECT_URL to https://HOST/BUCKET, a bucket with object lock}"
+      FENGARDE_SEAL_OBJECT_CREDENTIALS_FILE: /run/fengarde/seal-outside/credentials
+      FENGARDE_SEAL_OBJECT_CA_FILE: "${FENGARDE_SEAL_OBJECT_CA_FILE:-}"
+      SEAL_TRUSTED_KEYS_FILE: /run/fengarde/seal-outside/trusted-keys
+      SEAL_STORE_DIR: /var/lib/fengarde/seal
+      SEAL_OUTSIDE_DIR: /var/lib/fengarde/seal-outside
+    volumes:
+      - seal-log:/var/lib/fengarde/seal:ro
+      - seal-outside:/var/lib/fengarde/seal-outside
+      - "${FENGARDE_SEAL_OUTSIDE_DIR:?seal-outside overlay: set FENGARDE_SEAL_OUTSIDE_DIR to the directory with credentials and trusted-keys}:/run/fengarde/seal-outside:ro"
+    depends_on:
+      ws10-courier-init: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8011/health', timeout=3)"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  # What the courier has sent, and its notes about conflicts. Losing it loses nothing in the bucket: everything is sent
+  # again under the same names. But only with it does the courier notice a store that was put back.
+  seal-outside:

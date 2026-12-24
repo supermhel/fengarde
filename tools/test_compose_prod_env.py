@@ -22,6 +22,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = ROOT / "infra" / "docker-compose.yml"
 HA = ROOT / "infra" / "docker-compose.ha.yml"
+SEAL_OUTSIDE = ROOT / "infra" / "docker-compose.seal-outside.yml"
 
 # Every service whose entrypoint calls prod_or_die (docs/guides/secure-defaults.md "Which entrypoints enforce the gate").
 GATED = ("ws1-collectors", "ws2-normalization", "ws3-indexer", "ws4-detection",
@@ -77,6 +78,14 @@ def main() -> int:
             # redis-bus consumers: the password and the URL carrying it must both reach the gate
             check(got.get("REDIS_PASSWORD") == "r" * 16, f"{name}: REDIS_PASSWORD not forwarded")
             check(got.get("REDIS_URL", "").startswith("redis://:" + "r" * 16 + "@"), f"{name}: REDIS_URL must carry the password")
+    # The opt-in courier is not in the base file (a deployment without the overlay has no trace of it). In its overlay the
+    # gate is armed whatever the environment says, and nothing of Redis, OpenSearch or the signing key reaches it.
+    check("ws10-courier" not in services, "ws10-courier belongs into its overlay only")
+    courier = yaml.safe_load(SEAL_OUTSIDE.read_text(encoding="utf-8"))["services"]["ws10-courier"]
+    for environ in ({}, prod_env, {"FENGARDE_PROFILE": "demo"}):
+        got = rendered_env(courier, environ)
+        check(got.get("FENGARDE_PROFILE") == "prod", f"ws10-courier: always prod, got {got.get('FENGARDE_PROFILE')!r}")
+        check(not [k for k in got if k.startswith(("REDIS", "OPENSEARCH", "SEAL_KEY"))], f"ws10-courier: {sorted(got)}")
     ws3 = rendered_env(services["ws3-indexer"], prod_env)
     for var in WS3_EXTRA:
         check(ws3.get(var) == prod_env[var], f"ws3-indexer: {var} must be forwarded to the container, got {ws3.get(var)!r}")

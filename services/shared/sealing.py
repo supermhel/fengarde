@@ -41,7 +41,9 @@ MAP_VALUE_SCHEME = "fengarde.seal.mapval.v1"
 
 #: Checkpoint kinds (ADR-013 decisions 2 and 6).
 CHECKPOINT_KINDS = ("regular", "backfill")
-#: Where a checkpoint was written (ADR-013 decision 2).
+#: What a checkpoint can name as its store. Every one is signed as "local"; "object-lock" is reserved in the contract
+#: and nobody signs it: WS-10 refuses it, and copies in a bucket (ws10-courier) do not change what is signed
+#: (ADR-013 Amendment 4, answer 5).
 CHECKPOINT_STORES = ("object-lock", "local")
 
 #: Exact wording fixed by the owner (ADR-013 answers 3 and 6). Every package,

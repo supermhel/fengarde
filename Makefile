@@ -97,10 +97,13 @@ up: preflight
 HARDENED_ENV ?= infra/hardened.env
 # ADR-012 S2-M: MTLS=1 adds ws1's client-certificate listeners (infra/docker-compose.mtls.yml, needs FENGARDE_MTLS_DIR).
 MTLS ?=
-HARDENED_COMPOSE := docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml -f infra/docker-compose.hardened.yml $(if $(MTLS),-f infra/docker-compose.mtls.yml) --env-file $(HARDENED_ENV)
+# ADR-013 Amendment 4: SEAL_OUTSIDE=1 adds the courier, which sends signed checkpoints to a bucket with object lock
+# (infra/docker-compose.seal-outside.yml, needs FENGARDE_SEAL_OBJECT_URL and FENGARDE_SEAL_OUTSIDE_DIR).
+SEAL_OUTSIDE ?=
+HARDENED_COMPOSE := docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml -f infra/docker-compose.hardened.yml $(if $(MTLS),-f infra/docker-compose.mtls.yml) $(if $(SEAL_OUTSIDE),-f infra/docker-compose.seal-outside.yml) --env-file $(HARDENED_ENV)
 
 up-hardened: preflight
-	$(PYTHON) tools/check_open_surfaces.py --profile hardened --env-file $(HARDENED_ENV) --observability $(if $(MTLS),--mtls) --strict
+	$(PYTHON) tools/check_open_surfaces.py --profile hardened --env-file $(HARDENED_ENV) --observability $(if $(MTLS),--mtls) $(if $(SEAL_OUTSIDE),--seal-outside) --strict
 	$(HARDENED_COMPOSE) up -d
 
 down-hardened:
@@ -115,7 +118,7 @@ rotate-hardened:
 check-surfaces:
 	$(PYTHON) tools/check_open_surfaces.py --profile demo
 	@echo
-	$(PYTHON) tools/check_open_surfaces.py --profile hardened --env-file $(HARDENED_ENV) $(if $(MTLS),--mtls)
+	$(PYTHON) tools/check_open_surfaces.py --profile hardened --env-file $(HARDENED_ENV) $(if $(MTLS),--mtls) $(if $(SEAL_OUTSIDE),--seal-outside)
 
 down:
 	$(COMPOSE) down -v

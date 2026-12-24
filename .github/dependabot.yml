@@ -109,6 +109,12 @@ updates:
     ignore:
       - dependency-name: "redis"
         update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+  # ws10-courier (ADR-013 Amendment 4): the same cryptography as ws10-sealer, hash-pinned. Take both PRs together
+  # (check_lane_coverage A6).
+  - package-ecosystem: "pip"
+    directory: "/services/ws10-courier"
+    schedule:
+      interval: "weekly"
   # .github/ci-requirements: hash-pinned CI tool installs (uv output from the
   # .in files next to them; Scorecard Pinned-Dependencies).
   # Dependabot relocks these with its own resolver and drops environment

@@ -576,6 +576,9 @@ volumes:
   # key never sits next to the logs and only the keygen one-shot mounts it writable.
   seal-log:
   seal-key:
+  # The opt-in courier's notes (docker-compose.seal-outside.yml); unused by the demo, declared here so `make down`
+  # deletes it with the logs that it describes.
+  seal-outside:
   redis-data:
   os-data:
   inventory-data:

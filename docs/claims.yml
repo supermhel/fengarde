@@ -2143,12 +2143,47 @@ claims:
     package; map_bytes is on WS-10's /metrics); (4) incident and graph blocks are not sealed (path: WS-3
     publishing leaves for them); (5) not run on a live stack (path: the L1 lane with the seal-log volume
     mounted read-only into ws3); (6) the log is local, not write-once, so the host admin is not covered
-    (path: WP-6 object lock, WP-7 anchoring); (7) no consistency proof against a later checkpoint and no
+    (path: the opt-in copies outside, row sealing-outside-copy, and WP-7 anchoring); (7) no consistency proof against a later checkpoint and no
     revocation list yet (path: --later-checkpoint and a signed revocations file); (8) leaves after the last
     checkpoint read pending and are listed, not verified, until the next checkpoint (SEAL_TICK_S, default 5
     s); with a pinned key they fail unless --allow-unsealed is given. Without the optional cryptography
     extra the verifier says SEALS NOT CHECKED, never PASS for seals.
   exit: "Any check in test_evidence_v2.py or test_seal_index.py fails, a block is reported sealed without a proof, a block below map_from is reported proven newest, or the README or capability table states tamper evidence beyond sealed blocks and a pinned key."
+
+- id: sealing-outside-copy
+  area: evidence
+  claim: >-
+    Opt-in (ADR-013 Amendment 4): ws10-courier copies every checkpoint that the sealer's newest signed record counts to
+    an S3 bucket with object lock, without the signing key, and fengarde-verify --outside compares an evidence package
+    with the copies an auditor downloaded: another history fails, and what cannot be compared is reported as not
+    checked, never as a pass. Shown against an S3 server written for the test, not against a real storage product.
+  source: docs/guides/capabilities.md
+  anchor: "Evidence sealing (ADR-013)"
+  quote: "tested against a small S3 server of its own, not against a real storage product"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/ws10-courier/test_courier.py
+      cmd: python services/ws10-courier/test_courier.py
+    - path: tools/test_verify_outside.py
+      cmd: python tools/test_verify_outside.py
+    - path: tools/test_check_open_surfaces.py
+      cmd: python tools/test_check_open_surfaces.py
+    - path: services/ws10-courier/INTERFACE.md
+    - path: infra/docker-compose.seal-outside.yml
+    - path: docs/design/adr/013-evidence-sealing.md
+  note: >-
+    2026-12-24. PASS at exactly this level: the real courier and the real WS-10 store and signer against a test server
+    that checks the request signature itself, keeps versions and answers conditional writes. Shown there: every counted
+    line arrives, the newest first, an uncounted one never; stopped at every call and run again nothing is missing or
+    doubled; a store put back or replaced gives conflict and sending goes on; a server that is down, slow, refusing or
+    cut off gives behind while WS-10 goes on; a bucket that says it has no lock or no default retention stops the start;
+    no secret in any output. Not shown, each with its path: (1) any real product, its lock, its conditional writes and
+    limited credentials (path: one recorded run with object lock, a delete tried by version id, a stop and restart, then
+    --outside on the download); (2) the image and overlay booted (path: the same run); (3) that the bucket is out of
+    reach of the host's admin, which no software can see; (4) a history changed before the first copy or since the last
+    one, and false documents sealed with the key from now on (path for the time part: WP-7 timestamps).
+  exit: "Any check in test_courier.py or test_verify_outside.py fails, --outside passes a package it could not compare, or the public wording names a storage product without a recorded run."
 
 - id: nis2-draft-causal-heading
   area: nis2

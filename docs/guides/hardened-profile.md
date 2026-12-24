@@ -252,6 +252,23 @@ per stored event and alert version (ADR-013 WP-3, `WS3_SEAL_LEAVES`, on by defau
   `tools/hardened_live_check.py` checks the key file's owner and mode, that the sealer's environment has no
   OpenSearch setting, and that no container's configuration holds key material.
 
+### Checkpoints outside the host (ADR-013 Amendment 4, opt-in)
+
+`make up-hardened SEAL_OUTSIDE=1` adds `ws10-courier` (`infra/docker-compose.seal-outside.yml`). It reads the sealer's
+store read-only and puts each signed checkpoint into a bucket with object lock on another host. `fengarde-verify
+--outside DIR` then compares a package with what an auditor downloaded from there. It needs a bucket with object lock
+**and** a default retention, a directory with credentials and the public key, and two settings in `infra/hardened.env`;
+the steps, the states and the auditor's commands are in `services/ws10-courier/INTERFACE.md`.
+
+- **Off by default.** Without the switch nothing runs and nothing leaves the host; the hardened profile only has one
+  empty volume more (`seal-outside`), because the volume guard looks into it.
+- **It sends tenant ids, sizes, roots and times** to that storage, no documents.
+- **It refuses to start** if the bucket says that it has no object lock or no default retention, and warns at every
+  start if it cannot find out.
+- **It has no signing key, no Redis, no OpenSearch and no published port;** the surface check reports it as
+  `seal-courier`. An outage of the storage does not stop sealing: the rest is sent later.
+- **Not proven against a real storage product yet,** only against a test server.
+
 ### Volumes from another profile
 
 `make up` (demo) and `make up-hardened` use the same compose project, so they share the named
@@ -262,11 +279,11 @@ file afterwards), and the demo inventory and audit trail.
 A one-shot container, `hardened-volume-guard` (`infra/hardened-volume-guard.sh`, busybox), runs
 first. Every service that mounts a named volume waits for it to exit 0, directly (Redis,
 OpenSearch, WS-3 and its init container, WS-6, Grafana, the ws1 spool init, goatcounter, the sealer
-and its two one-shots) or through one of those (ws1, ws4, Prometheus, Caddy); the surface check follows the
+and its two one-shots) or through one of those (ws1, ws4, Prometheus, Caddy, the opt-in courier); the surface check follows the
 whole dependency chain. It mounts `os-data`, `redis-data`, `ws3-indexer-data`, `inventory-data`,
-`grafana-data`, `seal-log` and `seal-key` read-only and looks for the files each service writes on its first
-start (`nodes`, `dump.rdb` or `appendonly*`, `audit.jsonl` or `rbac.sqlite`, `inventory.db`, `grafana.db`,
-`.lock`, `signing-key.pem`; the last two from the code, not yet checked on a live volume). A shared volume,
+`grafana-data`, `seal-log`, `seal-key` and `seal-outside` read-only and looks for the files each service writes on its
+first start (`nodes`, `dump.rdb` or `appendonly*`, `audit.jsonl` or `rbac.sqlite`, `inventory.db`, `grafana.db`,
+`.lock`, `signing-key.pem`, `.lock`; the last three from the code, not yet checked on a live volume). A shared volume,
 `hardened-profile-state`, holds one marker file:
 
 - marker `hardened`: the volumes were approved before, the stack starts;
@@ -326,6 +343,7 @@ Sections refer to [SECURITY.md](../../SECURITY.md) "Threat boundary".
 | 2 | HTTP ingest (WS-1) | listener refuses to start without a token | `FENGARDE_INGEST_TOKEN` required (`:?`); reached only through `https://ingest.internal` |
 | 2 | Sender ids on the bus (ADR-012 S2) | per-sender tokens need `FENGARDE_SENDER_AUTH_KEY`, empty by default | `FENGARDE_SENDER_AUTH_KEY` required (`:?`, 48 random characters, letter or digit first), passed to ws1 and ws2-normalization only: ws1 signs each per-sender id, ws2 copies it only with a valid signature |
 | 2 | Client-certificate ingest (ADR-012 S2-M) | off | off; `make up-hardened MTLS=1` adds ws1's HTTPS (8555) and syslog-over-TLS (6514) listeners, loopback unless `FENGARDE_MTLS_BIND`, a client certificate from the operator's client CA required (row `client-cert-ingest`) |
+| 1 | Evidence checkpoints outside the host (ADR-013 Amendment 4) | off | off; `make up-hardened SEAL_OUTSIDE=1` adds `ws10-courier`, which sends signed checkpoints over HTTPS to a bucket with object lock that you name; no published port (row `seal-courier`) |
 | 2 | Inventory API (WS-6) | no key | `FENGARDE_API_KEY` required, pepper set |
 | 3 | Rule files are executed | operator responsibility | unchanged (operator responsibility) |
 | 4 | Demo credentials | the demo has defaults | no default credential anywhere; secrets come from `infra/hardened.env` (git-ignored) |

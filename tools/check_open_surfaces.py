@@ -36,6 +36,7 @@ import subprocess
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -50,6 +51,9 @@ PROFILES = {
 }
 # ADR-012 S2-M: opt-in overlay (make up-hardened MTLS=1): ws1's client-certificate listeners.
 MTLS_OVERLAY = "docker-compose.mtls.yml"
+# ADR-013 Amendment 4: opt-in overlay (make up-hardened SEAL_OUTSIDE=1): signed checkpoints to a bucket outside the host.
+SEAL_OUTSIDE_OVERLAY = "docker-compose.seal-outside.yml"
+COURIER = "ws10-courier"
 # per listener: its label, the settings that turn it on (any one), the ones it then needs, its CRL setting
 # (label, required files, CRL setting, every setting that switches the listener on: ws1's MTLS_SWITCH_ENV /
 # SYSLOG_TLS_SWITCH_ENV, so the check and ws1 agree on when a listener is on and must have its files)
@@ -67,7 +71,7 @@ def _cert_listener_on(env: dict, names, crl, extra) -> bool:
 ALL_IFACES = (None, "", "0.0.0.0", "::", "[::]")
 LOOPBACK = ("127.0.0.1", "::1", "[::1]", "localhost")
 GATED = ("ws1-collectors", "ws2-normalization", "ws3-indexer", "ws4-detection",
-         "ws5-ai", "ws6-inventory", "ws8-correlation", "ws9-resolver", "ws10-sealer")
+         "ws5-ai", "ws6-inventory", "ws8-correlation", "ws9-resolver", "ws10-sealer", "ws10-courier")
 GRAFANA_GUARD = "refusing to start Grafana"
 # S3b d: FENGARDE's own OpenSearch TLS (infra/opensearch/hardened-certs.sh, opensearch.hardened.yml).
 OS_CONF = INFRA / "opensearch" / "opensearch.hardened.yml"
@@ -92,7 +96,7 @@ VOLUME_GUARD = "hardened-volume-guard"
 GUARD_SCRIPT = "hardened-volume-guard.sh"
 GUARD_ENTRYPOINT = ["sh", "/hardened-volume-guard.sh"]
 DATA_VOLUMES = ("os-data", "redis-data", "ws3-indexer-data", "inventory-data", "grafana-data",
-                "seal-log", "seal-key")
+                "seal-log", "seal-key", "seal-outside")
 # The shared state volume and the base file's one-shot that marks it "demo" on every demo start.
 STATE_VOLUME = "hardened-profile-state"
 DEMO_MARK = "demo-profile-mark"
@@ -334,9 +338,13 @@ def read_env_file(path: Path) -> dict[str, str]:
     return out
 
 
+def _overlays(mtls: bool, seal_outside: bool) -> list[str]:
+    return ([MTLS_OVERLAY] if mtls else []) + ([SEAL_OUTSIDE_OVERLAY] if seal_outside else [])
+
+
 def render(profile: str, env: dict[str, str], *, observability: bool = False,
-           renderer: str = "auto", env_file: Path | None = None, mtls: bool = False) -> dict:
-    files = [INFRA / f for f in PROFILES[profile]] + ([INFRA / MTLS_OVERLAY] if mtls else [])
+           renderer: str = "auto", env_file: Path | None = None, mtls: bool = False, seal_outside: bool = False) -> dict:
+    files = [INFRA / f for f in (*PROFILES[profile], *_overlays(mtls, seal_outside))]
     profiles = {"observability"} if observability else set()
     # compose: variables from the process environment win over the --env-file ones
     full_env = {**(read_env_file(env_file) if env_file else {}), **env}
@@ -481,6 +489,34 @@ def _guard_problems(guard: dict) -> list[str]:
     if not any(m["type"] == "volume" and _volume_name(m["source"]) == STATE_VOLUME and m["target"] == "/state"
                and not m["ro"] for m in mounts):
         out.append(f"{STATE_VOLUME} is not its writable /state")
+    return out
+
+
+def _courier_problems(cfg: dict) -> list[str]:
+    """What the courier could do beyond reading the seal store and sending, or why it would not start. Never prints a
+    value: an address may hold a credential."""
+    svc, env = cfg["services"][COURIER], _env(cfg, COURIER)
+    out = []
+    url = env.get("FENGARDE_SEAL_OBJECT_URL", "").strip()
+    try:
+        parts = urlsplit(url)
+        if parts.username or parts.password:
+            out.append("FENGARDE_SEAL_OBJECT_URL holds a credential: it WILL EXIT at start")
+        if parts.scheme != "https" or not parts.netloc:
+            out.append("FENGARDE_SEAL_OBJECT_URL is not an https address: it WILL EXIT at start")
+    except ValueError:
+        out.append("FENGARDE_SEAL_OBJECT_URL is not an address: it WILL EXIT at start")
+    bad = sorted(k for k, v in env.items() if v and (k.upper().startswith(("OPENSEARCH", "REDIS", "AWS_")) or k == "SEAL_KEY_FILE"))
+    if bad:
+        out.append("has settings it must not have: " + ", ".join(bad))
+    mounts = _mounts(svc)
+    store = [m for m in mounts if _is_volume(m, "seal-log")]
+    if len(store) != 1 or not store[0]["ro"]:
+        out.append("the seal store (seal-log) is not mounted once and read-only")
+    if any(_is_volume(m, "seal-key") for m in mounts):
+        out.append("mounts seal-key, the signing key")
+    if _ports(svc):
+        out.append("publishes a port")
     return out
 
 
@@ -768,6 +804,21 @@ def evaluate(cfg: dict) -> list[Finding]:
             add("INFO", "client-cert-ingest", "2", "no client-certificate listener (ADR-012 S2-M, opt-in: "
                 "make up-hardened MTLS=1)")
 
+    # 5e. ADR-013 Amendment 4: what leaves the host, and that the service that sends it can do nothing else
+    if COURIER in svcs:
+        problems = _courier_problems(cfg)
+        if problems:
+            add("OPEN", "seal-courier", "1", "; ".join(problems))
+        else:
+            add("CLOSED", "seal-courier", "1",
+                "signed checkpoints (tenant ids, sizes, roots, times; no documents) go over https to "
+                f"{urlsplit(_env(cfg, COURIER)['FENGARDE_SEAL_OBJECT_URL']).netloc}; the store is mounted read-only, no "
+                "signing key, no Redis, no OpenSearch, no published port. Whether that bucket is outside this host's "
+                "admin's reach no check can see")
+    else:
+        add("INFO", "seal-courier", "1", "no copy of the evidence sealer's checkpoints outside this host: its admin can "
+            "replace the sealed history unnoticed (ADR-013 Amendment 4, opt-in: make up-hardened SEAL_OUTSIDE=1)")
+
     # 6. TLS at the edge
     ws7_pub = [_where(p) for p in _ports(svcs.get("ws7-dashboard") or {})]
     if "caddy" in svcs and not ws7_pub:
@@ -866,6 +917,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--observability", action="store_true", help="include the observability profile (Grafana)")
     ap.add_argument("--mtls", action="store_true",
                     help=f"include the client-certificate overlay ({MTLS_OVERLAY}, ADR-012 S2-M)")
+    ap.add_argument("--seal-outside", action="store_true",
+                    help=f"include the courier's overlay ({SEAL_OUTSIDE_OVERLAY}, ADR-013 Amendment 4)")
     ap.add_argument("--renderer", choices=("auto", "docker", "yaml"), default="auto")
     ap.add_argument("--strict", action="store_true", help="exit 1 when any surface is OPEN")
     ap.add_argument("--json", action="store_true")
@@ -876,7 +929,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         cfg = render(args.profile, dict(os.environ), observability=args.observability,
-                     renderer=args.renderer, env_file=env_file, mtls=args.mtls)
+                     renderer=args.renderer, env_file=env_file, mtls=args.mtls, seal_outside=args.seal_outside)
     except RenderError as exc:
         print(f"check_open_surfaces: cannot render the {args.profile} profile: {exc}", file=sys.stderr)
         return 2
@@ -887,7 +940,7 @@ def main(argv: list[str] | None = None) -> int:
                           "findings": [asdict(f) for f in findings]}, indent=2))
     else:
         label = "DEMO (not for real data)" if args.profile == "demo" else "hardened"
-        files = PROFILES[args.profile] + ([MTLS_OVERLAY] if args.mtls else [])
+        files = PROFILES[args.profile] + _overlays(args.mtls, args.seal_outside)
         print(f"FENGARDE open surfaces, {label} profile ({' + '.join(files)})")
         for f in findings:
             print(f"  {f.status:<8} {f.surface:<30} SECURITY.md sec. {f.section:<3} {f.detail}")

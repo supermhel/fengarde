@@ -120,6 +120,8 @@ BUS_EXCLUSIONS: dict[str, str] = {
         "restart paths are covered by services/ws10-sealer/test_poison_restart.py "
         "and test_tile_store.py. Revisit when verify() checks the sealing outputs."
     ),
+    # The opt-in ws10-courier (infra/docker-compose.seal-outside.yml) needs no entry: it is not in the base compose
+    # file and has no bus. Its stops at every call are in services/ws10-courier/test_courier.py.
     # one-shot bootstrap feeder, restart:no -- produces the demo burst then
     # exits; it is not a long-running in-replay service to kill.
     "devkit-feeder": (
@@ -631,6 +633,11 @@ REQUIREMENTS_EXCLUSIONS: dict[str, str] = {
         "has its own requirements.txt under services/devkit-feeder/ -- "
         "included by _find_pins via rglob; listed here only for completeness "
         "of the per-service scan."
+    ),
+    "ws10-courier": (
+        "has its own hash-pinned requirements.txt with cryptography only: it uses "
+        "neither PyYAML nor redis, the two pins _find_pins looks for. Its version "
+        "is compared with ws10-sealer's and the CI lock's in _check_ci_requirements."
     ),
 }
 

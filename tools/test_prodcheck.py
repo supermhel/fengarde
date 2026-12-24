@@ -451,6 +451,10 @@ def test_every_entrypoint_refuses_in_prod():
         r = _run_entry([str(svc / name / "main.py")], svc / name, redis_prod)
         check(r.returncode == 1 and "REDIS_PASSWORD" in r.stderr,
               f"{name} must refuse prod + redis bus without REDIS_PASSWORD: rc={r.returncode} err={r.stderr[-300:]!r}")
+    # the opt-in courier (ADR-013 Amendment 4): no bus; prod asks for the storage's address and credentials
+    r = _run_entry([str(svc / "ws10-courier" / "main.py")], svc / "ws10-courier", {"FENGARDE_PROFILE": "prod"})
+    check(r.returncode == 1 and "FENGARDE_SEAL_OBJECT_URL" in r.stderr and "FENGARDE_SEAL_OBJECT_CREDENTIALS_FILE" in r.stderr,
+          f"ws10-courier must refuse bare prod: rc={r.returncode} err={r.stderr[-300:]!r}")
     # ws3 daemon: the full secure surface
     r = _run_entry([str(svc / "ws3-indexer" / "main.py")], svc / "ws3-indexer",
                    {"FENGARDE_PROFILE": "prod"})

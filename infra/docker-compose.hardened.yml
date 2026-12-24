@@ -44,6 +44,7 @@ services:
       - grafana-data:/check/grafana-data:ro
       - seal-log:/check/seal-log:ro
       - seal-key:/check/seal-key:ro
+      - seal-outside:/check/seal-outside:ro
     restart: "no"
 
   # S3b (h): per-sender HTTP ingest tokens (docs/guides/ingest-http.md, "Per-sender tokens"). The tokens
@@ -292,3 +293,6 @@ volumes:
   # S3b (h): ws1's rendered sender-tokens file. Also declared in the base file, so `make down`
   # deletes it.
   ingest-sender-tokens:
+  # The notes of the opt-in courier (docker-compose.seal-outside.yml), for the volume guard. Empty without that overlay.
+  # Also declared in the base file, so `make down` deletes it.
+  seal-outside:

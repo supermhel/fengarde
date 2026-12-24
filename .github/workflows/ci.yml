@@ -755,7 +755,7 @@ jobs:
         run: |
           for ws in services/ws1-collectors services/ws2-normalization services/ws3-indexer \
                     services/ws4-detection services/ws5-ai services/ws6-inventory \
-                    services/ws8-correlation services/ws9-resolver services/ws10-sealer services/shared tools \
+                    services/ws8-correlation services/ws9-resolver services/ws10-sealer services/ws10-courier services/shared tools \
                     eval/twin; do
             mypy "$ws" --explicit-package-bases --ignore-missing-imports
           done
@@ -1030,6 +1030,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - name: Build all service images
         run: docker compose -f infra/docker-compose.yml build
+      - name: Build the opt-in courier (infra/docker-compose.seal-outside.yml) and start it without settings
+        # It must refuse (exit 1, the prod gate), which also shows that its imports work in the image.
+        run: |
+          docker build -f services/ws10-courier/Dockerfile -t ws10-courier-ci .
+          code=0; docker run --rm --network none -e FENGARDE_PROFILE=prod ws10-courier-ci || code=$?
+          test "$code" -eq 1
 
   # P3-2/P3-3 (2026-07-21 audit fix plan): declared ATT&CK/ATLAS coverage
   # scorecard, published as a CI artifact every run (SigmaHQ does the
