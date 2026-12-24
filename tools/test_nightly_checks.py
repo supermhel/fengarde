@@ -197,7 +197,7 @@ def test_determinism(tmp: Path) -> None:
         rc, out = quiet(det.main, ["--adversary-dir", str(tmp / "stable")])
     finally:
         det.ADVERSARIAL = real_dir
-    check("real runs without raw data are red", rc == 1 and "no raw detection" in out, out)
+    check("real runs without raw data are red", rc == 1 and "no raw event" in out, out)
 
 
 def raw_faults() -> int:
@@ -273,13 +273,13 @@ def raw_faults() -> int:
           str([e.step for e in silent]))
     target = next(e.raw_payload for e in silent if e.step == "plc_state_change")
     clean = adversary._grade_composition()      # the two calls above added to the capture
-    for name, owner, attr, fault, where in (
+    for name, owner, attr, change, where in (
             ("a changed field on a detected event without an alert", ws4.Detector, "process", quiet_event,
              "raw.processed"),
             ("a changed field on a parsed plc_state_change event", ws2, "normalize_one", quiet_parse,
              "raw.events")):
         real = getattr(owner, attr)
-        setattr(owner, attr, fault)
+        setattr(owner, attr, change)
         try:
             diffs = det.differences(clean, adversary._grade_composition())
         finally:
