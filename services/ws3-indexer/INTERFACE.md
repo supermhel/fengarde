@@ -339,13 +339,23 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
     than are waiting. Only time in which others got through counts, so it takes longer when few messages
     arrive (or very many wait). A restart begins that time anew. The same holds with several indexers: each keeps
     its own time, and none starts it again while another one is just trying the message.
-  - **Limit: valid messages when catching up takes long.** While OpenSearch works off what piled up during an
-    outage and answers 429 to the rest, a valid message can be refused for that long as well and then ends in
-    the dead letters. This is possible when catching up takes longer than half of the setting. Simulated with
-    one indexer: with the default, two hours of outage, 20 messages a minute arriving and 40 taken, 750 of 3,600
-    valid messages (none with 60 taken); with the setting at 15 minutes (`0.25`), 15 minutes of outage, 120
-    arriving and 130 taken, 530 of 7,800. If OpenSearch has little to spare, set it higher or to `0`;
-    `tools/dlq_peek.py --requeue` brings such messages back.
+  - **While OpenSearch takes fewer messages than arrive or wait** (429, after an outage or in a busy hour), valid
+    messages are refused only until it is their turn. The oldest are tried first, so a message is not given up
+    as long as an older one got through at a later try in that time. One that is refused for ever is overtaken
+    by younger ones and given up, but later than usual: Redis keeps what came after it until then.
+    In our simulations with the default (memory bus, not a real OpenSearch; examples, not limits):
+    - Busy hour, 60 messages a minute for an hour, otherwise 20, 40 taken, five refused for ever: none of 6,400
+      valid messages given up. The five were given up after 62 to 137 minutes, depending on when they arrived
+      and how the 40 a minute were spread.
+    - Two hours of outage, then 20 a minute arriving and 40 taken: messages refused for ever were given up as
+      late as 191 minutes after they arrived, the outage included.
+  - **Limit: permanent overload.** If more arrives than OpenSearch takes for good, the pile of waiting messages
+    itself grows, and messages refused for ever may stay in it. Only more capacity or less input helps.
+  - **Limit: no traffic.** When nothing else gets through, the time stands still and refused messages stay.
+  - **Limit: refusals at random.** The oldest waiting message can be unlucky at every try while younger ones get
+    through. In our simulations with the setting at `0.25`, 30 minutes of outage in which one try in a hundred
+    got through, then 20 messages a minute arriving and 40 taken, 0 to 6 of 1,400 valid messages were given up
+    (0 to 2 when a try took 5 ms, 0 to 6 at 20 ms). `tools/dlq_peek.py --requeue` brings such messages back.
   - Every write carries `timeout`, a third of the client's own: OpenSearch would wait a minute for a missing
     shard, and the client would leave before it hears that the other documents of the request were written.
   - Every other 4xx and 500 is counted, as before: dead letter after 5 redeliveries.
@@ -387,6 +397,11 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
 - Startup pre-creates today's `reports-*` index so the first report on a fresh
   stack does not pay OpenSearch's lazy index creation inside nginx's 5s timeout.
 - `STREAM_REAP_INTERVAL_S` — acked-stream reaper cadence.
+- `BUS_GROUPS_OFF` — consumer groups this installation does not run on purpose
+  (comma-separated). The reaper deletes nothing from a topic until every group that
+  `contracts/bus-topics.md` expects there is registered, and warns while one is missing.
+  A group named here is ignored, registered or not, and what it has not read is deleted; the
+  names are logged as a warning at start.
 - `REPORT_BACKEND` (template|http), `REPORT_BACKEND_TIMEOUT`,
   `FENGARDE_SEC_REPORT_URL` — incident-report backend seam (`reporting.py`).
 - `RATE_LIMIT_REQUESTS_PER_MIN` (default off / ≤0) — per-IP request rate cap.

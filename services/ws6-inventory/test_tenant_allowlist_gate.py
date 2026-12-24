@@ -167,7 +167,9 @@ def test_app_enforces_the_list_from_the_environment() -> None:
         f"sys.path[:0] = [{str(HERE)!r}, {str(SERVICES)!r}]\n"
         "import bus_consumer\n"
         "def fake(store, **kw):\n"
-        "    print('GATE ' + json.dumps(kw['gate'].metrics()), flush=True)\n"
+        # One write: print() makes two, and the app's main thread logs meanwhile.
+        "    sys.stdout.write('GATE ' + json.dumps(kw['gate'].metrics()) + '\\n')\n"
+        "    sys.stdout.flush()\n"
         "    os._exit(0)\n"
         "bus_consumer.run_supervised = fake\n"
         f"runpy.run_path({str(HERE / 'app.py')!r}, run_name='__main__')\n"
@@ -183,6 +185,36 @@ def test_app_enforces_the_list_from_the_environment() -> None:
     got = json.loads(line[5:]) if line else {}
     check(got.get("tenant_allow_list_enforced") == 1 and got.get("tenants_allowed") == 1,
           f"app.py enforces FENGARDE_TENANTS, got {got} {proc.stderr[-300:]}")
+
+
+def test_app_writes_each_record_in_one_call() -> None:
+    """app.py shares stdout with the consumer thread's logger: a record and its
+    newline written separately let another line in between."""
+    script = (
+        "import json, sys\n"
+        f"sys.path[:0] = [{str(HERE)!r}, {str(SERVICES)!r}]\n"
+        "import app\n"
+        "class Server:\n"
+        "    def __init__(self, *a): pass\n"
+        "    def serve_forever(self): pass\n"
+        "class Recorder:\n"
+        "    writes = []\n"
+        "    def write(self, s): self.writes.append(s)\n"
+        "    def flush(self): pass\n"
+        "app.ThreadingHTTPServer = Server\n"
+        "app.MIGRATED_TENANTS = ['acme']\n"
+        "sys.stdout = Recorder()\n"
+        "app._log_http_line('warning', 'x')\n"
+        "app.serve(port=0)\n"
+        "sys.__stdout__.write(json.dumps(Recorder.writes))\n"
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith("FENGARDE_")}
+    proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
+                          timeout=30, env=env)
+    check(proc.returncode == 0, f"the app's log calls run, got {proc.stderr[-300:]}")
+    writes = json.loads(proc.stdout or "[]")
+    check(len(writes) >= 3 and all(w.startswith("{") and w.endswith("}\n") for w in writes),
+          f"every write is one whole record with its newline, got {writes}")
 
 
 def test_compose_gives_ws6_the_list() -> None:

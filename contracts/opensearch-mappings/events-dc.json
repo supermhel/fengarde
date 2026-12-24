@@ -13,6 +13,8 @@
         "class_uid": { "type": "integer" },
         "category_uid": { "type": "integer" },
         "activity_id": { "type": "integer" },
+        "activity_name": { "type": "keyword" },
+        "device": { "properties": { "type_id": { "type": "integer" }, "hostname": { "type": "keyword" }, "ip": { "type": "ip" } } },
         "type_uid": { "type": "integer" },
         "severity_id": { "type": "integer" },
         "status": { "type": "keyword" },

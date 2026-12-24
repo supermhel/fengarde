@@ -551,7 +551,9 @@ The following are **known** and **deferred** to later releases:
   it on with its own users, its own certificates and `make rotate-hardened`.
 - Multi-replica / HA is opt-in, not the default deployment. Redis Sentinel
   failover (`make ha-up`) is built and live-kill-tested (automatic promotion,
-  app-tier recovery with zero lost messages). 3-node OpenSearch HA ships in
+  every service resumes by itself, no acknowledged message lost from the bus in the
+  measured rounds, all nodes on one machine: `docs/reports/ha-recovery-2026-12-24.md`; replication is asynchronous,
+  so this is a measurement, not a guarantee). 3-node OpenSearch HA ships in
   the same compose profile and is now also live-kill-tested (2026-08-07,
   `services/ws3-indexer/storage/test_opensearch_ha_failover_live.py`: brought
   up the real 3-node cluster, `docker kill`'d `opensearch-1` directly,

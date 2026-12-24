@@ -5,9 +5,8 @@ id: 7f8091a2-b3c4-4d53-9e6f-1a2b3c4d5e6f
 # baseline-gated, per-tenant first sighting onto raw.events for this rule to
 # evaluate -- proven zero-infra end to end, including a real round-trip
 # through the inventory_diff parser into valid OCSF
-# (services/ws6-inventory/test_bus_consumer.py). NOT YET live-verified against
-# a real Docker/Redis stack -- same standing caveat as most of this project's
-# zero-infra-proven features (see SSOT.md's "proven vs. claim" section, §2).
+# (services/ws6-inventory/test_bus_consumer.py), and live: CI job
+# ot-new-device-live-e2e (tools/ot_new_device_e2e.py).
 status: stable
 description: >
   An inventory-diff worker observed a previously unknown MAC/device appear on
