@@ -95,6 +95,10 @@ with actual per-user identity and roles:
   those two APIs requires the matching header. The dashboard's nginx does NOT
   inject or serve the key (WP-6.1): browsers use RBAC sessions, the key is for
   machine clients.
+- **The tenant allow-list is not an API control.** WS-3, WS-4 and WS-6 apply a configured list
+  (`FENGARDE_TENANTS` or `allowed-tenants.txt`) to bus messages. The writes of the WS-3 triage API and
+  WS-6's `POST /assets/upsert` are not checked against it: which tenant a request may write is decided
+  by its key or session.
 - **`FENGARDE_RBAC_DB`** (M4.2) — a SQLite file path. Unset (default) =
   the WS-3 triage/report endpoints stay exactly the pre-M4.2 API-key-only
   behavior; `/auth/login`, `/auth/logout`, `/auth/me` don't even exist. Set

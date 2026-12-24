@@ -13,6 +13,28 @@ undocumented. `services/ws6-inventory/` now has 7 substantive modules
   path stays dependency-free.
 - Contract C (this service IS the implementation).
 
+## Tenant allow-list (`shared/tenant_gate.py`)
+The same gate, list, variables and order as ws3-indexer and ws4-detection
+(`FENGARDE_TENANTS`, else `FENGARDE_TENANTS_FILE`, default
+`contracts/tenants/allowed-tenants.txt`), applied to `assets.updates`.
+- **Enforced only when a list is configured.** With neither variable nor file every tenant is stored, as
+  before (one warning at start, `tenant_allow_list_enforced` = 0). `TENANT_ID` alone enforces nothing.
+- Enforced, an observation is judged by `tenant_id or "default"`. An unlisted, malformed or non-string
+  tenant is neither stored nor announced on `raw.events`: it goes to `assets.updates.deadletter` as
+  `{topic, group, reason, payload}`, is acked, counted (`unknown_tenant_deadlettered`) and logged (at most
+  10 lines a minute). After listing the tenant, `tools/dlq_peek.py --requeue assets.updates.deadletter`
+  replays it. Entries above `FENGARDE_TENANT_DEADLETTER_MAX` (default 10,000) or 16 KiB are dropped and
+  counted (`services/ws3-indexer/INTERFACE.md` has the sizes).
+- **WS-1's observations carry no `tenant_id`**, so they are `default`: a list without `default` refuses
+  all of them.
+- The list file is re-read on change; a file that goes away keeps the previous list while running. A
+  configured file that is missing, or an unusable, empty or malformed one, refuses the start (exit 2, only
+  with `BUS_BACKEND` set).
+- **The HTTP API is not checked against the list**, as the WS-3 triage API's writes are not: a `*` admin
+  key (or auth off) can `POST /assets/upsert` any well-formed `tenant_id`, and a key bound to a tenant
+  writes into that tenant whether or not it is listed. Revoke the keys of a tenant you remove.
+- Devices already on file for a tenant that is not listed stay, and stay readable.
+
 ## Produces
 - HTTP API (Contract C): `GET /assets`, `GET /assets/resolve`, `GET /assets/{mac}`,
   `POST /assets/upsert`, `GET /keys` (2026-08-20: key metadata — id/tenant/scope/
@@ -86,6 +108,7 @@ undocumented. `services/ws6-inventory/` now has 7 substantive modules
 - `python test_keystore.py`, `test_auth.py` — auth/keystore scenarios
 - `python test_tenant_isolation.py`, `test_new_device_diff.py` — tenant
   scoping and the baseline-gated new-device signal
+- `python test_tenant_allowlist_gate.py` — the allow-list on the bus consumer
 - `python test_bus_consumer.py` — zero-infra round-trip of the
   `assets.updates` → `raw.events` producer path
 

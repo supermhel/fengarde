@@ -33,6 +33,7 @@ from typing import Any, Callable
 from shared.bus import Bus
 from shared.ip_utils import canonical_mac
 from shared.log import get_logger
+from shared.tenant_gate import TenantGate
 from store import InventoryStore
 
 log = get_logger("ws6-inventory-bus")
@@ -61,10 +62,23 @@ def build_notification(obs: dict) -> dict:
     }
 
 
-def make_handler(store: InventoryStore, bus: Bus):
-    """A shared.runner.serve()-compatible handler for the assets.updates topic."""
+def _observation_tenant(obs):
+    """What the tenant gate judges: ``tenant_id``, the value the store files the device under."""
+    return obs.get("tenant_id") if isinstance(obs, dict) else None
+
+
+def make_handler(store: InventoryStore, bus: Bus, gate: TenantGate | None = None):
+    """A shared.runner.serve()-compatible handler for the assets.updates topic.
+
+    ``gate`` (app.py always passes one): the tenant allow-list, applied before
+    anything is stored or published (shared/tenant_gate.py)."""
 
     def handler(payload: dict) -> None:
+        if gate is not None:
+            admitted = gate.admit(bus, "assets.updates", "cg-inventory", payload, _observation_tenant)
+            if admitted is None:
+                return
+            payload = admitted
         mac = payload.get("mac")
         if not mac:
             log.warn("assets.updates observation missing mac, dropped", payload=payload)
@@ -107,7 +121,8 @@ def run_forever(store: InventoryStore, *, health_port: int | None = None,
                 bus_factory: Callable[[], Any] | None = None,
                 health_info: Callable[[], dict] | None = None,
                 on_health_bound: Callable[[int], None] | None = None,
-                claim_idle_ms: int = 60000) -> None:
+                claim_idle_ms: int = 60000,
+                gate: TenantGate | None = None) -> None:
     """Run ONE consumer attempt: returns when ``shutdown`` is set, raises when
     the consumer fails. ``run_supervised`` below restarts it; app.py's
     __main__ starts that, not this.
@@ -133,7 +148,7 @@ def run_forever(store: InventoryStore, *, health_port: int | None = None,
     if health_port is None:
         health_port = int(os.getenv("INVENTORY_BUS_HEALTH_PORT", "8006"))
     serve(
-        {"assets.updates": ("cg-inventory", make_handler(store, bus))},
+        {"assets.updates": ("cg-inventory", make_handler(store, bus, gate))},
         health_port=health_port,
         service_name="ws6-inventory-bus-consumer",
         # This runs on a background thread inside app.py's process; the HTTP
@@ -328,6 +343,7 @@ def _env_int(name: str, default: int) -> int:
 def run_supervised(store: InventoryStore, *, health_port: int | None = None,
                    metrics_provider=None, stop: threading.Event | None = None,
                    status: SupervisorStatus | None = None,
+                   gate: TenantGate | None = None,
                    **supervise_kwargs) -> None:
     """Entry point for the consumer thread started from app.py's __main__:
     run_forever under ``supervise``.
@@ -338,6 +354,10 @@ def run_supervised(store: InventoryStore, *, health_port: int | None = None,
     exit). Keyword
     arguments override them and also pass test hooks to run_forever:
     bus_factory, on_health_bound, claim_idle_ms.
+
+    ``gate`` is built once by the caller and shared by every attempt: the list
+    in effect survives a consumer restart, and an unusable list refuses the
+    start on the main thread instead of failing here.
     """
     status = status if status is not None else SupervisorStatus()
     attempt_kwargs = {k: supervise_kwargs.pop(k) for k in
@@ -351,11 +371,13 @@ def run_supervised(store: InventoryStore, *, health_port: int | None = None,
     def _metrics() -> dict:
         extra = dict(metrics_provider() if metrics_provider is not None else {})
         extra["ws6_inventory.bus_consumer_restarts_total"] = status.restarts
+        if gate is not None:
+            extra.update(gate.metrics())
         return extra
 
     def _attempt(attempt_shutdown: threading.Event) -> None:
         run_forever(store, health_port=health_port, metrics_provider=_metrics,
-                    shutdown=attempt_shutdown,
+                    shutdown=attempt_shutdown, gate=gate,
                     health_info=lambda: {"bus_consumer_restarts": status.restarts},
                     **attempt_kwargs)
 
