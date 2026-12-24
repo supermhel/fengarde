@@ -210,6 +210,18 @@ unused. Experiment and development indices also keep no policy.
   | 100,000 | 1,200 | 2 | 23.7 s | about 240 s |
   | 100,000 | 1,000 | 1 | 38 s (one run) | about 380 s |
 
+  The same command on Linux, **measured on a shared cloud machine** (2026-12-24; 4 virtual CPUs of an Intel Xeon at 2.10 GHz, 16 GB, Linux 6.18, ext4, Python 3.13; six runs per row, five on 23759bc9 and one on d44b1581). The verify and the full open use one CPU and little disk, so they can be compared with the table above:
+
+  | Leaves | Per checkpoint | Leaves per document | Verify | Full open | Verify per million leaves |
+  |---|---|---|---|---|---|
+  | 1,000 | 10,000 | 1 | 0.02 s | 0.02 s | about 20 s |
+  | 10,000 | 10,000 | 1 | 0.17 to 0.22 s | 0.17 to 0.22 s | 17 to 22 s |
+  | 100,000 | 10,000 | 1 | 3.2 to 5.1 s | 3.1 to 6.7 s | 32 to 51 s |
+  | 100,000 | 1,200 | 2 | 3.2 to 3.6 s | 3.1 to 4.0 s | 32 to 36 s |
+  | 100,000 | 1,000 | 1 | 4.4 to 5.7 s | 4.7 to 5.3 s | 44 to 57 s |
+
+  The fast open took 0.7 to 2.0 ms at 1,000, 10,000 and 100,000 leaves alike (7 opens each on logs built the same way with 10,000 per checkpoint, scratch script, because the benchmark prints only hundredths of a second). **That figure does not hold for a server:** every file was still in the page cache, and an `fsync` on that machine took 0.04 ms because it never asks the disk to empty its write cache (ADR-013, "Cost on Linux, measured later on a shared cloud machine"). The spread shows other load on the host. The estimates below stay on the laptop's slower figures.
+
   The cost per leaf **grows with the size of the log** (the map gets deeper), and with the number of checkpoints. At 10 events/s (about 1.7 million leaves a day, one checkpoint a minute), at the 240 s per million measured at 100,000 leaves, no new checkpoint is signed after a restart for about **7 minutes with a day of history, 3.5 hours with a month, and at least 1.75 days with a year** **[estimate]**. The month and year figures are more likely low than high: nothing above 100,000 leaves was measured here. At 100 events/s they are very roughly ten times as long. A restart during the verify starts it again from the beginning.
   - **The daily re-check** reads and recomputes the same things, plus a short pause per MiB, while signing goes on. One thread verifies one log at a time, and a log's next re-check is due one day after its last one **finished**: a re-check longer than a day does not overlap, queue or get skipped, it just comes round less often (and later for every other tenant's log). At 10 events/s it passes one day at about 360 million leaves, about seven months of history, or earlier **[estimate]**; at 100 events/s within about three weeks **[estimate]**.
   - **Reopening a poisoned tenant log** (a failed write) re-reads and recomputes that log the same way, holding the service lock: no tenant's leaves are taken for that whole time.
