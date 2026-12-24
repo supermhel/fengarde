@@ -78,20 +78,40 @@ export MSYS_NO_PATHCONV=1                              # Git Bash on Windows onl
 OLD=infra                                              # base project name
 PREFIX=fengarde-homelab                                # your FENGARDE_HOMELAB_VOL_PREFIX
 for pair in os-data:opensearch redis-data:redis ws3-indexer-data:ws3-data \
-            tenants-config:tenants inventory-data:inventory ws1-spool:ws1-spool; do
+            tenants-config:tenants inventory-data:inventory ws1-spool:ws1-spool \
+            seal-log:seal-log seal-key:seal-key; do
   old="${OLD}_${pair%%:*}"; new="${PREFIX}-${pair##*:}"
   docker volume inspect "$old" >/dev/null 2>&1 || { echo "skip $old: not found"; continue; }
+  [ -z "$(docker ps -q --filter volume="$old")" ] || { echo "NOT copied, a running container uses it: $old"; continue; }
   docker run --rm -v "$old":/from:ro -v "$new":/to busybox:1.36 \
     sh -c '[ -z "$(ls -A /to)" ] || { echo "refusing: target not empty"; exit 1; }; cp -a /from/. /to/' \
-    && echo "copied $old -> $new"
+    && echo "copied $old -> $new" || echo "NOT copied: $old"
 done
 ```
 
+Start the homelab stack only when all eight lines say `copied` (`skip` is right only for a volume that your old install never
+had; the two `seal-*` volumes come with the evidence sealer). A volume that is missing at the first start is created empty,
+and this loop then refuses it.
+
+**`seal-log` and `seal-key` belong together, and with the OpenSearch data.** They are the evidence sealer's log and its signing
+key. Without them the homelab stack makes a new key and an empty log, without an error: everything from before the move then
+reads `unsealed`, and `fengarde-verify` with a trusted key fails its evidence packages. **If you moved with an earlier version
+of this guide, that is what happened:** it left these two volumes out. Then keep the old `infra_seal-log` and `infra_seal-key`:
+they are the only log and key of that time, and nothing here merges them into the new log. Packages that you exported before
+the move still verify, with the old public key.
+
+If the old install is from before the signed tail, WS-10 asks for its one-time command after the move
+(`services/ws10-sealer/INTERFACE.md`, "Upgrading a store from before the signed tail", with the homelab compose files).
+
 `cp -a` keeps ownership, modes and timestamps (OpenSearch needs uid 1000); the guard refuses to copy into a volume that
 already holds data, so a rerun cannot mix two datasets. Tested on throwaway volumes with a nested tree, a dotfile, a symlink,
-uid 1000 files and a 640 mode: the copy matched the source by owner, mode and md5, and a second run was refused. Not tested:
-a copy of a real OpenSearch data directory followed by a start. Compose accepts a pre-created volume under the new name
-(tested). Keep the old `infra_*` volumes until the homelab stack has shown your history; delete them yourself afterwards.
+uid 1000 files and a 640 mode: the copy matched the source by owner, mode and md5, and a second run was refused. On 2026-12-24
+the loop moved a real, small stack (Linux, 738 sealed leaves): OpenSearch started on the copy, the sealer went on with the same
+key and verified all 738 leaves, and the evidence of the old incidents read as before
+([report](../reports/sealer-upgrade-live-2026-12-24.md), section 7). Compose accepts a pre-created volume under the new name
+(tested). Keep the old `infra_*` volumes until the homelab stack has shown your history and `fengarde-verify` says the same
+about an old incident's evidence package as before the move; delete them yourself afterwards. The old `infra_seal-key` is a
+second copy of the private key.
 
 ## Where data lives
 
@@ -107,6 +127,8 @@ empty volumes.
 | `tenants` | per-tenant rule on/off files written by the console | rule toggles |
 | `inventory` | WS-6 device inventory | discovered assets |
 | `ws1-spool` | zero-loss syslog spool (enabled by this override) | events buffered while the bus was down |
+| `seal-log` | the evidence sealer's log: hashes and signed checkpoints | the proof for everything sealed so far; evidence packages exported later no longer verify |
+| `seal-key` | the sealer's private signing key | the sealer cannot go on with its log; whoever **has** the key can sign checkpoints |
 
 ## Ports and LAN exposure
 
@@ -151,9 +173,42 @@ Tested on a throwaway Redis started from this override, filled with 100 KB strea
 `XREADGROUP`, `XACK` and `XTRIM` still worked, trimming freed the memory (12 MiB), and writes succeeded again. The container
 was not killed. What the services do on that error is from reading the code, **not run**: ws1's syslog and HTTP paths treat
 any bus write error like an outage (spool the line if a spool is on, else count it dropped / answer HTTP 503 so the shipper
-retries); downstream services leave the message unacked and retry. The cap is a safety net, not capacity planning: if you hit
-it, find the stalled consumer (`docker compose ... logs`), do not just raise the limit. Caveat found while testing: one large
-Lua script can overshoot `maxmemory` (Redis checks before a script starts); FENGARDE's scripts are small.
+retries); downstream services leave the message unacked, retry every 30 s at most, and count no redelivery for it. The cap is a
+safety net, not capacity planning: if you hit it, find the stalled consumer (`docker compose ... logs`), do not just raise the
+limit. Caveat found while testing: one large Lua script can overshoot `maxmemory` (Redis checks before a script starts);
+FENGARDE's scripts are small.
+
+**When OpenSearch is down**, events and alerts wait in Redis until it is back, so the cap decides how long that can last. Each
+event waits twice (normalized and scored), about 1.6 KB together for the short events of the test suite, more for long log
+lines. Calculated from that, not measured on a running installation:
+
+| Events per second | 1.7 KB per event | 4 KB per event |
+|---|---|---|
+| 1 | 5 days | 2 days |
+| 5 | 26 hours | 11 hours |
+| 50 | 2.6 hours | 1.1 hours |
+
+After that Redis refuses writes, the services before the indexer wait as well, and ws1 writes new lines to its spools (on in
+this profile, 64 MiB each). Lines that no longer fit there are lost and counted for syslog; HTTP senders get a 503. You see
+the outage on `ws3-indexer`: `/ready` answers 503, `/metrics` shows `<topic>.waiting_s`, and the log has an error line every
+minute.
+
+**When OpenSearch refuses only some messages** (an index that is read-only, for example), the others are stored, but Redis
+keeps everything that came after the oldest refused one. A single log line with an old date can cause that. So such a message
+goes to the dead letters after 30 to 60 minutes in which others got through, if those were more than are waiting. An hour is
+just below the shortest time in the table; it was about six minutes before. `BUS_REFUSED_MAX_WAIT_HOURS` changes the hour:
+more leaves you more time to unblock the index, and needs more memory. From the dead letters, `tools/dlq_peek.py --requeue` brings the messages
+back once the index takes writes.
+
+**If Redis is already full when OpenSearch comes back, the indexer cannot go on by itself**: before it may release a message it
+has to write a small sealing record to Redis, which is refused too. Nothing is lost, but Redis needs room. Raise the limit for
+the time of the catch-up, inside the 1 GiB of the container (not run against a real installation):
+
+```sh
+docker compose <your -f files> exec redis redis-cli CONFIG SET maxmemory 900mb     # with a password: redis-cli -a "$REDIS_PASSWORD"
+```
+
+A restart of the container brings the 768 MB back.
 
 ## Retention
 
@@ -217,42 +272,67 @@ Cold backup of the dataset (stop the stack first so OpenSearch is not mid-write)
 ```sh
 export MSYS_NO_PATHCONV=1   # Git Bash on Windows only; see below
 PREFIX=fengarde-homelab
+STAMP=$(date +%Y%m%d-%H%M%S)
+KEYDIR="$HOME/fengarde-key-backup"   # the private signing key: not beside the log, not in the checkout
 docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml stop
-mkdir -p backups
-for v in opensearch redis ws3-data tenants inventory ws1-spool; do
-  docker volume inspect "$PREFIX-$v" >/dev/null 2>&1 || continue
-  docker run --rm -v "$PREFIX-$v":/src:ro -v "$PWD/backups":/dst busybox:1.36 \
-    tar czf "/dst/$v-$(date +%Y%m%d).tgz" -C /src .
+mkdir -p backups "$KEYDIR"
+for v in opensearch redis ws3-data tenants inventory ws1-spool seal-log seal-key; do
+  docker volume inspect "$PREFIX-$v" >/dev/null 2>&1 || { echo "skip $PREFIX-$v: not found"; continue; }
+  [ -z "$(docker ps -q --filter volume="$PREFIX-$v")" ] || { echo "NOT saved, a running container uses it: $v"; continue; }
+  dir="$PWD/backups"; mask=022
+  if [ "$v" = seal-key ]; then dir="$KEYDIR"; mask=077; fi
+  docker run --rm -v "$PREFIX-$v":/src:ro -v "$dir":/dst busybox:1.36 \
+    sh -c "umask $mask; tar czf /dst/$v-$STAMP.tgz -C /src ." && echo "saved $dir/$v-$STAMP.tgz" || echo "NOT saved: $v"
 done
 docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml start
 ```
 
-`opensearch` is the one that matters; the others are optional. **Git Bash on Windows rewrites `/dst/...` into
-`C:/Program Files/Git/dst/...`**; tested here: without `MSYS_NO_PATHCONV=1` the backup fails with `tar: can't open
+`opensearch` holds the dataset. `seal-log` and `seal-key` are what proves it: without them the restored data is there, but its
+evidence no longer verifies. The others are optional. The archives with the same stamp are one set; restore them together (a
+sealing log that is older than the data does not know what was sealed after it). **The key archive is a secret:** store it
+apart from the others, because whoever has both the log and the key can write a changed log that verifies. On Linux it belongs
+to root, mode 0600. **Git Bash on Windows rewrites `/dst/...` into `C:/Program Files/Git/dst/...`**; tested here with the
+earlier version of this loop, which had no `seal-*` volumes: without `MSYS_NO_PATHCONV=1` the backup fails with `tar: can't open
 'C:/Program Files/Git/dst/...'`, with it the archive is written. (PowerShell and WSL not tested.)
 
-Restore into a new, empty volume with the stack down (the guard refuses a non-empty target):
+Restore a set into new, empty volumes with the stack down (the guard refuses a non-empty target):
 
 ```sh
-export MSYS_NO_PATHCONV=1
+export MSYS_NO_PATHCONV=1   # Git Bash on Windows only
+PREFIX=fengarde-homelab
+STAMP=YYYYMMDD-HHMMSS       # the set to restore
+KEYDIR="$HOME/fengarde-key-backup"
 docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml down
-docker run --rm -v "$PREFIX-opensearch":/dst -v "$PWD/backups":/src:ro busybox:1.36 \
-  sh -c '[ -z "$(ls -A /dst)" ] || { echo "refusing: target not empty"; exit 1; }; tar xzf /src/opensearch-YYYYMMDD.tgz -C /dst'
+for v in opensearch redis ws3-data tenants inventory ws1-spool seal-log seal-key; do
+  dir="$PWD/backups"; if [ "$v" = seal-key ]; then dir="$KEYDIR"; fi
+  docker run --rm -v "$PREFIX-$v":/dst -v "$dir":/src:ro busybox:1.36 sh -c "
+    [ -s /src/$v-$STAMP.tgz ] || { echo 'refusing: no archive $v-$STAMP.tgz (wrong directory or stamp?)'; exit 1; }
+    [ -z \"\$(ls -A /dst)\" ] || { echo 'refusing: target not empty'; exit 1; }
+    tar xzf /src/$v-$STAMP.tgz -C /dst" && echo "restored $v" || echo "NOT restored: $v"
+done
 ```
 
-Restore was run on a throwaway volume (a nested tree, dotfile, symlink, uid 1000 files, mode 640): owner, mode, md5, symlink
-and file timestamps came back identical; only directory mtimes differ. **Not run:** restoring a real OpenSearch dataset and
-starting OpenSearch on it. Users/contracts can also be bundled with `tools/backup.py` ([ops-lifecycle.md](ops-lifecycle.md));
-OpenSearch online snapshots are not configured by this profile.
+Start the stack only when every line says `restored`.
+
+Restore was first run on a throwaway volume (a nested tree, dotfile, symlink, uid 1000 files, mode 640): owner, mode, md5,
+symlink and file timestamps came back identical; only directory mtimes differ. On 2026-12-24 both loops were run on a real,
+small stack (Linux, 884 sealed leaves, all eight volumes, everything wiped in between): OpenSearch and the sealer started, all
+884 leaves verified, the old evidence read as before and new alerts were sealed. **With `seal-log` but no `seal-key`** (a lost
+key archive) the sealer refuses to start (`the signature of the tail record does not verify, or its key ... is missing`) and
+restarts in a loop; the other services run. **Not run:** a large dataset, Windows, a restore on another machine. Users/contracts
+can also be bundled with `tools/backup.py` ([ops-lifecycle.md](ops-lifecycle.md)); OpenSearch online snapshots are not configured
+by this profile.
 
 Wipe everything (irreversible; `down` alone never does this):
 
 ```sh
 docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml down -v
+docker volume ls -q | grep '^fengarde-homelab-'     # your prefix; what this still lists was NOT deleted
 ```
 
-`down -v` removes the named volumes declared by the stack. If you ever set a different prefix, check with
-`docker volume ls | grep <prefix>`.
+`down -v` removes only volumes that Compose created itself. The ones that the move or the restore above created stay, with all
+data and the signing key (`Skipped Volume was not created by Docker Compose`; seen with Compose v5.8.1). Delete those by name
+with `docker volume rm`.
 
 ## Known issues
 
@@ -277,7 +357,7 @@ migration, backup and restore on throwaway volumes, `ws3-indexer` starting after
 (minimal project), idle memory of the full stack.
 - **Not run:** any real shipper (Vector, Fluent Bit, Winlogbeat, rsyslog, syslog-ng) against this stack; LAN publication
   (`FENGARDE_*_BIND` was only config-validated, not tested from another machine); octet-counting framing through compose;
-  restore or migration of a real OpenSearch dataset; Docker-published ports versus `ufw`/`firewalld`; ISM policy edit and re-provision; the zero-loss spool actually draining after a bus outage (it is switched
+  restore or migration of a large OpenSearch dataset (a small one was, on 2026-12-24); Docker-published ports versus `ufw`/`firewalld`; ISM policy edit and re-provision; the zero-loss spool actually draining after a bus outage (it is switched
   on and the log shows it enabled, nothing more); `vm.max_map_count` preflight (not runnable on the Windows test host); a
   long-running soak, disk growth, and memory ceilings under real load (limits are idle-measured plus margin).
 - **Unit/synthetic only:** the HTTP and TCP listeners (WP-1.1, WP-1.2) have unit tests and the synthetic runs quoted in their

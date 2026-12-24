@@ -37,6 +37,7 @@ SENSORS = ("zeek", "suricata")
 REQUIRED = {"zeek": ("conn.log", "dns.log"), "suricata": ("eve.json",)}
 GRADER_LOGS = {"zeek": ("conn.log", "dns.log", "notice.log"), "suricata": ("eve.json",)}
 RAW_SUMS, SUMS = "RAW-SHA256SUMS.txt", "SHA256SUMS.txt"
+LABEL = "real recording, own cloud lab, not independent"   # the plan, section 9; start.py stamps it into every run
 
 
 def plan_problems(convs: list, mode: str, t0_ms: int) -> list:
@@ -341,7 +342,7 @@ def report(run: Path, problems: list, suricata: list) -> int:
         print(f"- {p}")
     for p in suricata:
         print(f"- Suricata (reported, never pooled): {p}")
-    print("INCOMPLETE" if problems else "complete", run, "(real recording, own lab, not independent)")
+    print("INCOMPLETE" if problems else "complete", run, f"({LABEL})")
     return 1 if problems else 0
 
 
