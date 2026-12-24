@@ -883,6 +883,9 @@ echo
 echo "== Storyline split and network_flow truth for real captures: forged flow keys grade wrong, shuffled keys collapse, missing/ambiguous/unlisted truth never counts as correct (SIMULATED captures) =="; LAST_HEADER="== storyline split and network_flow truth (simulated captures) =="
 $PY eval/real/test_storyline_gate.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== process link gaps, D9 and D10: one process with several alerts stays unlinked, clones under one host name can link across machines (KNOWN GAPS pinned on made-up records) =="; LAST_HEADER="== process link gaps (D9, D10) =="
+$PY eval/real/test_process_link_gaps.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== Network capture lab: strict packet reader, simulated planned run graded, trial never counts, compose has no way out (no Docker) =="; LAST_HEADER="== network capture lab (no Docker) =="
 $PY lab/network/test_network_lab.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
