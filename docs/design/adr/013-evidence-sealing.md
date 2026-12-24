@@ -1369,7 +1369,8 @@ read, redeliveries up to 500.
 **These numbers do not size a server.** 2026-12-24, after step 3 was built, with the committed `bench_tail.py` (the real
 `Sealer` and `Ed25519Signer`, no bus). The record here includes the check of the signature and the comparison of the
 file with its name, which the Windows table above leaves out; the Windows figures that include them are in
-`services/ws10-sealer/INTERFACE.md` (The signed tail, Cost).
+`services/ws10-sealer/INTERFACE.md` (The signed tail, Cost). The two machines did not run the same test: Windows had
+another commit, fewer runs and `cryptography` 49.
 
 - **Machine:** a virtual machine (KVM, Firecracker) with 4 virtual CPUs of an Intel Xeon at 2.10 GHz (model 207) and
   16 GB of memory; Linux 6.18.44, Ubuntu 24.04; Python 3.13.18, `cryptography` 51.0.1 (the pinned one). Nothing else ran
@@ -1404,7 +1405,9 @@ a run; "worst" is the worst single batch of all runs. The last column is the sam
 - **Not proven:** the cost on a disk that empties its cache, on a file system with a journal, on an idle machine of one's
   own, and a start after a reboot, when nothing is in the page cache.
 
-The plain write was measured with this script (the first argument is a directory on the disk):
+The plain write was measured with this script (the first argument is a directory on the disk). One pass prints seven runs
+for each of the two ways of writing. The 17 runs above are three passes; of the second, only the first three runs of
+each way were kept:
 
 ```python
 import os, statistics, sys, tempfile, time
