@@ -5,7 +5,7 @@
 WS-10 per-document index; see "Amendment 1" below. Built by WP-4b.
 **Amendment 2** (accepted 2026-12-23 in PR #359, with the owner's answers; only step 1 built): compacting WS-10's map;
 see "Amendment 2" below.
-**Amendment 3** (proposed 2026-12-23, owner question answered the same day, nothing built): signing the entries that
+**Amendment 3** (accepted 2026-12-23 in PR #361, with the owner's answer; steps 1 to 3 built): signing the entries that
 wait for a checkpoint; see "Amendment 3" below.
 Proposed 2026-12-02. Roadmap S1. This document changes no file in `services/` or `eval/`; it adds the planned
 sealing topics to `contracts/bus-topics.md` (marked planned, nothing produces them yet). Each work package
@@ -1063,10 +1063,10 @@ sealed evidence is lost.
 
 Recommendation: (a). Consequence: the latest release date, but both limits are answered.
 
-## Amendment 3 (proposed): signing the entries that wait for a checkpoint
+## Amendment 3: signing the entries that wait for a checkpoint (accepted 2026-12-23)
 
-**Status:** proposed 2026-12-23, **not accepted**, revised the same day after an external security review. Nothing is
-built and no claim changes. The owner decided that WS-10 signs its waiting entries too, in a PR and a security review
+**Status:** accepted 2026-12-23 (PR #361; proposed and revised the same day after an external security review). Steps
+1 to 3 are built and no claim changes. The owner decided that WS-10 signs its waiting entries too, in a PR and a security review
 of their own, and that this blocks the next release. It lands before step 2 of Amendment 2 (compacting the map).
 
 ### In short
@@ -1118,7 +1118,7 @@ added or turned into a gap. `Held` gets the two checkpoint fields: the record is
 - **Why not only the number of lines:** a copy of an older line in place of the newest keeps the number, and the fast
   open takes it (tried). Lines further up have no hash of their own: the start-up verify refused every copied v2 line
   there (tried with 4 checkpoints). A copied v1 line passes. That hides a signed checkpoint in this file, but changes no
-  entry.
+  entry. (As built, copied lines are refused, v1 and v2: "As built", point 1.)
 - **Key:** the deployment key, through the same key map, production allow-list and test-signer guard as checkpoints.
   After a rotation the retired public key must be listed, as for old checkpoints. A signing service over the network
   (not built) would add its delay to every batch; since the record names its key, it could then use a local key of its
@@ -1413,6 +1413,49 @@ at any call, drop the unsynced writes like a power cut, and fail an fsync whose 
 `fengarde-verify` is not touched; 1,000 batches of 100 on an idle machine: record at most 5 ms median and 50 ms worst;
 the start of a log of a million leaves with 10,000 waiting takes at most 2 s, also after a kill in the middle of a
 batch (not after a power cut that shortened `nodes.bin`).
+
+### As built: where the text above was open or wrong
+
+Steps 2 and 3 (PR #363) and their security review found these points. Where this list and the text above differ, the list
+counts.
+
+1. **A difference below the last checkpoint** (Part 3, "a difference inside") is not read by a fast open. The full verify
+   that follows finds it before a checkpoint is signed: `HALT`, exit 3. That includes a copied checkpoint line. The
+   replay of the map alone does not notice every copy, so two lines in a row that sign the same are refused. WS-10 never
+   writes them, and any other copy goes back in size, time or catch-up position.
+2. **No marker:** a log without a record does not fit, even without entries. The start is refused.
+3. **No `tenant` file, but a `tail.sig`:** the tenant is taken from the record, which is then checked. Only where no file
+   has an entry. With entries and no `tenant` file the start is refused.
+4. **The uncounted checkpoint line:** a newline anywhere but at the end, or more than 64 KiB, is refused. A counted last
+   line without its newline is refused.
+5. **A signer that raises** counts as a failed record: the log is poisoned and reopened. The reopen signs too, so it is
+   retried until the signer works; each retry reads the log in full.
+6. **Every open writes the last checkpoint line again** (step 1). Kept, but redundant once a record counts the line: the
+   line was fsynced before the record was written.
+7. **The fault layer is not one small object** in the product. It takes the place of `open`, `os.fsync` and the other
+   calls in the modules that write the store, so the product was not changed for it. A write of these modules that goes
+   past those calls fails the tests (not watched: the `published` hint and the store lock).
+8. **The store's own directory is assumed durable:** WS-10 does not fsync its parent. A directory that WS-10 creates
+   itself can be lost in a power cut soon after. In Compose it is a volume's mount point.
+9. **`--tenant` in a store that has only `tail: 1` lines,** and neither marker nor records, writes a record but no marker;
+   the next start decides. Other logs without a record need `--tenant` too.
+10. **Hard links** to `tail.sig` are not refused; symbolic links are.
+
+Added after the review:
+
+- **"Never acknowledged"** ("In short") is true after a crash. After an older `tail.sig` was put back (Part 5, the last
+  batch), what lies past it may have been acknowledged. The messages therefore say "not covered by the tail record".
+- **The command's list** (Part 4) also names everything that `--yes` would cut, move or write again, in the same words.
+- **What `--yes` accepts, the next start opens** (Part 4, step 2). Without a record nothing says how long the files must
+  be. The command therefore goes on to the full open, which refuses, when `inputs.log` or `catchup.log` is shorter than
+  the last checkpoint says, or when the last checkpoint line does not follow the one before it. What lies below the last
+  checkpoint stays with the full verify after the start. Reading it in the command too would cost that verify again:
+  28 s instead of 0.07 s for 50,000 documents under 100 checkpoints (one laptop, under load).
+- **`checkpoints.jsonl` is checked for its size** before a line is written, like the other files. What somebody else
+  added or cut while WS-10 runs is noticed before the next checkpoint is written or published. An older line changed
+  without changing the size is not: the next full verify finds it.
+- **Open files:** each open log keeps `tail.sig` open. Compose sets the limit, and a start with too many logs is refused
+  with the reason (`INTERFACE.md`, Capacity).
 
 ### Steps, each its own PR and mergeable alone
 

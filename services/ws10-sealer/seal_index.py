@@ -55,9 +55,8 @@ pointers). The new root is right either way, a lookup through such a record
 fails, and the next background verify halts the log.
 
 Leaves and inputs that no checkpoint covers yet: a log reopened by the running
-sealer must hold those the open one had fsynced (`log_store.Held`). At a start
-nothing says what they were, so a change made while the sealer was stopped, or
-not noticed before it stopped, is not seen.
+sealer must hold those the open one had fsynced (`log_store.Held`), and at a
+start the signed tail record says what they were (ADR-013 Amendment 3).
 """
 from __future__ import annotations
 
@@ -87,6 +86,13 @@ class MapRecordChanged(IndexCorrupt):
 
 #: leaf index -> the 32-byte hash of that leaf
 LeafHash = Callable[[int], bytes]
+
+
+def valid_local(local) -> bool:
+    """The unsigned pointers of a v2 checkpoint line: `LOCAL_KEYS`, integers, and
+    since ADR-013 Amendment 3 `tail: 1` (a log with tail records)."""
+    return (isinstance(local, dict) and set(local) - {"tail"} == set(LOCAL_KEYS)
+            and all(isinstance(v, int) and not isinstance(v, bool) for v in local.values()) and local.get("tail", 1) == 1)
 
 
 def storable(tenant_id: str, leaf_input) -> bool:
@@ -250,6 +256,14 @@ class DocIndex:
         self.header_len = len(line)
         self.reset_state()
 
+    def first_line_index(self) -> int | None:
+        """The leaf of the first input line, None without one. It must be `N`: the
+        fast open does not read the lines a checkpoint applied."""
+        with open(self.inputs_path, "rb") as f:
+            f.seek(self.header_len)
+            line = f.readline(st.MAX_INPUT_LINE + 1)
+        return st.parse_input_line(line[:-1])[0] if line else None
+
     def reset_state(self) -> None:
         assert self.N is not None
         self.fwd_upto = self.fwd_end = self.N
@@ -406,9 +420,9 @@ class DocIndex:
             return
         who = f"checkpoint {cp.get('_line')}"
         local = cp.get("_local")
-        if (not isinstance(local, dict) or sorted(local) != list(LOCAL_KEYS)
-                or not all(isinstance(local[k], int) and not isinstance(local[k], bool) for k in LOCAL_KEYS)):
+        if not valid_local(local):
             raise IndexCorrupt(f"{who} has no valid local index pointers")
+        assert local is not None
         if cp["tree_size"] < self.N:
             raise IndexCorrupt(f"{who} is v2 but covers fewer leaves than the index starts at")
         updates, state = self._collect(cp["tree_size"], local["catchup_bytes"], self._leaf_reader(leaves))
@@ -442,19 +456,21 @@ class DocIndex:
         self.root_ptr, self.root_hash, self.size = delta.root_ptr, delta.root_hash, delta.size
         self.seen_v2 = True
 
-    def scan_rest(self, n_leaves: int, leaves: BinaryIO, catchup_upto: int | None = None) -> dict:
+    def scan_rest(self, n_leaves: int, leaves: BinaryIO, catchup_upto: int | None = None,
+                  inputs_upto: int | None = None) -> dict:
         """After the replay: check the lines no checkpoint applied yet, and say
         what a repair must cut. Returns {"inputs_keep", "catchup_keep",
         "map_keep", "forward_end"}: byte sizes to keep (a torn last line, input
-        lines for leaves past `n_leaves`, and catch-up lines past byte
-        `catchup_upto` are cut) and the leaf the forward lines reach."""
+        lines for leaves past `n_leaves`, and what lies past byte `inputs_upto`
+        or `catchup_upto`, which is not read, are cut) and the leaf the forward
+        lines reach."""
         assert self.N is not None
         leaf = self._leaf_reader(leaves)
         isize = self.inputs_path.stat().st_size
         fwd_end, off, last_gap = self.fwd_upto, self.fwd_off, self.applied_gap
         with open(self.inputs_path, "rb") as f:
             f.seek(off)
-            while True:
+            while inputs_upto is None or off < inputs_upto:
                 line = f.readline(st.MAX_INPUT_LINE + 1)
                 if not line.endswith(b"\n"):
                     break
@@ -490,8 +506,10 @@ class DocIndex:
                     coff += len(line)
                     frontier -= 1
         msize = self.map_path.stat().st_size if self.map_path.exists() else 0
-        if msize < self.records * st.MAP_REC:
-            raise IndexCorrupt(f"{st.MAP} is shorter than its last checkpoint says")
+        for name, size, end in ((st.INPUTS, isize, self.fwd_off), (st.CATCHUP, csize, self.back_off),
+                                (st.MAP, msize, self.records * st.MAP_REC)):
+            if size < end:
+                raise IndexCorrupt(f"{name} is shorter than its last checkpoint says")
         self.fwd_end, self.inputs_bytes, self.last_gap = fwd_end, off, last_gap
         self.frontier, self.catchup_bytes = frontier, coff
         return {"inputs_keep": off, "inputs_size": isize, "catchup_keep": coff, "catchup_size": csize,

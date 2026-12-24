@@ -22,8 +22,8 @@ Covers:
      vouched, and the sealer keeps running.
   5. The periodic re-check halts on a changed leaf and on a changed
      `nodes.bin` of a log that was already vouched for.
-  6. Fallbacks: a torn leaf, `nodes.bin` of the wrong size and a checkpoint
-     line without its newline open in full (repaired as before); a reopen
+  6. A torn leaf, a longer `nodes.bin` and a torn checkpoint line are set
+     aside by the fast open too; a shorter `nodes.bin` opens in full; a reopen
      during the verify makes its result stale (the reopen verified in full).
   7. Tenant allow-list: a tenant not on it is dead-lettered and acked with a
      reason, gets no directory and no log; a flood of 20,000 made-up tenant ids
@@ -308,14 +308,22 @@ def test_fallbacks_and_stale(tmp: Path) -> None:
         "nodes size": lambda d: open(d / log_store.NODES, "ab").write(b"\x00" * 32),
         "torn checkpoint": lambda d: open(d / log_store.CHECKPOINTS, "ab").write(b'{"body": "x'),
     }
+    root = tmp / "s6-short-nodes"
+    build(root)
+    nodes = log_store.tenant_dir(root, "acme") / log_store.NODES
+    nodes.write_bytes(nodes.read_bytes()[:-32])
+    log = sealer(root, defer=True).tenant("acme")
+    check(log.open_mode == "full" and log.vouched and log.fast_fallback,
+          f"nodes.bin too short: the fast open falls back to the full one, which rebuilds and vouches ({log.fast_fallback})")
     for name, damage in cases.items():
         root = tmp / f"s6-{name.replace(' ', '-')}"
         build(root)
         damage(log_store.tenant_dir(root, "acme"))
         log = sealer(root, defer=True).tenant("acme")
-        check(log.open_mode == "full" and log.vouched and log.fast_fallback,
-              f"{name}: the fast open falls back to the full one, which repairs and vouches "
-              f"({log.open_mode}, {log.fast_fallback})")
+        check(log.open_mode == "fast" and not log.vouched and log.verify_files(log.verify_job()).ok
+              and (name == "nodes size" or [r for r in log.repairs if "moved to" in r]),
+              f"{name}: the fast open sets aside what lies past the tail record; the verify passes "
+              f"({log.open_mode}, {log.fast_fallback}, {log.repairs})")
     root = tmp / "s6-stale"
     build(root)
     s = sealer(root, defer=True)
@@ -392,7 +400,7 @@ def test_allow_list(tmp: Path) -> None:
     finally:
         svc._log.error = real_error  # type: ignore[method-assign]
     entries = list(flood_root.iterdir()) if flood_root.exists() else []
-    check(fs.tenants() == [] and [e for e in entries if log_store.is_tenant_dir_name(e.name)] == []
+    check(fs.tenants() == [] and [e for e in entries if log_store.is_tenant_dir_name(e.name) and e.is_dir()] == []
           and fservice.counters["unknown_tenant_deadlettered"] == 41 * batch and db.n.get(svc.DEADLETTER) == 41 * batch,
           f"20,000 made-up tenants: every message dead-lettered, no log opened, no directory "
           f"({fs.tenants()[:3]}, {len(entries)}, {fservice.counters['unknown_tenant_deadlettered']})")
@@ -542,7 +550,7 @@ def test_unexpected_failures(tmp: Path) -> None:
         if what == "nested":
             (log_store.tenant_dir(root, "acme") / log_store.HALT).unlink()
             try:
-                log_store.TenantLog(root, "acme", its.verifier(K1))
+                log_store.TenantLog(root, "acme", its.verifier(K1), lambda: K1)
                 refused = ""
             except log_store.LogIntegrityError as exc:
                 refused = str(exc)
