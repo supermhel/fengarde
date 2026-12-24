@@ -9,3 +9,9 @@
 - `docs/guides/upgrade.md`: fetches the tag instead of `git pull` (which fails on a checkout that sits on a tag), starts
   with `--build` (without it Compose keeps the images of the old version), lists the evidence sealer's log and key among
   the volumes to back up, and names the homelab profile's volumes.
+- `docs/guides/homelab.md`: the loop that moves a base stack to the homelab profile and the backup loop left out the evidence
+  sealer's volumes `seal-log` and `seal-key`. **After such a move the sealer starts with a new key and an empty log, without an
+  error, and evidence from before the move no longer verifies: if you moved that way, keep the old `infra_seal-log` and
+  `infra_seal-key`.** Both loops now cover them (the private key's archive goes to a directory of its own), refuse volumes in
+  use, and there is a restore loop for the whole set; a check in `tools/test_homelab_compose.py` keeps the lists complete. The
+  guide also says that `down -v` leaves volumes that these loops created, the signing key included.

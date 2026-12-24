@@ -3,7 +3,8 @@
 The one-time step for a sealing log from before the signed tail (ADR-013 Amendment 3, PR #363), run on a real Compose
 stack for the first time: "Upgrading a store from before the signed tail" in `services/ws10-sealer/INTERFACE.md`. Two
 full runs, the second from an empty engine, and a third one after an outside review of the corrected guide, for the
-copy, the way back and the homelab profile (section 6). All times UTC. Outputs are copied from the transcripts and
+copy, the way back and the homelab profile (section 6). A fourth one was for the volume loops of
+`docs/guides/homelab.md` (section 7). All times UTC. Outputs are copied from the transcripts and
 shortened to the decisive lines. Product code was not changed.
 
 ## Verdict
@@ -13,7 +14,7 @@ listed it, `--yes` accepted it, and WS-10 then verified the log in full and went
 restart needed the command again.
 
 **The guide did not work as it was written.** Its command was right, but steps around it were missing or wrong; they are
-corrected (section 7). Run 2 followed the corrected text word for word. The review then found that the new commands for
+corrected (section 8). Run 2 followed the corrected text word for word. The review then found that the new commands for
 the copy and the way back could themselves destroy a store or a copy; the text of today is the one of run 3.
 
 | Check | Run 1 | Run 2 |
@@ -62,13 +63,14 @@ So a store that needs this step comes from a checkout of `main`, not from a rele
 | | What | Result |
 |---|---|---|
 | Run 1, attempt 1 | `make up` on the old version | Failed: OpenSearch did not start (`error setting rlimit type 8: operation not permitted`). Overlay added (section 1) |
-| Run 1, attempt 2 | Plain `docker compose up -d`, old version, empty volumes | Stack up, 574 leaves sealed, but all 4 evidence exports refused with 409. Cause: section 8. Volumes removed |
+| Run 1, attempt 2 | Plain `docker compose up -d`, old version, empty volumes | Stack up, 574 leaves sealed, but all 4 evidence exports refused with 409. Cause: section 9. Volumes removed |
 | Run 1, attempt 3 | Provisioning first, then the stack | Complete, 07:51 to 08:01 |
-| Run 2, attempt 1 | All images, volumes and the build cache removed, new clone; plain `up -d` | The cause of section 8 again. Volumes removed |
+| Run 2, attempt 1 | All images, volumes and the build cache removed, new clone; plain `up -d` | The cause of section 9 again. Volumes removed |
 | Run 2, attempt 2 | Provisioning first, then the stack | Complete, 08:03 to 08:10 |
 | After run 2 | Plain `up -d` of `a53149d1` on empty volumes, only to see whether `main` has that fault too | It has. Volumes removed |
 | Run 3, base file | Provisioning first, then the stack | Complete, 11:28 to 11:37 |
 | Run 3, homelab profile | Plain `up -d` (this profile waits for the provisioning itself), with the base stack's volumes still there | Complete, 11:38 to 11:44 |
+| Run 4, `homelab.md` | Base stack, moved to homelab with the old loop, then with the new one; backup, wipe, restore; code of `a03383a2` | Complete, 11:52 to 12:05 |
 
 "Provisioning first" is `docker compose up -d provision`, `docker compose wait provision`, `docker compose up -d`.
 
@@ -212,7 +214,37 @@ Incidents from before the copy verified as before, those sealed after it failed,
 The copy of the homelab run was given to root before it went back, as a copy from a Windows disk would be. The block sets
 the owner again, and WS-10 started. That is not a run on Windows.
 
-## 7. What was corrected
+## 7. Run 4: moving to homelab, backup and restore
+
+`docs/guides/homelab.md` has a loop that moves a base stack's volumes to the homelab names, and one for the backup. Both
+had left out `seal-log` and `seal-key`. The same base stack (3 incidents, 236 alert and event blocks in their packages) was moved
+with the old loop and, after the new volumes were deleted, with the corrected one:
+
+| | Old loop | Corrected loop |
+|---|---|---|
+| Volumes copied | 6, no message about the other two | 8 |
+| Sealer on homelab | starts with a **new key and an empty log**, no error | same key, `log verified in full`, 738 leaves (171 of them were waiting at the move) |
+| The 236 blocks from before the move | all `unsealed`; the packages fail with a trusted key (exit code 1), old or new | all as before the move |
+| New alerts | sealed, with the new key | sealed, next checkpoint at 884 |
+
+**Backup and restore.** Backup loop with the stack stopped (8 archives, the key apart from the others, mode 0600), `start`, one
+more incident, everything wiped, restore loop, `up -d`: same key, 884 leaves verified, all 360 blocks of the 5 incidents from
+before the backup as before, a new incident sealed at 1,028 leaves. The incident from after the backup is gone, as expected.
+
+| Case | Result |
+|---|---|
+| Move with the base stack still running | `NOT copied, a running container uses it: ...`, 8 times, nothing created |
+| Move a second time | refused for every volume that holds files; the two empty ones were copied again |
+| Backup in a wrong directory, so `stop` fails and the stack runs on | `NOT saved, a running container uses it: ...`, 8 times |
+| Restore onto volumes that hold data | `refusing: target not empty` |
+| Restore in a wrong directory | `refusing: no archive ... (wrong directory or stamp?)` |
+| Restore without the key archive | the sealer refuses to start: `the signature of the tail record does not verify, or its key 649e9eb6306b70c8 is missing from the configuration` |
+
+**The guide's "wipe everything" did not wipe.** `down -v` leaves every volume that the move or the restore loop created, with
+the data and the signing key: `Skipped Volume was not created by Docker Compose` (Compose v5.8.1). The guide now says so and
+lists what is left.
+
+## 8. What was corrected
 
 `services/ws10-sealer/INTERFACE.md`:
 
@@ -237,7 +269,16 @@ the owner again, and WS-10 started. That is not a run on Windows.
   volume in use, one without a log, and a directory that already holds files are refused. The Git Bash variant names it.
 - The homelab profile's volumes have other names than `<project>_...`; now stated for all four.
 
-## 8. Found on the way, not changed
+`docs/guides/homelab.md`:
+
+- The move and backup loops and the volume table name `seal-log` and `seal-key`; `tools/test_homelab_compose.py` (in the
+  gate) fails if a volume of the profile is missing there. The key's archive goes to a directory of its own.
+- Both loops skip a volume that a running container uses. The backup's names carry the time, so a second one on the same day
+  does not replace the first, and a missing volume is named instead of skipped in silence.
+- The restore covers the whole set, not only `opensearch`.
+- What an operator who moved with the old loop has now, and what "wipe everything" leaves.
+
+## 9. Found on the way, not changed
 
 **A fresh start can break the evidence export for that day.** In the base compose file `ws3-indexer` does not wait for
 `provision`, which installs the index templates (`infra/docker-compose.homelab.yml` does wait). On this fast machine the
@@ -246,22 +287,21 @@ receipts index was created first in 3 of 3 plain starts on empty volumes, twice 
 exported all 4 were refused with 409 as changed after sealing, although nothing had been changed. An upgrade is not
 affected: the templates are already in the volume.
 
-**`docs/guides/homelab.md` leaves the sealer out.** Its loops for moving from the base stack to homelab and for the backup
-do not name `seal-log` and `seal-key`. Read only, not run.
-
 One finding for the owner, not described here.
 
-## 9. What this does not prove
+## 10. What this does not prove
 
 - **Another machine.** One cloud VM, with the overlay of section 1. Memory locking for OpenSearch was off.
 - **A large store.** At most 1,459 leaves and one tenant. How long the command and the full verify take on millions of
   leaves was not measured.
-- **The hardened profile and the HA profile.** Only the base file and the homelab profile were run, homelab once.
+- **The hardened profile and the HA profile.** Only the base file and the homelab profile were run, the upgrade on homelab once.
 - **A store that needs repair.** `--yes` had nothing to cut, move or write again and was not interrupted; `--tenant` was
   not used; no log was refused. Those cases are tested without Docker only.
 - **Images from a registry.** All images were built from the checkout.
-- **Windows and macOS.** None of the commands was run there.
+- **Windows and macOS.** None of the commands was run there; the homelab loops ran there before without the `seal-*` volumes.
+- **A repair after the old homelab loop.** Two logs with two keys are not merged; only keeping the old volumes is described.
 - **A real crash during the way back.** The interruption was an exit at one place, not a power cut or a full disk.
-- **Losing the signing key.** The key stayed in its volume; restoring it was not tried.
+- **Losing the signing key.** Restored from its archive the sealer goes on, without it it refuses (run 4). Going on with a new
+  key after a loss was not tried.
 
 At the end of every run the stack was stopped and all its volumes were removed.
