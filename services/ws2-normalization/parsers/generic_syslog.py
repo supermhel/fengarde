@@ -15,7 +15,10 @@ APP is the program, a numeric PROCID the pid, and facility, PROCID, MSGID and th
 are kept under ``unmapped.syslog``, with the timestamp as sent. A nil HOST or APP is left out. The header
 timestamp is the event time only within ``_MAX_PAST_MS`` / ``_MAX_FUTURE_MS`` of receipt, else receipt time is.
 
-An RFC 3164 timestamp has no year: the event gets the year closest to receipt (``_best_effort_epoch_ms``).
+An RFC 3164 timestamp has no year: the event gets the year of receipt, or last year when that date is closer to
+receipt, or next year when that date is at most one day ahead of receipt. The line cannot say
+that it is older: one from more than a year ago gets a date near receipt, and one from last year that is more than half
+a year old gets this year's date, which is then still to come.
 
 class_uid 1002 (Kernel / Process) is used — it covers "process exec,
 privilege use" and is the closest match for arbitrary system-level syslog
@@ -94,9 +97,10 @@ def _sev_from_pri(pri: int) -> int:
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
-#: The same day of two neighbouring years is at most 366 days apart, so the closest one is within 183 days of
-#: receipt. Only 29 February can be further away: outside a leap year it is not a date.
+#: 29 February of last year counts only up to half a year back, as any other day does by being the closer one.
 _HALF_YEAR = timedelta(days=183)
+#: How far ahead of receipt a line may be dated into next year: a fast clock or a zone ahead of UTC (up to 14 hours).
+_MAX_AHEAD = timedelta(milliseconds=_MAX_FUTURE_MS)
 
 
 def _received_ms(meta: dict) -> int:
@@ -106,9 +110,8 @@ def _received_ms(meta: dict) -> int:
 
 
 def _best_effort_epoch_ms(month_str: str, day: int, hms: str, received_ms: int) -> int:
-    """Epoch ms of an RFC 3164 timestamp, read as UTC, in the year that puts it closest to ``received_ms``.
+    """Epoch ms of an RFC 3164 timestamp, read as UTC; the module docstring has the rule for the year.
 
-    The line carries no year, so one more than half a year older than its receipt lands in the wrong year.
     A date that does not exist (30 February, hour 29) gives ``received_ms`` itself."""
     try:
         received = _EPOCH + timedelta(milliseconds=received_ms)
@@ -118,13 +121,14 @@ def _best_effort_epoch_ms(month_str: str, day: int, hms: str, received_ms: int) 
     dates = []
     for year in (received.year - 1, received.year, received.year + 1):
         try:
-            dates.append(datetime(year, _MONTHS[month_str], day, hour, minute, second, tzinfo=timezone.utc))
+            date = datetime(year, _MONTHS[month_str], day, hour, minute, second, tzinfo=timezone.utc)
         except ValueError:
             continue
-    closest = min(dates, key=lambda date: abs(date - received), default=None)
-    if closest is None or abs(closest - received) > _HALF_YEAR:
+        if year == received.year or -_HALF_YEAR <= date - received <= _MAX_AHEAD:
+            dates.append(date)
+    if not dates:
         return received_ms
-    return int(closest.timestamp() * 1000)
+    return int(min(dates, key=lambda date: abs(date - received)).timestamp() * 1000)
 
 
 def _deterministic_ingest_id(line: str) -> str:

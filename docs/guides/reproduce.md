@@ -224,7 +224,8 @@ Read these before you quote a result.
   it unless `--allow-unsealed` is given), and superseded is not signed: whoever holds the file can relabel
   a rolled-back block sealed, so sealed means a version FENGARDE recorded, not the newest one.
 - **Stub AI in the demos.** The one-minute path and the twin use the deterministic offline stub, not a
-  model. Real triage needs a local Ollama (`OLLAMA_URL`).
+  model. A model's verdict needs a local Ollama (`OLLAMA_URL`), and all four models measured miss the quality bar
+  ([RESULTS.md](../../eval/llm_triage/RESULTS.md)).
 - **The console on the project page runs on a recording** of a lab run (plus a generated, synthetic
   AI-to-OT chain), not on live data. The site's counts and rule list are generated from the repository
   by `tools/build_site.py` and checked in the gate (claim row `page-rule-count`, PASS).
