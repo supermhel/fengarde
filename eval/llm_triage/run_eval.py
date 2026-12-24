@@ -18,6 +18,12 @@ Two paths for an Ollama model:
 
 Scoring: model verdict malicious->true_positive, benign->false_positive; suspicious/unknown/anything
 else -> needs_review (an abstention: counts as wrong for accuracy, reported separately).
+
+    python eval/llm_triage/run_eval.py --set unseen --ollama-url http://localhost:11434 --model qwen2.5:14b
+
+`--set unseen` takes the cases of `unseen/` instead. They may be scored ONCE per model (`unseen/PROTOCOL.md`),
+so this mode takes one named model, runs it without the stub, writes `unseen/results/` itself and refuses a
+model that already has a result there.
 """
 from __future__ import annotations
 
@@ -41,6 +47,10 @@ ROOT = HERE.parents[1]
 SERVICES = ROOT / "services"
 CASES = HERE / "labelled_cases.json"
 RESULTS = HERE / "results"
+UNSEEN = HERE / "unseen" / "unseen_cases.json"
+UNSEEN_MANIFEST = HERE / "unseen" / "MANIFEST.json"
+UNSEEN_RESULTS = HERE / "unseen" / "results"
+UNSEEN_TIMEOUT_S = 120.0  # the adapter's cap; its default of 8 s could waste a model's only run on a slow machine
 CLASSES = ["true_positive", "false_positive"]
 PRED_CLASSES = CLASSES + ["needs_review"]
 _PRED = {"malicious": "true_positive", "benign": "false_positive"}
@@ -246,6 +256,96 @@ def build_result(runs: list[dict], cases_doc: dict, blocked: str | None, provena
             "labelled_set_counts": cases_doc["counts"], "ollama_blocked": blocked, "runs": runs}
 
 
+# ---------------------------------------------------------------- the unseen set (one scored run per model)
+def _model_key(name: str) -> str:
+    """Ollama reads `m` as `m:latest` and ignores case; both spellings are the same model."""
+    name = name.strip().lower()
+    return name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"
+
+
+def models_already_run(results: Path) -> dict:
+    """{model key: result file name} for every model run recorded in `results`."""
+    done = {}
+    for f in sorted(results.glob("*.json")):
+        for r in json.loads(f.read_text(encoding="utf-8"))["runs"]:
+            if r.get("model"):
+                done[_model_key(r["model"])] = f.name
+    return done
+
+
+def read_unseen(run: dict, stub: dict, doc: dict) -> dict:
+    """The unchanged bar, condition by condition, and the four reading aids of unseen/PROTOCOL.md."""
+    m, by_id = run["metrics"], {c["case_id"]: c for c in doc["cases"]}
+    right: dict = {}
+    for r in run["rows"]:
+        right.setdefault(by_id[r["case_id"]]["pair"], []).append(r["pred"] == r["label"])
+    clear = [r for r in run["rows"] if by_id[r["case_id"]]["arguable"] is None]
+    always_malicious = _rate(m["support"]["true_positive"], m["n"])
+    bar = {"better_than_always_malicious": m["accuracy"] > always_malicious,
+           "better_than_stub": m["accuracy"] > stub["metrics"]["accuracy"],
+           "abstain_below_20_percent": m["abstain_rate"] < 0.20,
+           "error_below_5_percent": m["error_rate"] < 0.05,
+           "no_stub_answers": bool(run["direct"]) and m["stub_share"] == 0}
+    low, high = m["accuracy_ci95"]
+    guess, passes = low <= 0.5 <= high, all(bar.values())
+    verdict = "does not pass the bar" if not passes else (
+        "passes the bar, cannot be told from guessing" if guess else "passes the bar")
+    return {"bar": bar, "always_malicious_accuracy": always_malicious, "stub_accuracy": stub["metrics"]["accuracy"],
+            "accuracy": m["accuracy"], "accuracy_ci95": m["accuracy_ci95"], "interval_includes_half": guess,
+            "pairs": len(right), "pairs_both_right": sum(all(v) for v in right.values()),
+            "without_arguable": {"n": len(clear), "accuracy": _rate(sum(r["pred"] == r["label"] for r in clear), len(clear))},
+            "verdict": verdict}
+
+
+def main_unseen(a, provenance: dict) -> int:
+    def refuse(why: str) -> int:
+        print(f"refused: {why}", file=sys.stderr)
+        return 2
+    if a.all_local or len(a.model) > 1:
+        return refuse("the unseen set takes one named --model per call; --all-local would use up every model's run")
+    if a.model and not a.ollama_url:
+        return refuse("--model needs --ollama-url")
+    if a.ollama_url and not a.model:
+        return refuse("--ollama-url needs --model")
+    if a.model and a.out:
+        return refuse("a model run on the unseen set is always written to unseen/results/, so --out is for the stub only")
+    sha = cases_sha(UNSEEN)
+    if sha != json.loads(UNSEEN_MANIFEST.read_text(encoding="utf-8"))["sha256"]:
+        return refuse("unseen_cases.json is not the frozen file (its sha256 differs from MANIFEST.json)")
+    doc, before = load_cases(UNSEEN), models_already_run(UNSEEN_RESULTS)
+    model = a.model[0] if a.model else None
+    if model:
+        if _model_key(model) in before:
+            return refuse(f"{model} already had its one scored run ({before[_model_key(model)]})")
+        try:
+            installed = {_model_key(m) for m in local_models(a.ollama_url)}
+        except Exception as exc:  # nothing was scored, so the model keeps its run
+            print(f"Ollama at {a.ollama_url} unreachable, nothing was run: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return 1
+        if _model_key(model) not in installed:
+            return refuse(f"{model} is not installed locally (will not pull)")
+    runs = [run_backend("stub", ollama_url=None, model=None, direct=False, timeout_s=None, cases_doc=doc)]
+    if model:
+        runs.append(run_backend(f"ollama:{model}:direct", ollama_url=a.ollama_url, model=model, direct=True,
+                                timeout_s=a.timeout or UNSEEN_TIMEOUT_S, cases_doc=doc))
+    result = build_result(runs, doc, None if model else "stub only", provenance)
+    result.update(set="unseen", labelled_set_sha256=sha, models_run_before=sorted(before),
+                  reading=read_unseen(runs[-1], runs[0], doc))
+    print(json.dumps(result["reading"], indent=1))
+    if model:
+        slug = "".join(ch if ch.isalnum() or ch in ".-" else "-" for ch in _model_key(model))
+        out = UNSEEN_RESULTS / f"{result['date']}_{slug}.json"
+    elif a.out:
+        out = Path(a.out)
+    else:
+        return 0  # the stub can be repeated at any time, so its result is only printed
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("x" if model else "w", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(result, indent=1) + "\n")
+    print("wrote", out)
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--ollama-url", help="e.g. http://localhost:11434 (omit for the stub baseline only)")
@@ -256,10 +356,15 @@ def main(argv=None) -> int:
     ap.add_argument("--ollama-blocked", default=None,
                     help="record this text as the reason the real-model run did not happen (e.g. a probe done by hand)")
     ap.add_argument("--out", default=None, help="result JSON path (default results/<date>.json)")
+    ap.add_argument("--set", choices=("labelled", "unseen"), default="labelled",
+                    help="labelled = the 54 known cases (default); unseen = unseen/, ONE scored run per model, always "
+                         "--direct, --timeout defaults to 120")
     args = list(sys.argv[1:] if argv is None else argv)
     a = ap.parse_args(args)
     # taken before any case runs: the code state that produced the numbers, and the exact command
     provenance = {**git_state(), "argv": ["eval/llm_triage/run_eval.py", *args]}
+    if a.set == "unseen":
+        return main_unseen(a, provenance)
 
     doc = load_cases()
     runs = [run_backend("stub", ollama_url=None, model=None, direct=False, timeout_s=None, cases_doc=doc)]
