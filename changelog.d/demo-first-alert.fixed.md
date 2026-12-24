@@ -10,3 +10,6 @@
   its alert. Each start is a new burst with its own alert; `FEEDER_BASE_S` still fixes the date for a replay.
 - Console: a page opened while WS-3 is still starting asks again every 2 seconds instead of staying on a sign-in form
   until it is reloaded. On an install without sign-in it then shows the console, on others the form stays.
+- Measured on a shared cloud machine (`docs/reports/first-alert-2026-12-24-cloud.md`): the demo's alarm is visible in
+  the console 20-21 s after `docker compose up -d`, or 69-70 s after `git clone` with nothing built, and was there in
+  46 of 46 first starts. Not measured again on the laptop.
