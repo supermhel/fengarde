@@ -949,6 +949,78 @@ def held_exit_cases() -> None:
     check(tr.stats["redelivered_total"] == 1 and tr.stats["exit_held_total"] == 1 and tr.metrics()["exits_held"] == 1,
           f"a redelivered held exit is dropped by the held table: {tr.stats['redelivered_total']}")
 
+    # 13-17. The guards of the PR #325 review one by one: each case fails when only its own guard is broken (they were
+    #        tested as a group before, so any one of them could go unnoticed).
+    def closed_twice():
+        """Pid 140 ran T0 .. T0 + 1 h; the clock then steps back to its real exit at T0 + 60 s, so the later exit is
+        held again, almost an hour past the host's present."""
+        tr = L.LineageTracker()
+        warm(tr)
+        tr.observe(ev("start", 140, T0, image=cmd))
+        tr.observe(ev("exit", 140, T0 + 3600 * S, image=cmd))
+        tr.observe(ev("exit", 140, T0 + 60 * S, image=cmd))
+        check(tr.metrics()["exits_held"] == 1 and tr.stats["exit_displaced_total"] == 1, "the later exit is held again")
+        return tr, tr._hosts[next(k for k in tr._hosts if k[3] == "WKS-1")]
+
+    # 13. F1, clock step: held exits dated past the new present go with the step itself, before any prune or replay.
+    tr = L.LineageTracker()
+    warm(tr)
+    tr.observe(ev("exit", 130, T0 + 3600 * S, image=cmd))
+    tr.observe(ev("start", 131, T0, image=cmd))
+    check(tr.metrics()["exits_held"] == 0 and tr.stats["exit_held_expired_total"] == 1,
+          f"NEGATIVE: the step itself forgets a held exit of the clock left behind: {tr.metrics()['exits_held']}")
+    # 14. F1, replay: a held exit dated past the present does not close the next start of its pid.
+    tr, h = closed_twice()
+    tr.observe(ev("start", 140, T0 + 65 * S, image=cmd))
+    check(h.procs[140][-1].end is None and tr.stats["exit_held_applied_total"] == 0,
+          f"NEGATIVE: an exit an hour ahead is not replayed: {[(lf.start - T0, lf.end) for lf in h.procs[140]]}")
+    # 15. F1, prune: expiry also works on the future side.
+    tr, h = closed_twice()
+    tr.observe(ev("start", 141, T0 + 71 * S, image=cmd))
+    check(tr.metrics()["exits_held"] == 0 and tr.stats["exit_held_expired_total"] == 1,
+          f"NEGATIVE: a held exit an hour ahead expires at the next prune: {tr.metrics()['exits_held']}")
+    # 16. F7: held exits count in the peak (a host that held only exits gives its tables back) and as live entries (a
+    #     host that still holds them is not rebuilt at every prune).
+    tr = L.LineageTracker()
+    warm(tr)
+    for i in range(200):
+        tr.observe(ev("exit", 2000 + 4 * i, T0, image=cmd))
+    h = tr._hosts[next(k for k in tr._hosts if k[3] == "WKS-1")]
+    full = sys.getsizeof(h.held)
+    tr.observe(ev("start", 142, T0 + 30 * S, image=cmd))
+    check(tr.stats["compacted_hosts_total"] == 1 and sys.getsizeof(h.held) * 4 < full,
+          f"200 expired held exits are given back: {full} B -> {sys.getsizeof(h.held)} B")
+    tr = L.LineageTracker()
+    warm(tr)
+    tr.observe(ev("start", 143, T0, image=cmd))
+    for i in range(40):
+        tr.observe(ev("exit", 2000 + 4 * i, T0 + 5 * S, image=cmd))
+    tr.observe(ev("start", 144, T0 + 11 * S, image=cmd))            # prune runs; the 40 exits are still held
+    check(tr.metrics()["exits_held"] == 40 and tr.stats["compacted_hosts_total"] == 0,
+          f"a host full of held exits is not compacted: {tr.stats['compacted_hosts_total']}")
+    #     and they count towards their sender's units: the guard takes from the sender that holds them.
+    tr = L.LineageTracker(max_lifetimes=20)
+    for pid in range(5):
+        tr.observe(ev("start", 150 + pid, T0, host="A", auth="a"))
+    for i in range(16):
+        tr.observe(ev("exit", 2000 + 4 * i, T0 + i, host=f"B{i % 2}", auth="b", image=cmd))
+    check(sorted(k[3] for k in tr._hosts) == ["A", "B1"] and consistent(tr) == "",
+          f"the guard takes a host of the sender with the held exits: {sorted(k[3] for k in tr._hosts)} {consistent(tr)}")
+    # 17. Replay re-check: a held exit forgotten at EXIT_HOLD_CAP by a re-hold during the same replay is not applied. The
+    #     two held exits are put there by hand: arriving as records, both would have been applied at once.
+    tr = L.LineageTracker(exit_hold_cap=2)
+    warm(tr)
+    tr.observe(ev("start", 160, T0, image=cmd))
+    tr.observe(ev("exit", 160, T0 + 7 * S, image=cmd))
+    tr.observe(ev("start", 160, T0 + 8 * S, image=cmd))
+    h = tr._hosts[next(k for k in tr._hosts if k[3] == "WKS-1")]
+    tr._hold(h, 160, T0 + 9 * S, L._img(cmd))                       # the oldest arrival: forgotten first
+    tr._hold(h, 160, T0 + 5 * S, L._img(cmd))
+    tr._replay_held(h, 160, T0)                                     # 5 s ends the first lifetime, its 7 s is held again
+    check([(lf.start - T0, lf.end and lf.end - T0) for lf in h.procs[160]] == [(0, 5 * S), (8 * S, None)]
+          and list(h.held) == [(160, T0 + 7 * S, None)] and tr.stats["exit_held_capped_total"] == 1,
+          f"NEGATIVE: the forgotten exit does not close the second lifetime: {[(lf.start - T0, lf.end) for lf in h.procs[160]]}")
+
 
 def main() -> int:
     # --- rproc identity -------------------------------------------------------------------------------------------
