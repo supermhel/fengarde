@@ -99,6 +99,29 @@ def run_produce_failure_alert_not_lost():
           "a genuine repeat sighting after the alert is not republished")
 
 
+def run_one_observation_keeps_one_ingest_id():
+    """HA recovery test (2026-12-24): without an ingest_id in the notification, ws2 made up a new one for each
+    delivery. A delivery that could not be acknowledged before a Redis failover became a second event, and so a
+    second alert, for one new device."""
+    obs = {"mac": "AA:BB:CC:DE:08:01", "ip": "10.20.0.80", "hostname": "plc-80", "device_type": "plc",
+           "sector": "ot", "seen_at": "2026-08-10T09:00:00+00:00", "tenant_id": "acme"}
+
+    def announce(observation: dict) -> dict:
+        bus = _MemoryBus()
+        make_handler(InventoryStore(":memory:"), bus)(observation)
+        return list(bus.consume("raw.events", group="cg-test"))[0].payload
+
+    sent = announce(obs)
+    ids = {InventoryDiffParser().parse(sent)["siem"]["ingest_id"] for _ in range(2)}
+    check(ids == {sent["meta"].get("ingest_id")},
+          f"two deliveries of one notification must give one event id, got {ids}")
+    check(announce(obs)["meta"]["ingest_id"] == sent["meta"]["ingest_id"],
+          "the same observation announced again (its write was rolled back) keeps its id")
+    for change in ({"mac": "AA:BB:CC:DE:08:02"}, {"tenant_id": "other"}, {"seen_at": "2026-09-10T09:00:00+00:00"}):
+        check(announce({**obs, **change})["meta"]["ingest_id"] != sent["meta"]["ingest_id"],
+              f"another device, tenant or sighting is another event: {change}")
+
+
 def run() -> None:
     store = InventoryStore(":memory:")
     bus = Bus()
@@ -173,6 +196,8 @@ def run() -> None:
     run_produce_failure_alert_not_lost()
 
     run_dash_and_lower_case_mac_announced()
+
+    run_one_observation_keeps_one_ingest_id()
 
 
 def run_dash_and_lower_case_mac_announced():

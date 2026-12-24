@@ -7,3 +7,7 @@
   start with this version, so make sure `redis-1` is the master before you run `make ha-up`
   (`docs/guides/running-the-stack.md` has the commands). The node's config file on its `/data` volume holds the Redis
   password, as the Sentinels' already does.
+- `services/ws6-inventory/bus_consumer.py`: the new-device notification carries an `ingest_id` derived from the
+  observation. Without one, WS-2 made up a new id for every delivery, so a notification delivered again after a Redis
+  failover became a second event and a second `ot_new_device_on_segment` alert for one device. Test:
+  `services/ws6-inventory/test_bus_consumer.py`.
