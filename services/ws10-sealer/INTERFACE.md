@@ -473,8 +473,9 @@ run it again. `docker compose` stands for your usual command with **all** your `
    `-f infra/docker-compose.seal-copy.yml` to **every** compose command from now on (`make up-hardened SEAL_COPY=1`; the same for
    `down-hardened` and `rotate-hardened`). It mounts the directory into `ws10-sealer` only and raises `nofile`. Compose stops if
    the variable is empty, and is told not to create a directory that is missing.
-3. `docker compose build ws10-sealer`, then `docker compose stop ws10-sealer`. **An image from before this version does not know
-   `--copy`:** it ignores the option and starts as the service (`sealer started` in the log). Stop it with Ctrl-C and get the new image.
+3. `docker compose build ws10-sealer`, then `docker compose stop ws10-sealer`. **An older image does not know
+   `--copy`:** one with the signed tail stops with a usage error; one from before it ignores the option and starts as the service
+   (`sealer started` in the log). Stop that with Ctrl-C and get the new image.
 4. `docker compose run --rm ws10-sealer python main.py --copy set-up`, read the list, and answer its questions: is it another drive, who can
    write there, does one backup job restore both, did this store have a copy before?
 5. The same with `--yes`, then start WS-10. `/health` says `copy: ok`.
@@ -485,8 +486,9 @@ up by itself.
 
 **Restore a backup of the store.** Leave the copy alone: **never put it into the backup job that saves the store**, because both restored
 together are one earlier state, and nothing shows it. The start refuses and names, per tenant, how many leaves are missing. That is right.
-List what is lost from the receipts in OpenSearch with SIZE and ROOT from the message (ADR-013 Amendment 4, A6), then accept each
-tenant:
+List what is lost from the receipts in OpenSearch, with SIZE and ROOT from the message, in WS-3's container:
+`python seal_lost.py --tenant ID --upto SIZE ROOT` (`services/ws3-indexer/INTERFACE.md`, "The list of lost entries"). Keep the
+list, then accept each tenant:
 `docker compose run --rm ws10-sealer python main.py --accept-unsigned --tenant ID` prints why a start refuses the log and the number N that
 `--copy-size` needs: the size in the copy's record, 0 if there is no record or one that fails a check. With `--yes --copy-size N` the log gets
 a record of what its files hold now, and then the copy's file is kept as `tail.sig.refused-<ns>`. The log goes on from there and gives

@@ -9,7 +9,7 @@
     steps first.
   - New commands `main.py --copy set-up` and `--copy stop`; `--accept-unsigned --tenant ID` takes `--copy-size N` when there is a copy.
     New overlay `infra/docker-compose.seal-copy.yml` with `SEAL_COPY_HOST_DIR`, and `SEAL_COPY=1` for the hardened `make` targets.
-  - **Upgrading:** without the setting nothing changes. To turn it on, build the new image first: an older one ignores `--copy` and
-    starts as the service.
+  - **Upgrading:** without the setting nothing changes. To turn it on, build the new image first: one from before the signed
+    tail ignores `--copy` and starts as the service.
   - Not run on a live Compose stack. Tests: `test_copy_start.py`, `test_copy_run.py`, `test_copy_command.py` (stopped or failed at every call
     in both places, and random runs against a model).

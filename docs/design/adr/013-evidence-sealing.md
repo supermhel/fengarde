@@ -7,9 +7,9 @@ WS-10 per-document index; see "Amendment 1" below. Built by WP-4b.
 see "Amendment 2" below.
 **Amendment 3** (accepted 2026-12-23 in PR #361, with the owner's answer; steps 1 to 3 built): signing the entries that
 wait for a checkpoint; see "Amendment 3" below.
-**Amendment 4** (proposed 2026-12-23, with the owner's five answers; steps 1 and 2 built, step 3 is a pull request of its
-own, steps 4 to 6 not built): a second copy of the newest record on another volume, and proof outside the host (WP-6, WP-7). It replaces parts of decisions 2 and 3; see "Amendment 4"
-below.
+**Amendment 4** (proposed 2026-12-23, with the owner's five answers; steps 1 to 3 built,
+steps 4 to 6 not): a second copy of the newest record on another volume, and proof outside the host (WP-6, WP-7). It
+replaces parts of decisions 2 and 3; see "Amendment 4" below.
 Proposed 2026-12-02. Roadmap S1. This document changes no file in `services/` or `eval/`; it adds the planned
 sealing topics to `contracts/bus-topics.md` (marked planned, nothing produces them yet). Each work package
 below is its own PR with a deep review and the owner's per-PR merge OK.
@@ -1502,9 +1502,9 @@ wait on the bus and are sealed afterwards. The upgrade notes have to say it at t
 
 ## Amendment 4: copies of the newest state outside the store (proposed 2026-12-23)
 
-**Status:** steps 1 (the pure functions) and 2 (WS-10 keeps the second copy, off by default) are built, not run on a live
-stack; what step 2 does differently from this text is listed at its end ("As built"). Step 3 (the list of lost entries) is a
-pull request of its own. Part B (steps 4 to 6) is not built. No claim changes. Revised the same day after an independent review. The
+**Status:** Part A is built: steps 1 (the pure functions, PR #374), 2 (WS-10 keeps the second copy, off by default) and 3
+(the list of lost entries, PR #375). None of it has run on a live stack. What step 2 does differently from this text is
+listed at its end ("As built"). Part B (steps 4 to 6) is not built. No claim changes. Revised the same day after an independent review. The
 owner has answered five questions (at the end); none is open. The fifth replaces parts of decisions 2 and 3. Checked
 again on 2026-12-24 against PR #363 as merged; code facts are for 59d385af.
 
