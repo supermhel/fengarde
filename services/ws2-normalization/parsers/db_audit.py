@@ -18,6 +18,11 @@ Pure changes of STRUCTURE are not privileged ops. When ``operation`` carries the
 it fully matches the small grammar below, it is stored as 3 Update (medium), or as 4 Delete (critical) if a column is
 dropped. Anything else keeps the keyword classification, so a bare command tag ("ALTER TABLE"), an unknown clause,
 a CASCADE, a backslash in a quoted value or an odd comment is still a privileged op when it says ALTER.
+FOREIGN KEY, REFERENCES and CHECK are not in the grammar.
+
+SET ROLE and SET SESSION AUTHORIZATION at the start of any statement are privileged ops, however little of the rest is
+understood (_switches_role). SET ROLE NONE, RESET ROLE and SET SESSION AUTHORIZATION DEFAULT are not: they only go
+back to the rights the login already had.
 
 Raw bus payload ``raw`` is a DB-audit event dict, e.g.::
 
@@ -77,11 +82,12 @@ _TOKEN = re.compile(
     r'|(?P<quoted>"(?:[^"\\]|"")*"|`[^`\\]*`|\[[^\]\\]+\])'
     r"|(?P<word>[^\W\d][\w$]*)"
     r"|(?P<num>\d+(?:\.\d+)?)"
-    r"|(?P<punct>[(),;.]|-(?!-))",
+    r"|(?P<punct>::|[(),;.]|-(?!-))",
     re.DOTALL,
 )
 # A comment naming one of these may be a statement a collector folded into it (lost line break): do not trust it.
-_RISKY_COMMENT = re.compile(r"/\*|grant|revoke|owner|role|security|policy|user|alter")
+_RISKY_COMMENT = re.compile(
+    r"/\*|grant|revoke|deny|owner|role|security|policy|user|login|alter|authorization|password|rls|mask")
 
 _TYPES = frozenset(
     "int integer bigint smallint tinyint text varchar varchar2 nvarchar nvarchar2 char nchar character numeric decimal "
@@ -110,6 +116,79 @@ def _statements(sql: str) -> Optional[list[list[str]]]:
             else:
                 out[-1].append({"str": "'", "quoted": '"'}.get(kind or "", text))
     return [s for s in out if s]
+
+
+# -- role switches -------------------------------------------------------------
+# The opposite bias to the allow-list above: what is not understood is stepped over, never a reason to give up.
+
+_SKIP = re.compile(r"\s+|/\*m?!\d*|\*/")   # /*! .. */ is executed by MySQL: only its markers are skipped
+_WORD = re.compile(r"\w+|::|.", re.DOTALL)
+_LINE_COMMENT = re.compile(r"--[^\r\n]*")
+
+
+def _enclosed(backslash_escapes: bool) -> list[tuple[str, re.Pattern]]:
+    esc = r"|\\." if backslash_escapes else ""
+    return [(start, re.compile(pattern, re.DOTALL)) for start, pattern in (
+        ("/*", r"/\*.*?\*/"),
+        ("'", r"'(?:[^'\\]|''" + (esc or r"|\\") + r")*'"),
+        ('"', r'"(?:[^"\\]|""' + (esc or r"|\\") + r')*"'),
+        ("`", r"`[^`]*`"),
+        ("[", r"\[(?:[^\]]|\]\])*\]"),
+        ("$$", r"\$\$.*?\$\$"),
+    )]
+
+
+# A backslash in a quoted value is an escape in MySQL and a plain character in standard SQL: both are read.
+_ENCLOSED = (_enclosed(False), _enclosed(True))
+
+
+def _lenient_statements(sql: str, enclosed: list[tuple[str, re.Pattern]]) -> list[list[str]]:
+    out: list[list[str]] = [[]]
+    unclosed: set[str] = set()   # no second search for a closer that is missing: keeps this linear
+    pos = 0
+    while pos < len(sql):
+        m = _SKIP.match(sql, pos)
+        if not m and sql.startswith("--", pos) and (not out[-1] or not sql[pos + 2:pos + 3].strip()):
+            m = _LINE_COMMENT.match(sql, pos)
+        if m:
+            pos = m.end()
+            continue
+        for start, pattern in enclosed:
+            if start not in unclosed and sql.startswith(start, pos):
+                m = pattern.match(sql, pos)
+                if m:
+                    break
+                unclosed.add(start)
+        if m:
+            if m.group()[:2] != "/*":
+                out[-1].append("'")
+        else:
+            m = _WORD.match(sql, pos)
+            assert m   # "." with DOTALL matches any character
+            if m.group() == ";":
+                out.append([])
+            else:
+                out[-1].append(m.group())
+        pos = m.end()
+    return out
+
+
+def _switches_role(sql: str) -> bool:
+    """Does any statement begin by switching whose permissions apply?"""
+    for enclosed in _ENCLOSED:
+        for t in _lenient_statements(sql, enclosed):
+            if t[:1] != ["set"]:
+                continue
+            i = 1
+            if t[i:i + 1] == ["local"] or (t[i:i + 1] == ["session"] and t[i + 1:i + 2] != ["authorization"]):
+                i += 1
+            if t[i:i + 1] == ["role"]:
+                i += 2 if t[i + 1:i + 2] in (["to"], ["="]) else 1
+                if t[i:i + 1] != ["none"]:
+                    return True
+            elif t[i:i + 2] == ["session", "authorization"] and t[i + 2:i + 3] != ["default"]:
+                return True
+    return False
 
 
 class _Statement:
@@ -169,12 +248,15 @@ class _Statement:
                 return False
             if not self.take(")"):
                 return False
+        self.take("unsigned")
         if base in ("time", "timestamp") and (self.take("with") or self.take("without")):
             return self.take("time", "zone")
         return True
 
     def value(self) -> bool:
-        if self.take("'") or self.take("now", "(", ")") or self.take("getdate", "(", ")"):
+        if self.take("'") or self.take("n", "'"):
+            return self.data_type() if self.take("::") else True
+        if self.take("now", "(", ")") or self.take("getdate", "(", ")"):
             return True
         if self.peek() in _CONSTANTS:
             self.i += 1
@@ -183,15 +265,22 @@ class _Statement:
         return self.number()
 
     def column(self) -> bool:
-        """name type [NULL | NOT NULL | DEFAULT constant | UNIQUE | PRIMARY KEY]..."""
+        """name type [NULL | NOT NULL | DEFAULT constant | UNIQUE | PRIMARY KEY | AUTO_INCREMENT |
+        COMMENT 'text' | FIRST | AFTER name]..."""
         if not (self.name() and self.data_type()):
             return False
         while True:
             if self.take("default"):
                 if not self.value():
                     return False
+            elif self.take("after"):
+                if not self.name():
+                    return False
+            elif self.take("comment"):
+                if not self.take("'"):
+                    return False
             elif not (self.take("not", "null") or self.take("null") or self.take("unique")
-                      or self.take("primary", "key")):
+                      or self.take("primary", "key") or self.take("auto_increment") or self.take("first")):
                 return True
 
     def key_columns(self) -> bool:
@@ -201,6 +290,15 @@ class _Statement:
             _ = self.take("asc") or self.take("desc")
             return True
         return self.listed(key)
+
+    def another_column(self) -> bool:
+        """", name" of DROP COLUMN a, b -- only when the statement or the next action follows, so that
+        ", OWNER TO x" is never taken for a column."""
+        start = self.i
+        if self.take(",") and self.name() and self.peek() in ("", ",", "restrict"):
+            return True
+        self.i = start
+        return False
 
     def action(self) -> Optional[str]:
         """One ALTER TABLE action: "change", "destroy", or None when it is not a known structure change."""
@@ -224,6 +322,8 @@ class _Statement:
             if destroys or self.take("constraint") or self.take("index"):
                 self.take("if", "exists")
                 ok = self.name()
+                while ok and destroys and self.another_column():
+                    pass
                 self.take("restrict")   # CASCADE can take views and row-security policies along: stays unknown
                 if ok and destroys:
                     return "destroy"
@@ -286,17 +386,11 @@ class _Statement:
 
 def _by_statement(operation: str) -> Optional[tuple[int, int]]:
     """(activity_id, severity) read from the statement(s), or None to keep the keyword classification."""
+    if _switches_role(operation):
+        return 5, SEV_BY_CATEGORY["privilege"]
     statements = _statements(operation)
     if not statements:
         return None
-    for tokens in statements:
-        s = _Statement(tokens)
-        # SET ROLE / SET SESSION AUTHORIZATION switch whose permissions apply.
-        if s.take("set"):
-            _ = s.take("local") or (s.peek() == "session" and s.tokens[s.i + 1:s.i + 2] != ["authorization"]
-                                    and s.take("session"))
-            if s.take("role") or s.take("session", "authorization"):
-                return 5, SEV_BY_CATEGORY["privilege"]
     effects = [_Statement(tokens).structure() for tokens in statements]
     if None in effects:
         return None

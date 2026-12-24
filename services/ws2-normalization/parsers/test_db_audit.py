@@ -106,6 +106,77 @@ class TestDbAuditParser(unittest.TestCase):
                 self.assertIn(PRIV_RULE, matched)
                 self.assertGreaterEqual(score, 80)
 
+    def test_role_switch_alerts_even_when_the_rest_is_not_understood(self):
+        for op in (
+            "SET ROLE admin; SELECT * FROM accounts",
+            "SET ROLE admin -- as user",
+            "SET ROLE admin /* app user */",
+            "SET ROLE 'admin'@'%'",
+            "SET SESSION AUTHORIZATION 'bob'@'x'",
+            "SET ROLE",
+            "SET ROLE ALL",
+            "SET ROLE DEFAULT",
+            "SET role = admin",
+            "SET role TO 'admin'",
+            "SET ROLE none_admin",
+            "set/* grant */role admin",
+            "-- as user\nSET ROLE admin",
+            "--role\nSET ROLE admin",
+            "/* app user */ SET LOCAL ROLE admin # c",
+            "SET SESSION ROLE admin @ $",
+            "SET ROLE admin /* unterminated",
+            "SET ROLE 'unterminated",
+            "SELECT $1; SET ROLE admin",
+            "SELECT 'a' FROM t WHERE x = 1; SET ROLE admin; SELECT [b] FROM `c`",
+            "SELECT 'it\\'s'; SET ROLE admin; SELECT 'x'",             # MySQL escape
+            "SELECT 'c:\\'; SET ROLE admin",                            # standard SQL backslash
+            "SELECT 1 --1; SET ROLE admin",                             # MySQL: not a comment
+            "-- x\rSET SESSION AUTHORIZATION bob",
+            "SELECT 1 -- x\n; SET ROLE admin",
+            "/*! SET ROLE admin */",
+            "/*!50100 SET ROLE admin */",
+            "SELECT '/*'; SET ROLE admin",
+            "SELECT [a; SET ROLE admin",
+        ):
+            with self.subTest(op=op):
+                event, matched, _ = _detect(op)
+                self.assertEqual((event["activity_id"], event["severity_id"]), (5, 5))
+                self.assertIn(PRIV_RULE, matched)
+
+    def test_words_that_are_no_role_switch_do_not_alert(self):
+        for op in (
+            "SET ROLE NONE",
+            "set local role none; SELECT 1",
+            "SET role = none",
+            "RESET ROLE",
+            "SET SESSION AUTHORIZATION DEFAULT",
+            "SET search_path = role",
+            "SELECT 'x; SET ROLE admin'",
+            "SELECT 'it''s; SET ROLE admin'",
+            'SELECT 1 AS "a; SET ROLE admin"',
+            "SELECT 1 AS `a; SET ROLE admin`",
+            "SELECT 1 AS [a; SET ROLE admin]",
+            "SELECT $$ x; SET ROLE admin $$",
+            "SELECT 1 -- ; SET ROLE admin",
+            "--x; SET ROLE admin",
+            "SELECT 1 /* ; SET ROLE admin */",
+            "/* SET ROLE admin */ SELECT 1",
+            "UPDATE t SET role = 'admin'",
+        ):
+            with self.subTest(op=op):
+                event, matched, _ = _detect(op)
+                self.assertNotEqual(event["activity_id"], 5)
+                self.assertNotIn(PRIV_RULE, matched)
+
+    def test_a_permission_word_in_a_comment_is_not_understood(self):
+        ops = ["ALTER TABLE t ADD x int -- y; deny select on t to b"]
+        ops += [f"ALTER TABLE t ADD x int -- {word}" for word in (
+            "grant", "revoke", "deny", "owner", "role", "security", "policy", "user", "login", "alter",
+            "authorization", "password", "rls", "mask")]
+        for op in ops:
+            with self.subTest(op=op):
+                self.assertIn(PRIV_RULE, _detect(op)[1])
+
     def test_unclear_statements_keep_the_critical_alert(self):
         for op in (
             "ALTER TABLE",                                   # command tag only
@@ -147,6 +218,17 @@ class TestDbAuditParser(unittest.TestCase):
             "ALTER TABLE t ADD COLUMN a text DEFAULT 'unterminated",
             "ALTER TABLE t ADD COLUMN a text DEFAULT $$x$$",
             "ALTER TABLE [a]]b] ADD c int",
+            "ALTER TABLE [] ADD c int",
+            "ALTER TABLE [a\\] ADD c int",
+            "ALTER TABLE t ADD [a] int, OWNER TO eve, ADD [b] int",
+            "ALTER TABLE t DROP COLUMN a, OWNER TO eve",
+            "ALTER TABLE t DROP COLUMN a, b CASCADE",
+            "ALTER TABLE t DROP CONSTRAINT a, b",
+            "ALTER TABLE t ADD a int AFTER",
+            "ALTER TABLE t ADD a int COMMENT b",
+            "ALTER TABLE t ADD a text DEFAULT 'x'::regrole",
+            "ALTER TABLE t ADD FOREIGN KEY (a) REFERENCES u (id)",
+            "ALTER TABLE t ADD CONSTRAINT c CHECK (a > 0)",
             "CREATE USER u; ALTER TABLE t ADD COLUMN a int",
             # none of these carries a word the comment or keyword checks would catch
             "ALTER TABLE t ADD COLUMN a int /*! , disable trigger all */",
@@ -196,6 +278,10 @@ class TestDbAuditParser(unittest.TestCase):
             "ALTER TABLE t MODIFY COLUMN a int NOT NULL",
             "ALTER TABLE t CHANGE COLUMN a b int",
             "ALTER TABLE t ADD a int; ALTER TABLE t ADD b int;",
+            "ALTER TABLE t ADD a nvarchar(5) DEFAULT N'x'",
+            "ALTER TABLE t ADD a varchar(5) DEFAULT 'x'::character varying",
+            "ALTER TABLE t ADD a int(11) unsigned NOT NULL AUTO_INCREMENT",
+            "ALTER TABLE t ADD a int COMMENT 'owner' AFTER b, ADD c int FIRST",
             "CREATE INDEX ix ON accounts (owner)",
             "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS ix ON s.t (a ASC, b)",
             "CREATE TABLE IF NOT EXISTS grants (id int PRIMARY KEY, role text)",
@@ -209,7 +295,10 @@ class TestDbAuditParser(unittest.TestCase):
     def test_dropping_a_column_is_a_delete(self):
         for op in ("ALTER TABLE t DROP COLUMN a",
                    "ALTER TABLE t DROP COLUMN IF EXISTS a RESTRICT, ADD b int",
-                   "ALTER TABLE t ADD b int; ALTER TABLE t DROP COLUMN a"):
+                   "ALTER TABLE t ADD b int; ALTER TABLE t DROP COLUMN a",
+                   "ALTER TABLE t DROP COLUMN a, b",
+                   "ALTER TABLE t DROP COLUMN a, ADD c int",
+                   "ALTER TABLE t DROP COLUMN a, b RESTRICT, ADD c int"):
             with self.subTest(op=op):
                 event, matched, _ = _detect(op)
                 self.assertEqual((event["activity_id"], event["severity_id"]), (4, 5))
