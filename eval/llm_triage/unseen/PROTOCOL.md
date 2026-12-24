@@ -188,4 +188,19 @@ file and is named in the README, and results are then reported with and without 
 
 ## Deviations
 
-None so far.
+All on 2026-12-24, before the freeze and before any model ran on the set.
+
+1. **Cases dropped or rewritten because they broke the distance limit.** The first draft had 60 pairs. Three
+   pairs of OPC UA writes and one pair of DNS lookups went out: once ids and host names are removed, as this
+   protocol demands, such events are word for word like old ones. Changing the measure would have saved them;
+   it was left as it is. One malicious logon case was rewritten, because it was too close to another new
+   case with the same label. All other limits held in the first draft.
+2. **Four source addresses changed after reading all cases once more.** The sample address map gave two
+   harmless cases and two malicious ones a country (Russia) that their scenario does not explain. One reason
+   sentence was shortened to what the request shows.
+3. **"Hour of day" is measured as one cut-off.** Giving each of the 24 hours its own answer fits any small
+   set by chance: that rule gets more than 60 % here, and more still when the labels are dealt out at random.
+   Both figures are in `CHECKS.md`.
+4. **Addresses from 198.18.0.0/15** (RFC 2544, reserved for tests) are used as well, because the sample
+   address map gives the documentation ranges a country.
+5. **The set has 56 pairs (112 cases).** For this size the interval lies above 50 % from 67 correct answers.
