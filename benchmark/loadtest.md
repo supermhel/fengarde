@@ -25,7 +25,8 @@ profile, alert batching and replicas, 5 window-op round trips and alert evidence
 6 per-event window batching and WS-2 vs Redis, 7 the 300-800 events/s run and
 500 events/s soak (contended host), 8 the CI runner envelope (GitHub-hosted
 runner, not server hardware), 9 the WS-4 realistic-stage regression from 46 to 58
-rules, its cause and fix (contended host, a finding, not the claim result).
+rules, its cause and fix (contended host, a finding, not the claim result), 10 the
+zero-infra harness with 60 rules on a shared cloud machine (not the laptop, not a server).
 
 ## Machine
 
@@ -95,6 +96,7 @@ events would exercise more rules. Wall-clock timing on a shared laptop is noisy
 These numbers are for the 46-rule build. With 58 rules, WS-4 realistic first
 regressed and was then partly recovered. Section 9 gives the cause, the fix and
 the per-rule cost. It is a contended-host finding, not a re-measure of this table.
+Section 10 has this whole harness with 60 rules, on a different machine.
 
 ## 2. Live stack (Redis streams + OpenSearch): `tools/fengarde_loadtest_live.py`
 
@@ -886,6 +888,118 @@ Run against `main` before the fix, the resolve guards fail
 (`resolved ... 200 times in 200 evaluations`, `called resolve() 100 times`).
 With compilation disabled, the short-circuit guards fail (4 selections matched
 where 1 is expected).
+
+## 10. Zero-infra with 60 rules on a shared cloud machine (2026-12-24)
+
+The full harness of section 1, run twice on the current rule set. **A shared cloud
+virtual machine, not a server and not the laptop of section 1.** Section 1 stays the
+recorded result for the laptop; the tables below repeat its medians only so that both can
+be read side by side.
+
+**Result.** Every throughput figure is higher than in section 1, none is lower. Peak memory
+is about the same (98 MB against 97 MB). **This does not show that FENGARDE became faster:**
+the processor, the operating system, the Python build and the load on the machine all differ
+from the laptop, and the 46-rule build was not run here. What the 14 additional rules cost is
+therefore not known from these numbers.
+
+### Machine and command
+
+| | |
+|---|---|
+| Machine | Claude Code cloud container on a KVM virtual machine; the physical host is shared and cannot be seen from inside |
+| Processor | `Intel(R) Xeon(R) Processor @ 2.10GHz` (family 6, model 207), 4 vCPU |
+| Memory | 15.7 GiB, no swap |
+| System | Ubuntu 24.04.5 LTS, kernel 6.18.44-fc-v5705 |
+| Python | 3.13.18, PyYAML 6.0.2 and redis 8.1.0 from `services/ws4-detection/requirements.txt` |
+| Commit, rules | `d44b158`, clean checkout, 60 rules loaded |
+
+```sh
+python tools/fengarde_loadtest.py --repeat 3 --max-events 20000 --out benchmark/raw/zero-infra-2026-12-24-cloud.json
+python tools/fengarde_loadtest.py --repeat 3 --max-events 20000 --out benchmark/raw/zero-infra-2026-12-24-cloud-run2.json
+```
+
+Run 1 started at 07:31 UTC and run 2 at 08:31 UTC, on the same virtual machine without a
+restart in between. Nothing else was started during either run.
+
+### Was the machine idle?
+
+Sampled from `/proc` every 5 s, from 60 s before each run to 60 s after it
+(`raw/zero-infra-2026-12-24-cloud.host.jsonl`, `raw/zero-infra-2026-12-24-cloud-run2.host.jsonl`).
+Percentages are of all 4 vCPU.
+
+| Run | Phase | Load average (1 min) | CPU busy, mean (max) | CPU steal, mean (max) | Lowest free memory |
+|---|---|---|---|---|---|
+| 1 | before | 0.07-0.14 | 0.3% (2.7%) | 0.01% (0.05%) | 15,053 MB |
+| 1 | during | 0.13-0.71 | 12.6% (25.1%) | 0.31% (0.96%) | 14,970 MB |
+| 1 | after | 0.29-0.60, falling | 0.1% (0.2%) | 0.00% (0.05%) | 15,071 MB |
+| 2 | before | 0.00 | 0.1% (0.3%) | 0.01% (0.05%) | 15,561 MB |
+| 2 | during | 0.05-0.78 | 12.8% (25.2%) | 0.38% (1.31%) | 15,449 MB |
+| 2 | after | 0.24-0.60, falling | 0.1% (0.3%) | 0.01% (0.05%) | 15,560 MB |
+
+* **Inside the virtual machine: idle.** The harness is one process at a time and used 222 s
+  and 230 s of CPU. Of the other processes still alive at the end, the eight busiest together
+  used 1.5 s and 1.8 s in the 415 s and 425 s the runs took; the sampler used 0.2 s.
+* **Outside it: not known.** Steal is the only sign of neighbours that a guest can see. It
+  added up to 5.1 s and 6.4 s per run. The highest 5-second sample, 1.31% of 4 vCPU, is about
+  5% of one core. A busy neighbour that shares a cache or lowers the clock would not show up.
+* **Do not read "CPU busy" and load average as exact during a run.** This kernel counts busy
+  time by sampling 250 times a second, which miscounts work that comes in short timed bursts,
+  as the paced steps do. A test worker that used 0.26 cores showed up as 0.01, and one that
+  used 0.13 as 0.46. The raw field `other_cores` (busy time minus harness time) has the same
+  error: its peaks of 0.66 and 0.57 are not another process. Run 2 also recorded, for each
+  sample, every process outside the harness above 0.03 cores: there was none.
+
+### Per stage and unpaced, 20,000 events
+
+Median of 3 repeats, range in brackets, events/s:
+
+| Profile | Stage | Section 1: laptop, 46 rules | Cloud, run 1 | Cloud, run 2 | Run 2 against run 1 | p50 / p95 ms, run 1 | p50 / p95 ms, run 2 |
+|---|---|---|---|---|---|---|---|
+| realistic | WS-2 normalize | 2,098 (2,008-2,161) | 13,315 (13,106-16,256) | 12,816 (12,207-13,030) | -3.8% | 0.07 / 0.10 | 0.07 / 0.11 |
+| realistic | WS-4 detect+emit | 4,553 (3,986-5,190) | 12,891 (12,753-23,121) | 14,243 (13,552-14,349) | +10.5% | 0.04 / 0.13 | 0.04 / 0.13 |
+| realistic | end to end, unpaced | 1,161 (871-1,460) | 5,241 (5,086-6,266) | 4,744 (4,481-4,823) | -9.5% | 0.15 / 0.29 | 0.18 / 0.33 |
+| alert-heavy | WS-2 normalize | 2,420 (2,340-2,452) | 14,218 (14,070-16,463) | 14,040 (13,257-14,256) | -1.3% | 0.07 / 0.10 | 0.07 / 0.10 |
+| alert-heavy | WS-4 detect+emit | 311 (303-387) | 2,501 (2,471-2,536) | 2,355 (2,080-2,444) | -5.8% | 0.14 / 1.29 | 0.14 / 1.31 |
+| alert-heavy | end to end, unpaced | 255 (206-331) | 1,645 (1,579-1,778) | 1,600 (1,558-1,998) | -2.7% | 0.31 / 1.61 | 0.31 / 1.66 |
+
+### End to end, paced (10 s per rate)
+
+| Profile | Offered events/s | Section 1: laptop, 46 rules | Cloud, run 1 | Cloud, run 2 | Sustained on the cloud machine (>=95%) | p50 / p95 ms, run 1 | p50 / p95 ms, run 2 |
+|---|---|---|---|---|---|---|---|
+| realistic | 100 | 100; sustained 3 of 3 | 100 | 100 | 6 of 6 | 0.70 / 0.97 | 0.73 / 1.15 |
+| realistic | 250 | 250; sustained 3 of 3 | 250 | 250 | 6 of 6 | 0.56 / 0.81 | 0.55 / 0.93 |
+| realistic | 500 | 500 (499-500); sustained 3 of 3 | 500 | 500 | 6 of 6 | 0.53 / 0.79 | 0.51 / 0.88 |
+| realistic | 1,000 | 880 (863-933); sustained 0 of 3 | 1,000 | 1,000 | 6 of 6 | 0.51 / 0.89 | 0.49 / 0.89 |
+| realistic | 2,000 | 941 (862-1,220); sustained 0 of 3 | 2,000 | 2,000 | 6 of 6 | 0.41 / 1.15 | 0.43 / 1.47 |
+| alert-heavy | 100 | 100; sustained 3 of 3 | 100 | 100 | 6 of 6 | 0.85 / 1.94 | 0.84 / 2.11 |
+| alert-heavy | 250 | 233 (229-240); sustained 1 of 3 | 250 | 250 | 6 of 6 | 0.64 / 1.98 | 0.67 / 2.26 |
+| alert-heavy | 500 | 257 (243-304); sustained 0 of 3 | 500 | 500 | 6 of 6 | 0.60 / 1.89 | 0.61 / 2.12 |
+| alert-heavy | 1,000 | 238 (233-332); sustained 0 of 3 | 1,000 | 1,000 | 6 of 6 | 0.81 / 2.01 | 1.06 / 3.06 |
+| alert-heavy | 2,000 | 215 (207-310); sustained 0 of 3 | 1,602 (1,531-1,825) | 1,627 (1,558-1,645) | 0 of 6 | 1,249 / 2,323 | 1,375 / 2,141 |
+
+The laptop column is read from its raw file, which is why the range at 1,000 events/s starts
+at 863 and not at 880 as printed in section 1.
+
+* **Realistic mix:** 2,000 events/s, the highest rate offered, was sustained in all 6 repeats,
+  so the paced steps did not find the limit. Unpaced, it is about 4,500-6,300 events/s.
+* **Alert-heavy mix:** 1,000 events/s was sustained in all 6 repeats, 2,000 in none
+  (about 1,500-1,800 reached).
+* **Same work as in section 1:** no event was dropped, and every scenario emitted the same number of
+  alert messages as on the 46-rule build (250 and 26,537 per 20,000 events).
+* **Peak memory:** at most 98.0 MB (run 1) and 97.8 MB (run 2) per process at 20,000 events.
+
+**Spread between the two runs.** The medians differ by -9.5% to +10.5%. In the realistic
+unpaced end-to-end row the ranges do not overlap: run 2 was slower in all three repeats. One
+WS-4 repeat in run 1 reached 23,121 events/s, 1.8 times the other two; the WS-2 repeat just
+before it was the fastest realistic one as well. The cause is not known: steal is far too
+small to explain it, and the clock speed cannot be seen from inside. Read these medians as
+good to about 10%, and single repeats as worse than that.
+
+**Not shown here.** Server hardware; Redis, OpenSearch or a network (one Python process with
+an in-memory store); more than 10 s at a paced rate; Windows, Sysmon or real logs (three
+synthetic sources, so most rules are skipped by the `class_uid` prefilter); the laptop with 60
+rules. Whether an idle virtual machine on a shared host is the "idle host" that the exit of
+`perf-zero-infra` asks for is left to the review; `docs/claims.yml` is unchanged.
 
 ## What this does and does not show
 
