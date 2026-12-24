@@ -331,14 +331,20 @@ def test_evidence_and_gate(process: dict, net: dict):
     bad = sg.order_controls([process], sg.plan_attacks(), part_reversed)
     check(sg.apply_order_controls(gate, bad) == gate and sg.FAILED_ORDER_CONTROL_FAILS_GATE is False,
           "a failed control does not change the gate: the owner has not decided that")
+    swap_only = {"per_basis": {b: {"controls": {c: {"status": "failed" if (b, c) == ("process_tree", "swap") else "ok"}
+                                                 for c in sg.loc.ORDER_CONTROLS}} for b in ("process_tree", NET)}}
     sg.FAILED_ORDER_CONTROL_FAILS_GATE = True
     try:
+        one = sg.apply_order_controls(gate, swap_only)
         got = sg.apply_order_controls(gate, bad)
         kept = sg.apply_order_controls(gate, sg.order_controls([process], sg.plan_attacks()))
     finally:
         sg.FAILED_ORDER_CONTROL_FAILS_GATE = False
     check(got["verdict"] == "fail" and "order control mirror failed on process_tree" in got["failures"]
           and got["claimable_bases"] == [NET] and kept == gate, f"the prepared switch fails a failed control only ({got})")
+    check(one["claimable_bases"] == [NET] and one["verdict"] == "fail"
+          and one["failures"] == ["order control swap failed on process_tree"],
+          f"NEGATIVE: a basis where only swap fails is not claimable ({one})")
     text = sg.order_controls_text(bad)
     check("process_tree: mirror failed, swap failed" in text and "not part of the gate verdict" in text
           and "evidence that direction follows time and keys: none" in text and "backwards" in text,
