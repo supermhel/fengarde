@@ -83,7 +83,7 @@ entry is dated, so it is not false, but it is out of date (follow-up F7).
 | OSPS-LE-02.01 | The source license is OSI/FSF approved | MET | `LICENSE`, Apache-2.0 (Scorecard License = 10). | — |
 | OSPS-LE-02.02 | The license on released assets is OSI/FSF approved | MET | The same Apache-2.0 covers the tarball and the images. | — |
 | OSPS-LE-03.01 | The source license is in a standard file at the repository root | MET | `LICENSE`. | — |
-| OSPS-LE-03.02 | The license ships with released assets | PARTIAL | The release tarball is `git archive` of the tagged tree (`release.yml:105`), so it contains `LICENSE`. The 10 service images (`services/*/Dockerfile`) contain no `LICENSE` file and set no `org.opencontainers.image.licenses` label (grep, 2026-12-09). | Add `LABEL org.opencontainers.image.licenses="Apache-2.0"` and copy `LICENSE` into each image, or set the label centrally in `release.yml`. Follow-up F1. **Agent.** |
+| OSPS-LE-03.02 | The license ships with released assets | PARTIAL | The release tarball is `git archive` of the tagged tree (`release.yml:105`), so it contains `LICENSE`. At the snapshot, no service Dockerfile copied `LICENSE` or set an `org.opencontainers.image.licenses` label (grep, 2026-12-09). Updated 2026-12-24 (F1): the final stage of all 11 `services/*/Dockerfile` sets the label to `Apache-2.0` (it names FENGARDE's own licence, not those of the base image or the packages in it) and copies `LICENSE` to `/usr/share/licenses/fengarde/LICENSE`. `tools/test_image_licence.py`, part of the gate, reads the Dockerfiles and fails if either line is missing, or if an ignore file or a build context would leave `LICENSE` out. **Not proven:** no image was built for this change, so neither the label nor the file has been seen in an image; images released before it were built without these lines. | Build the images and read the label and the file in them (**Agent**, where Docker runs), then cut a release (O4) and read them in the published images (**Owner**). |
 | OSPS-QA-01.01 | The repository is publicly readable at a static URL | MET | <https://github.com/supermhel/fengarde>, public. | — |
 | OSPS-QA-01.02 | Change history is public, with author and time | MET | Public git history. DCO sign-offs are checked on PRs (`dco.yml`). | — |
 | OSPS-QA-02.01 | Direct dependencies are listed where the ecosystem supports it | MET | `pyproject.toml`, `services/*/requirements.txt`, the uv locks under `.github/ci-requirements/`, `services/ws7-dashboard/app/package.json` and `package-lock.json`, `sbom.json` (its freshness is gated in `ci.yml`). | — |
@@ -121,6 +121,8 @@ entry is dated, so it is not false, but it is out of date (follow-up F7).
 Agent-doable. Each is a small PR of its own, none is in this one:
 
 - **F1** OSPS-LE-03.02: an OCI licence label and a `LICENSE` copy in each service image.
+  In the Dockerfiles since 2026-12-24 (`tools/test_image_licence.py` reads them and builds
+  nothing). Still open: see both in built images, then in published ones.
 - **F2** OSPS-QA-05.01: build the Pages demo console in a deploy workflow, and stop
   committing `docs/console/assets/`. Needs the owner's Pages setting switch.
 - **F3** OSPS-DO-06.01: a "Dependencies" section in `CONTRIBUTING.md` (the owner approves the

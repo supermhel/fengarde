@@ -47,8 +47,8 @@ def main():
 
     # WS-1: produce raw.events from mocks. Spy on produce() so we know the
     # EXACT seed set (the mock corpus deliberately includes sources WS-2 has
-    # no parser for -- snmp/netflow_ipfix -- and RFC 5424 syslog lines that
-    # the RFC 3164-only generic_syslog catch-all dead-letters; those seeds
+    # no parser for -- snmp/netflow_ipfix -- and one syslog line with no
+    # header at all, which generic_syslog dead-letters; those seeds
     # are legitimately unsupported by the current pipeline and must not be
     # counted against it, but they MUST be reported, not hidden in a pass).
     produced_raw: list[dict] = []
