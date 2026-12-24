@@ -122,7 +122,7 @@ def test_run(checker: strict.Checker, todo: list[cross.Case]) -> None:
 def test_cases(events: strict.Events, checker: strict.Checker, targets: strict.Targets, todo: list[cross.Case]) -> None:
     moved = [(s, ev) for s, ev in events if strict.target_uid(s, ev, targets) not in (None, ev["class_uid"])]
     _check("every corpus event is sent, every moved one again in its WP0 class, and every planted fault",
-           len(todo) == len(events) + len(moved) + len(strict.FAULTS), str(len(todo)))
+           len(todo) == len(events) + len(moved) + len(strict.FAULTS) + len(strict.ACCEPTED), str(len(todo)))
     retargeted = [ev for what, _s, ev in todo if what == "in its WP0 class"]
     _check("a moved event is sent with the numbers of its WP0 class", bool(moved) and not any(
         p.kind in ("type_uid_mismatch", "class_unknown") or p.path == "category_uid" for ev in retargeted for p in checker.check(ev)))

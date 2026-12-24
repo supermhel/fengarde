@@ -13,10 +13,13 @@ What is sent:
   * every corpus event as it is emitted, against the class it says it is in;
   * every event the WP0 table moves, once more with the class, category and type numbers of the class it belongs in, so
     the server also judges what the count gate counts there;
-  * every fault tools/test_ocsf_strict.py plants, so kinds of error that no event has today are compared too.
+  * every fault tools/test_ocsf_strict.py plants, so kinds of error that no event has today are compared too, and what
+    it documents as accepted by both.
 
-Two differences are intended and not reported: ``activity_name_missing`` is our rule (WP0 table), the server accepts
-99 without a name; and the server only warns about an older metadata.version, which we count as an error.
+Intended differences, not reported: ``activity_name_missing`` (WP0 table; the server accepts 99 without a name) and
+``constraint_null`` (the server accepts a null where one of several attributes is needed) are our rules; and the server
+only warns about an older metadata.version, which we count as an error. Whether an event has the class and activity that
+the WP0 table gives it is not asked here: the server does not know that table.
 
 While the events are not valid (count mode) the server's errors do not fail the job. ``--require-zero`` makes them
 fail; WP7 turns it on. Both sides read the same vendored schema, so this proves nothing about the schema file itself:
@@ -58,7 +61,7 @@ SERVER_KINDS = {
     "version_incompatible_prerelease": "version_mismatch",
     "version_incompatible_later": "version_mismatch",
 }
-OURS_ONLY = {"activity_name_missing", "recommended_missing"}
+OURS_ONLY = {"activity_name_missing", "constraint_null", "recommended_missing"}
 #: the server filters profile attributes out before it looks, so to it an undeclared one is simply unknown
 SAME_TO_SERVER = {"profile_undeclared": "unknown_attribute"}
 
@@ -94,6 +97,8 @@ def cases(events: strict.Events, checker: strict.Checker, targets: strict.Target
                 "type_uid": target * 100 + ev["activity_id"]}))
     for what, source, class_uid, edit, _expected in strict.FAULTS:
         out.append((f"fault: {what}", source, strict.as_json(strict.plant(events, source, class_uid, edit)[1])))
+    for what, source, class_uid, edit in strict.ACCEPTED:
+        out.append((f"accepted: {what}", source, strict.as_json(strict.plant(events, source, class_uid, edit)[1])))
     return out
 
 
@@ -109,7 +114,7 @@ def crosscheck(todo: list[Case], checker: strict.Checker, post: Post) -> dict:
             theirs = server_verdict(post(event))
         except (ValueError, KeyError, TypeError) as exc:
             theirs = {(f"no verdict: {exc}", "")}
-        sent["fault" if what.startswith("fault") else what] += 1
+        sent[what.split(":")[0]] += 1
         if what == "as emitted":
             invalid += bool(theirs)
             errors[source].update(k for k, _ in theirs)

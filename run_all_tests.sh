@@ -1038,6 +1038,16 @@ else
   $PY eval/twin/ratchet.py guard --base "$RATCHET_BASE" || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 fi
 echo
+# In this tier and not next to the S6b test, because only here CI has the history that a comparison with main needs.
+echo "== S6b: strict OCSF counts compared with main (a rise needs a reason, the log of reasons only grows) =="; LAST_HEADER="== S6b: strict OCSF counts compared with main =="
+if ! git rev-parse --verify "$RATCHET_BASE" >/dev/null 2>&1; then
+  echo "[NOTICE] strict OCSF guard skipped: $RATCHET_BASE is unavailable in this shallow/local checkout."
+elif [ "$(git rev-parse "$RATCHET_BASE")" = "$(git rev-parse HEAD)" ]; then
+  echo "[NOTICE] strict OCSF guard skipped: $RATCHET_BASE is HEAD, so there is nothing to compare against; the PR ran it."
+else
+  $PY tools/test_ocsf_strict.py --guard "$RATCHET_BASE" || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+fi
+echo
 echo "== scorecard: eval/SCORECARD.md must match a render of the artifacts THIS run produced =="; LAST_HEADER="== scorecard: eval/SCORECARD.md must match a render of the artifacts THIS run produced =="
 # MUST run AFTER every instrument stanza above (report.py, scenario_matrix,
 # evasion_search, layer_a, corpus_b, oracle_consistency, fire_check): it renders

@@ -33,6 +33,7 @@ EXTRA_PATHS = (
     "contracts/detection-coverage.md",            # generated blocks read by technique_matrix G6 / evasion_cost check_doc
     ".github/workflows/ci.yml", ".github/ci-requirements/",
     "tools/ci_eval_filter.py", "tools/test_ci_eval_filter.py",
+    "tools/ocsf_strict_counts.json", "tools/test_ocsf_strict.py",  # compared with main in tier eval-gates (S6b)
 )
 
 

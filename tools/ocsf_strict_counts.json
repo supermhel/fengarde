@@ -1,9 +1,17 @@
 {
- "_comment": "Strict OCSF 1.10.0 errors per parser, kind and attribute. Written by tools/test_ocsf_strict.py --record; the test fails when a number rises. `raised` keeps every rise that was accepted, with its reason.",
+ "_comment": "Strict OCSF 1.10.0 errors per parser, kind and attribute. Written by tools/test_ocsf_strict.py --record; the test fails when a number rises. `pairs`: events per class/activity. `raised` keeps every rise that was accepted, with its reason; --guard compares both with main.",
+ "moved_rows": [],
  "sources": {
   "active_directory": {
    "events": 100,
+   "pairs": {
+    "3002/1": 1,
+    "3002/4": 99
+   },
    "errors": {
+    "activity_mismatch": {
+     "activity_id 3002/4 -> 1 or 6": 99
+    },
     "constraint_failed": {
      "event: at_least_one of service, dst_endpoint": 100
     },
@@ -19,7 +27,14 @@
   },
   "cef": {
    "events": 12,
+   "pairs": {
+    "3002/1": 2,
+    "3002/4": 10
+   },
    "errors": {
+    "activity_mismatch": {
+     "activity_id 3002/4 -> 1": 10
+    },
     "required_missing": {
      "user": 12
     },
@@ -32,7 +47,13 @@
   },
   "cisco_asa": {
    "events": 71,
+   "pairs": {
+    "4001/6": 71
+   },
    "errors": {
+    "activity_mismatch": {
+     "activity_id 4001/6 -> 5": 71
+    },
     "unknown_attribute": {
      "metadata.original_format": 71,
      "metadata.schema_version": 71,
@@ -42,7 +63,17 @@
   },
   "cloudtrail": {
    "events": 55,
+   "pairs": {
+    "3002/1": 12,
+    "6003/1": 2,
+    "6003/2": 31,
+    "6003/3": 1,
+    "6003/4": 9
+   },
    "errors": {
+    "activity_ambiguous": {
+     "activity_id 6003/2 -> 0 or 2 or 99": 31
+    },
     "constraint_failed": {
      "event: at_least_one of service, dst_endpoint": 12
     },
@@ -59,7 +90,19 @@
   },
   "db_audit": {
    "events": 29,
+   "pairs": {
+    "6005/1": 26,
+    "6005/3": 1,
+    "6005/4": 1,
+    "6005/5": 1
+   },
    "errors": {
+    "activity_mismatch": {
+     "activity_id 6005/1 -> 0 or 4 or 99": 26,
+     "activity_id 6005/3 -> 2": 1,
+     "activity_id 6005/4 -> 7": 1,
+     "activity_id 6005/5 -> 99": 1
+    },
     "constraint_failed": {
      "event: at_least_one of database, databucket, table": 29
     },
@@ -72,6 +115,9 @@
   },
   "dns_query": {
    "events": 52,
+   "pairs": {
+    "4002/1": 52
+   },
    "errors": {
     "class_mismatch": {
      "class_uid 4002 -> 4003": 52
@@ -92,7 +138,13 @@
   },
   "generic_syslog": {
    "events": 1,
+   "pairs": {
+    "1002/1": 1
+   },
    "errors": {
+    "activity_mismatch": {
+     "activity_id 1002/1 -> 0": 1
+    },
     "class_mismatch": {
      "class_uid 1002 -> 0": 1
     },
@@ -118,7 +170,13 @@
   },
   "inventory_diff": {
    "events": 1,
+   "pairs": {
+    "4001/1": 1
+   },
    "errors": {
+    "activity_mismatch": {
+     "activity_id 4001/1 -> 2": 1
+    },
     "class_mismatch": {
      "class_uid 4001 -> 5001": 1
     },
@@ -143,6 +201,9 @@
   },
   "k8s_audit": {
    "events": 2,
+   "pairs": {
+    "6003/1": 2
+   },
    "errors": {
     "required_missing": {
      "api": 2
@@ -156,7 +217,14 @@
   },
   "linux_ssh": {
    "events": 26,
+   "pairs": {
+    "3002/1": 1,
+    "3002/4": 25
+   },
    "errors": {
+    "activity_mismatch": {
+     "activity_id 3002/4 -> 1": 25
+    },
     "constraint_failed": {
      "event: at_least_one of service, dst_endpoint": 26
     },
@@ -172,6 +240,9 @@
   },
   "m365_audit": {
    "events": 1,
+   "pairs": {
+    "6003/1": 1
+   },
    "errors": {
     "unknown_attribute": {
      "metadata.original_format": 1,
@@ -182,6 +253,9 @@
   },
   "mail_gateway": {
    "events": 1,
+   "pairs": {
+    "4009/2": 1
+   },
    "errors": {
     "required_missing": {
      "direction_id": 1
@@ -195,7 +269,13 @@
   },
   "mcp_agent": {
    "events": 65,
+   "pairs": {
+    "6003/2": 65
+   },
    "errors": {
+    "activity_mismatch": {
+     "activity_id 6003/2 -> 0 or 99": 65
+    },
     "required_missing": {
      "api.request.uid": 65
     },
@@ -208,6 +288,9 @@
   },
   "modbus_anomaly": {
    "events": 4,
+   "pairs": {
+    "4001/6": 4
+   },
    "errors": {
     "unknown_attribute": {
      "metadata.original_format": 4,
@@ -218,6 +301,9 @@
   },
   "n8n_audit": {
    "events": 1,
+   "pairs": {
+    "6003/1": 1
+   },
    "errors": {
     "unknown_attribute": {
      "metadata.original_format": 1,
@@ -228,7 +314,14 @@
   },
   "opcua_audit": {
    "events": 7,
+   "pairs": {
+    "3002/1": 5,
+    "6003/3": 2
+   },
    "errors": {
+    "activity_ambiguous": {
+     "activity_id 3002/1 -> 1 or 99": 5
+    },
     "constraint_failed": {
      "event: at_least_one of service, dst_endpoint": 5
     },
@@ -244,7 +337,13 @@
   },
   "ruggedcom_ros": {
    "events": 1,
+   "pairs": {
+    "3002/4": 1
+   },
    "errors": {
+    "activity_mismatch": {
+     "activity_id 3002/4 -> 1": 1
+    },
     "required_missing": {
      "user": 1
     },
@@ -257,7 +356,13 @@
   },
   "siemens_netsyslog": {
    "events": 1,
+   "pairs": {
+    "3002/4": 1
+   },
    "errors": {
+    "activity_mismatch": {
+     "activity_id 3002/4 -> 1": 1
+    },
     "required_missing": {
      "user": 1
     },
@@ -270,6 +375,11 @@
   },
   "suricata_eve": {
    "events": 136,
+   "pairs": {
+    "4001/2": 7,
+    "4001/99": 42,
+    "4002/1": 87
+   },
    "errors": {
     "activity_name_missing": {
      "activity_name for 4001/99": 42
@@ -296,7 +406,17 @@
   },
   "sysmon": {
    "events": 256,
+   "pairs": {
+    "1001/1": 56,
+    "1002/1": 81,
+    "1002/5": 6,
+    "4001/7": 113
+   },
    "errors": {
+    "activity_mismatch": {
+     "activity_id 1002/5 -> 3": 6,
+     "activity_id 4001/7 -> 1": 113
+    },
     "class_mismatch": {
      "class_uid 1002 -> 1007": 87
     },
@@ -330,6 +450,9 @@
   },
   "vmware_vsphere": {
    "events": 18,
+   "pairs": {
+    "6003/4": 18
+   },
    "errors": {
     "required_missing": {
      "api": 18
@@ -343,7 +466,27 @@
   },
   "windows_eventlog": {
    "events": 83,
+   "pairs": {
+    "1002/2": 2,
+    "1002/3": 4,
+    "1002/4": 7,
+    "1002/6": 10,
+    "3002/1": 45,
+    "3003/1": 2,
+    "3003/4": 2,
+    "3003/5": 8,
+    "3003/6": 3
+   },
    "errors": {
+    "activity_mismatch": {
+     "activity_id 1002/2 -> 1": 2,
+     "activity_id 1002/3 -> 1": 4,
+     "activity_id 1002/4 -> 1": 7,
+     "activity_id 1002/6 -> 1": 10,
+     "activity_id 3003/4 -> 3": 2,
+     "activity_id 3003/5 -> 3": 8,
+     "activity_id 3003/6 -> 3": 3
+    },
     "class_mismatch": {
      "class_uid 1002 -> 1008": 7,
      "class_uid 1002 -> 1009": 10,
@@ -399,6 +542,11 @@
   },
   "zeek_json": {
    "events": 322,
+   "pairs": {
+    "4001/2": 19,
+    "4001/99": 40,
+    "4002/1": 263
+   },
    "errors": {
     "activity_name_missing": {
      "activity_name for 4001/99": 40
@@ -424,5 +572,50 @@
    }
   }
  },
- "raised": []
+ "raised": [
+  {
+   "date": "2026-12-24",
+   "reason": "The events are unchanged. The checker now also compares each event with the activity that the frozen WP0 table gives it (activity_mismatch, activity_ambiguous).",
+   "worse": [
+    "active_directory: activity_mismatch rose from 0 to 99",
+    "active_directory: activity_mismatch activity_id 3002/4 -> 1 or 6: 0 -> 99",
+    "cef: activity_mismatch rose from 0 to 10",
+    "cef: activity_mismatch activity_id 3002/4 -> 1: 0 -> 10",
+    "cisco_asa: activity_mismatch rose from 0 to 71",
+    "cisco_asa: activity_mismatch activity_id 4001/6 -> 5: 0 -> 71",
+    "cloudtrail: activity_ambiguous rose from 0 to 31",
+    "cloudtrail: activity_ambiguous activity_id 6003/2 -> 0 or 2 or 99: 0 -> 31",
+    "db_audit: activity_mismatch rose from 0 to 29",
+    "db_audit: activity_mismatch activity_id 6005/1 -> 0 or 4 or 99: 0 -> 26",
+    "db_audit: activity_mismatch activity_id 6005/3 -> 2: 0 -> 1",
+    "db_audit: activity_mismatch activity_id 6005/4 -> 7: 0 -> 1",
+    "db_audit: activity_mismatch activity_id 6005/5 -> 99: 0 -> 1",
+    "generic_syslog: activity_mismatch rose from 0 to 1",
+    "generic_syslog: activity_mismatch activity_id 1002/1 -> 0: 0 -> 1",
+    "inventory_diff: activity_mismatch rose from 0 to 1",
+    "inventory_diff: activity_mismatch activity_id 4001/1 -> 2: 0 -> 1",
+    "linux_ssh: activity_mismatch rose from 0 to 25",
+    "linux_ssh: activity_mismatch activity_id 3002/4 -> 1: 0 -> 25",
+    "mcp_agent: activity_mismatch rose from 0 to 65",
+    "mcp_agent: activity_mismatch activity_id 6003/2 -> 0 or 99: 0 -> 65",
+    "opcua_audit: activity_ambiguous rose from 0 to 5",
+    "opcua_audit: activity_ambiguous activity_id 3002/1 -> 1 or 99: 0 -> 5",
+    "ruggedcom_ros: activity_mismatch rose from 0 to 1",
+    "ruggedcom_ros: activity_mismatch activity_id 3002/4 -> 1: 0 -> 1",
+    "siemens_netsyslog: activity_mismatch rose from 0 to 1",
+    "siemens_netsyslog: activity_mismatch activity_id 3002/4 -> 1: 0 -> 1",
+    "sysmon: activity_mismatch rose from 0 to 119",
+    "sysmon: activity_mismatch activity_id 1002/5 -> 3: 0 -> 6",
+    "sysmon: activity_mismatch activity_id 4001/7 -> 1: 0 -> 113",
+    "windows_eventlog: activity_mismatch rose from 0 to 36",
+    "windows_eventlog: activity_mismatch activity_id 1002/2 -> 1: 0 -> 2",
+    "windows_eventlog: activity_mismatch activity_id 1002/3 -> 1: 0 -> 4",
+    "windows_eventlog: activity_mismatch activity_id 1002/4 -> 1: 0 -> 7",
+    "windows_eventlog: activity_mismatch activity_id 1002/6 -> 1: 0 -> 10",
+    "windows_eventlog: activity_mismatch activity_id 3003/4 -> 3: 0 -> 2",
+    "windows_eventlog: activity_mismatch activity_id 3003/5 -> 3: 0 -> 8",
+    "windows_eventlog: activity_mismatch activity_id 3003/6 -> 3: 0 -> 3"
+   ]
+  }
+ ]
 }

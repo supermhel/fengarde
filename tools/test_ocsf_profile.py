@@ -16,8 +16,8 @@ Standalone (NOT pytest): ``[OK]``/``[FAIL]`` lines, exit 0 only when every check
                 exactly that set (no more, no less), and ``status_id`` (not emitted) is listed too. Its
                 per-source mismatch table equals the profile's ``source_mismatches``, and its
                 attribute-level gaps section names the undefined ``siem`` object.
-  (d) WORDING   public docs never call FENGARDE "OCSF-conformant" / "compliant"; README and the claims register
-                say the events name the version but do not yet validate against it.
+  (d) WORDING   public docs never call FENGARDE "OCSF-conformant" / "compliant" or its events "valid OCSF"; README and
+                the claims register say the events name the version but do not yet validate against it.
   (e) NEGATIVE  an event still saying 1.1.0, an undeclared pair, a deviation table that lost a row and a mismatch
                 table that lost a row are each caught.
 """
@@ -186,13 +186,15 @@ def test_deviations() -> None:
            "`siem`" in gaps and "metadata.schema_version" in gaps and "#282" in gaps)
 
 
+BANNED = re.compile(r"(?i)ocsf[- ](conformant|compliant)|(conformant|compliant) (to|with) ocsf|fully ocsf|\bvalid ocsf")
+
+
 def test_wording() -> None:
     texts = {p: (ROOT / p).read_text(encoding="utf-8") for p in
              ("README.md", "SSOT.md", "docs/claims.yml", "contracts/ocsf-classes.md",
               "docs/guides/capabilities.md")}
-    banned = re.compile(r"(?i)ocsf[- ](conformant|compliant)|(conformant|compliant) (to|with) ocsf|fully ocsf")
-    hits = [f"{p}: {m.group(0)}" for p, t in texts.items() for m in banned.finditer(t)]
-    _check("(d) no public doc calls FENGARDE OCSF-conformant / compliant", not hits, str(hits))
+    hits = [f"{p}: {m.group(0)}" for p, t in texts.items() for m in BANNED.finditer(t)]
+    _check("(d) no public doc calls FENGARDE OCSF-conformant / compliant, or its events valid OCSF", not hits, str(hits))
     v = PROFILE["ocsf_version"]
     phrase = f"name OCSF {v} but do not yet validate against it"
     _check(f"(d) README and the claims register say '{phrase}'",
@@ -211,6 +213,8 @@ def test_negative(events: list) -> None:
     odd = copy.deepcopy(ev)
     odd["class_uid"], odd["activity_id"] = 4001, 3
     _check("(e) NEGATIVE: an undeclared pair (4001/3 Reset) is caught", bool(undeclared_pairs([(st, odd)], PROFILE)))
+    _check("(e) NEGATIVE: 'stops producing valid OCSF' is caught, because it says that the events were valid",
+           bool(BANNED.search("A parser stops producing valid OCSF")) and not BANNED.search("the output is invalid OCSF"))
     md = CLASSES_MD.read_text(encoding="utf-8")
     cut = "\n".join(line for line in md.split("\n") if "`3002/4`" not in line)
     _check("(e) NEGATIVE: a deviation table that lost the 3002/4 row no longer matches",

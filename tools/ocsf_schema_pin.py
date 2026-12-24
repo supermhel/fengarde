@@ -38,6 +38,16 @@ SOURCES = {
                         "05ba586cc9ba389778165cc345e5231104bc94188c2201874baf2d114eecf600"),
 }
 
+#: sha256 of the data types as downloaded on 2026-12-04, and the order in which today's content has that sha256: the
+#: types, and the keys inside each. The test repeats it, so "the same content" is checked, not only said.
+TYPES_SHA256_2026_12_04 = "3cf2f5f4823cfcc4be50f09cd3c2a805212f84c941bf41ed4d2bbd82032f31cb"
+TYPES_2026_12_04 = (
+    "boolean_t", "float_t", "integer_t", "json_t", "long_t", "string_t", "bytestring_t", "datetime_t", "email_t",
+    "file_hash_t", "file_name_t", "file_path_t", "hostname_t", "ip_t", "mac_t", "port_t", "process_name_t",
+    "resource_uid_t", "subnet_t", "timestamp_t", "url_t", "username_t", "uuid_t", "reg_key_path_t")
+KEYS_2026_12_04 = ("values", "type", "description", "url", "range", "regex", "extension", "references", "extension_id",
+                   "caption", "max_len", "type_name", "observable")
+
 
 def _compact(value: object) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
@@ -48,9 +58,18 @@ def content_sha256(raw: bytes) -> str:
     return hashlib.sha256(_compact(json.loads(raw)).encode("utf-8")).hexdigest()
 
 
-def wanted_classes(rows: Iterable[tuple[int, str, int, int, int]]) -> set[int]:
+def types_2026_12_04(types: dict) -> bytes:
+    """data-types.json with its keys in the order of the download of 2026-12-04."""
+    def order(value: object) -> object:
+        if isinstance(value, dict):
+            return {k: order(value[k]) for k in sorted(value, key=KEYS_2026_12_04.index)}
+        return [order(v) for v in value] if isinstance(value, list) else value
+    return json.dumps({name: order(types[name]) for name in TYPES_2026_12_04}, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def wanted_classes(rows: Iterable[strict.Row]) -> set[int]:
     """Every class uid the WP0 table names: the ones events are in today and the ones they move to."""
-    return {uid for _row, _source, today, _activity, proposed in rows for uid in (today, proposed)}
+    return {uid for row in rows for uid, _activity in (row.today, *row.proposed)}
 
 
 def subset(export: dict, class_uids: set[int]) -> dict:

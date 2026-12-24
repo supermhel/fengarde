@@ -27,7 +27,8 @@ for doc in SR.DOC_LINT_FILES:
 for p in ("eval/twin/baseline_scenarios.json", "eval/adversarial/technique_waivers.yaml", "tools/generate_scorecard.py",
           "run_all_tests.sh", ".github/workflows/ci.yml", ".github/ci-requirements/yaml.txt",
           "tools/ci_eval_filter.py", "tools/test_ci_eval_filter.py", "contracts/detection-coverage.md",
-          "tools/validate_contract.py", "tools/validate_rules.py", "tools/check_rule_producers.py"):
+          "tools/validate_contract.py", "tools/validate_rules.py", "tools/check_rule_producers.py",
+          "tools/ocsf_strict_counts.json", "tools/test_ocsf_strict.py"):
     assert F.needs_eval([p]), f"{p} must run the eval jobs"
 # 3. Services: the fingerprint hashes services/**/*.py, and report.py loads ws3's evidence_package.
 for p in ("services/ws3-indexer/evidence_package.py", "services/ws3-indexer/triage_api.py", "services/ws8-correlation/correlator.py",
