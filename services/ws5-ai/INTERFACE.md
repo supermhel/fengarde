@@ -28,7 +28,8 @@
 - LLM triage via `make_llm()` → `OllamaLLM` (local, confidential, when `OLLAMA_URL`
   set) or the offline `StubLLM` fallback (score-band heuristic). Output is coerced
   to a fixed `verdict`/`level` enum with a safe default; the verdict is **advisory**
-  (annotates an alert detection already raised — see SECURITY.md §6).
+  (annotates an alert detection already raised — see SECURITY.md §6). Its quality is
+  not proven: all four models measured miss the bar (`eval/llm_triage/README.md`).
 - `classifier.py`'s `LightClassifier` (deterministic heuristic skeleton — real
   sklearn TF-IDF/logistic-regression model deferred, same `predict()` interface so
   swapping it in later needs no worker change) runs on EVERY request regardless of

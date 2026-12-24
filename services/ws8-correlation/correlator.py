@@ -1244,9 +1244,12 @@ class Correlator:
         foreign = set()
         for k, mids in mine.items():
             holders = self._key_holders.setdefault(k, {})
+            # One foreign holder settles it. The holders passed over before it hold only
+            # alerts of ours, so there are at most two (the other tracks) per alert.
             for other_id, other_mids in holders.items():
                 if other_id != incident_id and not other_mids <= mids:
                     foreign.add((k[1], k[2]))
+                    break
             holders[incident_id] = frozenset(mids)
         self._incident_key_refs[incident_id] = set(mine)
         # S13: an ANCESTOR hash of one of our members that another incident holds as a member's own identity is a
@@ -1260,6 +1263,7 @@ class Correlator:
                 for other_id, other_mids in (self._key_holders.get((tenant, "rproc", h)) or {}).items():
                     if other_id != incident_id and not other_mids <= members:
                         foreign.add(("rproc", h))
+                        break
         return frozenset(foreign)
 
     def _sweep_dead_tracks(self, now_ms: int) -> None:
@@ -1375,22 +1379,22 @@ class Correlator:
         # ADR-012 S13: the alert's reconstructed process chain (validated, <= 8 ancestors), captured at store time.
         entry["lineage"] = _lineage_signal(alert)
         # Record (idempotent, atomic per alert), THEN snapshot the side table, THEN
-        # read window members. That order matters with several replicas: a peer
-        # hits the window before it records, so an entry visible in our snapshot is
-        # already in the (later) member read and is never pruned as stale.
+        # ask the window. That order matters with several replicas: a peer hits the
+        # window before it records, so an entry visible in our snapshot is in the
+        # (later) window answer unless it aged out or a peer evicted it, and a
+        # peer's fresh entry is never pruned as stale.
         self.state.record(key, member, entry, now_ms)
         side, meta = self.state.snapshot(key)
-        # _to_str()-normalized, NOT str(): a real redis-py client without
-        # decode_responses=True returns bytes from ZRANGE, which would never
-        # string-equal the plain-str keys `side` is keyed by (found live 2026-08-18).
-        live_ids = {_to_str(m) for m in self.window_counter.members(key)}
-        # Evicted on the same schedule as the window itself: any id no longer
-        # reported by window.members() (aged out past the horizon) is dropped.
-        stale = [m for m in side if m not in live_ids]
+        # Ask only about the members in the snapshot (at most the cap plus what is in
+        # flight), never for the whole window: the cost must not depend on its length.
+        stale = self.window_counter.absent_members(key, side)
         if stale:
             self.state.prune(key, stale)
             for m in stale:
                 del side[m]
+            # A peer may have evicted for the cap after our snapshot. It sets the flag
+            # before it takes the members out, so reading the flag again sees it.
+            meta["truncated"] = meta["truncated"] or self.state.is_truncated(key)
 
         # `meta` is the stable per-track aggregate that survives member_cap
         # eviction: first_seen is the min member time EVER seen on this live track,
@@ -1400,17 +1404,25 @@ class Correlator:
         # member_cap bounds the side table ITSELF, not just the emitted payload.
         # Evict the OLDEST members (by time) when the cap binds; the tracked
         # evidence survives in `meta`, so capping never erases a track's tactics.
+        # An evicted member leaves the window too, so the list behind a track is as
+        # short as the track. The member id breaks ties in time: the members are then
+        # the newest `cap` of everything seen, whatever the order of arrival, so a
+        # redelivered old alert is evicted again and two replicas evict the same ones.
         if len(side) > self.member_cap:
             excess = len(side) - self.member_cap
-            evicted = sorted(side, key=lambda m: side[m]["time"])[:excess]
+            evicted = sorted(side, key=lambda m: (side[m]["time"], m))[:excess]
+            if not meta["truncated"]:
+                self.state.mark_truncated(key)   # before the members go, see above
+                meta["truncated"] = True
+            # Window first: an interruption between the two leaves an entry that the
+            # next alert prunes as stale, not an id in the window that nobody owns.
+            self.window_counter.drop_members(key, evicted)
             self.state.prune(key, evicted)
             for evict_id in evicted:
                 del side[evict_id]
-            self.state.mark_truncated(key)
-            meta["truncated"] = True
             self.truncated_count += 1
 
-        live = [side[m] for m in live_ids if m in side]
+        live = list(side.values())
         if not live:
             return None  # in-window set empty (e.g. cap just dropped the only member)
 

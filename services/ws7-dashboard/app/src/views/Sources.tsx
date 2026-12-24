@@ -257,6 +257,8 @@ function Ws1Health() {
   const extra: Record<string, unknown> = m?.ok ? m.data.extra || {} : {};
   const num = (k: string) => (typeof extra[k] === "number" ? (extra[k] as number) : undefined);
   const silence = num("seconds_since_last_event");
+  const senders = num("syslog_senders");
+  // By address, only with SYSLOG_METRICS_PER_SOURCE=1 on ws1-collectors: its /metrics has no login.
   const rawPeers = extra.per_source;
   const peers = Object.entries((rawPeers && typeof rawPeers === "object" ? rawPeers : {}) as Record<string, PeerStats>)
     .sort((a, b) => (b[1].produced || 0) - (a[1].produced || 0));
@@ -287,7 +289,8 @@ function Ws1Health() {
           </dl>
           <p className="note">{s.healthNote} {silence !== undefined && s.silenceNote}</p>
           <h3 style={{ fontSize: 13.5, margin: "14px 0 6px" }}>{s.perSender}</h3>
-          {peers.length === 0 ? <p className="empty">{s.noSenders}</p> : (
+          {!!senders && <p className="note">{s.senderLoad(senders, num("syslog_top_sender_share") || 0, num("syslog_senders_throttled") || 0)}</p>}
+          {peers.length === 0 ? <p className="empty">{senders ? s.addressesOff : s.noSenders}</p> : (
             <div className="table-wrap">
               <table className="data">
                 <thead><tr><th>{t.ip}</th><th className="num">{s.produced}</th><th className="num">{s.dropped}</th><th className="num">{s.shed}</th><th className="num">{s.empty}</th></tr></thead>
