@@ -295,6 +295,57 @@ files are not uv locks and are not covered.
 
 ---
 
+## Dependencies
+
+State of 2026-12-24. FENGARDE uses few outside packages on purpose: HTTP servers, password hashing, TOTP and webhook
+signatures come from the Python standard library.
+
+**What is used at runtime.** The Python services need `redis` and, where they read YAML, `PyYAML`. WS-10 also needs
+`cryptography` (with `cffi` and `pycparser`). The console needs `react`, `react-dom` and two font packages.
+
+**How a dependency is chosen.** These six rules apply to every new dependency; the owner approved them on 2026-12-24:
+
+1. **Needed.** The standard library or a package already in use cannot do the job. The pull request says why.
+2. **Licence.** It fits Apache-2.0. No GPL or AGPL.
+3. **Maintained.** It had a release in the last 12 months or is clearly stable, and it has no known open vulnerability.
+4. **Small.** The packages it brings along meet the same rules.
+5. **Pinned.** An exact version with hashes. Images and GitHub Actions by digest or commit.
+6. **Tracked.** It is covered by the SBOM (`sbom.json`), by the audit in CI and by Dependabot, or the pull request names
+   the gap.
+
+No automatic check enforces all six: the author and the reviewer of the pull request go through them. Before you add a
+heavy dependency, ask the maintainer first ([docs/design/adr/README.md](docs/design/adr/README.md)).
+
+What was in use before that date was **not** checked against the rules one by one. Known gaps, described below: the
+ready-made images and one GitHub Action are pinned by tag (rule 5), and the SBOM and the audit cover only the Python
+packages of the services (rule 6).
+
+**How it is obtained.**
+
+- Services: `services/*/requirements.txt`, exact versions with hashes, installed with `pip install --require-hashes`.
+- CI tools: uv locks with hashes in `.github/ci-requirements/`.
+- Console: exact versions in `services/ws7-dashboard/app/package.json` and `package-lock.json`, installed with `npm ci`.
+- Service images: base images pinned by digest in each `Dockerfile`. The ready-made images in the Compose files (Redis,
+  OpenSearch, Caddy and others) are pinned by tag only.
+- GitHub Actions: pinned by commit, checked by `tools/verify_action_pins.py`; the one exception is the SLSA generator,
+  which has to be named by tag.
+- `pip install -e .` on your machine takes the newest `PyYAML` that `pyproject.toml` allows, without hashes.
+
+**How it is tracked.**
+
+- `sbom.json` lists the Python runtime packages; CI fails when it is out of date (`tools/generate_sbom.py --check`). The
+  npm packages and the images are not in it.
+- CI runs `pip-audit --strict` over every `services/*/requirements.txt`, so a pinned version with a known vulnerability
+  turns the build red.
+- Dependabot proposes updates each week for the service requirements, `eval/` and GitHub Actions. `PyYAML` and `redis`
+  are left out, because every file must pin the same version (`tools/check_lane_coverage.py`); a maintainer bumps them by
+  hand. For the CI tools see "Dependabot relocks" above.
+- Not covered by any check in CI today: licences, and vulnerabilities in the npm packages and the images. New versions
+  of npm packages and images are not proposed either. A known vulnerability in an npm package can show up as a GitHub
+  Dependabot alert, which only the maintainer sees.
+
+---
+
 ## Governance, review rights and how merges happen
 
 FENGARDE has one maintainer today. [GOVERNANCE.md](GOVERNANCE.md) has the contributor ladder (first
