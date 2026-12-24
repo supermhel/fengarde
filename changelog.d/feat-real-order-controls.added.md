@@ -2,5 +2,7 @@
   real captures, before the first recording. The result's `order_controls` reads `ok`, `failed` or `not testable` per
   storyline and per basis. Each truth pair ws8 draws must read what its alert times say, with no exception. A basis is
   named as evidence for direction only if a key carries the direction there (`process_tree`) and `mirror` and `swap`
-  read `ok` on every planned storyline. The gate verdict is unchanged. Proven on simulated captures only
+  read `ok` on every planned storyline. A `failed` control makes a real recording `fail` (owner decision 2026-12-24, fixed
+  before the first recording); `not testable` fails nothing and is listed next to the outcome. The synthetic gate is
+  unchanged. Proven on simulated captures only
   (`eval/real/test_storyline_order_controls.py`); nothing real has been recorded and no claim changes.

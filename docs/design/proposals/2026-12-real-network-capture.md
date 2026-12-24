@@ -163,7 +163,7 @@ simulation). The gate uses the fixed seed 7, and real key values differ from sim
 | Control | How | Must show |
 |---|---|---|
 | `key_shuffle` | keys permuted inside each storyline, fixed seed 7 | precision and recall at or below 0.25 of the baseline |
-| mirror, swap, shift_1h | `eval/twin/link_order_controls.py` per storyline, in the result's `order_controls`; reported, not part of the gate verdict (owner's decision open) | `process_tree`: direction follows time and keys. `network_flow`: direction is the time order by construction, so an `ok` is weak and is never counted as evidence for direction |
+| mirror, swap, shift_1h | `eval/twin/link_order_controls.py` per storyline, in the result's `order_controls`; a `failed` one fails the recording (owner decision 2026-12-24) | `process_tree`: direction follows time and keys. `network_flow`: direction is the time order by construction, so an `ok` is weak and is never counted as evidence for direction |
 | port reuse | FBLAB-N3 | no link across the closed connection |
 | two sensors | Zeek run (counted) and Suricata run (reported) on the same packet file, never pooled | the same links; keys never join across sensors |
 
@@ -195,8 +195,10 @@ always says `forward`. When its `order` labels follow the clock it passes `mirro
 arrival order is time order in the recording and the runs change only the times. Such a source ignores the keys too;
 `key_shuffle` is the control for that.
 
-Whether a `failed` control fails the gate is the owner's open decision (`FAILED_ORDER_CONTROL_FAILS_GATE`, now off).
-Switched on, it also takes the failed basis out of `claimable_bases`.
+**A failed control fails the recording** (owner decision 2026-12-24, fixed before the first recording;
+`FAILED_ORDER_CONTROL_FAILS_GATE`). The verdict is `fail`, also on too little data, and the failed basis leaves
+`claimable_bases`. `not testable` is not a failed control: it changes no verdict, and it is listed openly next to the
+outcome (`gate.order_controls_not_testable`, and on the line under the verdict). The synthetic gate is unchanged.
 
 Both sensors in **one** run spoil each other: they share the rule's 60 s window, so one alert names both sensors and is
 not gradable. The two runs are also **one** piece of evidence. The grader never pools them.
@@ -209,6 +211,9 @@ the packets (wrong or missing links), when bursts do not reach 40 names, or when
 **Floors** (owner decisions of 2026-12-23, ADR-012 amendment). On all links together: Wilson 95 % lower bound of
 precision >= 0.90, recall >= 0.80, direction accuracy >= 0.95. On each basis on its own: precision >= 0.90 as a plain
 rate, recall >= 0.80, direction accuracy >= 0.95, and its own shuffle. Enough data below a floor is `fail`.
+
+**Order controls** (owner decision of 2026-12-24, fixed before the first recording). No `failed` result of `mirror`,
+`swap` or `shift_1h` (section 5); one is `fail`. `not testable` is reported next to the outcome and is not a failure.
 
 Links in one tree, and repeated runs of one tree, are not independent. The Wilson bound is a fixed pass mark (at most 5
 wrong of 118), not 95 % confidence about new attacks. Repeats add links, not evidence.
@@ -234,7 +239,7 @@ the second; the link says they share a connection.
 
 Built on this branch, tested on simulated data only: `eval/real/storyline_gate.py` (split by storyline, `network_flow`
 truth, variants counted as one storyline, the gate with `key_shuffle`) and `eval/real/network_truth.py` (the truth
-file), and the order controls of section 5 (`eval/real/test_storyline_order_controls.py`). Left: the capture itself (the recipe in `lab/network` has not run) and the owner's decision whether a failed order control fails the gate.
+file), and the order controls of section 5 (`eval/real/test_storyline_order_controls.py`). Left: the capture itself (the recipe in `lab/network` has not run).
 
 ## 8. Decided, and still open
 
@@ -243,6 +248,9 @@ counts, with Zeek as the sensor; variants of one attack are one storyline; "own 
 four claims with the label above. The five
 identical Windows storylines do not count as five: the kit now runs four different attacks, and runs of one attack are
 one storyline.
+
+Decided on 2026-12-24, before the first recording: a `failed` order control makes the recording fail; `not testable` is
+reported and is not a failure.
 
 Only the owner can decide or do:
 

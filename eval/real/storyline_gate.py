@@ -53,7 +53,11 @@ pooled precision and in the precision of their basis. The same bytes cannot be g
 Windows record file or the same sensor logs are refused. A Zeek and a Suricata reading of one packet file may both be
 given; they are never pooled.
 
-ORDER CONTROLS (``result["order_controls"]``; reported beside the gate, see ``FAILED_ORDER_CONTROL_FAILS_GATE``).
+ORDER CONTROLS (``result["order_controls"]``). A PASS MARK OF A REAL RECORDING (owner decision 2026-12-24, fixed before
+the first recording): one ``failed`` control makes the recording ``fail``, whatever the other figures say, and takes its
+basis out of ``claimable_bases``. ``not testable`` is not ``failed``: it changes no verdict and is reported beside the
+outcome (``result["gate"]["order_controls_not_testable"]``). The synthetic gate (``causal_links.gate``, ``eval/twin``)
+is not changed by this.
 ws8 runs again with the capture's alert times mirrored, with the times of the two steps of one truth link swapped, and
 shifted by 1 h (``link_order_controls``' own perturbations), and each control of each storyline reads ``ok``, ``failed``
 or ``not testable``. LINK BY LINK, NO EXCEPTION: in every run, each truth pair ws8 draws must read what the times of its
@@ -458,12 +462,12 @@ def _shuffled(case: dict, seed: int) -> list:
 
 
 # ---------------------------------------------------------------------------
-# Order controls (mirror, swap, shift_1h): reported, never part of the gate
+# Order controls (mirror, swap, shift_1h): a failed one fails the recording
 # ---------------------------------------------------------------------------
 NOT_TESTABLE = "not testable"
-#: OWNER'S DECISION, NOT TAKEN YET: does a ``failed`` order control fail the gate? Until the owner says so it does not.
-#: Set it before any real recording is graded, never after seeing a result.
-FAILED_ORDER_CONTROL_FAILS_GATE = False
+#: Owner decision 2026-12-24, fixed before the first recording: a ``failed`` order control makes the recording fail.
+#: ``not testable`` is a separate result and fails nothing. Never changed after a result has been seen.
+FAILED_ORDER_CONTROL_FAILS_GATE = True
 #: The key namespace that carries the links of a basis (ws8 links only these).
 KEY_NS = {"process_tree": "proc", BASIS: "flow"}
 RUNS = ("baseline", *loc.ORDER_CONTROLS)
@@ -666,8 +670,12 @@ def _direction_evidence(per_basis: dict) -> list:
 
 
 def apply_order_controls(gate: dict, res: dict) -> dict:
-    """The gate, changed only if ``FAILED_ORDER_CONTROL_FAILS_GATE``: then a ``failed`` control is a gate failure and
-    its basis is not claimable."""
+    """The gate of a recording with its order controls. ``order_controls_not_testable`` names what could not be
+    tested; it changes nothing else. With ``FAILED_ORDER_CONTROL_FAILS_GATE`` a ``failed`` control is a gate failure,
+    the verdict is ``fail`` (also on too little data) and its basis is not claimable."""
+    untested = [f"{c} on {b}: {x['storylines'][NOT_TESTABLE]} of {sum(x['storylines'].values())} storylines"
+                for b, v in res["per_basis"].items() for c, x in v["controls"].items() if x["storylines"][NOT_TESTABLE]]
+    gate = {**gate, "order_controls_not_testable": untested}
     if not FAILED_ORDER_CONTROL_FAILS_GATE:
         return gate
     bad = [f"order control {c} failed on {b}" for b, v in res["per_basis"].items()
@@ -675,12 +683,12 @@ def apply_order_controls(gate: dict, res: dict) -> dict:
     hit = {b for b, v in res["per_basis"].items() if any(x["status"] == "failed" for x in v["controls"].values())}
     return {**gate, "failures": gate["failures"] + bad,
             "claimable_bases": [b for b in gate["claimable_bases"] if b not in hit],
-            "verdict": "fail" if bad and gate["verdict"] == "pass" else gate["verdict"]}
+            "verdict": "fail" if bad else gate["verdict"]}
 
 
 def order_controls_text(res: dict) -> str:
     """The order controls in plain words, for the terminal."""
-    lines = ["order controls (" + ("a failed one fails the gate" if res["in_gate_verdict"]
+    lines = ["order controls (" + ("a failed one fails the recording; not testable is not a failure" if res["in_gate_verdict"]
                                    else "reported, not part of the gate verdict") + "):"]
     for basis, v in res["per_basis"].items():
         states = ", ".join(f"{c} {x['status']}" for c, x in v["controls"].items())
@@ -876,6 +884,8 @@ def main(argv: Optional[list] = None) -> int:
     print(f"{gate['verdict']} ({'; '.join(gate['reasons'] + gate['failures']) or 'ok'}); gradable {p['n_gradable']}, "
           f"precision {p['precision']['value']}, recall {p['recall']['value']}"
           f"{' [' + res['label'] + ']' if res['label'] else ''}")
+    print("order controls not testable (not a failure): "
+          f"{'; '.join(gate['order_controls_not_testable']) or 'none'}")
     print(order_controls_text(res["order_controls"]))
     return 0
 

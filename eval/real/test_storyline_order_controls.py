@@ -14,7 +14,9 @@ can reach one; it proves nothing about real traffic. The controls themselves are
   * one record against the truth, or a second alert of a process at another time: the real ws8 still reads ``ok``;
   * links that vanish or change when the clock moves: ``failed``, ``shift_1h`` included;
   * every time equal: mirror and swap ``not testable``, never ``ok``;
-  * nothing to test (no case, no link, a run without a testable pair) never reads ``ok``.
+  * nothing to test (no case, no link, a run without a testable pair) never reads ``ok``;
+  * the pass mark (owner decision 2026-12-24): a ``failed`` control fails the recording, ``not testable`` does not and
+    is listed beside the outcome.
 """
 from __future__ import annotations
 
@@ -328,25 +330,33 @@ def test_evidence_and_gate(process: dict, net: dict):
           f"a marker met in two captures keeps both rows and one storyline ({sorted(twice['storylines'])})")
 
     gate = {"verdict": "pass", "failures": [], "claimable_bases": [NET, "process_tree"]}
+    good = sg.order_controls([process, net], sg.plan_attacks())
     bad = sg.order_controls([process], sg.plan_attacks(), part_reversed)
-    check(sg.apply_order_controls(gate, bad) == gate and sg.FAILED_ORDER_CONTROL_FAILS_GATE is False,
-          "a failed control does not change the gate: the owner has not decided that")
-    swap_only = {"per_basis": {b: {"controls": {c: {"status": "failed" if (b, c) == ("process_tree", "swap") else "ok"}
-                                                 for c in sg.loc.ORDER_CONTROLS}} for b in ("process_tree", NET)}}
-    sg.FAILED_ORDER_CONTROL_FAILS_GATE = True
-    try:
-        one = sg.apply_order_controls(gate, swap_only)
-        got = sg.apply_order_controls(gate, bad)
-        kept = sg.apply_order_controls(gate, sg.order_controls([process], sg.plan_attacks()))
-    finally:
-        sg.FAILED_ORDER_CONTROL_FAILS_GATE = False
+    check(sg.FAILED_ORDER_CONTROL_FAILS_GATE is True, "owner decision 2026-12-24: a failed control fails the recording")
+    got = sg.apply_order_controls(gate, bad)
     check(got["verdict"] == "fail" and "order control mirror failed on process_tree" in got["failures"]
-          and got["claimable_bases"] == [NET] and kept == gate, f"the prepared switch fails a failed control only ({got})")
+          and got["claimable_bases"] == [NET], f"NEGATIVE: a failed control fails the recording ({got})")
+    few = sg.apply_order_controls({**gate, "verdict": "insufficient_n"}, bad)
+    check(few["verdict"] == "fail", f"NEGATIVE: also on too little data ({few['verdict']})")
+    kept = sg.apply_order_controls(gate, good)
+    check(kept == {**gate, "order_controls_not_testable": []}, f"ok controls leave the gate as it was ({kept})")
+
+    def made_up(failed=None, untested=None):
+        def one(key):
+            status = "failed" if key == failed else sg.NOT_TESTABLE if key == untested else "ok"
+            return {"status": status, "storylines": {k: int(k == status) for k in ("ok", "failed", sg.NOT_TESTABLE)}}
+        return {"per_basis": {b: {"controls": {c: one((b, c)) for c in sg.loc.ORDER_CONTROLS}}
+                              for b in ("process_tree", NET)}}
+
+    one = sg.apply_order_controls(gate, made_up(failed=("process_tree", "swap")))
     check(one["claimable_bases"] == [NET] and one["verdict"] == "fail"
           and one["failures"] == ["order control swap failed on process_tree"],
           f"NEGATIVE: a basis where only swap fails is not claimable ({one})")
+    untried = sg.apply_order_controls(gate, made_up(untested=("process_tree", "swap")))
+    check(untried == {**gate, "order_controls_not_testable": ["swap on process_tree: 1 of 1 storylines"]},
+          f"not testable is no failure and is listed beside the outcome ({untried})")
     text = sg.order_controls_text(bad)
-    check("process_tree: mirror failed, swap failed" in text and "not part of the gate verdict" in text
+    check("process_tree: mirror failed, swap failed" in text and "a failed one fails the recording" in text
           and "evidence that direction follows time and keys: none" in text and "backwards" in text,
           f"the terminal text says what failed ({text})")
 
