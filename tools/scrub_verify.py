@@ -72,9 +72,13 @@ def public_host(name: str) -> bool:
 
 
 # ------------------------------------------------------------------ views ------
-MARK = "\u25a0"   # stands for a pseudonym this run issued; no word character and no space for a regex
+# Stands for a pseudonym this run issued; no word character and no space for a regex. A noncharacter, so that no sign
+# somebody typed (a black square between the letters of a name) is read as one.
+MARK = "\ufdd0"
 MAX_VIEWS = 200   # a string with more readings than this is refused, not half read
 _CHARS_ADDED_BY_SHELLS = str.maketrans("", "", "^`")
+# Signs nobody sees inside a word: soft hyphen, zero width and joining signs, and the variation selectors (Japanese too).
+_UNSEEN = re.compile("[\u00ad\u180b-\u180f\u200b-\u200f\u2060-\u2064\ufe00-\ufe0f\ufeff\U000e0100-\U000e01ef]")
 
 
 def _printable(raw: bytes) -> Optional[str]:
@@ -108,7 +112,7 @@ def _readings(t: str) -> list[str]:
     """The text without the escapes of URLs, HTML, shells, JSON and PowerShell, one kind at a time."""
     return [unquote(t), html.unescape(t), t.translate(_CHARS_ADDED_BY_SHELLS),
             re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)), t),
-            re.sub(r"(['\"])\s*\+\s*\1", "", t), t.replace('\\"', '"')]
+            re.sub(r"(['\"])\s*\+\s*\1", "", t), t.replace('\\"', '"'), _UNSEEN.sub("", t)]
 
 
 def views(text: str) -> list[str]:
@@ -289,6 +293,7 @@ class Verifier:
 
     def blank(self, text: str) -> str:
         """The text with every pseudonym of this run replaced by MARK."""
+        text = text.replace(MARK, "\u25a1")   # only this module writes the mark
         if self._issued_re is None:
             forms = []
             for p in sorted(self._issued, key=len, reverse=True):
@@ -332,11 +337,35 @@ class Verifier:
 # -------------------------------------------------------------- public words ---
 WORD_FILE = Path(__file__).resolve().parent / "scrub_public_words.txt"   # the only source of public words
 # Signs that belong to the letter before them (vowel signs, accents), and the joiners; \w does not hold them.
-_SIGNS = "[" + "".join(chr(c) for c in range(0x300, 0x1F000) if unicodedata.category(chr(c))[0] == "M") + "\u200c\u200d]"
+_SIGNS = "[" + "".join(chr(c) for c in (*range(0x300, 0x1F000), *range(0xE0100, 0xE01F0))
+                       if unicodedata.category(chr(c))[0] == "M") + "\u200c\u200d]"
 _WORD = re.compile(rf"[^\W_]+(?:{_SIGNS}+[^\W_]*)*")
+# A value whose words are joined by these is judged as a whole too: four signs that keys and passwords hold, and any
+# sign outside ASCII that stands between two letters (a black square).
+_ODD = rf"(?:(?!{MARK}|{_SIGNS})[^\x00-\x7f\w\s])"
+_IN_WORD = rf"(?:[^\W_]|{_SIGNS})"
+_JOINS = re.compile(rf"[+/_-]|{_ODD}")
+_JOINED = re.compile(rf"(?:{_IN_WORD}|[+/_-]|(?<={_IN_WORD}){_ODD}+(?={_IN_WORD}))+")
+# One word of letters as a switch ("-Force", "/all") or a folder ("tmp/"): the word itself is all there is to judge.
+_SWITCH_OR_FOLDER = re.compile(r"(?:--?|//?)?[^\W\d_]+/?")
 # Four or more single letters or short numbers in a row, whatever stands between them: a spelled name, a phone number.
 _SHORT = rf"(?:[^\W\d_](?!{_SIGNS})|\d{{1,3}})(?![^\W_])"
 _ROW = re.compile(rf"(?<![^\W_]){_SHORT}(?:(?:(?!{MARK})[\W_])+{_SHORT}){{3,}}")
+_ONE = re.compile(_SHORT)
+_EDGES = re.compile(r"^[\W_]+|[\W_]+$")
+
+
+def _spelled(values: Iterable[str]) -> Iterator[str]:
+    """Four or more single letters or short numbers, one to a field or line. A value of signs only does not end a row."""
+    row: list[str] = []
+    for value in [*values, "end of the row"]:
+        core = _EDGES.sub("", value)
+        if _ONE.fullmatch(core):
+            row.append(core)
+        elif core:
+            if len(row) >= 4:
+                yield " ".join(row)
+            row = []
 # Loopback, 0.0.0.0 and netmasks. Any other address that the scrubber keeps (multicast, 37.0.0.0) is a row of four.
 _QUAD = re.compile(r"(?<![\d.])(?:127(?:\.\d{1,3}){3}|0\.0\.0\.0|255(?:\.(?:0|128|192|224|240|248|252|254|255)){3})(?![\d.])")
 _PUBLIC_FORMS = re.compile(r"NT.?AUTORIT.{0,2}T(?![^\W_])"      # NT-AUTORITÄT, its umlaut lost by the shipper
@@ -384,13 +413,14 @@ class PublicWords:
     def __init__(self, verifier: Verifier) -> None:
         self._known = _load_public_words()
         self._verifier = verifier
-        self._cache: dict[str, tuple[str, ...]] = {}
+        self._cache: dict[tuple[str, int], tuple[str, ...]] = {}   # a text too deep to decode is not judged in full
 
     def unknown(self, text: str, depth: int = 0) -> tuple[str, ...]:
         """Every word of the text, in every reading of it, that is not known to be harmless, as it is written.
 
         Not named: a single letter, and a number of one or two digits, with fewer than four of these in a row."""
-        if text not in self._cache:
+        key = text, min(depth, 4)
+        if key not in self._cache:
             out: list[str] = []
             t = _PUBLIC_FORMS.sub(MARK, self._verifier.blank(unicodedata.normalize("NFC", text)))
             for run, plain in _decoded(t) if depth < 4 else ():
@@ -398,6 +428,8 @@ class PublicWords:
                     out += self.unknown(plain, depth + 1)
                     if _powershell_text(run, plain):
                         t = re.sub(rf"(?<![\w+/-]){re.escape(run)}(?![\w+/=-])", MARK, t)
+                    elif _JOINS.search(run):
+                        out.append(run)   # its words may all be public
             for reading in _readings(t) if depth < 4 else ():
                 if reading != t:
                     out += self.unknown(reading, depth + 1)
@@ -406,26 +438,42 @@ class PublicWords:
                     out.append(m[0])
             t = _QUAD.sub(MARK, _GUID.sub(MARK, t))
             out += (re.sub(r"\s", " ", m[0]) for m in _ROW.finditer(t))
-            out += (w for w in _WORD.findall(t) if (len(w) > 2 if w.isdigit() else len(w) > 1 and w.casefold() not in self._known))
-            self._cache[text] = tuple(dict.fromkeys(out))
-        return self._cache[text]
+            out += (w for w in _WORD.findall(t) if self._named(w))
+            out += (v for v in _JOINED.findall(t) if _JOINS.search(v) and not _SWITCH_OR_FOLDER.fullmatch(v)
+                    and any(map(self._named, _WORD.findall(v))))
+            self._cache[key] = tuple(dict.fromkeys(out))
+        return self._cache[key]
+
+    def _named(self, word: str) -> bool:
+        return len(word) > 2 if word.isdigit() else len(word) > 1 and word.casefold() not in self._known
 
     def of_record(self, record: dict) -> Iterator[tuple[str, str]]:
         """(field, word) for every such word of one scrubbed record."""
         fields = [(k, v) for k, v in record.items() if k not in ("EventData", "StringInserts", "Message")]
         values = set()
+        spelled: list[str] = []
         for name, value in [*(record.get("EventData") or {}).items(), *fields]:
             if value is None or isinstance(value, bool):
                 continue
             values.add(_bare(value))
             if not (name in _MACHINE_FIELDS and _MACHINE_VALUE.fullmatch(str(value))):
                 yield from ((name, w) for w in self.unknown(str(value)))
+                if name in (record.get("EventData") or {}):
+                    spelled.append(str(value))
+        yield from (("EventData", row) for row in _spelled(spelled))
+        inserts: list[str] = []
         for item in record.get("StringInserts") or []:
             if item is not None and _bare(item) not in values:
                 yield from (("StringInserts", w) for w in self.unknown(str(item)))
+                inserts.append(str(item))
+        yield from (("StringInserts", row) for row in _spelled(inserts))
+        lines: list[str] = []
         for row in str(record.get("Message") or "").splitlines():
-            label, _, value = row.partition(":")   # "label: value of a field": the value was judged with its field
-            yield from (("Message", w) for w in self.unknown(label if _bare(value) in values else row))
+            label, colon, value = row.partition(":")   # "label: value of a field": the value was judged with its field
+            judged = _bare(value) in values
+            yield from (("Message", w) for w in self.unknown(label if judged else row))
+            lines.append(row if not colon or (judged and value.strip()) else value)
+        yield from (("Message", row) for row in _spelled(lines))
 
 
 def _bare(value: object) -> str:
