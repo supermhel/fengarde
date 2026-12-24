@@ -277,8 +277,9 @@ The store kind is `local`, every checkpoint signs `"store": "local"`, and a chec
 is refused at load and at write. The owner's warning applies word for
 word (`shared.sealing.LOCAL_STORE_WARNING`): **"local, not write-once: detects changes made through OpenSearch,
 not by the host admin"**. The tests pin the concrete limit: a host admin who puts back an earlier state of the
-directory together with its `tail.sig` leaves a log that opens cleanly. The object-lock store (WP-6) and the TSA/Rekor
-opt-ins (WP-7) close that gap. The service logs this warning at startup and reports it in `/metrics`.
+directory together with its `tail.sig` leaves a log that opens cleanly. The planned copy in an object-lock bucket (WP-6)
+and the TSA/Rekor opt-ins (WP-7) are to show that from outside; the warning stays also with them (ADR-013 Amendment 4,
+answer 5). The service logs this warning at startup and reports it in `/metrics`.
 
 In compose the logs live on the named volume `seal-log` (`SEAL_STORE_DIR=/var/lib/fengarde/seal`), separate from
 the key's volume. A named volume is exactly as safe as the host: the warning above applies to it word for word.

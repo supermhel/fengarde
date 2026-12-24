@@ -7,8 +7,9 @@ WS-10 per-document index; see "Amendment 1" below. Built by WP-4b.
 see "Amendment 2" below.
 **Amendment 3** (accepted 2026-12-23 in PR #361, with the owner's answer; steps 1 to 3 built): signing the entries that
 wait for a checkpoint; see "Amendment 3" below.
-**Amendment 4** (proposed 2026-12-23, with the owner's four answers, one question open; nothing built): a second copy of
-the newest record on another volume, and proof outside the host (WP-6, WP-7); see "Amendment 4" below.
+**Amendment 4** (proposed 2026-12-23, with the owner's five answers; nothing built): a second copy of the newest record
+on another volume, and proof outside the host (WP-6, WP-7). It replaces parts of decisions 2 and 3; see "Amendment 4"
+below.
 Proposed 2026-12-02. Roadmap S1. This document changes no file in `services/` or `eval/`; it adds the planned
 sealing topics to `contracts/bus-topics.md` (marked planned, nothing produces them yet). Each work package
 below is its own PR with a deep review and the owner's per-PR merge OK.
@@ -181,10 +182,14 @@ compliance mode).
    configured. Without an object store (owner answer 3) they go to a **local append-only checkpoint
    directory**, and every package built on such checkpoints carries, and `fengarde-verify` prints, exactly
    this warning: **"local, not write-once: detects changes made through OpenSearch, not by the host admin"**.
+   *Replaced in part on 2026-12-24 (Amendment 4, answer 5): every package keeps this warning, also with a bucket.
+   WS-10 always writes locally and signs `store: local`; a separate process copies the checkpoints to the bucket.*
 3. **Package v2** (`fengarde.evidence-package.v2`): per block `{leaf_index, inclusion_proof}`, the checkpoint
    and its signature, optional TSA token (B) and Rekor entry (C), and a **manifest block** that hashes the
    envelope fields (`tenant_id`, `primary_alert_id`, `built_at_ms`, `provenance`, `missing_events`,
    `schema`) into the chain, closing today's NOT COVERED list.
+   *Replaced in part on 2026-12-24 (Amendment 4, answer 5): the TSA token and the Rekor entry come as a second file
+   next to the package, not inside it.*
 4. **Sealed packages at incident close.** When an incident is closed (or on demand), the built package is
    written to the object-lock store in **governance mode for 365 d** (owner answer 4), so evidence survives the
    90 d event deletion as content, not just as hashes. The legal-review note under "Retention interplay"
@@ -205,10 +210,10 @@ compliance mode).
 | Each event/alert block equals what was recorded at arrival | no | inclusion proof of its document leaf against a signed checkpoint |
 | Raw record unchanged since ws1 | no | raw-leaf inclusion proof, when the package carries the raw fragment |
 | Checkpoint signature | no | Ed25519 against a pinned key id; unknown or revoked key = FAIL |
-| Checkpoint storage | no | stated: object-lock store, or the "local, not write-once" warning (decision 2) |
+| Checkpoint storage | no | always the "local, not write-once" warning (decision 2, changed 2026-12-24) |
 | Backfilled blocks | no | labelled "state at backfill time, not arrival" (decision 6) |
 | Log only appended to | no | consistency proof between the package's checkpoint and a later one, when supplied |
-| Time from outside | no | RFC 3161 token (B) or Rekor entry (C), when present; absent = stated, not failed |
+| Time from outside | no | RFC 3161 token (B) or Rekor entry (C) from the second file, when present; absent = stated, not failed (decision 3, changed 2026-12-24) |
 | Missing events | listed (S11) | listed, plus for each: "leaf present (existed, content deleted by retention)" vs. "no leaf (never recorded)" |
 
 `fengarde-verify` keeps printing exactly what a PASS does and does not cover; a v1 package keeps verifying as
@@ -261,7 +266,7 @@ v1 with the current NOT COVERED text.
 | Extra bus traffic | `seal.leaves`: about 150 bytes per document; `seal.receipts`: about 100 bytes per leaf, batched per checkpoint **[estimate]** |
 | Log storage | 32 bytes per leaf plus tree nodes; about 32 MB/day at 1 M documents/day **[estimate]** |
 | Checkpoints | about 1,440/day/tenant at 60 s, a few hundred bytes each |
-| TSA (B) | about 1,440 requests/day/tenant; free TSAs carry no availability promise **[UNVERIFIED pricing]** |
+| TSA (B) | about 1,440 requests/day/tenant; since 2026-12-23 one an hour for the whole deployment (Amendment 4, answer 3); free TSAs carry no availability promise **[UNVERIFIED pricing]** |
 | Rekor (C) | same count; public service limits **[UNVERIFIED]** |
 | Object-lock storage (D) | checkpoints: negligible; sealed packages: package size x closed incidents |
 
@@ -1455,8 +1460,8 @@ wait on the bus and are sealed afterwards. The upgrade notes have to say it at t
 ## Amendment 4: copies of the newest state outside the store (proposed 2026-12-23)
 
 **Status:** proposed; nothing is built and no claim changes. Revised the same day after an independent review. The
-owner has answered four questions (at the end). One more is open; it concerns Part B only, so Part A can be built once
-this text is accepted. Code facts are for e0f2ec79.
+owner has answered five questions (at the end); none is open. The fifth replaces parts of decisions 2 and 3. Code facts
+are for e0f2ec79.
 
 ### In short
 
@@ -1784,7 +1789,7 @@ minute.
 that covers the package's checkpoint (or the newest one, if none does yet), the tenant's path in it, the checkpoint
 line it names, the consistency proof between the two checkpoints, and the token or entry. It holds everything the check
 needs. The verifier prints how many blocks are covered by a time, which time, and how many are newer. Without the file
-it says so and does not fail, as decided. It lies beside the package, not in it (open question).
+it says so and does not fail, as decided. It is a second file next to the package, not a part of it (answer 5).
 
 **With `--outside`** the verifier fails if a checkpoint in DIR contradicts the package (the same size with another
 root, or no consistency), and says "newer than the newest copy outside" if the bucket is not that far yet. How old the
@@ -1792,6 +1797,10 @@ newest copy is, and how long the longest pause between two copies was, it takes 
 bucket's own list** **[UNVERIFIED: format per product]**. The time inside a checkpoint comes from WS-10's clock, and a
 courier that was switched off sends everything afterwards. Without that list it prints "arrival time unknown", and no
 age and no pause. A pause can also mean that a tenant had no new entries.
+
+**The warning stays** (answer 5). WS-10 signs `store: local` also when a bucket is configured, because it signs before
+the object is there. So every package keeps "local, not write-once". Only when the verifier has checked DIR itself does
+it add the line "also found in the copy you downloaded".
 
 **An outage** changes nothing for sealing. The courier waits longer after each failure, at most an hour, and shows
 `behind` with the age. `checkpoints.jsonl` is never pruned, so it sends the newest line first and the rest after it. If
@@ -1831,7 +1840,7 @@ notes on Rekor and on eIDAS-qualified services (Decision 5) stay as they are.
 **The second half of WP-6,** sealed packages at incident close, is a separate step. It stores content with personal data
 for 365 days, needs the legal review, and adds nothing to the proof of the newest state.
 
-### Part C: steps, answers and the open question
+### Part C: steps and answers
 
 #### Steps, each its own PR
 
@@ -1840,8 +1849,8 @@ for 365 days, needs the legal review, and adds nothing to the proof of the newes
 | 1 | The pure parts, not used yet: "earlier state", which record counts (rows 9 to 14), putting a record into a file, with tests. `tail_record.py` moves to `services/shared/`, because the courier reads it too (it imports only `shared.sealing`) | new `services/shared/seal_state.py`, `tail_file.py`, the imports in `log_store.py` and in the tests that use `tail_record`, tests | S | #363 | 3 |
 | 2 | The rest of Part A except the list: writer thread, start, commands, health, metrics, fault layer, overlay, documentation, measured numbers. **Security review** | `sealer.py`, `log_store.py`, `service.py`, `main.py`, `accept_unsigned.py`, `fault_disk.py`, `infra/`, `INTERFACE.md`; new `tail_copy.py` | L | 1 | 3, 4 |
 | 3 | The list of lost entries (A6) | new `services/ws3-indexer/seal_lost.py` and its test | S | #363 | 1, 2, 4 |
-| 4 | The courier and object lock, `fengarde-verify --outside` (first half of WP-6). **Security review** | new `services/ws10-courier/`, new overlay, `tools/verify_evidence.py` | M | 1; the open question for what the verifier prints | 2, 3 |
-| 5 | Anchors, the proof file, RFC 3161 (WP-7) | courier, `evidence_seal.py`, `triage_api.py`, `verify_evidence.py` | M | 4, the open question, a library choice | 7 |
+| 4 | The courier and object lock, `fengarde-verify --outside` (first half of WP-6). **Security review** | new `services/ws10-courier/`, new overlay, `tools/verify_evidence.py` | M | 1 | 2, 3 |
+| 5 | Anchors, the proof file, RFC 3161 (WP-7) | courier, `evidence_seal.py`, `triage_api.py`, `verify_evidence.py` | M | 4, a library choice | 7 |
 | 6 | Rekor (WP-7) | courier, `verify_evidence.py` | S | 5, and the owner's word before any public entry | 7 |
 | 7 | Sealed packages at incident close (second half of WP-6) | WS-3, courier | M | 4, the legal question | 5, 6 |
 
@@ -1879,7 +1888,7 @@ before steps 4 and 5 of Amendment 2, because both change how a log is opened.
   stopped process from ending); that a full volume does not stop writing in place (not so on copy-on-write file
   systems). No Docker, no bucket and no outside service was used. Linux was not measured.
 
-#### Owner answers (2026-12-23)
+#### Owner answers (2026-12-23, the fifth on 2026-12-24)
 
 | | Question | Answer |
 |---|---|---|
@@ -1887,22 +1896,11 @@ before steps 4 and 5 of Amendment 2, because both change how a log is opened.
 | 2 | WS-10 starts and cannot read the copy. Start anyway? | **Refuse,** until it is mounted again or somebody declares it lost. Until then sealing stands still |
 | 3 | Timestamps and Rekor: how often? | **One hash an hour for the whole deployment.** This replaces option B's timestamp for every checkpoint of every tenant (about 1,440 a day and tenant) |
 | 4 | What does the next release wait for? | **Part A only (steps 1 to 3).** Step 4 is built at the same time. The release says that a host admin is not covered, and that Part A is off until it is set up |
+| 5 | Decision 3 puts the token and the Rekor entry into the evidence package, and decision 2 drops the storage warning once a bucket is configured. Keep that, or change it? | **Change both.** The proofs come as a second file next to the package; whoever passes a package on has to pass on two files, and without the second one the package still passes. Every package keeps the warning "local, not write-once", also with a bucket. Only somebody who has downloaded the bucket's content himself gets the line "also found in the copy you downloaded". |
 
-#### Open owner question
-
-**Two accepted decisions would change with Part B. Decision 3 puts the token and the Rekor entry into the evidence
-package. Decision 2 drops the storage warning once a bucket is configured. Keep that, or change it?**
-
-- (a) *Change both.* The proofs come as a second file next to the package. Whoever passes a package on has to pass on
-  two files; if the second one is missing, the verifier says so and the package still passes. And every package keeps
-  the warning "local, not write-once", also with a bucket. Only somebody who has downloaded the bucket's content
-  himself gets the line "also found in the copy you downloaded".
-- (b) *Keep both.* One file, and no warning for users with a bucket. But every `fengarde-verify` from before rejects
-  such a package, because it accepts only the parts it knows (`evidence_package.py:714`). A package exported before the
-  next hourly timestamp has none; only a new export does. And WS-10 would sign "is in the bucket" before it is there.
-
-Recommendation: (a). The answer is needed before step 5 and before the last part of step 4 (what the verifier
-prints). Part A does not wait for it.
+**Why answer 5:** a verifier accepts only the parts it knows (`evidence_package.py:714`), so every `fengarde-verify`
+from before would reject a package with a token in it. A package exported before the next hourly timestamp could never
+get one. And WS-10 would have signed "is in the bucket" before it was there.
 
 ## Owner sign-off checklist
 
