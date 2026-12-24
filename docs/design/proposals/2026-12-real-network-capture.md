@@ -6,6 +6,10 @@ machine of the [trials](../../reports/network-lab-trial-2026-12-24.md); when thi
 downloaded. Still open: the time of the capture, which waits for the control checks (section 9), and where the second
 copy of its files is kept (the report of the trials). No capture exists, and no claim changes with this note.
 
+**Recorded on 2026-12-24, after all of this was fixed:** the first attempt was complete
+([report](../../reports/network-recording-2026-12.md)). The owner decided that its files are public; they are kept in the
+repository, beside that report.
+
 **Changed on 2026-12-24, before any recording: it runs on a cloud machine, not on the owner's PC. See section 9.**
 Where an earlier section says Docker Desktop, the PC or "own lab", section 9 applies. No pass mark changed.
 
@@ -47,8 +51,8 @@ program runs at a time. Reading a packet file is a normal mode of both sensors, 
 way. The Hyper-V Windows lab VM is planned without a network adapter (the repo does not describe that yet). Setup B
 leaves that VM alone.
 
-**Downloads the owner would have to approve** (sizes, licences and maintainers from memory, **[UNVERIFIED]**; pin
-each image by digest before use):
+**Downloads the owner would have to approve.** The table was written from memory. The licences were looked up on
+2026-12-24, see below it:
 
 | Name | Source | Licence | Size |
 |---|---|---|---|
@@ -56,6 +60,21 @@ each image by digest before use):
 | `jasonish/suricata@sha256:d5a3a178…0bda2c3` (8.0.8, digest in `suricata_eve_real.json`) | Docker Hub, kept by a Suricata developer | GPL-2.0 | about 0.5 GB |
 | `nicolaka/netshoot` (`dig`, `nmap`, `tcpdump`) | Docker Hub, one maintainer | mixed, check first | about 0.5 GB |
 | a DNS server image (Unbound or BIND 9; image not chosen) | the project's own image if there is one | BSD or MPL-2.0 | under 0.2 GB |
+
+**Licences, read on 2026-12-24 in the projects' own repositories.** All four images were pulled together: 506 MB.
+
+| Program | Licence | Read in |
+|---|---|---|
+| Zeek 9.0.1 | BSD, three clauses | [`COPYING`](https://github.com/zeek/zeek/blob/v9.0.1/COPYING) |
+| Suricata 8.0.8 | GPL-2.0 | [`LICENSE`](https://github.com/OISF/suricata/blob/suricata-8.0.8/LICENSE) |
+| build files of the Suricata image | MIT | [`LICENSE.txt`](https://github.com/jasonish/docker-suricata/blob/main/LICENSE.txt) |
+| BIND 9.20.32 | MPL-2.0, some parts under other notices | [`COPYRIGHT`](https://github.com/isc-projects/bind9/blob/v9.20.32/COPYRIGHT) |
+| build files of netshoot 0.17 | Apache-2.0 | [`LICENSE`](https://github.com/nicolaka/netshoot/blob/v0.17/LICENSE) |
+| tcpdump 4.99.6, in netshoot | BSD | [`LICENSE`](https://github.com/the-tcpdump-group/tcpdump/blob/tcpdump-4.99.6/LICENSE) |
+
+An image also holds a Linux system and many other programs under their own licences; netshoot alone has dozens. Those were
+not looked up one by one, and no licence file was found for the build files of the BIND image. The lab only runs the
+images. FENGARDE does not ship them or any part of them.
 
 The two sensor images may still be on the machine from 2026-11-05. I ran no Docker command, so I did not look.
 
@@ -289,7 +308,16 @@ counts, and the rule that the first complete capture counts whatever it shows. *
 **How a pause is noticed.** A client that does a step more than 2 s late reports `FAILED`, and the run is incomplete.
 That covers only a pause that the machine's own clocks count, and only if a step was due in it. So the machine's
 clocks are read every few seconds beside the run, together with an outside clock, and both are compared before anybody
-looks at the sensor results. The recipe does not do this by itself yet.
+looks at the sensor results. *Added later on 2026-12-24, still before the first recording:* the recipe now does this
+itself (`lab/network/clockwatch.py`), and `check.py` calls a run incomplete if
+
+- two readings, taken every second, lie more than 3 s apart on any clock of the machine,
+- the wall clock or the boot clock moves more than 0.5 s against the monotonic clock,
+- the wall clock moves more than 2 s against the `Date` header of a public web server, read every 30 s, or
+- there is no usable outside reading before the first packet or after the last.
+
+These limits were fixed before any recording and make a run harder to complete, never easier. A pause of up to about
+3 s can still slip through; a client step more than 2 s late does not.
 
 **What it means for the evidence.** It is still our own lab: the same people wrote the plan, the reader and FENGARDE,
 and a rented machine makes it no more independent. The machine below it belongs to a provider, so nobody here can see
@@ -298,4 +326,5 @@ why it pauses. And such a recording says nothing about Docker Desktop.
 **To follow before the recording.** ADR-012 (amendment of 2026-12-23, "Own lab") says that a capture from the owner's
 lab is enough for the four claims, and gives the label without "cloud". It has to say that this includes the cloud
 lab. The grader prints its own label (`REAL_LABEL` in `eval/real/storyline_gate.py`) and has to follow too. Neither is
-changed here.
+changed here. *Done on 2026-12-24, before the first recording (pull request 390):* ADR-012 names the cloud lab, and the
+grader takes the label from the recording and refuses any other value.
