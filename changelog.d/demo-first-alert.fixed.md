@@ -8,3 +8,5 @@
   are off on purpose. In the shipped Compose files every service is on, so nothing needs to be set there.
 - `devkit-feeder`: the demo's brute-force burst carries the current time instead of June 2025, so the console can show
   its alert. Each start is a new burst with its own alert; `FEEDER_BASE_S` still fixes the date for a replay.
+- Console: a page opened while WS-3 is still starting asks again every 2 seconds instead of staying on a sign-in form
+  until it is reloaded. On an install without sign-in it then shows the console, on others the form stays.
