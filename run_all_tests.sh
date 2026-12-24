@@ -343,6 +343,9 @@ $PY services/shared/test_causal_keys.py || { fail=1; FAILED="${FAILED} ${LAST_HE
 echo
 echo "== shared sealing (ADR-013 WP-1: RFC 9162 Merkle log, CT reference roots, inclusion/consistency proofs, leaf encodings) =="; LAST_HEADER="== shared sealing (ADR-013 WP-1) =="
 $PY services/shared/test_sealing.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== shared seal state (ADR-013 Amendment 4: which of two tail records counts, an earlier state of the log, where a record goes) =="; LAST_HEADER="== shared seal state (ADR-013 Amendment 4) =="
+$PY services/shared/test_seal_state.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
 echo "== ws10 sealer core (ADR-013 WP-2a: append-only per-tenant log, checkpoint policy, tamper refusal at startup, crash repair) =="; LAST_HEADER="== ws10 sealer core (ADR-013 WP-2a) =="
 $PY services/ws10-sealer/test_sealer_core.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
