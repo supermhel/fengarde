@@ -35,7 +35,7 @@ from collections import defaultdict, deque
 from itertools import islice
 from typing import Iterator, Optional
 
-from shared.bus_groups import missing_groups
+from shared.bus_groups import all_off, declared_off, missing_groups
 from shared.log import get_logger
 
 _log = get_logger("shared.bus")
@@ -463,13 +463,23 @@ class _MemoryBus:
             if not q:
                 return 0
             cursors = self._cursors.get(topic, {})
-            if not cursors or missing_groups(topic, cursors, also_expected):
+            if missing_groups(topic, cursors, also_expected):
                 return 0
+            off = declared_off()
+            reading = {g: c for g, c in cursors.items() if g not in off}
+            if not reading:
+                if not all_off(topic, also_expected):
+                    return 0
+                k = len(q)
+                q.clear()
+                for group_key in cursors:
+                    cursors[group_key] = 0
+                return k
             entries = list(q)
             with self._pel_lock:
                 pending_by_group = {g: set(pel) for g, pel in self._pel.get(topic, {}).items()}
-            k = min(cursors.values())
-            for group_key, cursor in cursors.items():
+            k = min(reading.values())
+            for group_key, cursor in reading.items():
                 if k <= 0:
                     break
                 pending = pending_by_group.get(group_key, set())
@@ -487,8 +497,12 @@ class _MemoryBus:
             # k <= every cursor. A cursor that reaches 0 stays: the group is still
             # registered, as on Redis, and the next trim has to wait for it.
             for group_key in cursors:
-                cursors[group_key] -= k
+                cursors[group_key] = max(0, cursors[group_key] - k)    # a group that is off may lag behind k
         return k
+
+    def trim_stalled_by(self, topic) -> "list[str]":
+        """Nothing to tell here: the memory bus has no consumers that outlive a service."""
+        return []
 
 
 class _RedisBus:
@@ -873,6 +887,29 @@ class _RedisBus:
             return []  # the stream went away in between
         return missing_groups(topic, [g["name"] for g in groups], also_expected)
 
+    def trim_stalled_by(self, topic, idle_ms: int = 3_600_000) -> "list[str]":
+        """Registered groups that have messages left on ``topic`` while none of their
+        consumers has asked for anything for ``idle_ms``: typically a service that ran
+        once and was switched off. A running reader asks every few seconds. Groups in
+        ``BUS_GROUPS_OFF`` are left out, they hold nothing back."""
+        import redis  # cached import; needed for redis.exceptions below
+        try:
+            last = self.r.xrevrange(topic, count=1)
+            if not last:
+                return []
+            off = declared_off()
+            stalled = []
+            for g in self.r.xinfo_groups(topic):
+                if g["name"] in off:
+                    continue
+                if not (g["pending"] or _stream_id_lt(g["last-delivered-id"], last[0][0])):
+                    continue  # this group has finished everything
+                if all(c["idle"] >= idle_ms for c in self.r.xinfo_consumers(topic, g["name"])):
+                    stalled.append(g["name"])
+            return stalled
+        except redis.exceptions.ResponseError:
+            return []  # the stream or a group went away in between
+
     def trim_acked(self, topic, also_expected=()) -> int:
         """P0-5 (2026-07-21 audit): trim entries every consumer group has
         already finished with, so the stream doesn't retain acked history
@@ -897,6 +934,8 @@ class _RedisBus:
           - that group's own last-delivered id, if it has nothing pending
             (everything it's read so far is acked) -- entries at or before
             that are done for this group.
+        Groups named in ``BUS_GROUPS_OFF`` do not count; if that is every
+        expected group of the topic, all entries present are removed.
         A topic with ZERO consumer groups (nothing has ever consumed from
         it) is left untouched -- there is no "acked" boundary to compute,
         and trimming would risk dropping data before anyone has read it.
@@ -926,10 +965,20 @@ class _RedisBus:
             groups = self.r.xinfo_groups(topic)
         except redis.exceptions.ResponseError:
             return 0  # stream doesn't exist yet -> nothing to trim
-        if not groups:
-            return 0  # nobody has ever consumed this topic -- don't touch it
         if missing_groups(topic, [g.get("name") for g in groups if isinstance(g, dict)], also_expected):
             return 0  # a reader of this topic has not started yet -- don't touch it
+        # A group declared off (BUS_GROUPS_OFF) holds nothing back, also when it is
+        # still registered from an earlier run. The group itself is never deleted.
+        off = declared_off()
+        groups = [g for g in groups if not (isinstance(g, dict) and g.get("name") in off)]
+        if not groups:
+            if not all_off(topic, also_expected):
+                return 0  # nobody has ever consumed this topic -- don't touch it
+            # Every reader of this topic is switched off: what is there now may go.
+            last = self.r.xrevrange(topic, count=1)
+            if not last:
+                return 0
+            return int(self.r.xtrim(topic, minid=_next_stream_id(last[0][0]), approximate=False))
 
         safe_boundary = None  # smallest-so-far "everything before this is done"
         for g in groups:
@@ -1159,6 +1208,9 @@ class _RedisSentinelBus:
 
     def trim_blocked_by(self, topic, also_expected=()) -> "list[str]":
         return self._with_failover("trim_blocked_by", topic, also_expected)
+
+    def trim_stalled_by(self, topic) -> "list[str]":
+        return self._with_failover("trim_stalled_by", topic)
 
     def trim_acked(self, topic, also_expected=()) -> int:
         return self._with_failover("trim_acked", topic, also_expected)

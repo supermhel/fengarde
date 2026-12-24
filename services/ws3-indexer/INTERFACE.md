@@ -390,6 +390,8 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
 - `BUS_GROUPS_OFF` — consumer groups this installation does not run on purpose
   (comma-separated). The reaper deletes nothing from a topic until every group that
   `contracts/bus-topics.md` expects there is registered, and warns while one is missing.
+  A group named here is ignored, registered or not, and what it has not read is deleted; the
+  names are logged as a warning at start.
 - `REPORT_BACKEND` (template|http), `REPORT_BACKEND_TIMEOUT`,
   `FENGARDE_SEC_REPORT_URL` — incident-report backend seam (`reporting.py`).
 - `RATE_LIMIT_REQUESTS_PER_MIN` (default off / ≤0) — per-IP request rate cap.

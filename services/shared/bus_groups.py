@@ -36,8 +36,10 @@ EXPECTED_GROUPS: "dict[str, tuple[str, ...]]" = {
 #: clean-up itself (``also_expected``): WS-3 does when webhooks are configured.
 OPTIONAL_GROUPS = ("cg-webhook",)
 
-#: Comma-separated groups this installation does not run on purpose. Without it, the
-#: topics of a service that is switched off are kept (and the clean-up warns).
+#: Comma-separated groups this installation does not run on purpose. The clean-up
+#: neither waits for them nor keeps anything for them, even if they are registered
+#: from an earlier run: what they have not read is deleted. Without it, the topics of
+#: a service that is switched off are kept (and the clean-up warns).
 OFF_ENV = "BUS_GROUPS_OFF"
 
 
@@ -47,11 +49,21 @@ def declared_off() -> "set[str]":
 
 def unknown_off() -> "list[str]":
     """Names in ``BUS_GROUPS_OFF`` that no topic knows (a typing mistake has no effect)."""
-    known = {g for groups in EXPECTED_GROUPS.values() for g in groups}
+    known = {g for groups in EXPECTED_GROUPS.values() for g in groups} | set(OPTIONAL_GROUPS)
     return sorted(declared_off() - known)
+
+
+def expected_groups(topic: str, also_expected: Iterable[str] = ()) -> "tuple[str, ...]":
+    return (*EXPECTED_GROUPS.get(topic, ()), *also_expected)
+
+
+def all_off(topic: str, also_expected: Iterable[str] = ()) -> bool:
+    """True when ``topic`` has expected groups and every one of them is declared off."""
+    expected = expected_groups(topic, also_expected)
+    return bool(expected) and set(expected) <= declared_off()
 
 
 def missing_groups(topic: str, registered: Iterable[str], also_expected: Iterable[str] = ()) -> "list[str]":
     """Expected groups of ``topic`` that are neither registered nor declared off."""
     skip = set(registered) | declared_off()
-    return [g for g in (*EXPECTED_GROUPS.get(topic, ()), *also_expected) if g not in skip]
+    return [g for g in expected_groups(topic, also_expected) if g not in skip]

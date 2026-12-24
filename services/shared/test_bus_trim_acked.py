@@ -15,8 +15,10 @@ Run: BUS_BACKEND=redis python services/shared/test_bus_trim_acked.py
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -259,6 +261,118 @@ def test_group_declared_off_does_not_hold_the_topic():
             os.environ[bus_groups.OFF_ENV] = before
 
 
+@contextlib.contextmanager
+def _groups_off(value):
+    from shared import bus_groups
+    before = os.environ.get(bus_groups.OFF_ENV)
+    os.environ[bus_groups.OFF_ENV] = value
+    try:
+        yield
+    finally:
+        if before is None:
+            del os.environ[bus_groups.OFF_ENV]
+        else:
+            os.environ[bus_groups.OFF_ENV] = before
+
+
+def test_the_only_reader_declared_off_frees_the_topic():
+    """A topic whose only reader is off has no group at all; its messages may still go."""
+    for topic, group in (("seal.leaves", "cg-seal"), ("ai.requests", "cg-ai"),
+                         ("assets.updates", "cg-inventory")):
+        for name, bus in _buses_without_server():
+            for i in range(500):
+                bus.produce(topic, key="k", payload={"i": i})
+            bus.produce("t.unknown", key="k", payload={"i": 1})
+            check(bus.trim_acked(topic) == 0, f"{name}: {topic} must be kept while {group} is expected")
+            with _groups_off(group):
+                check(bus.trim_acked(topic) == 500, f"{name}: {topic} must be freed, {group} is off")
+                check(bus.trim_acked("t.unknown") == 0, f"{name}: a topic without expected groups stays")
+
+
+def test_group_declared_off_that_ran_before_holds_nothing_back():
+    """A service that ran once and was switched off leaves its group behind."""
+    for name, bus in _buses_without_server():
+        _finish(bus, "seal.leaves", "cg-seal")
+        for g in ("cg-index", "cg-correlate", "cg-entity"):
+            _finish(bus, "alerts", g)
+        for i in range(3):
+            bus.produce("seal.leaves", key="k", payload={"i": i})
+            bus.produce("alerts", key="k", payload={"i": i})
+        _finish(bus, "alerts", "cg-index")
+        _finish(bus, "alerts", "cg-entity")
+        check(bus.trim_acked("seal.leaves") == 0, f"{name}: the old cg-seal group holds its topic")
+        check(bus.trim_acked("alerts") == 0, f"{name}: the old cg-correlate group holds alerts")
+        with _groups_off("cg-seal,cg-correlate"):
+            check(bus.trim_acked("seal.leaves") == 3, f"{name}: cg-seal is off, its topic is freed")
+            check(bus.trim_acked("alerts") == 3, f"{name}: cg-correlate is off, alerts is freed")
+        # The group is still there and goes on with what comes next.
+        bus.produce("seal.leaves", key="k", payload={"i": 9})
+        check(_finish(bus, "seal.leaves", "cg-seal") == [{"i": 9}], f"{name}: the group must not be deleted")
+
+
+def test_reaper_warns_about_a_group_nobody_reads_with():
+    """Registered, messages waiting, no read for an hour: a warning. Not while it reads."""
+    sys.path.insert(0, str(SERVICES.parent / "tools"))
+    from fake_redis_streams import FakeRedis, redis, redis_bus
+    if redis is None:
+        return
+    from shared.runner import start_stream_reaper
+    server = FakeRedis()
+    bus = redis_bus(server)
+    _finish(bus, "seal.leaves", "cg-seal")
+    bus.produce("seal.leaves", key="k", payload={"i": 1})
+    check(bus.trim_stalled_by("seal.leaves") == [], "a group read just now is not reported")
+    server.advance(3_600_001)
+    check(bus.trim_stalled_by("seal.leaves") == ["cg-seal"], "unread for over an hour must be reported")
+    with _groups_off("cg-seal"):
+        check(bus.trim_stalled_by("seal.leaves") == [], "a group that is off is not reported")
+    lines, stop = [], threading.Event()
+
+    class Log:
+        info = staticmethod(lambda msg, **kw: None)
+        warn = staticmethod(lambda msg, **kw: lines.append(kw))
+
+    t = start_stream_reaper(bus, Log(), stop, ["seal.leaves"], interval_s=0.01)
+    end = time.monotonic() + 5
+    while not lines and time.monotonic() < end:
+        time.sleep(0.005)
+    stop.set()
+    t.join(timeout=5)
+    check(bool(lines) and lines[0].get("group") == "cg-seal", f"the loop must warn, got {lines[:2]}")
+    _finish(bus, "seal.leaves", "cg-seal")
+    server.advance(3_600_001)
+    check(bus.trim_stalled_by("seal.leaves") == [], "nothing waiting: nothing to report")
+
+
+def test_start_names_the_ignored_groups_as_a_warning():
+    from shared.runner import start_stream_reaper
+    lines, stop = [], threading.Event()
+
+    class Log:
+        info = staticmethod(lambda msg, **kw: None)
+        warn = staticmethod(lambda msg, **kw: lines.append(kw))
+
+    stop.set()
+    with _groups_off("cg-seal,cg-webhook"):
+        start_stream_reaper(_MemoryBus(), Log(), stop, ["alerts"], interval_s=60).join(timeout=5)
+    check([kw.get("groups") for kw in lines] == [["cg-seal", "cg-webhook"]],
+          f"one warning naming the ignored groups, cg-webhook is a known name, got {lines}")
+
+
+def _ws3_topics_not_in(source, contract_topics):
+    """Topics WS-3 consumes (its ``TOPICS`` list) that the contract's main table lacks."""
+    import ast
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "TOPICS":
+            return set(ast.literal_eval(node.value)) - contract_topics
+    return {"<no TOPICS list found>"}
+
+
+def test_a_topic_only_ws3_knows_is_noticed():
+    check(_ws3_topics_not_in('TOPICS = ["alerts",  # c\n          "new.topic"]', {"alerts"}) == {"new.topic"},
+          "a topic that only WS-3's TOPICS has must be named")
+
+
 def test_real_redis_waits_for_an_expected_group():
     """The same on a real server, on a topic of its own (never on a live stack's `alerts`)."""
     from shared import bus_groups
@@ -294,13 +408,15 @@ def test_table_matches_contract_and_code():
     # Topics of the contract's main table that a group reads must all be there.
     topics = set(re.findall(r"^\| `([a-z.]+)`\s*\|", text.split("## Topics", 1)[1].split("\n## ", 1)[0], re.M))
     check(topics == set(rows), f"topics without a row in the group table (or the other way round): {topics ^ set(rows)}")
+    ws3 = (SERVICES / "ws3-indexer" / "main.py").read_text(encoding="utf-8")
+    unlisted = _ws3_topics_not_in(ws3, topics)
+    check(not unlisted, f"WS-3 reads topics the contract's main table does not have: {unlisted}")
     known = {g for groups in rows.values() for g in groups} | set(bus_groups.OPTIONAL_GROUPS)
     for path in SERVICES.rglob("*.py"):
         if path.name.startswith(("test_", "demo_")) or "node_modules" in path.parts:
             continue
         for group in re.findall(r"""["'](cg-[a-z-]+)["']""", path.read_text(encoding="utf-8")):
             check(group in known or group == "cg-default", f"{path.name} uses {group}, which the table does not know")
-    ws3 = (SERVICES / "ws3-indexer" / "main.py").read_text(encoding="utf-8")
     reaped = set(re.findall(r'"([a-z.]+)"', ws3.split("_ALL_BUS_TOPICS = [", 1)[1].split("]", 1)[0]))
     # seal.catchup carries an operator's one-shot command and is not on the timer.
     check(reaped == set(rows) - {"seal.catchup"}, f"WS-3's clean-up list and the table differ: {reaped ^ set(rows)}")
@@ -362,7 +478,10 @@ def main():
     test_memory_bus_trim_acked_is_noop()
     for test in (test_every_contract_topic_waits_for_its_late_group, test_group_registers_on_an_empty_topic,
                  test_group_declared_off_does_not_hold_the_topic, test_table_matches_contract_and_code,
-                 test_reaper_warns_about_a_group_that_stays_away):
+                 test_reaper_warns_about_a_group_that_stays_away, test_the_only_reader_declared_off_frees_the_topic,
+                 test_group_declared_off_that_ran_before_holds_nothing_back,
+                 test_reaper_warns_about_a_group_nobody_reads_with, test_start_names_the_ignored_groups_as_a_warning,
+                 test_a_topic_only_ws3_knows_is_noticed):
         try:
             test()
         except Exception as exc:  # noqa: BLE001 -- one broken case must not hide the others

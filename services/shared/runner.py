@@ -1252,7 +1252,10 @@ def start_stream_reaper(bus, log, shutdown: threading.Event, topics: "list[str]"
     A service that is switched off therefore keeps its topics, and Redis grows. From
     the second pass in a row on, the loop logs a warning that names the topic and the
     missing groups (one pass is a normal start). Start the service, or name its group
-    in ``BUS_GROUPS_OFF`` if it is off on purpose.
+    in ``BUS_GROUPS_OFF`` if it is off on purpose. A service that ran before and left
+    its group behind is warned about when messages are waiting and no consumer of the
+    group has asked for any for an hour (``trim_stalled_by``). Groups named as off are
+    logged as a warning at start: what they have not read is deleted.
 
     ``.deadletter`` topics are excluded here -- they're an operator-facing
     inspection queue (``tools/dlq_peek.py``), not a normal processing topic, and
@@ -1273,12 +1276,14 @@ def start_stream_reaper(bus, log, shutdown: threading.Event, topics: "list[str]"
     also = also_expected or {}
     off, unknown = bus_groups.declared_off(), bus_groups.unknown_off()
     if off:
-        log.info("stream clean-up does not wait for these groups", groups=sorted(off), setting=bus_groups.OFF_ENV)
+        log.warn("stream clean-up ignores these groups: messages they have not read are deleted",
+                 groups=sorted(off), setting=bus_groups.OFF_ENV)
     if unknown:
         log.warn("unknown group names in the setting have no effect", setting=bus_groups.OFF_ENV, unknown=unknown)
 
     def _loop():
         waiting: "set[str]" = set()     # topics an expected group was missing on in the last pass
+        idle: "set[tuple[str, str]]" = set()    # (topic, group) with nobody reading in the last pass
         while not shutdown.is_set():
             for topic in reap_topics:
                 try:
@@ -1291,6 +1296,14 @@ def start_stream_reaper(bus, log, shutdown: threading.Event, topics: "list[str]"
                         waiting.add(topic)
                         continue
                     waiting.discard(topic)
+                    stalled = {(topic, group) for group in bus.trim_stalled_by(topic)}
+                    for _, group in sorted(stalled):
+                        if (topic, group) in idle:
+                            log.warn("stream is kept and grows: a consumer group has messages waiting and nobody "
+                                     "has read with it for an hour. Start its service, or name the group in "
+                                     "BUS_GROUPS_OFF if it is off on purpose", topic=topic, group=group)
+                    idle.difference_update({p for p in idle if p[0] == topic} - stalled)
+                    idle.update(stalled)
                     trimmed = bus.trim_acked(topic, also.get(topic, ()))
                     if trimmed:
                         log.info("trimmed acked stream entries",

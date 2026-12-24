@@ -202,10 +202,15 @@ here in the same change.
 configured later starts with the alerts that are still on the stream. `seal.catchup` is not on
 WS-3's clean-up list: it only carries what an operator's catch-up command puts there.
 
-**A service that is switched off keeps its topics.** Nothing is deleted from them, Redis grows, and
-from its second pass on WS-3's clean-up (every 5 minutes) logs a warning that names the topic and the
-missing group. Start the service, or name its group in `BUS_GROUPS_OFF` (comma-separated, on WS-3) if
-it is off on purpose. A service that comes back later does not get what was deleted in the meantime.
+**A service that is switched off keeps its topics.** What it has not read is not deleted, Redis
+grows, and WS-3's clean-up (every 5 minutes) logs a warning that names the topic and the group: from
+its second pass on if the group was never registered; if it ran before and left its group behind,
+once messages are waiting and no consumer of the group has asked for any for an hour. Start the
+service, or name its group in `BUS_GROUPS_OFF` (comma-separated, on WS-3) if it is off on purpose.
+The clean-up then ignores that group, registered or not (it does not delete the group), and WS-3 logs
+the ignored groups as a warning when it starts. Name only groups that are really off: a running
+service whose group is named loses what it has not read yet. A service that comes back later does not
+get what was deleted in the meantime.
 
 ## Dev adapter
 
