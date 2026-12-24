@@ -21,7 +21,7 @@ event's normalized and scored copies are two). It keeps its tree and checkpoints
 however long it runs: about 20 MiB per tenant for its dedupe window (`services/ws10-sealer/INTERFACE.md`, Capacity;
 measured with `tracemalloc` in `test_tile_store.py`). What grows is the `seal-log` volume, roughly 550 to 900 bytes per leaf as measured
 at 100,000 leaves (about 1 GB a day or more at 10 events/s **[estimate]**), and the time it needs to vouch after a start:
-it takes leaves at once, but signs nothing until a background verify has re-read every leaf and recomputed the
+it takes leaves at once, but signs no checkpoint until a background verify has re-read every leaf and recomputed the
 per-document map, about 240 s of CPU per million leaves at 100,000 leaves on a development laptop, more for a larger log
 (at 10 events/s about 3.5 hours after a month and at least 1.75 days after a year **[estimate]**; `docs/guides/sizing.md`,
 "Sealing"); `/metrics` shows the progress. Only tenants on the
