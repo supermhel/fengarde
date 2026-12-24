@@ -289,6 +289,12 @@ echo
 echo "== ws6 bus supervisor (R3-1): dead consumer restarted with capped back-off, /health down meanwhile, give-up exits =="; LAST_HEADER="== ws6 bus supervisor (R3-1) =="
 $PY services/ws6-inventory/test_bus_supervisor.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws6 bus stall (D4): hung consumer -> /health 503 then exit; quiet and slow are not hangs =="; LAST_HEADER="== ws6 bus stall (D4): hung consumer -> /health 503 then exit; quiet and slow are not hangs =="
+$PY services/ws6-inventory/test_bus_stall.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== ws6 tenant allow-list (C15): unlisted tenants refused on assets.updates =="; LAST_HEADER="== ws6 tenant allow-list (C15): unlisted tenants refused on assets.updates =="
+$PY services/ws6-inventory/test_tenant_allowlist_gate.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== M4.2 RBAC: users/sessions/roles (unit) =="; LAST_HEADER="== M4.2 RBAC: users/sessions/roles (unit) =="
 $PY services/shared/test_rbac.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -310,6 +316,9 @@ echo
 echo "== M4.3 versioned REST API: GET /alerts, /events, /rules (+/api/v1 aliases), spec-vs-code =="; LAST_HEADER="== M4.3 versioned REST API: GET /alerts, /events, /rules (+/api/v1 aliases), spec-vs-code =="
 $PY services/ws3-indexer/test_api_v1.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== WS-3 routes vs contracts/triage-api.yaml, both directions (in memory, no network) =="; LAST_HEADER="== WS-3 routes vs contracts/triage-api.yaml, both directions (in memory, no network) =="
+$PY services/ws3-indexer/test_route_contract.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== Design-C (2026-07-29 audit): list_alerts actor/src_ip manual correlation filters =="; LAST_HEADER="== Design-C (2026-07-29 audit): list_alerts actor/src_ip manual correlation filters =="
 $PY services/ws3-indexer/test_list_alerts_correlation.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -328,12 +337,21 @@ $PY services/ws3-indexer/test_router.py || { fail=1; FAILED="${FAILED} ${LAST_HE
 echo
 echo "== shared runner =="; LAST_HEADER="== shared runner =="
 $PY services/shared/test_runner.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== a requeued dead letter reaches the consumer that failed (dlq_peek, runner, ws3) =="; LAST_HEADER="== requeued dead letters =="
+$PY tools/test_dlq_peek.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== a dependency that is down uses up no redeliveries (runner, bus) =="; LAST_HEADER="== dependency outage =="
+$PY services/shared/test_dependency_outage.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== an OpenSearch outage makes no dead letters of valid messages (ws3) =="; LAST_HEADER="== store outage =="
+$PY services/ws3-indexer/test_store_outage.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== gate concurrency: every port-binding suite passes with two copies at once (OS-assigned ports, no fixed-port collision) =="; LAST_HEADER="== gate concurrency =="
 $PY tools/test_gate_concurrency.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== shared runner P1-8 remainder: XACK batching in the real consume loop =="; LAST_HEADER="== shared runner P1-8 remainder: XACK batching in the real consume loop =="
 $PY services/shared/test_ack_batching.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== shared runner acknowledgement through serve(), no spy (RedisBus half runs in CI redis-integration) =="; LAST_HEADER="== shared runner acknowledgement through serve() =="
+$PY services/shared/test_ack_daemon_path.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== shared envelope v1 (M1) =="; LAST_HEADER="== shared envelope v1 (M1) =="
 $PY services/shared/test_envelope.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -809,6 +827,11 @@ echo
 echo "== action-pin gate: every workflow SHA-pinned, incl. workflows with no pull_request trigger =="; LAST_HEADER="== action-pin gate: every workflow SHA-pinned, incl. workflows with no pull_request trigger =="
 $PY tools/test_verify_action_pins.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/verify_action_pins.py --offline || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+
+# == roadmap D13/D14: the nightly rule-health and determinism checks can go red; corpus pins ==
+echo
+echo "== D13/D14: nightly checks can go red (rule health, determinism, corpus pin) =="; LAST_HEADER="== D13/D14: nightly checks can go red =="
+$PY tools/test_nightly_checks.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
 # == Detection quality canary (docs/guides/detection-quality.md): engine-vs-labels ==
 echo

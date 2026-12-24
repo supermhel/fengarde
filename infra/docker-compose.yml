@@ -226,6 +226,9 @@ services:
       - FENGARDE_TENANTS=${FENGARDE_TENANTS:-}
       - FENGARDE_TENANTS_FILE=${FENGARDE_TENANTS_FILE:-}
       - FENGARDE_TENANT_DEADLETTER_MAX=${FENGARDE_TENANT_DEADLETTER_MAX:-}
+      # Hours after which a message OpenSearch refuses goes to the dead letters although others are
+      # written (empty = 1, 0 = never; services/ws3-indexer/INTERFACE.md).
+      - BUS_REFUSED_MAX_WAIT_HOURS=${BUS_REFUSED_MAX_WAIT_HOURS:-}
       # ADR-013 WP-3: publish a seal.leaves message per stored event/alert for ws10-sealer
       # (1 = on, the default here and in the homelab overlay; 0 = off). ws10 keeps its tree on
       # disk, so its memory stays flat; its disk and its time to vouch after a start grow with the
@@ -416,7 +419,8 @@ services:
     # not be reachable from the LAN out of the box. Publish on 0.0.0.0 explicitly
     # only after setting a key (see SECURITY.md).
     ports: ["127.0.0.1:8000:8000"]
-    volumes: ["inventory-data:/data"]
+    # tenants-config: the tenant allow-list file, read by the bus consumer (below).
+    volumes: ["inventory-data:/data", "tenants-config:/app/contracts/tenants:ro"]
     depends_on: { redis: { condition: service_healthy } }
     # R3-19: bus-consumer health (INVENTORY_BUS_HEALTH_PORT, default 8006) is the
     # live liveness signal -- the consumer daemon thread can die while the HTTP
@@ -449,6 +453,14 @@ services:
       # new-device path end to end, which needs 0 to observe a sighting without
       # waiting out the default hour.
       - INVENTORY_BASELINE_SECONDS=${INVENTORY_BASELINE_SECONDS:-3600}
+      # Seconds without progress before a hung bus consumer shows on /health; the process exits
+      # after twice that (empty = 120, 0 = off).
+      - INVENTORY_BUS_STALL_S=${INVENTORY_BUS_STALL_S:-}
+      # Tenant allow-list for assets.updates, same variables and order as ws3-indexer.
+      # Enforced only when a list is configured (services/ws6-inventory/INTERFACE.md).
+      - FENGARDE_TENANTS=${FENGARDE_TENANTS:-}
+      - FENGARDE_TENANTS_FILE=${FENGARDE_TENANTS_FILE:-}
+      - FENGARDE_TENANT_DEADLETTER_MAX=${FENGARDE_TENANT_DEADLETTER_MAX:-}
 
   ws7-dashboard:
     build: { context: .., dockerfile: services/ws7-dashboard/Dockerfile }
