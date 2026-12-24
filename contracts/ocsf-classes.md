@@ -70,7 +70,7 @@ Single activities in classes that otherwise match upstream:
 | `6005/2` | Write | Update |
 | `6005/3` | Update | Connect |
 | `6005/4` | Delete | Query |
-| `6005/5` | Privileged Op (create user / grant / revoke / alter) | Write |
+| `6005/5` | Privileged Op (create user / grant / revoke / set role / alter, except a plain change of structure) | Write |
 
 Base event: OCSF 1.10.0 recommends `status_id`. FENGARDE does not emit it; the outcome is the `status` string
 (Success / Failure / Unknown) only.
