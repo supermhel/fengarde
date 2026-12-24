@@ -60,6 +60,8 @@ class TestOpcUaAuditParser(unittest.TestCase):
                                     "clientUserId": "unknown", "status": False}))
         self.assertEqual(event["class_uid"], 3002)
         self.assertEqual(event["status"], "Failure")
+        self.assertEqual(event["activity_id"], 99)  # not a logon
+        self.assertEqual(validate(event), [])
 
     def test_write_event_is_api_activity_update(self):
         event = PARSER.parse(_raw({

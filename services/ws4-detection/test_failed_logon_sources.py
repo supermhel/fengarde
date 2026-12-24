@@ -42,7 +42,7 @@ BY_ACCOUNT = "d83b71c3-93eb-439f-86f9-5985ebcc38cb"
 SOURCELESS = "8c2f5a91-4d16-4e8b-9c3a-1f6b2e7d5a83"
 STUFFING_SLOW = "9cfa2df1-e480-4260-aefb-0e7a1701bb43"
 STUFFING = "4f8a2c61-9e3d-4b57-8a1c-6d2e5f7a8b90"
-SPRAY = "8c2f6a14-3d97-4e05-b1a8-7f4d9c0e5b26"
+SPRAY_BY_SOURCE = SPRAY = "8c2f6a14-3d97-4e05-b1a8-7f4d9c0e5b26"
 NETDEVICE = "a569d240-70e1-492e-9020-e5dd518d7ed7"
 COMMON = (BRUTE, BY_ACCOUNT, SOURCELESS, STUFFING_SLOW, STUFFING, SPRAY)
 FAILED_LOGON_RULES = set(COMMON) | {NETDEVICE}
@@ -60,7 +60,9 @@ def check(cond, msg):
 def cloudtrail(t, user, ip, failed):
     return {"eventName": "ConsoleLogin", "eventSource": "signin.amazonaws.com",
             "eventTime": t.strftime("%Y-%m-%dT%H:%M:%SZ"), "sourceIPAddress": ip,
-            "userIdentity": {"type": "IAMUser", "arn": f"arn:aws:iam::123456789012:user/{user}"},
+            # AWS's record of a failed sign-in has no arn (a successful one has)
+            "userIdentity": {"type": "IAMUser", "accountId": "123456789012", "userName": user,
+                             **({} if failed else {"arn": f"arn:aws:iam::123456789012:user/{user}"})},
             "responseElements": {"ConsoleLogin": "Failure" if failed else "Success"}}, {}
 
 
@@ -80,12 +82,11 @@ def opcua(t, user, ip, failed):
 SOURCES = {"cloudtrail": cloudtrail, "n8n_audit": n8n, "opcua_audit": opcua}
 
 
-def event(source, make, i, user, ip, failed, meta=None):
+def event(source, make, i, user, ip, failed):
     t = T0 + timedelta(seconds=i)
-    raw, extra = make(t, user, ip, failed)
+    raw, _ = make(t, user, ip, failed)
     payload = {"source_type": source, "raw": raw, "ingest_id": f"{source}-{i}",
-               "meta": {**extra, **(meta or {}), "received_at": int(t.timestamp()),
-                        "ingest_id": f"{source}-{i}"}}
+               "meta": {"received_at": int(t.timestamp()), "ingest_id": f"{source}-{i}"}}
     ev, errors = ws2.normalize_one(payload)
     assert ev is not None, f"{source}: {errors}"
     return ev
@@ -99,8 +100,8 @@ def fired(events) -> set:
     return out
 
 
-def burst(source, n, *, failed=True, users=1, ip="203.0.113.7", meta=None):
-    return [event(source, SOURCES[source], i, f"user{i % users}@example.com", ip, failed, meta)
+def burst(source, n, *, failed=True, users=1, ip="203.0.113.7"):
+    return [event(source, SOURCES[source], i, f"user{i % users}@example.com", ip, failed)
             for i in range(n)]
 
 
@@ -114,20 +115,58 @@ def test_bursts():
         check(not got, f"{source}: 9 failures are below every threshold, yet raised {got}")
         got = fired(burst(source, 60, failed=False))
         check(not got & FAILED_LOGON_RULES, f"{source}: successful logons raised {got}")
+        got = fired(burst(source, 9, users=9, failed=False))
+        check(not got & FAILED_LOGON_RULES, f"{source}: 9 accounts logging on from one address raised {got}")
 
 
 def test_n8n_without_an_address():
-    host = {"host": "n8n-prod-1"}
-    got = fired(burst("n8n_audit", 5, users=5, ip=None, meta=host))
-    check(got == {SOURCELESS}, f"n8n, no address, 5 accounts on one host raised {got}")
-    got = fired(burst("n8n_audit", 4, users=4, ip=None, meta=host))
-    check(not got, f"n8n, no address, 4 accounts raised {got}")
-    got = fired(burst("n8n_audit", 5, users=5, ip=None, meta=host, failed=False))
-    check(not got, f"n8n, no address, successful logons raised {got}")
     got = fired(burst("n8n_audit", 10, ip=None))
-    check(got == {BY_ACCOUNT}, f"n8n, no address and no host, one account raised {got}")
+    check(got == {BY_ACCOUNT}, f"n8n, no address, one account raised {got}")
+    got = fired(burst("n8n_audit", 9, users=9, ip=None))
+    check(not got, f"n8n, no address, 9 accounts raised {got}")
     ev = burst("n8n_audit", 1, ip=None)[0]
-    check("src_endpoint" not in ev, f"no host was reported, yet one was written: {ev.get('src_endpoint')}")
+    check("src_endpoint" not in ev, f"no address was recorded, yet one was written: {ev.get('src_endpoint')}")
+
+
+def test_cloudtrail_names():
+    """AWS's record of a failed IAM sign-in carries userName and accountId, no arn."""
+    got = fired(burst("cloudtrail", 9, users=9))
+    check(got == {SPRAY_BY_SOURCE}, f"9 users sprayed from one address raised {got}")
+    honest = [event("cloudtrail", cloudtrail, i, f"employee{i}", f"203.0.113.{10 + i}", True) for i in range(8)]
+    got = fired(honest)
+    check(not got, f"8 employees, one typo each, raised {got}")
+
+    def name(identity):
+        raw = cloudtrail(T0, "bob", "203.0.113.7", True)[0]
+        ev, errors = ws2.normalize_one({"source_type": "cloudtrail", "raw": {**raw, "userIdentity": identity},
+                                        "meta": {}})
+        assert ev is not None, errors
+        return (ev.get("actor") or {}).get("user", {}).get("name")
+
+    account = "123456789012"
+    arn = f"arn:aws:iam::{account}:user/team/bob"
+    check(name({"type": "IAMUser", "arn": arn, "accountId": account, "userName": "bob"}) == arn, "arn wins")
+    check(name({"type": "IAMUser", "accountId": account, "userName": "bob"})
+          == f"arn:aws:iam::{account}:user/bob", "the user's ARN is built")
+    check(name({"type": "IAMUser", "accountId": account, "userName": "HIDDEN_DUE_TO_SECURITY_REASONS"}) is None,
+          "a hidden user name names nobody")
+    check(name({"type": "AWSAccount", "accountId": account}) == account, "no user name: the account id")
+
+
+def test_opcua_certificate_errors():
+    """An expired certificate retried every 6 seconds is not a brute force."""
+    events = []
+    for i in range(20):
+        t = T0 + timedelta(seconds=6 * i)
+        raw = {"eventType": "AuditCertificateExpiredEventType", "clientUserId": "hmi-1",
+               "clientAddress": "203.0.113.7", "serverId": "plc-1", "status": False,
+               "time": int(t.timestamp() * 1000)}
+        ev, errors = ws2.normalize_one({"source_type": "opcua_audit", "raw": raw,
+                                        "meta": {"ingest_id": f"cert-{i}"}})
+        assert ev is not None, errors
+        events.append(ev)
+    got = fired(events)
+    check(not got, f"20 certificate errors raised {got}")
 
 
 # -- every parser ----------------------------------------------------------------------------------
@@ -183,6 +222,8 @@ def test_every_parser():
 if __name__ == "__main__":
     test_bursts()
     test_n8n_without_an_address()
+    test_cloudtrail_names()
+    test_opcua_certificate_errors()
     test_every_parser()
     for line in FAILS:
         print("FAIL:", line)

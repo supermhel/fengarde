@@ -100,6 +100,7 @@ POST_SNAPSHOT_RULES = (
 # rules now count CloudTrail console failures, so this step raises credential stuffing. A new case would change the set
 # the committed model results are keyed to, so the builder treats the step as it was measured (no alert). Consequence,
 # stated plainly: the triage evaluation does not cover this alert. Same way out as POST_SNAPSHOT_RULES.
+# Its "why" in labelled_cases.json still reads "no rule fired": the committed results hash that file byte for byte.
 POST_SNAPSHOT_STEPS = frozenset({("twin-cloud_iam_abuse", "console_stuffing")})
 # S6 (2026-12, #270): live events name OCSF 1.10.0; the committed real-model results were measured on events that
 # said 1.1.0, so the STORED eval payload keeps that one string. Only metadata.version, only in the stored payload:

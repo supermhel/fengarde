@@ -33,7 +33,7 @@ Kernel / Process (1002): `1` Launch, `2` Privilege Use, `3` Service Install (win
 `4` Log Cleared, `5` Process Access, `6` Script (PowerShell 4104/4103/800). Project-local ids, not OCSF's Process Activity ids;
 `3` is shared by two meanings, so a rule on activity 3 must also select a field only one of them sets (as
 win_service_installed_suspicious_path does with `unmapped.service.suspicious_path`).
-Authentication (3002): `1` Logon, `2` Logoff, `3` Auth Ticket, `4` Failure
+Authentication (3002): `1` Logon, `2` Logoff, `3` Auth Ticket, `4` Failure, `99` Other (a rejected OPC UA certificate; not a logon)
 Account Change (3003): `1` Create, `2` Enable, `3` Password Change (reserved: no parser emits it), `4` Delete, `5` Privilege Grant, `6` Directory Object Modified (5136, 2026-10-20)
 Network Activity (4001): `1` Open (a new device on the network), `2` Close (a finished flow), `6` Deny (firewall) / Traffic (Modbus frames), `7` Accept, `99` Other (sensor alerts)
 DNS Activity (4002): `1` Query, `2` Response

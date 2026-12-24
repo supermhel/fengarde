@@ -108,6 +108,8 @@ class OpcUaAuditParser(Parser):
             activity_id = 1
             severity_id = SEV_INFO if status_ok else SEV_HIGH
         if event_type in _CERT_EVENTS:
+            if not status_ok:
+                activity_id = 99  # Other: a rejected certificate (often an expired one, retried) is not a failed logon
             severity_id = SEV_HIGH if not status_ok else SEV_MEDIUM
 
         message = f"OPC UA {event_type} for {user or 'unknown client'} on {server_id or 'server'}"
