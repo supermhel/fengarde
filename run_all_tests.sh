@@ -344,6 +344,9 @@ echo
 echo "== shared runner P1-8 remainder: XACK batching in the real consume loop =="; LAST_HEADER="== shared runner P1-8 remainder: XACK batching in the real consume loop =="
 $PY services/shared/test_ack_batching.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== shared runner acknowledgement through serve(), no spy (RedisBus half runs in CI redis-integration) =="; LAST_HEADER="== shared runner acknowledgement through serve() =="
+$PY services/shared/test_ack_daemon_path.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== shared envelope v1 (M1) =="; LAST_HEADER="== shared envelope v1 (M1) =="
 $PY services/shared/test_envelope.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
