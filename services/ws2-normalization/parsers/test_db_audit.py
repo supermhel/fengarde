@@ -223,12 +223,13 @@ class TestDbAuditParser(unittest.TestCase):
             """select --/*!'*/; set role admin\"""",                  # mixed
         )
         readings = db_audit._READINGS
-        self.assertEqual(len(only_one), len(readings))
         for i, op in enumerate(only_one):
             with self.subTest(reading=i, op=op):
                 self.assertTrue(_switches_role(op))
                 with mock.patch.object(db_audit, "_READINGS", readings[:i] + readings[i + 1:]):
                     self.assertFalse(_switches_role(op))
+
+        self.assertEqual(len(only_one), len(readings), "a new reading needs its own statement above")
 
     def test_a_quoted_setting_name_or_session_authorization_setting_alerts(self):
         for op in ('SET "role" TO \'admin\'', "SET session_authorization = 'bob'",
@@ -237,24 +238,42 @@ class TestDbAuditParser(unittest.TestCase):
                 self.assertIn(PRIV_RULE, _detect(op)[1])
         self.assertNotIn(PRIV_RULE, _detect("SET session_authorization TO DEFAULT")[1])
 
-    def test_the_longest_statement_that_is_read_stays_fast(self):
-        start = "set role none;/**/ #\n-- \n\\ [] $$$$ q'!!' '' \"\" ``;"   # every reading differs
-        for unit in ("x;", "; ", ";", "#\n", "[;]", "$$;", "]]"):
-            op = (start + unit * db_audit._MAX_READ)[:db_audit._MAX_READ]
-            with self.subTest(unit=unit):
-                began = time.perf_counter()
-                db_audit._by_statement(op)
-                self.assertLess(time.perf_counter() - began, 5.0)     # about 0.25 s on a laptop
+    def test_the_longest_statements_that_are_read_stay_fast(self):
+        differ = "set role none;/**/ #\n-- \n\\ [] $$$$ q'!!' '' \"\" ``;"   # every reading differs
+        cases = [(differ, unit, db_audit._MAX_ROLE_READ) for unit in ("(,-", "];,", ";1(", "a-))", "; ", "#\n")]
+        cases += [("alter table t add a int,", unit, db_audit._MAX_READ) for unit in (");", "-;.", ";((", ";;-", "a,")]
+        for start, unit, limit in cases:
+            op = (start + unit * limit)[:limit]
+            with self.subTest(unit=unit, limit=limit):
+                times = []
+                for _ in range(5):
+                    began = time.perf_counter()
+                    db_audit._by_statement(op)
+                    times.append(time.perf_counter() - began)
+                self.assertLess(min(times), 0.1)     # about 0.01 s on a laptop
+
+    def test_ordinary_role_statements_are_far_below_the_length_that_is_read(self):
+        for op in ('set local role "reporting_readonly_eu_central_1";',
+                   "set session authorization 'svc_batch_settlement'@'10.20.30.%';",
+                   "set role none", "reset role", "set session authorization default"):
+            self.assertLess(len(op), db_audit._MAX_ROLE_READ // 4)
+        for op in ("GRANT SELECT ON " + "a, " * 2000 + "b TO eve", "ALTER USER eve " + " " * 3000 + "SUPERUSER"):
+            self.assertIn(PRIV_RULE, _detect(op)[1])   # these alert at any length
 
     def test_a_statement_too_long_to_read_alerts_and_says_so(self):
-        op = "SELECT '" + "x" * db_audit._MAX_READ + " set role'"   # quiet if it were read
+        long_switch_words = "SELECT '" + "x" * db_audit._MAX_ROLE_READ + " set role'"   # quiet if it were read
         with mock.patch.object(db_audit, "_switches_role", side_effect=AssertionError("read")):
-            event, matched, _ = _detect(op)
+            event, matched, _ = _detect(long_switch_words)
         self.assertIn(PRIV_RULE, matched)
         self.assertIn("too long to read", event["message"])
-        event, matched, _ = _detect("INSERT INTO t VALUES " + "(1)," * db_audit._MAX_READ)
-        self.assertNotIn(PRIV_RULE, matched)
-        self.assertEqual(event["activity_id"], 2)
+        for op, activity in (("SELECT * FROM user_roles " + " " * 500 + "OFFSET 10", 1),   # not the words
+                             ("INSERT INTO t VALUES " + "(1)," * db_audit._MAX_READ, 2),
+                             ("ALTER TABLE t " + "ADD a int, " * 300 + "ADD b int", 5),
+                             ("CREATE TABLE t (" + "a int, " * 400 + "b int)", 1)):
+            with self.subTest(op=op[:40]):
+                self.assertEqual(_detect(op)[0]["activity_id"], activity)
+        with mock.patch.object(db_audit, "_statements", side_effect=AssertionError("read")):
+            self.assertIn("too long to read", _detect("SELECT " + "a, " * 1000 + "b")[0]["message"])
 
     def test_a_permission_word_in_a_comment_is_not_understood(self):
         ops = ["ALTER TABLE t ADD x int -- y; deny select on t to b"]

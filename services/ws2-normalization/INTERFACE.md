@@ -106,7 +106,13 @@ Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by def
 - `linux_ssh` → Authentication (3002), sector common
 - `generic_syslog` → catch-all RFC 3164 and RFC 5424 syslog → OCSF, sector common
 - `windows_eventlog` → Authentication (3002) / Kernel-Process (1002) / Account Change (3003), sector common
-- `db_audit` → Datastore Activity (6005), sector bank
+- `db_audit` → Datastore Activity (6005), sector bank. Reads only the `operation` field. Limits: a bare command tag
+  such as `ALTER TABLE` is a privileged op, as nothing says what it changed; so are `FOREIGN KEY`, `REFERENCES`,
+  `CHECK`, `CASCADE` and other clauses it does not know. Over 384 characters a statement is not read for a role switch:
+  the words SET and ROLE (or AUTHORIZATION) then raise the alert, whether or not it switches a role. Over 2048
+  characters a structure change is not read, so a long `ALTER` alerts. Some quotings of a setting name are not
+  recognised. A role switch made by a function call or inside a routine body is not necessarily seen. Not checked
+  against logs from a real database.
 - `mcp_agent` → API Activity (6003), sector common (v0.4: MCP/AI-agent tool-call audit logs)
 - `opcua_audit` → Authentication (3002) / API Activity (6003), sector datacenter (v0.4: OPC UA industrial audit events)
 - `n8n_audit` → API Activity (6003) / Authentication (3002), sector common (v0.4: n8n automation-platform audit logs)

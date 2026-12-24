@@ -25,9 +25,9 @@ understood, in any of the ways a supported database could read the text (_switch
 SET SESSION AUTHORIZATION DEFAULT are not: they only go
 back to the rights the login already had.
 
-A statement over _MAX_READ characters is not read: it is a privileged op if it holds "set" and "role" or
-"authorization", else the keyword classification applies, and the message says it was too long.
-Known limit: a setting name quoted any other way than "role" is not seen.
+Long text is not read: over _MAX_ROLE_READ characters the words SET and ROLE (or AUTHORIZATION) alone make it a
+privileged op; over _MAX_READ the keyword classification applies. The message then says it was too long to read.
+The known limits of this parser are listed in ../INTERFACE.md.
 
 Raw bus payload ``raw`` is a DB-audit event dict, e.g.::
 
@@ -154,9 +154,10 @@ _READINGS = (
     _Reading(hash_comment=True, dash_any=False, escapes=True, dollar=True, q_quote=True),
 )
 
-# Reading costs about 30 microseconds a character in the worst case (a Python step per token, once per reading), and
-# the HTTP intake takes a statement of 1 MiB. Longer than this is not read: about 0.25 s at the limit.
-_MAX_READ = 8 * 1024
+# Reading is a Python step per token, and reading for a role switch takes one pass per reading, so both readers stop at
+# a length (the HTTP intake takes 1 MiB). Worst case found at each limit on a laptop: 7 ms and 8 ms.
+_MAX_ROLE_READ = 384    # characters; a role switch is far shorter
+_MAX_READ = 2048        # the structure reader
 _HEAD = 6   # no role switch needs more leading tokens than this
 _COMMENT_EDGE = re.compile(r"/\*|\*/")
 
@@ -245,9 +246,15 @@ def _statement_heads(sql: str, pattern: re.Pattern) -> Iterator[list[str]]:
     yield head
 
 
+# The words any reading needs as tokens of their own: "offset" and "user_roles" are neither.
+# Each starts with its literal, so that a long text is searched at C speed.
+_SET_WORD = re.compile(r"set(?<![^\W\d]set)(?!\w)")
+_ROLE_WORDS = tuple(re.compile(rf"{w}(?<![^\W\d]{w})(?!\w)") for w in ("role", "authorization", "session_authorization"))
+
+
 def _names_a_switch(sql: str) -> bool:
     """Without these words no reading can find a switch."""
-    return "set" in sql and ("role" in sql or "authorization" in sql)
+    return bool(_SET_WORD.search(sql)) and any(w.search(sql) for w in _ROLE_WORDS)
 
 
 def _switches_role(sql: str) -> bool:
@@ -467,10 +474,10 @@ class _Statement:
 
 def _by_statement(operation: str) -> Optional[tuple[int, int]]:
     """(activity_id, severity) read from the statement(s), or None to keep the keyword classification."""
-    if len(operation) > _MAX_READ:   # too long to read: alert if it could be a role switch
-        return (5, SEV_BY_CATEGORY["privilege"]) if _names_a_switch(operation) else None
-    if _switches_role(operation):
-        return 5, SEV_BY_CATEGORY["privilege"]
+    if _names_a_switch(operation) and (len(operation) > _MAX_ROLE_READ or _switches_role(operation)):
+        return 5, SEV_BY_CATEGORY["privilege"]   # too long to read counts as a switch
+    if len(operation) > _MAX_READ:
+        return None
     statements = _statements(operation)
     if not statements:
         return None
@@ -522,7 +529,7 @@ class DbAuditParser(Parser):
                5: "ran a privileged op on"}[activity_id]
         message = f"{rec.get('operation') or 'DB op'}: {user or '?'} {verb} " \
                   f"{db_object or 'database'}"
-        if len(operation) > _MAX_READ:
+        if len(operation) > _MAX_READ or (len(operation) > _MAX_ROLE_READ and _names_a_switch(operation)):
             message += " (statement too long to read)"
 
         event = self.base_event(
