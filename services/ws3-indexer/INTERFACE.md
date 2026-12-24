@@ -203,7 +203,7 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   everywhere without `--upto`) that proves nothing: a receipt that was deleted, is still on the bus or was not
   returned by OpenSearch does not show. 3 something is missing (also when the log does not have ROOT at SIZE);
   2 no answer possible. With nothing known to be missing: 2 if there is no receipt at all, a receipt cannot be
-  used or read, or the newest seal checkpoint that WS-3 stored covers more leaves than the log. That checkpoint
+  used or read, or the newest seal checkpoint that WS-3 stored covers more leaves than the log or cannot be read. That checkpoint
   is not verified, so it can only stop a 0. 3 wins over 2.
 - **Limits:** receipts are kept 400 days (`ism-seal-400d.json`). It lists leaves, not checkpoints, and repairs
   nothing. Raw leaves have no receipt it can use (no producer seals them today).

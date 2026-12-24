@@ -1697,6 +1697,31 @@ def test_lost_says_no_more_than_it_knows():
             r = _lost(w, (7, root7))
         check(r.proven, f"lost: an unreadable leaf above SIZE: {r}")
 
+    def fails(tenant_id, limit=20):
+        raise OSError("HTTP Error 503: Service Unavailable")
+
+    answers = [fails] + [lambda tenant_id, limit=20, a=a: a for a in (
+        [{"tree_size": 10 ** 5000}], [{"tree_size": seal_lost.TOP + 1}], [{"tree_size": True}], [{"tree_size": -1}],
+        [{"tree_size": "9"}], [{}], ["9"], None, {}, "", {"tree_size": 9})]
+    clean = World().standard()
+    clean_reader = seal_tiles.TileReader(clean.tmp, "acme")
+    clean_upto = ("--upto", "6", clean_reader.root(6).hex())
+    for n, answer in enumerate(answers):
+        store = _OnlyReads(w.store)                             # entries lost: the list and the 3 stay
+        store.find_seal_checkpoints = answer
+        code, out = _cli_lost(store, w.tmp, "--tenant", "acme", "--upto", str(size), root)
+        check(code == 3 and "PROVEN: the list below leaf 9" in out and all(x[2] in out for x in want)
+              and "could not be read" in out and "covers" not in out, f"lost cli: checkpoint answer {n}: {code} {out}")
+        store = _OnlyReads(clean.store)                         # nothing missing: no 0
+        store.find_seal_checkpoints = answer
+        code, out = _cli_lost(store, clean.tmp, "--tenant", "acme", *clean_upto)
+        check(code == 2 and "could not be read" in out and "Nothing is missing" not in out,
+              f"lost cli: checkpoint answer {n}, nothing missing: {code} {out}")
+    store = _OnlyReads(clean.store)
+    store.find_seal_checkpoints = lambda tenant_id, limit=20: []
+    code, out = _cli_lost(store, clean.tmp, "--tenant", "acme", *clean_upto)
+    check(code == 0 and "could not be read" not in out, f"lost cli: no stored checkpoint: {code} {out}")
+
     real_stat = os.stat                                         # only "not there" means gone
 
     def no_access(path, *a, **kw):

@@ -22,7 +22,7 @@ Exit codes: 0 nothing missing below SIZE, and every receipt found is in the log
 (also when the log does not have ROOT at SIZE); 2 no answer possible: the store
 or OpenSearch could not be read, or nothing is known to be missing and there is
 no receipt at all, a receipt that cannot be used or read, or a stored seal
-checkpoint that covers more leaves than the log. 3 wins over 2.
+checkpoint that covers more leaves than the log or cannot be read. 3 wins over 2.
 """
 from __future__ import annotations
 
@@ -62,6 +62,7 @@ class Report(NamedTuple):
     code: int                       # the exit code
     unnamed: int                    # leaf numbers with neither a leaf here nor a usable receipt
     covered: int                    # size of a stored checkpoint that is larger than the log, else 0
+    unread: bool                    # the newest stored checkpoint could not be read
 
 
 def _number(receipt) -> int | None:
@@ -181,6 +182,21 @@ def _usable(tenant: str, receipt: dict) -> tuple[Lost, bytes] | None:
     return Lost(li, doc_type, doc_id, sh), leaf
 
 
+def _stored_size(store, tenant: str) -> int | None:
+    """The size of the newest checkpoint WS-3 stored, 0 when there is none, None
+    when it cannot be read. Never raises: the list must come out all the same."""
+    try:
+        newest = store.find_seal_checkpoints(tenant, 1)
+        if not isinstance(newest, list):
+            return None
+        if not newest:
+            return 0
+        size = newest[0].get("tree_size")
+    except Exception:  # noqa: BLE001 -- whatever fails, only a 0 becomes a 2
+        return None
+    return size if isinstance(size, int) and not isinstance(size, bool) and 0 <= size <= TOP else None
+
+
 def lost(store, reader: TileReader | None, tenant: str, upto: tuple[int, str] | None = None) -> Report:
     """What the receipts name and the log does not hold. `reader` None: an empty
     log. Raises when the log or the receipts cannot be read."""
@@ -256,18 +272,18 @@ def lost(store, reader: TileReader | None, tenant: str, upto: tuple[int, str] | 
 
     # OpenSearch can answer in part without an error. The newest checkpoint WS-3 stored is
     # a cheap second witness. Its signature is not checked: it can only stop a 0.
-    newest = store.find_seal_checkpoints(tenant, 1)
-    covered = newest[0].get("tree_size") if newest else None
+    stored = _stored_size(store, tenant)
     here = reader.size() if reader is not None else 0
-    covered = covered if isinstance(covered, int) and covered > here else 0
+    covered = stored if stored is not None and stored > here else 0
+    unread = stored is None
 
     if below or after or unnamed or differs:
         code = 3
-    elif not seen or unusable or unreadable or covered:
+    elif not seen or unusable or unreadable or covered or unread:
         code = 2
     else:
         code = 0
-    return Report(upto is not None and not why, "; ".join(why), below, after, code, unnamed, covered)
+    return Report(upto is not None and not why, "; ".join(why), below, after, code, unnamed, covered, unread)
 
 
 def _shown(text: str) -> str:
@@ -310,13 +326,16 @@ def _print(report: Report, tenant: str, size_here: int, gone: bool, upto: tuple[
     if report.covered:
         print(f"A seal checkpoint that WS-3 stored covers {report.covered} leaves, the log here has {size_here}: "
               "something is missing, or not all of it could be read from OpenSearch.")
+    if report.unread:
+        print("The newest seal checkpoint that WS-3 stored could not be read, so it could not be compared with "
+              "the log.")
     if report.code == 0:
         if upto is not None:
             print(f"Nothing is missing below leaf {upto[0]}. From {upto[0]} on, every receipt found is in the "
                   "log; that proves nothing.")
         else:
             print("Every receipt found is in the log; that proves nothing.")
-    elif report.code == 2 and report.covered:
+    elif report.code == 2 and (report.covered or report.unread):
         print("No answer: let WS-3 catch up and run this again.")
     elif report.code == 2:
         print("No answer: nothing is known to be missing, but that could not be checked. Check the tenant name "
