@@ -289,7 +289,16 @@ counts, and the rule that the first complete capture counts whatever it shows. *
 **How a pause is noticed.** A client that does a step more than 2 s late reports `FAILED`, and the run is incomplete.
 That covers only a pause that the machine's own clocks count, and only if a step was due in it. So the machine's
 clocks are read every few seconds beside the run, together with an outside clock, and both are compared before anybody
-looks at the sensor results. The recipe does not do this by itself yet.
+looks at the sensor results. *Added later on 2026-12-24, still before the first recording:* the recipe now does this
+itself (`lab/network/clockwatch.py`), and `check.py` calls a run incomplete if
+
+- two readings, taken every second, lie more than 3 s apart on any clock of the machine,
+- the wall clock or the boot clock moves more than 0.5 s against the monotonic clock,
+- the wall clock moves more than 2 s against the `Date` header of a public web server, read every 30 s, or
+- there is no usable outside reading before the first packet or after the last.
+
+These limits were fixed before any recording and make a run harder to complete, never easier. A pause of up to about
+3 s can still slip through; a client step more than 2 s late does not.
 
 **What it means for the evidence.** It is still our own lab: the same people wrote the plan, the reader and FENGARDE,
 and a rented machine makes it no more independent. The machine below it belongs to a provider, so nobody here can see
@@ -298,4 +307,5 @@ why it pauses. And such a recording says nothing about Docker Desktop.
 **To follow before the recording.** ADR-012 (amendment of 2026-12-23, "Own lab") says that a capture from the owner's
 lab is enough for the four claims, and gives the label without "cloud". It has to say that this includes the cloud
 lab. The grader prints its own label (`REAL_LABEL` in `eval/real/storyline_gate.py`) and has to follow too. Neither is
-changed here.
+changed here. *Done on 2026-12-24, before the first recording (pull request 390):* ADR-012 names the cloud lab, and the
+grader takes the label from the recording and refuses any other value.

@@ -74,10 +74,12 @@ row in the middle (360 s of silence) gave the connection two `uid`s.
 ## What counts
 
 A run is **complete** when every client reports `DONE`, tcpdump dropped 0 packets (kernel and interface), the packet
-file is read whole, its conversations and queries are the plan's (within 2 s), and Zeek ended with code 0 and left whole
-logs. What a sensor found is not looked at. A failed Suricata reading is reported and does not make the Zeek capture
-incomplete. Of all complete captures the **first** counts (start time in its own truth file), with Zeek as the sensor;
-Suricata is reported, never pooled. Captures made before 2026-12-23 do not count.
+file is read whole, its conversations and queries are the plan's (within 2 s), the clocks show no pause and no jump
+(`clockwatch.py`, limits in section 9 of the design; it asks a public web server for the time every 30 s, from the
+host and not from the lab), and Zeek ended with code 0 and left whole logs. What a sensor found is not looked at. A
+failed Suricata reading is reported and does not make the Zeek capture incomplete. Of all complete captures the
+**first** counts (start time in its own truth file), with Zeek as the sensor; Suricata is reported, never pooled.
+Captures made before 2026-12-23 do not count.
 
 **List every attempt**, failed and stopped ones too, and hand every one to the grader. It cannot notice one you leave
 out. `runs/attempts.log` names each one. Never delete a run folder. The grader folder of an incomplete run is empty;

@@ -24,6 +24,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "traffic"))
 
 import check  # noqa: E402
+import clockwatch  # noqa: E402
 import plan  # noqa: E402
 
 PROJECT = "fengarde-fblab-net"
@@ -69,7 +70,7 @@ def record(env: dict, run: Path, mode: str) -> None:
     t0 = (now + 90) // 60 * 60 + 60
     env["T0"] = str(t0)
     (raw / "metadata.json").write_text(json.dumps({
-        "mode": mode, "t0": t0, "label": check.LABEL,
+        "mode": mode, "t0": t0, "label": check.LABEL, "clock": clockwatch.FILE,
         "images": {k: env[k] for k in IMAGE_KEYS}, "plan_sha256": check.plan_sha256()}, indent=1) + "\n", encoding="utf-8")
     roles = sorted({p["role"] for p in plan.conversations(mode)})
     print(f"T0 {datetime.fromtimestamp(t0, timezone.utc):%H:%M} UTC, traffic for {plan.end_ms(mode) // 60_000} minutes. "
@@ -169,7 +170,8 @@ def main(argv: list) -> int:
         log_attempt(f"{stamp} started")
         print(f"attempt {stamp}", flush=True)
         try:
-            record(env, run, argv[0])
+            with clockwatch.watching(run / "raw" / clockwatch.FILE):
+                record(env, run, argv[0])
             check.seal_raw(run)
             read_sensors(env, run, check.SENSORS)
         except BaseException as exc:
