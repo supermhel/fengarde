@@ -97,7 +97,10 @@ up: preflight
 HARDENED_ENV ?= infra/hardened.env
 # ADR-012 S2-M: MTLS=1 adds ws1's client-certificate listeners (infra/docker-compose.mtls.yml, needs FENGARDE_MTLS_DIR).
 MTLS ?=
-HARDENED_COMPOSE := docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml -f infra/docker-compose.hardened.yml $(if $(MTLS),-f infra/docker-compose.mtls.yml) --env-file $(HARDENED_ENV)
+# ADR-013: SEAL_COPY=1 adds the sealer's second copy (infra/docker-compose.seal-copy.yml, needs SEAL_COPY_HOST_DIR). Once
+# the copy is set up, every target below needs it: without it ws10-sealer refuses to start.
+SEAL_COPY ?=
+HARDENED_COMPOSE := docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml -f infra/docker-compose.hardened.yml $(if $(MTLS),-f infra/docker-compose.mtls.yml) $(if $(SEAL_COPY),-f infra/docker-compose.seal-copy.yml) --env-file $(HARDENED_ENV)
 
 up-hardened: preflight
 	$(PYTHON) tools/check_open_surfaces.py --profile hardened --env-file $(HARDENED_ENV) --observability $(if $(MTLS),--mtls) --strict
@@ -110,7 +113,7 @@ down-hardened:
 # Grafana through its API, then the env file and a restart). ROTATE_ARGS="--dry-run" or
 # ROTATE_ARGS="--only FENGARDE_INGEST_TOKEN"; see tools/rotate_hardened.py.
 rotate-hardened:
-	$(PYTHON) tools/rotate_hardened.py --env-file $(HARDENED_ENV) $(if $(MTLS),--mtls) $(ROTATE_ARGS)
+	$(PYTHON) tools/rotate_hardened.py --env-file $(HARDENED_ENV) $(if $(MTLS),--mtls) $(if $(SEAL_COPY),--seal-copy) $(ROTATE_ARGS)
 
 check-surfaces:
 	$(PYTHON) tools/check_open_surfaces.py --profile demo

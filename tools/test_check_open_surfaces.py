@@ -163,10 +163,14 @@ def test_hardened() -> None:
     guard = svcs.get(cos.VOLUME_GUARD) or {}
     check(guard.get("image") == "busybox:1.36", "the volume guard reuses the stack's busybox image")
     check(guard.get("entrypoint") == ["sh", "/hardened-volume-guard.sh"], "the guard runs its own script")
-    check(sorted(str(v) for v in guard.get("volumes") or []) == sorted(
+    check(sorted(str(v) for v in guard.get("volumes") or [] if not isinstance(v, dict)) == sorted(
         ["./hardened-volume-guard.sh:/hardened-volume-guard.sh:ro", "hardened-profile-state:/state"]
         + [f"{v}:/check/{v}:ro" for v in cos.DATA_VOLUMES]),
           f"guard mounts are pinned (script, /state, each data volume read-only at /check/<name>): {guard.get('volumes')}")
+    check([v for v in guard.get("volumes") or [] if isinstance(v, dict)] == [
+        {"type": "bind", "source": "./hardened-volume-guard.sh", "target": "/check/seal-copy", "read_only": True,
+         "bind": {"create_host_path": False}}],
+          f"and the sealer's second copy, a file that is always there without one: {guard.get('volumes')}")
     check(cos._guard_problems(guard) == [], f"guard wiring: {cos._guard_problems(guard)}")
     for name in ("redis", "opensearch", "ws3-indexer", "ws3-indexer-init", "ws6-inventory", "grafana",
                  "ws1-spool-init", "goatcounter"):
@@ -676,9 +680,11 @@ def test_volume_guard() -> None:
         r = run(chk, state)
         check(r.returncode == 0, "marked volumes pass on the next start")
     for vol, name in (("grafana-data", "grafana.db"), ("inventory-data", "inventory.db"),
-                      ("ws3-indexer-data", "rbac.sqlite"), ("redis-data", "appendonlydir")):
+                      ("ws3-indexer-data", "rbac.sqlite"), ("redis-data", "appendonlydir"), ("seal-copy", "copy.mark")):
         with tempfile.TemporaryDirectory() as t:
-            chk, state = layout(Path(t), {vol: [name]})
+            chk, state = layout(Path(t), {})
+            (chk / vol).mkdir(exist_ok=True)
+            (chk / vol / name).write_text("x", encoding="utf-8")
             r = run(chk, state)
             check(r.returncode == 1, f"{vol}/{name} alone must be refused")
     with tempfile.TemporaryDirectory() as t:
@@ -863,6 +869,40 @@ def test_client_cert_ingest() -> None:
           "rotate_hardened --mtls keeps the overlay on restart (else ws1 would lose its certificate listeners)")
 
 
+def test_seal_copy_overlay() -> None:
+    """infra/docker-compose.seal-copy.yml (ADR-013 Amendment 4) on each profile: the second copy is mounted into
+    ws10-sealer only (and read-only into the volume guard), no missing directory is created, and nothing starts
+    without the variable."""
+    overlay = ROOT / "infra" / "docker-compose.seal-copy.yml"
+    for name, files, env in (("demo", cos.PROFILES["demo"], {}), ("hardened", cos.PROFILES["hardened"], secrets_env()),
+                             ("homelab", ["docker-compose.yml", "docker-compose.homelab.yml"], {})):
+        paths = [ROOT / "infra" / f for f in files] + [overlay]
+        try:
+            cos.render_yaml(paths, env, set())
+            check(False, f"seal-copy on {name}: no SEAL_COPY_HOST_DIR must be refused")
+        except cos.RenderError as exc:
+            check("SEAL_COPY_HOST_DIR" in str(exc), f"seal-copy on {name}: the message names the variable: {exc}")
+        cfg = cos.render_yaml(paths, {**env, "SEAL_COPY_HOST_DIR": "/mnt/other/seal-copy"}, set())
+        ws10 = cfg["services"]["ws10-sealer"]
+        check(ws10["environment"].get("SEAL_COPY_DIR") == "/var/lib/fengarde/seal-copy"
+              and ws10["environment"].get("SEAL_STORE_DIR") == "/var/lib/fengarde/seal", f"seal-copy on {name}: the setting")
+        check(ws10["ulimits"]["nofile"] == {"soft": 32768, "hard": 32768}, f"seal-copy on {name}: open files, two per tenant")
+        holders = {s: v for s, svc in cfg["services"].items() for v in svc.get("volumes") or []
+                   if "/mnt/other/seal-copy" in str(v)}
+        check(set(holders) == ({"ws10-sealer", cos.VOLUME_GUARD} if name == "hardened" else {"ws10-sealer"}),
+              f"seal-copy on {name}: who mounts it: {sorted(holders)}")
+        check(all(isinstance(v, dict) and v["bind"] == {"create_host_path": False} for v in holders.values()),
+              f"seal-copy on {name}: a directory that is missing is not created: {holders}")
+        check(any("seal-log:/var/lib/fengarde/seal" == v for v in ws10["volumes"]), f"seal-copy on {name}: the store stays")
+    mk = (ROOT / "Makefile").read_text(encoding="utf-8")
+    check("$(if $(SEAL_COPY),-f infra/docker-compose.seal-copy.yml)" in mk.split("HARDENED_COMPOSE :=", 1)[1].split("\n", 1)[0]
+          and "$(if $(SEAL_COPY),--seal-copy)" in mk, "Makefile: SEAL_COPY=1 adds the overlay, also when secrets are rotated")
+    import rotate_hardened  # noqa: PLC0415
+    for on in (True, False):
+        files = rotate_hardened.Rotation(Path("x.env"), None, seal_copy=on).compose
+        check(any(a.endswith(overlay.name) for a in files) == on, "rotate_hardened --seal-copy keeps the overlay on restart")
+
+
 def test_wiring() -> None:
     check("infra/hardened.env" in (ROOT / ".gitignore").read_text(encoding="utf-8"), ".gitignore must cover infra/hardened.env")
     mk = (ROOT / "Makefile").read_text(encoding="utf-8")
@@ -904,7 +944,8 @@ if __name__ == "__main__":
                test_operator_binds,
                test_mutations, test_strict_exit_codes, test_docker_agrees, test_opensearch_entrypoint,
                test_provision_auth, test_opensearch_tls, test_certs_script_run, test_compose_unique_keys,
-               test_hardened_env, test_dashboards_conf, test_volume_guard, test_sender_auth_integrity, test_wiring,
+               test_hardened_env, test_dashboards_conf, test_volume_guard, test_sender_auth_integrity, test_seal_copy_overlay,
+               test_wiring,
                test_client_cert_ingest):
         fn()
     if FAILS:

@@ -118,6 +118,8 @@ COMPOSE_FILES = ("docker-compose.yml", "docker-compose.tls.yml", "docker-compose
 #: ADR-012 S2-M overlay (make up-hardened MTLS=1). A restart without it would recreate ws1 without its
 #: client-certificate listeners, so a stack started with it must be rotated with --mtls (make ... MTLS=1).
 MTLS_OVERLAY = "docker-compose.mtls.yml"
+#: ADR-013 Amendment 4 overlay (SEAL_COPY=1): recreated without it, ws10-sealer would refuse to start.
+SEAL_COPY_OVERLAY = "docker-compose.seal-copy.yml"
 OS_USERS = {
     "OPENSEARCH_ADMIN_PASSWORD": "admin",
     "OPENSEARCH_DASHBOARDS_PASSWORD": "kibanaserver",
@@ -205,11 +207,11 @@ def new_value(name: str) -> str:
 
 class Rotation:
     def __init__(self, env_file: Path, project: str | None, run: Runner = run_process, http: Http = http_basic,
-                 out: Callable[[str], None] = print, mtls: bool = False) -> None:
+                 out: Callable[[str], None] = print, mtls: bool = False, seal_copy: bool = False) -> None:
         self.env_file = env_file
         self.staged = env_file.with_name(env_file.name + ".rotating")
         self.compose = ["docker", "compose"] + (["-p", project] if project else [])
-        for f in COMPOSE_FILES + ((MTLS_OVERLAY,) if mtls else ()):
+        for f in COMPOSE_FILES + ((MTLS_OVERLAY,) if mtls else ()) + ((SEAL_COPY_OVERLAY,) if seal_copy else ()):
             self.compose += ["-f", str(ROOT / "infra" / f)]
         self.run, self.http, self.out = run, http, out
 
@@ -573,16 +575,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-restart", action="store_true", help="do not run `docker compose up -d` afterwards")
     ap.add_argument("--mtls", action="store_true",
                     help=f"the stack runs with {MTLS_OVERLAY} (make up-hardened MTLS=1): keep it on restart")
+    ap.add_argument("--seal-copy", action="store_true",
+                    help=f"the stack runs with {SEAL_COPY_OVERLAY} (make up-hardened SEAL_COPY=1): keep it on restart")
     args = ap.parse_args(argv)
     if not args.env_file.is_file():
         print(f"rotate_hardened: {args.env_file} not found", file=sys.stderr)
         return 2
     sender = args.rotate_sender or args.finish_sender
     if sender:
-        return Rotation(args.env_file, args.project_name, mtls=args.mtls).execute_sender(
+        return Rotation(args.env_file, args.project_name, mtls=args.mtls, seal_copy=args.seal_copy).execute_sender(
             sender, finish=bool(args.finish_sender), dry_run=args.dry_run, restart=not args.no_restart)
     only = [k.strip() for k in args.only.split(",") if k.strip()] or None
-    return Rotation(args.env_file, args.project_name, mtls=args.mtls).execute(only, args.dry_run, not args.no_restart)
+    return Rotation(args.env_file, args.project_name, mtls=args.mtls, seal_copy=args.seal_copy).execute(
+        only, args.dry_run, not args.no_restart)
 
 
 if __name__ == "__main__":
