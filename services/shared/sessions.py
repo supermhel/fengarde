@@ -35,7 +35,12 @@ which is just as broken as no signing at all). ``resolve()`` then requires
 every row to carry a valid ``sig``; a row with no ``sig`` (legacy data, or a
 forged row that omits it) is rejected outright -- there is no backward-
 compatible unsigned path, because leaving one open is exactly the gap FIX 5
-closes.
+closes. The signature also covers the row's key, so a row counts only for the
+session it was written for.
+
+**Redis never gets the token.** The row's key holds the token's SHA-256, so a
+reader of Redis (a dump, a replica, a client error text) has nothing to sign in
+with. Rows from before this change no longer resolve: those users sign in again.
 """
 from __future__ import annotations
 
@@ -89,10 +94,16 @@ def _session_secret() -> bytes:
     return s.encode("utf-8")
 
 
-def _sign(data: dict) -> str:
+def _redis_key(token: str) -> str:
+    """The Redis key of a session."""
+    # SHA-256 without salt or stretching is enough: the token is 32 random bytes, so it cannot be guessed from its hash.
+    return _REDIS_KEY_PREFIX + hashlib.sha256(token.encode()).hexdigest()
+
+
+def _sign(data: dict, key: str) -> str:
     """Deterministic HMAC-SHA256 hexdigest over the sorted-keys JSON of the
-    session data dict (sort_keys=True so create()/resolve() agree)."""
-    payload = json.dumps(data, sort_keys=True)
+    row's key and session data (sort_keys=True so create()/resolve() agree)."""
+    payload = json.dumps({"key": key, "data": data}, sort_keys=True)
     return hmac.new(_session_secret(), payload.encode(), hashlib.sha256).hexdigest()
 
 
@@ -185,7 +196,7 @@ class SessionStore:
 class RedisSessionStore:
     """Same API as SessionStore, state in Redis.
 
-    One hash per token under ``fengarde:session:<token>`` with a native
+    One hash per token under ``fengarde:session:<SHA-256 of the token>`` with a native
     ``EXPIRE`` TTL -- no lazy-eviction code needed, Redis ages sessions out
     itself, and every replica sharing the URL sees the same session set.
     ``ttl_s <= 0`` mirrors the memory store's immediate-expiry semantics
@@ -218,7 +229,7 @@ class RedisSessionStore:
         csrf_token = secrets.token_urlsafe(32)
         if self.ttl_s <= 0:
             return token  # already expired; matches memory-store resolve() -> None
-        key = _REDIS_KEY_PREFIX + token
+        key = _redis_key(token)
         data = {
             "username": username, "role": role, "tenant_id": tenant_id,
             "expires_at": str(time.time() + self.ttl_s), "csrf_token": csrf_token,
@@ -226,7 +237,7 @@ class RedisSessionStore:
         }
         pipe = self.r.pipeline()
         mapping = dict(data)
-        mapping["sig"] = _sign(data)
+        mapping["sig"] = _sign(data, key)
         pipe.hset(key, mapping=mapping)  # type: ignore[arg-type]  # redis-py stubs union-broaden str->bytes; str-only is safe at runtime
         pipe.expire(key, self.ttl_s)
         pipe.execute()
@@ -235,7 +246,8 @@ class RedisSessionStore:
     def resolve(self, token: str) -> Optional[Session]:
         if not token:
             return None
-        data = self.r.hgetall(_REDIS_KEY_PREFIX + token)
+        key = _redis_key(token)
+        data = self.r.hgetall(key)
         if not data:
             return None
         # FIX 5 follow-up: signing is MANDATORY for this backend (enforced at
@@ -246,7 +258,7 @@ class RedisSessionStore:
         # exact threat FIX 5 exists for) just omit `sig` and resolve
         # unchecked, same as before FIX 5 shipped.
         sig = data.pop("sig", None)
-        if not sig or not hmac.compare_digest(str(sig), _sign(data)):
+        if not sig or not hmac.compare_digest(str(sig), _sign(data, key)):
             return None
         # Gap-hunt (2026-08-26) R3-60: expiry rested entirely on the Redis key
         # TTL; resolve() never compared expires_at against now. A TTL that was
@@ -265,7 +277,7 @@ class RedisSessionStore:
             # best-effort tombstone so a repeated stale resolve doesn't re-read
             # the same dead row
             try:
-                self.r.delete(_REDIS_KEY_PREFIX + token)
+                self.r.delete(key)
             except Exception:
                 pass
             return None
@@ -280,28 +292,28 @@ class RedisSessionStore:
 
     def invalidate(self, token: str) -> None:
         if token:
-            self.r.delete(_REDIS_KEY_PREFIX + token)
+            self.r.delete(_redis_key(token))
 
     def mark_mfa(self, token: str) -> bool:
         """S3b (c): set the signed `mfa` field of a live, correctly signed row (TTL kept)."""
         if not token:
             return False
-        key = _REDIS_KEY_PREFIX + token
+        key = _redis_key(token)
         data = self.r.hgetall(key)
         if not data:
             return False
         sig = data.pop("sig", None)
-        if not sig or not hmac.compare_digest(str(sig), _sign(data)) or time.time() > float(data["expires_at"]):
+        if not sig or not hmac.compare_digest(str(sig), _sign(data, key)) or time.time() > float(data["expires_at"]):
             return False
         data["mfa"] = "1"
         # Compare-and-set in one Redis step (re-review of #258, N1): write only while the row still
         # carries the signature read above. A row deleted in between (logout, invalidate_user) is
         # not brought back, and HSET keeps the key's TTL.
-        return bool(self.r.eval(_MARK_MFA_LUA, 1, key, str(sig), _sign(data)))
+        return bool(self.r.eval(_MARK_MFA_LUA, 1, key, str(sig), _sign(data, key)))
 
     def invalidate_user(self, username: str, keep: str = "") -> int:
         """End every session of `username` except the token `keep` (a scan, like count())."""
-        keep_key = _REDIS_KEY_PREFIX + keep if keep else ""
+        keep_key = _redis_key(keep) if keep else ""
         n = 0
         for key in self.r.scan_iter(match=_REDIS_KEY_PREFIX + "*", count=100):
             if key != keep_key and self.r.hget(key, "username") == username:

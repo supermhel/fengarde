@@ -132,10 +132,9 @@ docker compose -f infra/docker-compose.yml run --rm \
 Checked on 2026-12-24: visible after 10.5 s
 (`docs/reports/live-checks-2026-12-24-correlation-cloud.md` section 2).
 
-**Alerts from the first seconds of a new install can be missing if it was first started
-before `ws3-indexer` registered its readers ahead of its stream clean-up.** Before that
-change, the clean-up of the very first start (empty Redis) could remove alerts that
-`ws3-indexer` had not read yet: in 3 of 16 default starts on 2026-12-24 the demo alert
+**Alerts from the first seconds of a new install can be missing.** On the very first
+start (empty Redis) `ws3-indexer` begins its stream clean-up before it has registered
+its own readers, so the clean-up can remove alerts it has not read yet: in 3 of 16 default starts on 2026-12-24 the demo alert
 never reached OpenSearch (same report, section 2b). The events themselves were stored,
 under `events-*`. Later restarts are not affected. The lost alerts do not come back by
 themselves; alerts raised afterwards were stored.

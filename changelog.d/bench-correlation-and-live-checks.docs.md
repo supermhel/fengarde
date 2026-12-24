@@ -7,12 +7,13 @@
   and after; the homelab copy and the HA profile were not.
 - `docs/reports/live-checks-2026-12-24-correlation-cloud.md`: recorded live run on a shared cloud machine. Measured: how fast
   WS-8 works through alerts, alone and in the full stack, with alerts on many actors and on one, and where the time goes
-  (also in `docs/design/ws8-shared-correlator-state.md`, next to the older numbers). Proven: index deletion by the shipped
+  (also in `docs/design/ws8-shared-correlator-state.md`, next to the older numbers); all before the member cap bounded WS-8's
+  window list, not measured again since. Proven: index deletion by the shipped
   policies with their ages cut to 5 minutes, and a `compose up` that survives an OpenSearch start delayed by 160 s. The limit
   is about 270 s: with a delay of 300 s `compose up` still aborts, and a second `up -d` finishes the start. Found and not
-  fixed: the `make demo` alert is outside the console's time ranges. Found and left to a separate change: on a first start the
-  first alerts could be lost before they were indexed (3 of 16 starts), and the first indices of the default compose got no
+  fixed: the `make demo` alert is outside the console's time ranges. On a first start of the
+  default compose the first alerts can be lost before they are indexed (3 of 16 starts), and the first indices can get no
   deletion policy (9 of 10 countable starts).
 - `docs/guides/running-the-stack.md`, `docs/guides/homelab.md`, `docs/guides/sizing.md`: how to see a demo alert in the console,
   how to apply a changed retention age to existing indices, how to find and repair indices without a policy, and why alerts
-  from the first seconds of an older install can be missing.
+  from the first seconds of a new install can be missing.

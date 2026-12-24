@@ -47,6 +47,10 @@ after the other. The last two blocks hold pass/fail checks only, so their stacks
 "Hot track" means every alert is on one actor, so all of them land on one correlation track, which holds at most 200
 members (`CORRELATION_MEMBER_CAP`).
 
+**Before a later change.** Measured on `d44b158`. Since then an evicted alert also leaves WS-8's window list, and an alert asks
+that list only about the track's current members (`services/ws8-correlation/test_track_bounds.py`). The figures below were not
+measured again after it.
+
 ### 1a. WS-8 alone, two replicas
 
 `tools/ws8_hot_track_cost.py --alerts 3000` against the stack of `infra/docker-compose.ws8-sentinel-proof.yml` (Redis with
@@ -177,8 +181,8 @@ emptied Redis; a restart keeps WS-3's registration.
 - **Waiting for `provision` alone is not a remedy.** Of seven starts with WS-3 waiting for `provision` (section 3a), six
   had the alert. In the seventh (`ism-first-start/fgsa-provfirst.txt`) there was no `alerts` index four minutes after
   the start. WS-3's log of that start was not kept, so it looks like the same loss but is not shown to be.
-- **Not fixed in this run**, which builds nothing. A separate change made after it registers WS-3's reader groups before the
-  first clean-up; everything in this section describes the code **before that change**. This report did not measure it.
+- **Not fixed here** (this run builds nothing), and the order is the same on `main` at `a8ffa6da`. A separate change, not
+  merged there, registers WS-3's reader groups before the first clean-up. This report did not measure it.
 
 ### 2c. The page opened too early stays on an error
 
@@ -236,8 +240,8 @@ the deletion test above, `reports-2026.12.24` was still without a policy after 2
 - For an install that was started without it: find such indices with `GET _plugins/_ism/explain/*` and give each its
   policy with `POST _plugins/_ism/add/<index>`. Tried on two fresh stacks: ten indices without a policy, ten calls, all
   managed afterwards. The commands are now in `docs/guides/sizing.md`.
-- A separate change made after this run gives the base compose the same dependency. This section describes the state
-  **before that change**. Installs that were first started before it keep their unmanaged indices until they are repaired.
+- The base compose has the same gap on `main` at `a8ffa6da`. A separate change, not merged there, gives it the same
+  dependency. Installs first started without it keep their unmanaged indices until they are repaired.
 
 ## 4. Upgrade and rollback, from start to end
 
@@ -336,5 +340,5 @@ volumes. The control is the same stack without `start_period: 180s`, the fix fro
 | `docs/guides/upgrade.md` | Table of persistent stores | the user database line is passed through and empty, not commented out |
 | `docs/guides/homelab.md` | Retention | changing an age is confirmed; `change_policy` for existing indices |
 | `docs/guides/sizing.md` | Retention | how to find and repair first-start indices without a policy; what was and was not proven about deletion |
-| `docs/guides/running-the-stack.md` | The console | the demo alert is outside the console's time ranges, and the command that shows it; first alerts of an old first start can be missing |
+| `docs/guides/running-the-stack.md` | The console | the demo alert is outside the console's time ranges, and the command that shows it; alerts of the very first start can be missing |
 | `docs/guides/ops-lifecycle.md` | Backup and restore | the volume step is no longer "untested" |

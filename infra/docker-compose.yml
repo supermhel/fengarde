@@ -161,6 +161,8 @@ services:
       - SYSLOG_TCP_HOST=0.0.0.0
       # B2 ingest-edge shedding (default 2000/s; explicit here for visibility).
       - SYSLOG_MAX_EVENTS_PER_SEC=2000
+      # 1 adds the senders' addresses to /metrics, which asks for no login (SECURITY.md §11). Default off.
+      - SYSLOG_METRICS_PER_SOURCE=${SYSLOG_METRICS_PER_SOURCE:-}
       # Zero-loss spool is opt-in and unset by default, same as always -- set
       # SYSLOG_SPOOL_PATH to a FILE inside the named volume mounted below
       # (see SECURITY.md §8) + optional SYSLOG_SPOOL_MAX_BYTES to enable it.
@@ -226,6 +228,9 @@ services:
       - FENGARDE_TENANTS=${FENGARDE_TENANTS:-}
       - FENGARDE_TENANTS_FILE=${FENGARDE_TENANTS_FILE:-}
       - FENGARDE_TENANT_DEADLETTER_MAX=${FENGARDE_TENANT_DEADLETTER_MAX:-}
+      # Hours after which a message OpenSearch refuses goes to the dead letters although others are
+      # written (empty = 1, 0 = never; services/ws3-indexer/INTERFACE.md).
+      - BUS_REFUSED_MAX_WAIT_HOURS=${BUS_REFUSED_MAX_WAIT_HOURS:-}
       # ADR-013 WP-3: publish a seal.leaves message per stored event/alert for ws10-sealer
       # (1 = on, the default here and in the homelab overlay; 0 = off). ws10 keeps its tree on
       # disk, so its memory stays flat; its disk and its time to vouch after a start grow with the

@@ -21,9 +21,19 @@ Design (`services/ws8-correlation/track_state.py`):
 - Atomicity: one Lua `record` script per alert (HSET entry, first_seen = min, SADD tactic,
   EXPIRE x3). Every write is commutative/idempotent (entry keyed by deterministic member id,
   min, set-add), so replicas racing on one track converge to the union regardless of order.
-- Race rule: read side BEFORE window members (window.hit happens before record, so any entry
-  seen in the side snapshot is already in the later-read window; a replica never prunes a
-  peer's fresh entry as "stale"). Prune (HDEL stale / cap-evict oldest) is idempotent.
+- Race rule: read side BEFORE asking the window (window.hit happens before record, so any entry
+  seen in the side snapshot is in the later window answer unless it aged out or a peer evicted
+  it; a replica never prunes a peer's fresh entry as "stale"). Prune (HDEL stale / cap-evict
+  oldest) is idempotent.
+- Bound: an alert asks the window only about the members in its snapshot, and a member evicted
+  for the cap leaves the window zset and the side hash together. Both therefore hold at most
+  `member_cap` entries plus what other replicas have in flight, and entries read and round trips
+  per alert stop growing at the cap (`test_track_bounds.py` counts them). Eviction order is (time,
+  member id), so the members are the newest `member_cap` of everything seen in any arrival order:
+  a redelivered evicted alert is evicted again, and two replicas evict the same ones. (An alert
+  without a usable time is stamped when it is handled, so it counts as new when it comes again.)
+  The truncated flag is written before the members go. Ids in a zset without a member behind them
+  are never read, and leave with the horizon or with the key's EXPIRE.
 - Incident ids stay deterministic (tenant:type:value:bucket(first_seen)), so two replicas
   that both promote emit the SAME id; WS-3's CAS collapses them to one document. No
   distributed lock needed. `claim_incident` (SET NX EX) makes `is_new`/promotions_total
@@ -267,7 +277,7 @@ Not proven: hot-track cost on a quiet host; a mitigation (the cost is the full s
 
 **Hot track and drain rate measured on a quieter machine (2026-12-24, shared cloud machine).** Full record:
 [`live-checks-2026-12-24-correlation-cloud.md`](../reports/live-checks-2026-12-24-correlation-cloud.md) section 1. The numbers above stay as they
-were measured; these stand next to them. Machine: 4 vCPU (Intel Xeon 2.10 GHz, KVM), 15.7 GiB RAM, nothing else running, CPU steal at most 1.6 % during these runs. WS-8's code changed in between as well as the host, so the difference is not the host's alone.
+were measured; these stand next to them. Machine: 4 vCPU (Intel Xeon 2.10 GHz, KVM), 15.7 GiB RAM, nothing else running, CPU steal at most 1.6 % during these runs. WS-8's code changed in between as well as the host, so the difference is not the host's alone. Measured on `d44b158`, before the bound on the window list described at the top of this document; not measured again since.
 
 | Measurement | 2026-10-28, shared host, other load running | 2026-12-24, shared cloud machine, otherwise idle (min / median / max) |
 |---|---|---|

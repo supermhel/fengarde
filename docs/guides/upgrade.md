@@ -16,24 +16,31 @@ whatever the hosting style.
 > users and read restored data (evidence: `docs/reports/live-verification-2026-11-19.md`
 > section 4, on branch `live-2026-11-19`; it lands with that integration). That
 > run found the Windows Git Bash defect and the persistence defects documented
-> below. A **Linux** host ran the primary commands below from start to end on
-> 2026-12-24 (single stack, v0.13.0 -> `main` -> v0.13.0, both rollback layers,
-> data written before and after;
-> `docs/reports/live-checks-2026-12-24-correlation-cloud.md` section 4). That run
-> found two defects in step 3 of the standard procedure, corrected below. **Still
-> untested: the HA profile (`infra/docker-compose.ha.yml`) and restoring a
-> spool file.** Rehearse on a throwaway stack before relying on it.
+> below. On 2026-12-24 two runs used a **Linux** host (Docker Engine 29.10.2, Compose
+> v5.8.1). One ran the upgrade itself and the copy out and back for one volume, the
+> sealer's `seal-log`, from `1adf5bdf` to `d44b1581` and `a53149d1`, on the base file and
+> the homelab profile (`docs/reports/sealer-upgrade-live-2026-12-24.md`). The other ran
+> the commands below for the WS-3 and WS-6 volumes, `backup.py`, `restore.py` and both
+> rollback layers, on the base file only, from v0.13.0 to `d44b1581` and back, with data
+> written before and after
+> (`docs/reports/live-checks-2026-12-24-correlation-cloud.md` section 4). **Still
+> untested: those volumes' commands on the homelab profile, restoring a spool file, and
+> the HA profile (`infra/docker-compose.ha.yml`).** Rehearse on a throwaway stack before
+> relying on it.
 
 ## What the default compose actually persists (read before backing up)
 
-On the shipped `infra/docker-compose.yml` alone, **only the WS-3 audit log is a
-persistent store you can back up.** The other examples in this runbook
+On the shipped `infra/docker-compose.yml` alone, **only the WS-3 audit log and the
+evidence sealer's log and key are persistent stores you can back up**, and
+`backup.py` covers only the first. The other examples in this runbook
 (`rbac.sqlite`, `inventory.db`, a spool file) exist only after you opt in with
 the settings below (an overlay or `infra/.env`):
 
 | store | setting that makes it persistent | default on the shipped compose |
 |---|---|---|
 | WS-3 audit log | `FENGARDE_AUDIT_LOG=/app/ws3-indexer/data/audit.jsonl` | **set** (volume `ws3-indexer-data`) |
+| WS-10 sealing log | always on disk (volume `seal-log`); `backup.py` does not cover it, copy the volume with `ws10-sealer` stopped (step 2 below) | **set** |
+| WS-10 signing key | always on disk (volume `seal-key`); not covered by `backup.py` either. A secret: whoever has it can sign checkpoints. Keep a copy apart from the log's | **set** |
 | RBAC users DB | `FENGARDE_RBAC_DB=/app/ws3-indexer/data/rbac.sqlite` on `ws3-indexer` (also needs `FENGARDE_ADMIN_PASSWORD` for the first-boot admin) | **off**: the compose passes both variables through, empty by default; RBAC is disabled and no DB exists |
 | WS-6 inventory + API keys | `INVENTORY_DB=/data/inventory.db` on `ws6-inventory` (volume `inventory-data` is mounted at `/data`); `INVENTORY_KEYSTORE_DB` defaults to the same file | **not passed**: WS-6 runs on `:memory:`, nothing on disk |
 | WS-1 spool (e.g. HTTP ingest) | a `*_SPOOL_PATH` file under `/var/lib/fengarde/spool/` on `ws1-collectors` (volume `ws1-spool`) | **not passed through** by the compose (for example `INGEST_HTTP_SPOOL_PATH`; the syslog one is only a commented example), so it needs an overlay |
@@ -96,40 +103,65 @@ heading is mandatory once any release adds a migration or a breaking change.
 > run on that profile.
 
 ```sh
-# 1. stop the stack (services only; keep names/volumes -- NO `-v`, NOT `make down`)
+# 1. note which volume the evidence sealer uses, for step 2 (same shell), then
+#    stop the stack (services only; keep names/volumes -- NO `-v`, NOT `make down`)
+VOL=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/fengarde/seal"}}{{.Name}}{{end}}{{end}}' \
+  "$(docker compose -f infra/docker-compose.yml -f <overlays...> ps -aq ws10-sealer)"); echo "sealer's volume: $VOL"
 docker compose -f infra/docker-compose.yml -f <overlays...> down
 
 # 2. back up the local stores. backup.py runs on the HOST and cannot see
 #    Docker named volumes, so first copy the stores out of the (stopped)
-#    stack's volumes. Run live on Windows Docker Desktop and on Linux -- see the
-#    note above. The volume names depend on your setup: `infra_ws3-indexer-data`
-#    with the base file, `fengarde-homelab-ws3-data` with the homelab profile.
-#    Print yours, with the same options (`-f`, `-p`, `--env-file`) as in step 1:
+#    stack's volumes. `docker volume ls` shows the real names
+#    (<compose-project>_ws3-indexer-data, <project>_inventory-data,
+#    <project>_ws1-spool). Run live on Windows Docker Desktop and, base file only, on
+#    Linux -- see the note above.
+#    HOMELAB PROFILE: the volumes have other names there, without the project:
+#    <prefix>-ws3-data, <prefix>-inventory, <prefix>-ws1-spool, <prefix>-seal-log
+#    (<prefix> is FENGARDE_HOMELAB_VOL_PREFIX, by default fengarde-homelab).
+#    A `<project>_...` volume may exist beside them and be empty or old.
+#    Print the names your stack uses, with the same options (`-f`, `-p`, `--env-file`)
+#    as in step 1, and put them in place of every `<project>_...` in this guide:
 docker compose -f infra/docker-compose.yml -f <overlays...> config | sed -n '/^volumes:/,$p'
-#    Use the `name:` under ws3-indexer-data, inventory-data and ws1-spool wherever a
-#    command in this guide says `<project>_...`. Do not guess: with a name that does
-#    not exist Docker makes a new empty volume, the copy ends with exit 0 and the
-#    backup is empty; and an `infra_...` volume left from before a move to homelab
-#    holds OLD data. This must print all three names and no error:
+#    Do not guess: under a name that does not exist Docker makes a new empty volume,
+#    the copy ends with exit 0 and the backup is empty. This must print all three
+#    names and no error:
 docker volume inspect -f '{{.Name}}' <project>_ws3-indexer-data <project>_inventory-data <project>_ws1-spool
 mkdir -p stage/ws3 stage/inventory stage/spool
 docker run --rm -v <project>_ws3-indexer-data:/src:ro -v "$PWD/stage/ws3":/dst alpine cp -a /src/. /dst/
 docker run --rm -v <project>_inventory-data:/src:ro   -v "$PWD/stage/inventory":/dst alpine cp -a /src/. /dst/
 docker run --rm -v <project>_ws1-spool:/src:ro        -v "$PWD/stage/spool":/dst alpine cp -a /src/. /dst/
+#    The evidence sealer's log is not in backup.py's archive: this copy IS the
+#    backup. $VOL comes from step 1 (stack already down: set it to the name from
+#    `docker volume ls`). Go on only after `copied`. A directory that already holds
+#    files is refused: they may be an older copy that you still need, so keep them
+#    and use another directory. (v0.13.0 and older have no ws10-sealer, and $VOL is
+#    empty: leave this block out.)
+mkdir -p stage/seal-log
+docker volume inspect -f 'volume: {{.Name}}' "$VOL" &&
+{ [ -z "$(docker ps -q --filter volume="$VOL")" ] ||
+  { echo "refusing: a running container uses this volume (is the stack down?)"; false; }; } &&
+docker run --rm -v "$VOL":/src:ro -v "$PWD/stage/seal-log":/dst alpine sh -ec '
+  no() { echo "refusing, nothing was copied: $1"; exit 1; }
+  ls /src/*/leaves.bin >/dev/null 2>&1 || no "this volume holds no sealing log"
+  [ -z "$(ls -A /dst)" ] || no "stage/seal-log already holds files"
+  cp -a /src/. /dst/
+  echo "copied"'
 
 #    `cp -a` keeps the container owner (uid 10001), so the host user cannot
 #    read the copies and backup.py would fail with PermissionError. Hand the
-#    staging copies to yourself first:
-sudo chown -R "$(id -u):$(id -g)" stage
+#    staging copies to yourself first (not stage/seal-log):
+sudo chown -R "$(id -u):$(id -g)" stage/ws3 stage/inventory stage/spool
 
-#    WINDOWS (Git Bash) VARIANT -- the three commands above do NOT work there.
+#    WINDOWS (Git Bash) VARIANT -- the four copy commands above do NOT work there.
 #    MSYS rewrites the in-container `/src/.` into
 #    `C:/Program Files/Git/src/.`, `cp` fails with "can't stat", and the
 #    staging dirs stay EMPTY (a later backup.py then backs up nothing). Turn
 #    path conversion off and give Docker a Windows host path (`pwd -W`):
 #      export MSYS_NO_PATHCONV=1
 #      docker run --rm -v <project>_ws3-indexer-data:/src:ro -v "$(pwd -W)/stage/ws3":/dst alpine cp -a /src/. /dst/
-#      (same for inventory-data -> stage/inventory and ws1-spool -> stage/spool)
+#      (same for inventory-data -> stage/inventory and ws1-spool -> stage/spool;
+#      for the sealer's log the whole block above, from its mkdir on, with
+#      -v "$(pwd -W)/stage/seal-log":/dst -- that one was not run on Windows)
 #    Check the dirs are non-empty before continuing. `sudo chown` does NOT
 #    apply on Windows (no sudo; Docker Desktop bind mounts come out owned by
 #    the host user and backup.py read them fine). Use the same
@@ -157,11 +189,19 @@ python tools/backup.py --out ./backups \
 #    (OpenSearch events/alerts, Redis state and the GeoIP map are NEVER in
 #     this archive -- see "Honest scope".)
 
-# 3. fetch the new release and start it. `--build` is required: the services are
-#    built from the checkout, and without it Compose starts the images it built
-#    for the OLD release again (see the correction below).
-git fetch --tags && git checkout v0.x.y
+# 3. pull the new release (image hashes pinned per tag) and start
+#    `--build` is needed: the images are built from the checkout, and without it
+#    Compose starts the ones it built from the old version, with no message.
+git fetch --tags origin && git checkout v0.x.y
 docker compose -f infra/docker-compose.yml -f <overlays...> up -d --build
+
+#    One time only: an evidence sealer (ws10-sealer) store from before the signed
+#    tail (ADR-013 Amendment 3) needs a command now. Until then ws10-sealer
+#    restarts in a loop ("refusing to start") and nothing is sealed. Go on at
+#    step 2 of "Upgrading a store from before the signed tail" in
+#    services/ws10-sealer/INTERFACE.md, without its step 3 (the copy is made above).
+#    Give every `docker compose` there the same `-f ...` (and `--env-file`) as
+#    here: with other files Compose works on another volume.
 
 # 4. verify: console loads, /api/ops/ws1 to ws5 and ws8 answer 200, a test ingest
 #    round-trips, and the images are new:
@@ -214,6 +254,10 @@ Two independent layers; use the one that matches why you are backing out.
    If the failed release's notes list **any** "Migrates:" entry, the new
    release has already rewritten that store on first start and the previous
    images may not read it: skip this layer and use the data restore (2).
+   This holds for the evidence sealer too: once `--accept-unsigned --yes` has
+   run, an older `ws10-sealer` refuses the store. The way back is the copy of
+   `seal-log` from before, and what was sealed since is lost to the log: see
+   "Going back to the copy" in `services/ws10-sealer/INTERFACE.md`.
 
 2. **Data restore (backup-then-restore).** If state must go back to before the
    upgrade -- the archive from `tools/backup.py`:
@@ -310,8 +354,10 @@ manifest records the release it was taken on (`fengarde_release`, from
 - **OpenSearch** events/alerts/reports: use OpenSearch's own snapshot
   repository (https://opensearch.org/docs/latest/tuning-your-cluster/availability-and-recovery/snapshots/).
 - **Redis** bus streams, detection-window and entity state: use Redis RDB/AOF.
+- **The evidence sealer's log and key** (volumes `seal-log`, `seal-key`): copy the
+  volumes yourself, with `ws10-sealer` stopped.
 - **`FENGARDE_GEOIP_PATH`** operator GeoIP map: copy it yourself.
-- Docker volumes themselves: extraction/re-injection is manual (above; run once each on Windows Docker Desktop and on Linux, single stack; not on HA).
+- Docker volumes themselves: extraction/re-injection is manual (above; run once on Windows Docker Desktop, single stack; on Linux for the WS-3 and WS-6 volumes on the base file and for `seal-log`; not on HA).
 - Spool files that do not exist yet (they are created on first shed).
 
 Consistency: SQLite stores are snapshotted with SQLite's backup API; the

@@ -106,6 +106,20 @@ _INDEX_RETRIES = 3
 _INDEX_BACKOFF_S = 0.5
 
 
+def error_type(exc: urllib.error.HTTPError) -> str | None:
+    """OpenSearch's name for the failure, from the body of its answer."""
+    try:
+        error = json.loads(exc.read()).get("error")
+        return error.get("type") if isinstance(error, dict) else None
+    except Exception:  # noqa: BLE001 - a proxy's HTML page, an empty body
+        return None
+
+
+# The server gives these answers after it has waited as long as the request allowed. Such a write is not
+# repeated at once: it would hold up the other messages for as long again, and the runner tries it later.
+SERVER_WAITED = frozenset({"unavailable_shards_exception", "process_cluster_event_timeout_exception"})
+
+
 class _HTTPError(urllib.error.HTTPError):
     """Constructed locally (no real urlopen call to build one from) when the
     persistent-connection path gets a non-2xx response -- same shape/behavior
@@ -259,6 +273,14 @@ class OpenSearchStore(StorageAdapter):
                 pass
             self._local.conn = None
 
+    def _server_wait(self) -> str:
+        """``timeout`` for every write: how long OpenSearch may wait for a shard before it
+        answers. Its own default is a minute, longer than this client waits. One document
+        for an index with a missing shard then left the whole request without an answer,
+        although the other documents were written. A third of the client's timeout, because
+        the server can wait twice: for a new index, and for the shard."""
+        return f"timeout={max(1, int(self.timeout * 1000 / 3))}ms"
+
     # -- low-level request helper ------------------------------------------
     def _request(self, method: str, path: str, body: dict | None = None) -> dict:
         """Persistent-connection request (P1-4). One retry on any connection-
@@ -326,7 +348,7 @@ class OpenSearchStore(StorageAdapter):
         for attempt in (0, 1):
             conn = self._connection()
             try:
-                conn.request("POST", "/_bulk", body=body, headers=headers)
+                conn.request("POST", f"/_bulk?{self._server_wait()}", body=body, headers=headers)
                 resp = conn.getresponse()
                 payload = resp.read()
             except (http.client.HTTPException, OSError) as exc:
@@ -399,7 +421,7 @@ class OpenSearchStore(StorageAdapter):
         for attempt in range(max_attempts):
             conn = self._connection()
             try:
-                conn.request("POST", "/_bulk", body=body, headers=headers)
+                conn.request("POST", f"/_bulk?{self._server_wait()}", body=body, headers=headers)
                 resp = conn.getresponse()
                 payload = resp.read()
             except (http.client.HTTPException, OSError) as exc:
@@ -466,15 +488,15 @@ class OpenSearchStore(StorageAdapter):
         write idempotent: the same id overwrites rather than duplicating.
         Returns ``True`` when OpenSearch reports ``created``.
         """
-        path = f"/{index}/_doc/{urllib.parse.quote(doc_id, safe='')}"
+        path = f"/{index}/_doc/{urllib.parse.quote(doc_id, safe='')}?{self._server_wait()}"
         last_exc: BaseException | None = None
         for attempt in range(_INDEX_RETRIES):
             try:
                 result = self._request("PUT", path, document)
                 return result.get("result") == "created"
             except urllib.error.HTTPError as exc:
-                if 400 <= exc.code < 500:
-                    raise  # permanent: bad mapping/document, don't retry
+                if 400 <= exc.code < 500 or error_type(exc) in SERVER_WAITED:
+                    raise  # permanent (bad mapping/document), or it has waited already: don't retry
                 last_exc = exc  # 5xx: server-side transient
             except urllib.error.URLError as exc:
                 last_exc = exc  # connection refused / timeout: transient
@@ -497,7 +519,7 @@ class OpenSearchStore(StorageAdapter):
         "already present", a 400 means the document itself is bad.
         """
         path = (f"/{index}/_doc/{urllib.parse.quote(doc_id, safe='')}"
-                "?op_type=create")
+                f"?op_type=create&{self._server_wait()}")
         last_exc: BaseException | None = None
         for attempt in range(_INDEX_RETRIES):
             try:
@@ -506,8 +528,8 @@ class OpenSearchStore(StorageAdapter):
             except urllib.error.HTTPError as exc:
                 if exc.code == 409:
                     return False  # already indexed -> suppressed, not an error
-                if 400 <= exc.code < 500:
-                    raise  # permanent: bad mapping/document, don't retry
+                if 400 <= exc.code < 500 or error_type(exc) in SERVER_WAITED:
+                    raise  # permanent (bad mapping/document), or it has waited already: don't retry
                 last_exc = exc  # 5xx: server-side transient
             except urllib.error.URLError as exc:
                 last_exc = exc  # connection refused / timeout: transient
@@ -586,7 +608,7 @@ class OpenSearchStore(StorageAdapter):
             return None
         return index, source
 
-    def find_alerts(self, alert_ids) -> list[dict]:
+    def find_alerts(self, alert_ids, *, tenant_id: str | None = None) -> list[dict]:
         """Bulk cross-index lookup by id across all daily alerts-* indices
         (review-fix, 2026-09-04) via a single `terms` query -- one round
         trip for a whole incident's member-alert set, not one _search per
@@ -597,11 +619,18 @@ class OpenSearchStore(StorageAdapter):
         oversize the fetch and sort by time desc so, per id, the FIRST hit
         encountered is the newest -- same "newest wins" contract as
         find_alert's single-id lookup, just deduped across one bulk result
-        instead of one size-1 search per id."""
+        instead of one size-1 search per id. `tenant_id` is part of the query,
+        so it filters before the size limit and the dedup."""
         wanted = list({str(a) for a in alert_ids})
         if not wanted:
             return []
-        body = {"size": len(wanted) * 4, "query": {"terms": {"_id": wanted}},
+        query: dict = {"terms": {"_id": wanted}}
+        if tenant_id is not None:
+            tenant: dict = {"term": {"tenant_id": tenant_id}}
+            if tenant_id == "default":  # may be stored without the field, see _list
+                tenant = {"bool": {"should": [tenant, {"bool": {"must_not": [{"exists": {"field": "tenant_id"}}]}}]}}
+            query = {"bool": {"filter": [query, tenant]}}
+        body = {"size": len(wanted) * 4, "query": query,
                 "sort": [{"time": {"order": "desc", "unmapped_type": "long"}}]}
         try:
             result = self._request("POST", "/alerts-*/_search", body)
@@ -903,7 +932,7 @@ class OpenSearchStore(StorageAdapter):
             return True
         seq_no, primary_term = version
         path = (f"/{index}/_doc/{urllib.parse.quote(doc_id, safe='')}"
-                f"?if_seq_no={int(seq_no)}&if_primary_term={int(primary_term)}")
+                f"?if_seq_no={int(seq_no)}&if_primary_term={int(primary_term)}&{self._server_wait()}")
         try:
             self._request("PUT", path, document)
         except urllib.error.HTTPError as exc:
