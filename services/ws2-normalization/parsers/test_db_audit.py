@@ -19,6 +19,23 @@ from parsers.db_audit import DbAuditParser  # noqa: E402
 
 PARSER = DbAuditParser()
 
+sys.path.insert(0, str(SERVICES / "ws4-detection"))
+from engine import load_rules  # noqa: E402
+from scoring import Scorer  # noqa: E402
+
+ROOT = SERVICES.parent
+RULES = load_rules(ROOT / "contracts" / "rules")
+SCORER = Scorer(ROOT / "contracts" / "scoring.yaml")
+PRIV_RULE = "2a9d7b41-5e6c-4f88-bb12-3c0a1e7d4f02"  # bank_db_priv_esc.yml
+
+
+def _detect(operation):
+    """(event, ids of matched rules, score) through parser, rule engine and scorer."""
+    event = PARSER.parse(_raw({"operation": operation, "object": "accounts", "user": "app_owner",
+                               "host": "db-prod-01", "timestamp": 1750000100000}))
+    matched = [r for r in RULES if r.evaluate(event)]
+    return event, [r.id for r in matched], SCORER.score(matched, event)
+
 
 def _raw(rec, meta=None):
     return {"source_type": "db_audit", "raw": rec, "meta": meta or {}}
@@ -52,6 +69,158 @@ class TestDbAuditParser(unittest.TestCase):
             with self.subTest(op=op):
                 event = PARSER.parse(_raw({"operation": op, "user": "x"}))
                 self.assertEqual(event["activity_id"], 5)
+
+    def test_harmless_add_column_raises_no_critical_alert(self):
+        event, matched, score = _detect("ALTER TABLE accounts ADD COLUMN note text")
+        self.assertNotIn(PRIV_RULE, matched)
+        self.assertEqual((event["activity_id"], event["severity_id"], score), (3, 3, 0))
+        self.assertEqual(validate(event), [])
+
+    def test_permission_changes_keep_the_critical_alert(self):
+        for op in (
+            "GRANT SELECT ON accounts TO bob",
+            "REVOKE ALL ON accounts FROM bob",
+            "CREATE USER eve IDENTIFIED BY x",
+            "ALTER USER eve WITH SUPERUSER",
+            "ALTER ROLE app BYPASSRLS",
+            "ALTER LOGIN sa ENABLE",
+            "ALTER SERVER ROLE sysadmin ADD MEMBER eve",
+            "ALTER DEFAULT PRIVILEGES IN SCHEMA s GRANT SELECT ON TABLES TO eve",
+            "ALTER TABLE accounts OWNER TO eve",
+            "ALTER TABLE accounts DISABLE ROW LEVEL SECURITY",
+            "ALTER TABLE accounts NO FORCE ROW LEVEL SECURITY",
+            "ALTER SECURITY POLICY p WITH (STATE = OFF)",
+            "ALTER SYSTEM SET audit_trail = none",
+            "ALTER SESSION SET current_schema = sys",
+            "SET ROLE admin",
+            "set local role admin",
+            "SET SESSION ROLE admin",
+            "SET SESSION AUTHORIZATION postgres",
+            "set session session authorization postgres",
+            "SELECT 1; SET ROLE admin",
+            "ALTER TABLE t ADD COLUMN a int; SET ROLE admin",
+        ):
+            with self.subTest(op=op):
+                event, matched, score = _detect(op)
+                self.assertEqual((event["activity_id"], event["severity_id"]), (5, 5))
+                self.assertIn(PRIV_RULE, matched)
+                self.assertGreaterEqual(score, 80)
+
+    def test_unclear_statements_keep_the_critical_alert(self):
+        for op in (
+            "ALTER TABLE",                                   # command tag only
+            "ALTER INDEX i RENAME TO j",
+            "ALTER VIEW v AS SELECT * FROM cards",
+            "ALTER TABLE t",
+            "ALTER TABLE t ADD COLUMN",
+            "ALTER TABLE t ADD COLUMN a",
+            "ALTER TABLE t ADD COLUMN a mytype",
+            "ALTER TABLE t ADD COLUMN a int,",
+            "ALTER TABLE t ADD COLUMN a int, OWNER TO eve",
+            "ALTER TABLE t OWNER TO eve, ADD COLUMN a int",
+            "ALTER TABLE t ADD COLUMN a int GRANT SELECT ON t TO eve",   # T-SQL needs no ";"
+            "ALTER TABLE t ADD COLUMN a int; GRANT SELECT ON t TO eve",
+            "ALTER TABLE t ADD COLUMN a int\nGRANT SELECT ON t TO eve",
+            "GRANT SELECT ON t TO eve; ALTER TABLE t ADD COLUMN a int",
+            "ALTER TABLE t ADD COLUMN a int; DELETE FROM audit_log",
+            "ALTER TABLE t DROP COLUMN a CASCADE",
+            "ALTER TABLE t DROP a",
+            "ALTER TABLE t ALTER COLUMN ssn DROP MASKED",
+            "ALTER TABLE t ALTER COLUMN a TYPE text USING f(a)",
+            "ALTER TABLE t ADD COLUMN a int DEFAULT f()",
+            "ALTER TABLE t ADD COLUMN a int REFERENCES u",
+            "ALTER TABLE t ADD CONSTRAINT c",
+            "ALTER TABLE t ADD CONSTRAINT c d int",
+            "ALTER TABLE t MODIFY (a DECRYPT)",
+            "ALTER TABLE t ADD (a int, b int) , OWNER TO eve",
+            "ALTER TABLE t ADD (a int b int)",
+            "ALTER TABLE t ADD COLUMN a varchar(10",
+            "ALTER TABLE t ADD COLUMN a numeric(10,)",
+            "ALTER TABLE t ADD COLUMN a timestamp with zone",
+            "ALTER TABLE t ADD COLUMN a int /*! , OWNER TO eve */",
+            "ALTER TABLE t ADD COLUMN a int /*M! , OWNER TO eve */",
+            "ALTER TABLE t ADD COLUMN a int -- note GRANT SELECT ON t TO eve",   # line break lost
+            "ALTER TABLE t ADD COLUMN a int /* /* */ , OWNER TO eve -- */",
+            "ALTER TABLE t ADD COLUMN a int --1, OWNER TO eve",
+            "ALTER TABLE t ADD COLUMN a int # , OWNER TO eve",
+            "ALTER TABLE t ADD COLUMN a text DEFAULT 'x\\', OWNER TO eve --'",
+            "ALTER TABLE t ADD COLUMN a text DEFAULT 'unterminated",
+            "ALTER TABLE t ADD COLUMN a text DEFAULT $$x$$",
+            "ALTER TABLE [a]]b] ADD c int",
+            "CREATE USER u; ALTER TABLE t ADD COLUMN a int",
+            # none of these carries a word the comment or keyword checks would catch
+            "ALTER TABLE t ADD COLUMN a int /*! , disable trigger all */",
+            "ALTER TABLE t ADD COLUMN a int --1, disable trigger all",
+            "ALTER TABLE t ADD COLUMN a int @",
+            "ALTER TABLE t /* /* */ ADD a int",
+            "ALTER TABLE t ADD COLUMN a text DEFAULT 'a\\'",
+            'ALTER TABLE t ADD COLUMN "a\\" int',
+            "ALTER TABLE t ADD (a int,)",
+            "ALTER TABLE t ADD a timestamp with",
+            "ALTER TABLE t ADD a int DEFAULT user",
+        ):
+            with self.subTest(op=op):
+                event, matched, _ = _detect(op)
+                self.assertEqual(event["activity_id"], 5)
+                self.assertIn(PRIV_RULE, matched)
+
+    def test_structure_changes_are_medium_updates_without_alert(self):
+        for op in (
+            "alter table accounts add column note text",
+            "AlTeR TaBlE Accounts ADD note VARCHAR(20) NULL;",
+            "ALTER\r\n\tTABLE  accounts\nADD\nCOLUMN note text",
+            "ALTER/* ticket 12 */TABLE accounts ADD COLUMN note text -- ticket 12",
+            "ALTER TABLE accounts -- ticket\rADD COLUMN note text",
+            'ALTER TABLE "grant"."Owner To" ADD COLUMN "revoke" text',
+            "ALTER TABLE `user` ADD COLUMN `alter table` int",
+            "ALTER TABLE [dbo].[role] ADD [grant] nvarchar(max)",
+            "ALTER TABLE t ADD grant_date date NOT NULL DEFAULT CURRENT_DATE",
+            "ALTER TABLE t ADD COLUMN a text DEFAULT '; GRANT ALL ON t TO eve; it''s'",
+            "ALTER TABLE IF EXISTS ONLY public.t ADD COLUMN IF NOT EXISTS a timestamp(3) with time zone DEFAULT now()",
+            "ALTER TABLE t ADD (a number(10,2) DEFAULT -1, b varchar2(5 char) UNIQUE)",
+            "ALTER TABLE t ADD a double precision PRIMARY KEY, ADD b character varying(3) DEFAULT 'x'",
+            "ALTER TABLE t ADD d datetime DEFAULT getdate()",
+            "ALTER TABLE t ADD CONSTRAINT pk PRIMARY KEY (a, b)",
+            "ALTER TABLE t ADD UNIQUE (a)",
+            "ALTER TABLE t ADD INDEX (a), ADD KEY k (b DESC)",
+            "ALTER TABLE t DROP CONSTRAINT IF EXISTS c",
+            "ALTER TABLE t DROP INDEX i",
+            "ALTER TABLE t RENAME COLUMN a TO b",
+            "ALTER TABLE t RENAME TO u",
+            "ALTER TABLE t ALTER COLUMN a TYPE bigint",
+            "ALTER TABLE t ALTER a SET DATA TYPE text",
+            "ALTER TABLE t ALTER COLUMN a nvarchar(50) NOT NULL",
+            "ALTER TABLE t ALTER COLUMN a SET DEFAULT 0, ALTER b DROP DEFAULT",
+            "ALTER TABLE t ALTER a SET NOT NULL, ALTER b DROP NOT NULL",
+            "ALTER TABLE t MODIFY a varchar2(100)",
+            "ALTER TABLE t MODIFY COLUMN a int NOT NULL",
+            "ALTER TABLE t CHANGE COLUMN a b int",
+            "ALTER TABLE t ADD a int; ALTER TABLE t ADD b int;",
+            "CREATE INDEX ix ON accounts (owner)",
+            "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS ix ON s.t (a ASC, b)",
+            "CREATE TABLE IF NOT EXISTS grants (id int PRIMARY KEY, role text)",
+        ):
+            with self.subTest(op=op):
+                event, matched, score = _detect(op)
+                self.assertEqual((event["activity_id"], event["severity_id"], score), (3, 3, 0))
+                self.assertEqual(matched, [])
+                self.assertEqual(validate(event), [])
+
+    def test_dropping_a_column_is_a_delete(self):
+        for op in ("ALTER TABLE t DROP COLUMN a",
+                   "ALTER TABLE t DROP COLUMN IF EXISTS a RESTRICT, ADD b int",
+                   "ALTER TABLE t ADD b int; ALTER TABLE t DROP COLUMN a"):
+            with self.subTest(op=op):
+                event, matched, _ = _detect(op)
+                self.assertEqual((event["activity_id"], event["severity_id"]), (4, 5))
+                self.assertNotIn(PRIV_RULE, matched)
+
+    def test_data_access_and_drops_are_classified_as_before(self):
+        for op, activity in (("SELECT * FROM cards", 1), ("INSERT INTO t VALUES (1)", 2),
+                             ("UPDATE t SET role = 'admin'", 3), ("DELETE FROM t", 4), ("DROP TABLE t", 4),
+                             ("DROP INDEX ix", 4), ("CREATE TABLE copy AS SELECT * FROM cards", 1), ("", 1)):
+            with self.subTest(op=op):
+                self.assertEqual(_detect(op)[0]["activity_id"], activity)
 
     def test_sector_override(self):
         event = PARSER.parse(_raw({"operation": "GRANT", "user": "x"},
