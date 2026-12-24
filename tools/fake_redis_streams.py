@@ -263,14 +263,14 @@ def redis_bus(server: FakeRedis, read_count: int = 100):
 class Sim:
     """Virtual time for ``shared.runner._topic_worker``, and its shutdown event.
 
-    ``time.monotonic``, ``time.time`` and ``time.sleep`` are the simulated ones
-    while :meth:`run` runs; every wait of the worker moves the clock. ``at`` schedules
+    ``time.monotonic`` and ``time.sleep`` are the simulated ones while
+    :meth:`run` runs; every wait of the worker moves the clock. ``at`` schedules
     a change (an outage begins, a message arrives)."""
 
     def __init__(self, server: FakeRedis | None = None) -> None:
         self.now = 1000.0
         self.server = server
-        self._epoch = (server.now_ms if server is not None else 1_700_000_000_000) - 1_000_000
+        self._epoch = (server.now_ms if server is not None else 0) - 1_000_000
         self._end = self.now
         self._events: list[tuple[float, Callable[[], None]]] = []
 
@@ -313,10 +313,9 @@ class Sim:
     @contextlib.contextmanager
     def clock(self):
         """The simulated clock for code outside :meth:`run`."""
-        real = time.monotonic, time.time, time.sleep
-        time.monotonic, time.time = (lambda: self.now), (lambda: (self._epoch + self.now * 1000) / 1000)
-        time.sleep = self.sleep     # type: ignore[assignment]
+        real = time.monotonic, time.sleep
+        time.monotonic, time.sleep = (lambda: self.now), self.sleep     # type: ignore[assignment]
         try:
             yield self
         finally:
-            time.monotonic, time.time, time.sleep = real
+            time.monotonic, time.sleep = real

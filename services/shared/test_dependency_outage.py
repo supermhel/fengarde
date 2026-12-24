@@ -18,6 +18,7 @@ import contextlib
 import io
 import json
 import os
+import random
 import sys
 import threading
 import time
@@ -85,6 +86,7 @@ class Rig:
         self.kind = kind
         self.server = FakeRedis() if kind == "redis" else None
         self.bus = redis_bus(self.server) if self.server is not None else _MemoryBus()
+        self.bus._pel_cap = 10**6           # of the memory bus only
         self.sim = Sim(self.server)
         self.out = ""
 
@@ -102,6 +104,12 @@ class Rig:
     def dead(self) -> list:
         return [m.payload for m in self.bus.drain(f"{TOPIC}.deadletter")] if self.server is None else [
             json.loads(f["payload"]) for _i, f in self.server.streams.get(f"{TOPIC}.deadletter", [])]
+
+    @property
+    def waiting(self) -> list[int]:
+        pending = (self.server.groups[TOPIC][GROUP].pending.values() if self.server is not None
+                   else [{"fields": {"payload": m.wire}} for m, _t, _c in self.bus._pel[TOPIC].get(GROUP, {}).values()])
+        return [json.loads(e["fields"]["payload"])["n"] for e in pending]
 
     @property
     def counts(self) -> list[int]:
@@ -171,6 +179,94 @@ def test_a_pass_goes_on_where_the_last_one_ended():
                 check(handler.done == [49], f"{kind} {cls.__name__}: the last one waits behind the refused: {handler.done}")
     finally:
         runner._PASS_REFUSALS = small
+
+
+def small_passes(refusals):
+    """A pass that ends after so many refusals: the same course with fewer messages."""
+    @contextlib.contextmanager
+    def patched():
+        real, runner._PASS_REFUSALS = runner._PASS_REFUSALS, refusals
+        try:
+            yield
+        finally:
+            runner._PASS_REFUSALS = real
+    return patched()
+
+
+def limited(hours):
+    @contextlib.contextmanager
+    def patched():
+        os.environ["BUS_REFUSED_MAX_WAIT_HOURS"] = str(hours)
+        try:
+            yield
+        finally:
+            del os.environ["BUS_REFUSED_MAX_WAIT_HOURS"]
+    return patched()
+
+
+def test_nothing_is_given_up_while_more_are_refused_than_get_through():
+    """3 refused and 1 accepted a second. Refusals come faster than they can be tried
+    again, so the runner never sees all that wait in one go."""
+    for kind in KINDS:
+        for refusals in (50, 10_000):
+            with limited(0.05), small_passes(refusals):
+                rig, handler = Rig(kind), BatchHandler(lambda n: DependencyUnavailable("Store: full") if n % 4 else None)
+                handler.batch_max = 50
+                for t in range(0, 800, 10):
+                    rig.sim.at(t, lambda t=t: rig.send(*range(4 * t, 4 * t + 40)))
+                rig.go(handler, 800)
+                check(not rig.dead, f"{kind}, {refusals} a pass: {len(rig.dead)} of 2400 dead-lettered, "
+                                    f"{len(handler.done)} got through")
+
+
+def test_catching_up_after_an_outage_gives_nothing_up():
+    """Half an hour of 503, then the store takes 5 messages a second and refuses three in
+    ten at random. The limit is shorter than the time it needs to catch up. Every
+    message is good: what is refused now is taken at another try."""
+    for kind in KINDS:
+        with limited(0.05):
+            rig, dice, busy = Rig(kind), random.Random(7), [True]
+
+            def fault(_n):
+                if busy[0]:
+                    return DependencyUnavailable("Store: HTTP 503")
+                rig.sim.sleep(0.2)
+                return DependencyUnavailable("Store: HTTP 429") if dice.random() < 0.3 else None
+            for t in range(0, 1800, 10):
+                rig.sim.at(t, lambda t=t: rig.send(*range(t, t + 10)))
+            rig.sim.at(1800, lambda: busy.__setitem__(0, False))
+            handler = BatchHandler(fault)
+            rig.go(handler, 1800 + 1200)
+            check(not rig.dead, f"{kind}: {len(rig.dead)} of 1800 good messages dead-lettered")
+            check(len(set(handler.done)) == 1800, f"{kind}: {len(set(handler.done))} of 1800 processed")
+
+
+def test_a_refused_message_does_not_hold_its_topic_for_ever():
+    """One, or a steady stream of them, next to more that get through."""
+    for kind in KINDS:
+        for every in (10**9, 5):
+            with limited(0.2):
+                rig = Rig(kind)
+                handler = BatchHandler(lambda n: DependencyUnavailable("Store: read-only") if n % every == 1 else None)
+                for t in range(0, 4000, 10):
+                    rig.sim.at(t, lambda t=t: rig.send(*range(t, t + 10)))
+                rig.go(handler, 4000)
+                given_up, oldest = [d["payload"]["n"] for d in rig.dead], min(rig.waiting, default=4000)
+                check(given_up and oldest > 4000 - 0.2 * HOUR * 1.2,
+                      f"{kind}, one in {every}: the oldest waiting is {oldest}, {len(given_up)} given up")
+                check(all(n % every == 1 for n in given_up), f"{kind}: others were given up: {given_up[:5]}")
+
+
+def test_giving_up_keeps_pace_with_many_refusals():
+    """20 of 100 messages a second are refused, at a tenth of the scale."""
+    for kind in KINDS:
+        with limited(0.05), small_passes(500):
+            rig, handler = Rig(kind), BatchHandler(lambda n: DependencyUnavailable("Store: read-only") if n % 10 < 2 else None)
+            for t in range(0, 900, 2):
+                rig.sim.at(t, lambda t=t: rig.send(*range(10 * t, 10 * t + 20)))
+            rig.go(handler, 900)
+            oldest = min(rig.waiting) / 10
+            check(oldest > 900 - 0.05 * HOUR * 1.3, f"{kind}: the oldest has been waiting for {900 - oldest:.0f} s")
 
 
 def test_slow_refusals_leave_time_for_new_messages():

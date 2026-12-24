@@ -44,6 +44,7 @@ Usage::
 from __future__ import annotations
 
 import json
+import math
 import os
 import signal
 import sys
@@ -51,9 +52,11 @@ import threading
 import time
 import traceback
 from collections import defaultdict
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 
+from shared.bus import id_order
 from shared.deadletter import NOT_FOR_THIS_GROUP, failed_entry, open_requeued
 from shared.dependency import DependencyUnavailable, as_unavailable
 from shared.log import get_logger
@@ -474,6 +477,7 @@ def _process_batch(bus, topic, group, entries, handler, max_redeliveries,
             payloads.append(payload)
     if not live:
         return counts
+    began = time.monotonic()
     try:
         results = handler.handle_batch(payloads)
         if len(results) != len(live):
@@ -482,8 +486,10 @@ def _process_batch(bus, topic, group, entries, handler, max_redeliveries,
     except Exception as exc:  # whole batch failed -> nothing acked
         results = [exc] * len(live)
     got_through = sum(res is None for res in results)
-    if waiting is not None and got_through:
-        waiting.got_through(got_through)    # before the refused ones of the same batch are judged
+    if waiting is not None:
+        waiting.batch_took(len(live), time.monotonic() - began, all_through=got_through == len(live))
+        if got_through:
+            waiting.got_through(got_through)
     for (msg, delivered), payload, res in zip(live, payloads, results):
         verdict = waiting.judge(msg, res) if waiting is not None and res is not None else None
         if verdict == _WAITS:
@@ -519,11 +525,11 @@ _WAIT_LOG_EVERY_S = 60.0
 _STUCK_S = 60.0
 # A pass over the topic ends after so many refusals, or after so long without a success: the others get
 # their turn, and the next pass goes on where this one ended.
-_PASS_REFUSALS = 500
-_PASS_S = 30.0
-# When to give up on a refused message: see shared/dependency.py.
+_PASS_REFUSALS = 10_000
+_PASS_S = 5.0
+_BATCH_LIMIT = 10_000       # a handler's own ``batch_max`` is lower
+# When to give up on a refused message: see _Waiting.begin_sweep.
 _REFUSED_MAX_WAIT_HOURS = 1.0
-_OTHERS_PASS_S = 600.0
 
 _WAITS, _GIVEN_UP = "waits", "given up"
 
@@ -555,19 +561,24 @@ class _Waiting:
         self.claim_idle_ms, self.max_redeliveries = claim_idle_ms, max_redeliveries
         self.state, self.metrics = state, metrics
         self.log = get_logger(service_name)
-        self.max_wait_s = _refused_max_wait_s()
+        self.max_wait_s = _refused_max_wait_s() or math.inf
         record_of = getattr(handler, "record_of", None)     # see shared/record_versions.py
         self.versions = RecordVersions(bus, topic, group, record_of) \
             if record_of is not None and hasattr(bus, "history") else None
         self.since: "float | None" = None           # messages have been waiting
         self.stuck_since: "float | None" = None     # ... and nothing has got through
-        self.passing_since: "float | None" = None   # others have got through, without a long gap
-        self.passed_at: "float | None" = None
-        self.passes = 0                             # ... so many since then
-        self.sweep_refused = 0                      # messages refused in this sweep over the older ones
-        self.waiting = 0                            # ... in the last whole one
+        self.got = 0                                # messages that got through
+        self.newest: "str | None" = None            # newest message refused
+        self.got_at = time.monotonic()              # ... the last one
+        # When to give up, see begin_sweep()
+        self.mark: "str | None" = None
+        self.clock, self.got_at_mark = 0.0, 0
+        self.sweeps, self.got_at_sweep = 0, 0
+        self.helped = False                         # one that had been refused got through later
+        self.give_up_to: "str | None" = None
         self.stopped = False                        # nothing can get through
         self.pause = 0.0
+        self.batch_limit = {True: _BATCH_LIMIT, False: _BATCH_LIMIT}    # of retries, of new messages
         self.after: "str | None" = None             # where the next pass over the older messages begins
         self.retry_pause = 0.0
         self.retry_at = 0.0
@@ -586,7 +597,7 @@ class _Waiting:
 
     def new_pass(self, *, retry: bool) -> None:
         self.retry = retry
-        self.pass_began = time.monotonic()
+        self.moved_at = time.monotonic()            # the pass began, or the last message got through
         self.pass_refused = 0
         self.pass_passed = False
         self.pass_whole = self.after is None
@@ -599,19 +610,50 @@ class _Waiting:
 
     def older(self):
         """The messages of the group that were delivered before and wait."""
+        if self.after is None:
+            self.begin_sweep()
         behind = {} if self.after is None else {"after": self.after}
         return self.bus.claim_pending(self.topic, self.group, self.claim_idle_ms, self.max_redeliveries, **behind)
 
     def replaced(self, msg) -> bool:
         return self.versions is not None and self.versions.replaced(msg)
 
+    def begin_sweep(self) -> None:
+        """A sweep tries every waiting message once, in as many passes as it takes.
+
+        Decides here whether it is the last try for some. Nothing behind a waiting
+        message can be trimmed from its stream, so a single one that is refused for
+        ever would fill Redis. In an outage or an overload, though, waiting is right.
+        So ``clock`` runs only while others get through (:meth:`got_through`). When it
+        has reached half of ``max_wait_s``, the messages that were waiting when it
+        started (up to ``mark``) are given up if they are refused once more, as soon
+        as more messages got through in that time than are waiting now: dead letters
+        are in Redis as well, so with fewer it would gain nothing. Then it starts
+        again for the rest, which so wait between half and all of ``max_wait_s``.
+
+        With very many waiting messages that time holds only a few sweeps. Three are
+        enough when no refused message ever gets through. When some do (the
+        dependency refuses at random because it is overloaded), it takes ten."""
+        self.give_up_to = None
+        self.sweeps += self.got > self.got_at_sweep     # not those during an outage
+        self.got_at_sweep = self.got
+        if self.mark is not None:
+            if self.clock < self.max_wait_s / 2 or self.sweeps < (10 if self.helped else 3) \
+                    or self.got - self.got_at_mark <= self.bus.pending_count(self.topic, self.group):
+                return
+            self.give_up_to = self.mark
+        self.mark, self.clock, self.sweeps, self.got_at_mark = self.newest, 0.0, 0, self.got
+        self.helped = False
+
     def got_through(self, count: int = 1) -> None:
         self.passed = self.pass_passed = True
+        self.got += count
+        self.helped = self.helped or self.retry
         now = time.monotonic()
-        if self.passed_at is None or now - self.passed_at > _OTHERS_PASS_S:
-            self.passing_since, self.passes = now, 0
-        self.passed_at = now
-        self.passes += count
+        # The time since the last success counts, but not all of an outage: so half of max_wait_s
+        # takes at least ten successes.
+        self.clock += min(now - self.got_at, self.max_wait_s / 20)
+        self.got_at = self.moved_at = now
 
     def judge(self, msg, exc: BaseException) -> "str | None":
         """None: the message's own failure."""
@@ -621,38 +663,38 @@ class _Waiting:
         if self.metrics is not None:
             self.metrics.incr(self.topic, "unavailable")
         self.why = why
+        self.pass_refused += 1
         if why.everything:
             self.stop = True
-        elif self._waited_too_long(msg):
-            return _GIVEN_UP
-        self.pass_refused += 1
-        self.refused.append(msg)
+        else:
+            if self.give_up_to is not None and id_order(msg.id) <= id_order(self.give_up_to):
+                return _GIVEN_UP
+            if self.newest is None or id_order(msg.id) > id_order(self.newest):
+                self.newest = msg.id
+        self.refused.append(replace(msg, payload={}))   # thousands of them: only what give_back() needs
         return _WAITS
-
-    def _waited_too_long(self, msg) -> bool:
-        if not self.retry or self.max_wait_s <= 0 or msg.added_ms is None:
-            return False
-        if self.since is None or self.passing_since is None or self.passed_at is None or self.passes <= self.waiting:
-            return False
-        now = time.monotonic()
-        return (time.time() - msg.added_ms / 1000 >= self.max_wait_s
-                and now - max(self.since, self.passing_since) >= self.max_wait_s
-                and now - self.passed_at <= _OTHERS_PASS_S)
 
     def enough(self) -> bool:
         """Should this pass end here?"""
         return self.stop or self.pass_refused >= _PASS_REFUSALS or (
-            self.pass_refused > 0 and not self.pass_passed and time.monotonic() - self.pass_began >= _PASS_S)
+            self.pass_refused > 0 and time.monotonic() - self.moved_at >= _PASS_S)
 
     def batch(self, batch_max: int) -> int:
-        return 1 if self.stopped and not self.passed else batch_max
+        """How many messages to hand over at once."""
+        return 1 if self.stopped and not self.passed else min(batch_max, self.batch_limit[self.retry])
+
+    def batch_took(self, count: int, seconds: float, *, all_through: bool) -> None:
+        """A pass can end only between two batches. Where a handler writes one by one and
+        each refusal takes seconds, a large batch would keep the others waiting for minutes."""
+        if seconds > _PASS_S and not all_through:
+            self.batch_limit[self.retry] = max(1, int(count * _PASS_S / seconds))
+        else:
+            self.batch_limit[self.retry] = min(_BATCH_LIMIT, self.batch_limit[self.retry] * 2)
 
     def end_retries(self, reached_the_end: bool) -> None:
-        self.sweep_refused += self.pass_refused
         if reached_the_end:
             self.after = None
             self.complete = self.pass_whole
-            self.waiting, self.sweep_refused = self.sweep_refused, 0
         if self.pass_refused:
             self.retry_pause = 0.0 if self.pass_passed else _longer(self.retry_pause)
         self.retry_at = time.monotonic() + self.retry_pause if self.pass_refused else 0.0
@@ -674,7 +716,7 @@ class _Waiting:
             if not self.passed and self.stuck_since is None:
                 self.stuck_since = now
         if self.stop:
-            self.stopped, self.after, self.sweep_refused = True, None, 0
+            self.stopped, self.after = True, None
             self.pause = _longer(0.0 if self.passed else self.pause)
         else:
             if self.stopped and (self.why is not None or self.passed or not (did_work or bus_error)):
@@ -686,7 +728,7 @@ class _Waiting:
 
     def _over(self, now: float) -> None:
         """Everything that waited was tried in this round, and nothing was refused."""
-        self.retry_pause = 0.0
+        self.retry_pause, self.newest, self.mark = 0.0, None, None
         if self.versions is not None:
             self.versions.clear()
         if self.since is None:

@@ -14,14 +14,12 @@ takes, nothing is dead-lettered for it.
 
 **Refused** (the default: an answer that can also hang on one index or one
 document, such as "read-only", "too many requests", or none in time). The runner
-goes on with the other messages and tries the refused ones again, at first soon,
-then every 30 seconds, up to 500 at a time. It gives up on a message, and dead-letters it, only when
-all of this holds:
-
-* it is older than ``BUS_REFUSED_MAX_WAIT_HOURS`` (default 1, 0 = never);
-* for that long others of the topic have got through, without a gap of more than
-  10 minutes (a restart of the service begins that time anew);
-* more have got through in that time than are waiting.
+goes on with the other messages and tries the refused ones again and again, with
+pauses of up to 30 seconds. It gives up on a message, and dead-letters it, after
+half to all of ``BUS_REFUSED_MAX_WAIT_HOURS`` (default 1, 0 = never), if more
+others got through in that time than are waiting. Only time in which others got
+through counts (``runner._Waiting.begin_sweep``). A restart of the service begins
+the time anew.
 
 The reason for a limit: nothing behind a waiting message can be trimmed from its
 stream, so a single one keeps everything that came after it in Redis, until Redis

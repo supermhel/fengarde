@@ -10,11 +10,14 @@
     gone or full), the service stops the topic, tries the oldest message again after 1, 2, 4 ... 30 seconds,
     and gives up on nothing, however long it takes.
   - **When OpenSearch refuses single messages** (read-only index, too many requests, 502 to 504, no answer in
-    time, shard limit), those wait and the others go on. The waiting ones are tried again every 30 seconds at
-    the latest, up to 500 at a time.
-    A refused message goes to the dead letters only when it has waited for an hour, others got through all that
-    time, and more of them than are waiting. The reason for the limit: a waiting message keeps everything behind
-    it in Redis. `BUS_REFUSED_MAX_WAIT_HOURS` changes the hour; 0 means never.
+    time, shard limit), those wait and the others go on. The waiting ones are tried again and again, with
+    pauses of up to 30 seconds.
+    A refused message goes to the dead letters only after 30 to 60 minutes in which others got through, and only
+    if those were more than are waiting. The reason for the limit: a waiting message keeps everything behind it
+    in Redis. `BUS_REFUSED_MAX_WAIT_HOURS` changes the hour; 0 means never.
+  - **One index without a working shard no longer fails the whole request.** OpenSearch waited a minute for the
+    shard, longer than the indexer waits for an answer, so documents that had been written counted as failed.
+    The indexer now tells it to answer after a third of its own time limit.
   - A document that is itself wrong is still dead-lettered after five redeliveries.
   - An older version of an alert, incident, entity or incident graph that had to wait is dropped when a newer
     one has been stored meanwhile. The check does not see a second indexer that stores a newer one at that moment.

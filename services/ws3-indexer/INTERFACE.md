@@ -279,10 +279,12 @@ WS-3 never holds the signing key and never checks a signature (ADR-013 decision 
   - Nobody listens, the name does not resolve, no route, 401: nothing can get through. The topic stops, and
     the oldest message is tried again after 1, 2, 4 ... 30 s. None is dead-lettered for it.
   - 403, 429, 502, 503, 504, no answer in time, the shard limit (400 `validation_exception`): this message
-    waits and the others go on. The waiting ones are tried again every 30 s at the latest, up to 500 at a
-    time. A message is dead-lettered when it is older
-    than `BUS_REFUSED_MAX_WAIT_HOURS`, others of the topic got through for that long without a gap of more than
-    10 minutes, and more of them than are waiting. A restart begins that time anew.
+    waits and the others go on. The waiting ones are tried again and again, with pauses of up to 30 s. A message
+    is dead-lettered after half to all of `BUS_REFUSED_MAX_WAIT_HOURS`, if more others got through in that time
+    than are waiting. Only time in which others got through counts, so it takes longer when few messages
+    arrive (or very many wait). A restart begins that time anew.
+  - Every write carries `timeout`, a third of the client's own: OpenSearch would wait a minute for a missing
+    shard, and the client would leave before it hears that the other documents of the request were written.
   - Every other 4xx and 500 is counted, as before: dead letter after 5 redeliveries.
   - `/ready` names the topics with waiting messages, since when and what for (`others_pass`: do others get
     through?). It answers 503 when nothing of a topic has got through for 60 s, at once when nothing can.

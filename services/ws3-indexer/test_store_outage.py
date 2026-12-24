@@ -43,6 +43,7 @@ from main import build_handlers  # noqa: E402
 from router import route  # noqa: E402
 from shared.runner import HealthState  # noqa: E402
 from shared.tenant_gate import TenantGate  # noqa: E402
+import storage.opensearch  # noqa: E402
 from storage.opensearch import OpenSearchStore  # noqa: E402
 from storage.outage import ItemRejected, unavailable  # noqa: E402
 
@@ -58,15 +59,25 @@ def check(cond, msg):
 class FakeOpenSearch:
     """Answers the requests ws3's write path makes. ``down``: None, or what every
     request meets ("refused", "timeout", "reset", or an HTTP status).
-    ``refuse(index, doc)``: a per-document (status, error type), or None."""
+    ``refuse(index, doc)``: a per-document (status, error type), or None.
+    ``no_shard(index)``: the index has no shard to write to. As in OpenSearch, the
+    documents for other indices are written at once, and the answer waits for the
+    missing shard as long as the request's ``timeout`` says (default: a minute);
+    the client leaves after its own."""
 
     def __init__(self):
         self.docs: dict[tuple[str, str], tuple[dict, int]] = {}
         self.down = None
         self.refuse = lambda index, doc: None
+        self.no_shard = lambda index: False
+        self.sleep, self.client_timeout = (lambda _s: None), 10.0
+        self.waits, self.waited = False, 0.0
         self.requests = 0
 
     def write(self, op, index, doc_id, doc, seq_no=None) -> tuple[int, dict]:
+        if self.no_shard(index):
+            self.waits = True
+            return 503, {"error": {"type": "unavailable_shards_exception", "reason": "r"}, "status": 503}
         why = self.refuse(index, doc)
         if why:
             return why[0], {"error": {"type": why[1], "reason": "r"}, "status": why[0]}
@@ -77,6 +88,18 @@ class FakeOpenSearch:
         return (200, {"result": "updated"}) if have else (201, {"result": "created"})
 
     def answer(self, method, path, body) -> tuple[int, dict]:
+        self.waits = False
+        got = self._answer(method, path, body)
+        if self.waits:
+            asked = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query).get("timeout", ["60000ms"])[0]
+            seconds = int(asked.removesuffix("ms")) / 1000
+            self.waited += min(self.client_timeout, seconds)
+            self.sleep(min(self.client_timeout, seconds))
+            if seconds >= self.client_timeout:
+                raise TimeoutError("timed out: 10.0.0.5")
+        return got
+
+    def _answer(self, method, path, body) -> tuple[int, dict]:
         self.requests += 1
         if self.down == "refused":
             raise ConnectionRefusedError(111, "Connection refused by 10.0.0.5")
@@ -116,6 +139,7 @@ class FakeOpenSearch:
 
     def store(self) -> OpenSearchStore:
         server, store = self, OpenSearchStore("http://opensearch:9200")
+        self.client_timeout = store.timeout
 
         class Response:
             reason = "r"
@@ -140,6 +164,15 @@ class FakeOpenSearch:
         return store
 
 
+@contextlib.contextmanager
+def max_wait_hours(hours):
+    os.environ["BUS_REFUSED_MAX_WAIT_HOURS"] = str(hours)
+    try:
+        yield
+    finally:
+        del os.environ["BUS_REFUSED_MAX_WAIT_HOURS"]
+
+
 def event(n: int, tenant: str = "default") -> dict:
     return {"class_uid": 3002, "time": 1_760_000_000_000 + n, "event_id": f"evt-{n}",
             "siem": {"tenant": tenant, "sector": "common", "ingest_id": f"ing-{n}"}}
@@ -156,6 +189,7 @@ class Run:
         self.topic = topic
         self.server, self.search = FakeRedis(), FakeOpenSearch()
         self.bus, self.sim = redis_bus(self.server), Sim(self.server)
+        self.search.sleep = self.sim.sleep
         os.environ["WS3_BULK"] = "1" if bulk else "0"
         self.handlers = build_handlers(self.search.store(), leaves=seal.LeafPublisher(self.bus),    # as main() does
                                        gate=TenantGate("ws3-indexer", {}), bus_factory=lambda: self.bus)
@@ -287,7 +321,7 @@ def read_only(index, _doc):
 
 def test_refused_messages_of_one_index_hold_up_nobody():
     """A sender can cause this: the event time comes from the log line."""
-    for blocked, bulk in ((1, True), (60, True), (1200, True), (60, False)):
+    for blocked, bulk in ((1, True), (60, True), (600, True), (60, False)):
         run = Run("normalized.events", bulk)
         run.search.refuse = read_only
         run.send(*(old_event(n) for n in range(blocked)))
@@ -298,7 +332,8 @@ def test_refused_messages_of_one_index_hold_up_nobody():
         for n in range(45):
             run.sim.at(120 + 60 * n, lambda n=n, run=run: run.send(event(n)))
             run.sim.at(120 + 60 * n + 40, lambda n=n: look(n))
-        run.go(0.8 * HOUR)
+        with max_wait_hours(2):
+            run.go(0.8 * HOUR)
         where = f"{blocked} refused, {'bulk' if bulk else 'per document'}"
         check(all(stored_after), f"{where}: {stored_after.count(False)} of 45 others not stored within 40 s")
         check(not run.dead and len(run.waiting) == blocked, f"{where}: dead {len(run.dead)}, waiting {len(run.waiting)}")
@@ -337,52 +372,54 @@ def test_isolated_writes_cost_no_redelivery():
 
 
 def test_when_a_refused_message_is_given_up():
-    def blocked_run(blocked=3, others=30):
+    """Between half of BUS_REFUSED_MAX_WAIT_HOURS and all of it."""
+    def blocked_run(blocked=3, others=70, every=120):
         run = Run("normalized.events")
         run.search.refuse = read_only
         run.send(*(old_event(n) for n in range(blocked)))
         for n in range(others):
-            run.sim.at(300 * n, lambda n=n: run.send(event(n)))
+            run.sim.at(every * n, lambda n=n: run.send(event(n)))
         return run
     run = blocked_run()
-    run.go(0.95 * HOUR)
-    check(not run.dead, f"{len(run.dead)} given up before the limit")
-    run.go(0.5 * HOUR)
+    run.go(0.48 * HOUR)
+    check(not run.dead, f"{len(run.dead)} given up before half of the limit")
+    run.go(0.48 * HOUR)
     check(not run.dead, "a restart must begin the time anew")
     run = blocked_run()
-    run.go(1.2 * HOUR)
+    run.go(HOUR)
     check([d["payload"]["event_id"] for d in run.dead] == ["old-0", "old-1", "old-2"] and not run.waiting,
           f"after the limit: {len(run.dead)} dead, {len(run.waiting)} waiting")
     run = blocked_run()
-    run.sim.at(0.7 * HOUR, lambda: run.send(old_event(9)))
-    run.go(1.5 * HOUR)
-    check(len(run.dead) == 3 and len(run.waiting) == 1, "a younger message must get the full time")
-    run = blocked_run(others=10)            # the last one 45 minutes after the start
+    run.sim.at(0.4 * HOUR, lambda: run.send(old_event(9)))
+    run.go(0.85 * HOUR)
+    check(len(run.dead) == 3 and len(run.waiting) == 1, "a younger message must get at least half of the time")
+    run = blocked_run(others=5, every=300)      # the last one 20 minutes after the start
     run.go(3 * HOUR)
     check(not run.dead, "given up although nothing gets through any more")
+    run = blocked_run(others=9, every=600)
+    run.go(1.6 * HOUR)
+    check(not run.dead, "given up although only nine others got through")
     run = blocked_run(others=0)
     run.go(8 * HOUR)
     check(not run.dead, "given up although nothing gets through, so nobody gains anything")
     run = blocked_run(blocked=40)
-    run.go(2.4 * HOUR)
+    run.go(1.2 * HOUR)
     check(not run.dead, f"{len(run.dead)} of 40 given up although fewer got through than wait")
-    for value, dead in (("0", 0), ("0.5", 3), ("2", 0)):
-        os.environ["BUS_REFUSED_MAX_WAIT_HOURS"] = value
-        try:
-            run = blocked_run()
-            run.go(1.5 * HOUR)
-            check(len(run.dead) == dead, f"BUS_REFUSED_MAX_WAIT_HOURS={value}: {len(run.dead)} dead after 1.5 hours")
-        finally:
-            del os.environ["BUS_REFUSED_MAX_WAIT_HOURS"]
+    run = blocked_run(blocked=40)
+    run.go(1.8 * HOUR)
+    check(len(run.dead) == 40, f"{len(run.dead)} of 40 given up after more got through than wait")
+    for hours, dead in ((0, 0), (0.5, 3), (2, 3), (4, 0)):
+        run = blocked_run()
+        with max_wait_hours(hours):
+            run.go(1.9 * HOUR)
+            check(len(run.dead) == dead, f"BUS_REFUSED_MAX_WAIT_HOURS={hours}: {len(run.dead)} dead after 1.9 hours")
     for value in ("-1", "soon", "nan", "inf"):
-        os.environ["BUS_REFUSED_MAX_WAIT_HOURS"] = value
-        try:
-            Run("normalized.events").go(1)
-            FAILS.append(f"BUS_REFUSED_MAX_WAIT_HOURS={value} is accepted")
-        except ValueError as exc:
-            check("BUS_REFUSED_MAX_WAIT_HOURS" in str(exc), str(exc))
-        finally:
-            del os.environ["BUS_REFUSED_MAX_WAIT_HOURS"]
+        with max_wait_hours(value):
+            try:
+                Run("normalized.events").go(1)
+                FAILS.append(f"BUS_REFUSED_MAX_WAIT_HOURS={value} is accepted")
+            except ValueError as exc:
+                check("BUS_REFUSED_MAX_WAIT_HOURS" in str(exc), str(exc))
 
 
 def test_time_in_which_nothing_got_through_does_not_count():
@@ -392,13 +429,14 @@ def test_time_in_which_nothing_got_through_does_not_count():
         run = Run("normalized.events")
         run.send(event(99))
         run.sim.at(5, lambda run=run: run.send(*(old_event(n) for n in range(3))))
+        run.sim.at(12, lambda run=run: run.send(*(event(n) for n in range(80, 90))))     # more than wait
         run.search.refuse = read_only
         run.sim.at(20, lambda run=run, down=down: setattr(run.search, "down", down))
         run.sim.at(7 * HOUR, lambda run=run: setattr(run.search, "down", None))
         for n in range(20):
             run.sim.at(7 * HOUR + 60 * n, lambda n=n, run=run: run.send(event(n)))
         run.go(7 * HOUR + 1200)
-        check(not run.dead and len(run.waiting) == 3 and len(run.stored) == 21,
+        check(not run.dead and len(run.waiting) == 3 and len(run.stored) == 31,
               f"{down}: {len(run.dead)} dead letters, {len(run.waiting)} waiting, {len(run.stored)} stored")
 
 
@@ -423,6 +461,87 @@ def test_which_failures_stop_the_topic():
                 check((got.everything if got else None) is want, f"{one!r}: {got!r}")
                 check(got is None or "10.0.0" not in str(got), f"names an address: {got}")
     check("evil" not in str(unavailable(ItemRejected(403, "evil 10.0.0.5"))), "an error type is not checked before it is shown")
+
+
+def test_a_missing_shard_fails_only_its_own_messages():
+    """The other documents of the request were written; if the client leaves before
+    the answer, they count as refused, get no seal leaf, and wait or die with it."""
+    for topic, make, bulk, every in (("normalized.events", event, True, 60),
+                                     ("normalized.events", event, False, 600), ("alerts", alert, True, 60)):
+        run = Run(topic, bulk)
+        run.search.no_shard = lambda index: "hang" in index
+        for n in range(1440):
+            run.sim.at(1 + 5 * n, lambda n=n, run=run, make=make: run.send(make(n)))
+        for n in range(7200 // every):
+            run.sim.at(600 + every * n, lambda n=n, run=run, make=make: run.send(
+                event(9000 + n, "hang") if make is event else {**alert(9000 + n), "tenant_id": "hang"}))
+        late = []
+
+        def look(run=run, late=late):
+            stored = {str(d.get("event_id") or d["alert_id"]).split("-")[1] for d in run.stored}
+            sent = int((run.sim.now - 1001 - 45) // 5)
+            late.extend(n for n in range(max(0, sent - 60), max(0, sent)) if str(n) not in stored)
+        for n in range(24):
+            run.sim.at(300 * n, look)
+        run.go(7300)
+        where = f"{topic}, bulk={bulk}, one hanging message every {every} s"
+        good_dead = [d for d in run.dead if "hang" not in json.dumps(d["payload"])]
+        leaves = {json.loads(f["payload"])["doc_id"] for _i, f in run.server.streams.get("seal.leaves", [])}
+        check(len(run.stored) == 1440 and not good_dead, f"{where}: {len(run.stored)} of 1440 others stored, {len(good_dead)} dead")
+        check(len(leaves) == 1440, f"{where}: seal leaves for {len(leaves)} of 1440")
+        check(not late, f"{where}: {len(late)} others not stored within 45 s")
+        check(run.search.waited < 0.3 * 7300, f"{where}: {run.search.waited:.0f} of 7300 s spent on waiting for the shard")
+        check(len(run.waiting) <= 7200 // every, f"{where}: {len(run.waiting)} waiting at the end")
+
+
+def test_every_write_tells_the_server_how_long_to_wait():
+    """Safely less than the client waits, even if the server waits twice."""
+    pause, storage.opensearch._INDEX_BACKOFF_S = storage.opensearch._INDEX_BACKOFF_S, 0
+    for timeout in (10.0, 3.0):
+        paths = []
+        store = OpenSearchStore("http://opensearch:9200", timeout=timeout)
+
+        class Connection:
+            def request(self, method, path, body=None, headers=None):
+                paths.append(path)
+
+            def getresponse(self):
+                raise ConnectionResetError("stop here")
+
+            def close(self):
+                pass
+        setattr(store, "_connection", Connection)
+        for write in (lambda s: s.bulk_write([("index", "i", "1", {})]), lambda s: s.bulk_index([("i", "1", {})]),
+                      lambda s: s.index("i", "1", {}), lambda s: s.index_if_absent("i", "1", {}),
+                      lambda s: s.index_cas("i", "1", {}, (1, 1)), lambda s: s.index_cas("i", "1", {}, None)):
+            paths.clear()
+            with contextlib.suppress(OSError):
+                write(store)
+            asked = urllib.parse.parse_qs(urllib.parse.urlsplit(paths[0]).query).get("timeout", ["60000ms"])[0]
+            check(0 < int(asked.removesuffix("ms")) * 2 < timeout * 1000, f"{paths[0]}: client timeout {timeout} s")
+    storage.opensearch._INDEX_BACKOFF_S = pause
+
+
+def test_a_lookup_without_some_shards_makes_the_message_wait():
+    """The agreement with storage/opensearch.py: an exception that is a TimeoutError
+    means "OpenSearch gave no (full) answer", whatever its class is called."""
+    class PartialAnswer(TimeoutError):
+        pass
+    run = Run("entity.updates")
+    store, start = run.search.store(), run.sim.now
+
+    def lookup(_family, _body):         # complete for 10 s every two minutes, and after an hour
+        if (run.sim.now - start) % 120 > 10 and run.sim.now - start < HOUR:
+            raise PartialAnswer("2 of 3 shards answered by 10.0.0.5")
+        return run.search.answer("POST", "/x/_search", None)[1]
+    store._locate_search = lookup
+    run.group, run.handler = build_handlers(store)["entity.updates"]
+    for n in range(180):
+        run.sim.at(5 + 20 * n, lambda n=n: run.send({**entity(1), "entity_id": f"ent-{n}"}))
+    run.go(HOUR + 60)
+    check(len(run.stored) == 180 and not run.dead and not run.waiting,
+          f"{len(run.stored)} of 180 stored, {len(run.dead)} dead, {len(run.waiting)} waiting")
+    check("no answer (PartialAnswer)" in run.log and "10.0.0.5" not in run.log, "the log names no reason, or an address")
 
 
 # --- which version of a record stays ------------------------------------------

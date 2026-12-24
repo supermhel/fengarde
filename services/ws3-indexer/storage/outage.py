@@ -24,12 +24,13 @@ from __future__ import annotations
 
 import contextlib
 import errno
-import json
 import re
 import socket
 import urllib.error
 
 from shared.dependency import DependencyUnavailable
+
+from .opensearch import error_type
 
 NAME = "OpenSearch"
 _REFUSED = frozenset({403, 429, 502, 503, 504})
@@ -42,14 +43,6 @@ class ItemRejected(RuntimeError):
     def __init__(self, status: int, error_type: str | None) -> None:
         super().__init__(f"bulk item rejected: HTTP {status} {error_type}")
         self.status, self.error_type = status, error_type
-
-
-def _error_type(exc: urllib.error.HTTPError) -> str | None:
-    try:
-        error = json.loads(exc.read()).get("error")
-        return error.get("type") if isinstance(error, dict) else None
-    except Exception:  # noqa: BLE001 - a proxy's HTML page, an empty body
-        return None
 
 
 def _http(status: int, error_type: str | None) -> DependencyUnavailable | None:
@@ -67,7 +60,7 @@ def unavailable(exc: BaseException) -> DependencyUnavailable | None:
     if isinstance(exc, ItemRejected):
         return _http(exc.status, exc.error_type)
     if isinstance(exc, urllib.error.HTTPError):
-        return _http(exc.code, _error_type(exc))
+        return _http(exc.code, error_type(exc))
     cause = exc.reason if isinstance(exc, urllib.error.URLError) else exc
     if isinstance(cause, (socket.gaierror, ConnectionRefusedError)) or (
             isinstance(cause, OSError) and cause.errno in _NO_ROUTE):

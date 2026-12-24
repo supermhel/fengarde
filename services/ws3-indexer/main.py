@@ -18,6 +18,7 @@ sys.path.insert(0, str(SERVICES))
 
 from router import claimed_tenant, route, route_with_tenant  # noqa: E402
 from storage.memory import MemoryStore  # noqa: E402
+from storage.opensearch import SERVER_WAITED  # noqa: E402
 from storage.outage import ItemRejected, judge, judging  # noqa: E402
 from canonical import canonical_base, place, place_many  # noqa: E402
 import seal  # noqa: E402
@@ -281,7 +282,7 @@ class BatchIndexHandler:
                     self.stats["cas_conflicts"] += 1
                     fallback.append((positions, index, doc_id, orig))
                     continue
-                if status in self._RETRYABLE and attempt < self.retries:
+                if status in self._RETRYABLE and attempt < self.retries and out.get("error_type") not in SERVER_WAITED:
                     retry.append(item)
                     continue
                 self.stats["failed_items"] += 1

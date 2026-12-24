@@ -46,9 +46,8 @@ class Message:
     key: Optional[str]
     payload: dict
     id: str
-    # Set by the bus on delivery, for give_back() and for the age limit of the runner:
-    delivered_at: Optional[float] = field(default=None, compare=False, repr=False)  # time.monotonic() here
-    added_ms: Optional[int] = field(default=None, compare=False, repr=False)        # when it was produced (epoch)
+    # time.monotonic() when the bus delivered it here, for give_back():
+    delivered_at: Optional[float] = field(default=None, compare=False, repr=False)
 
 
 def id_order(entry_id: str) -> tuple:
@@ -69,21 +68,20 @@ class _Entry:
     ``payload`` is a convenience view (a fresh parse per access) so internal
     readers of the PEL/stream (tests poking ``_pel``) can still read it.
     """
-    __slots__ = ("topic", "key", "wire", "id", "added_ms")
+    __slots__ = ("topic", "key", "wire", "id")
 
-    def __init__(self, topic: str, key: str, wire: str, id: str, added_ms: Optional[int] = None):
+    def __init__(self, topic: str, key: str, wire: str, id: str):
         self.topic = topic
         self.key = key
         self.wire = wire
         self.id = id
-        self.added_ms = added_ms
 
     @property
     def payload(self) -> dict:
         return json.loads(self.wire)
 
     def to_message(self, delivered_at: Optional[float] = None) -> Message:
-        return Message(self.topic, self.key, json.loads(self.wire), self.id, delivered_at, self.added_ms)
+        return Message(self.topic, self.key, json.loads(self.wire), self.id, delivered_at)
 
 
 def _next_id(entry_id: str) -> str:
@@ -230,7 +228,7 @@ class _MemoryBus:
             # (CPython raises "deque mutated during iteration" otherwise), and stream
             # order is id order.
             self._seq += 1
-            self._streams[topic].append(_Entry(topic, wire_key, wire, str(self._seq), int(time.time() * 1000)))
+            self._streams[topic].append(_Entry(topic, wire_key, wire, str(self._seq)))
 
     def consume(self, topic, group=None, block_ms=0) -> Iterator[Message]:
         group_key = self._group_key(group)
@@ -354,6 +352,11 @@ class _MemoryBus:
             entries = [e for e in self._streams[topic] if id_order(e.id) >= id_order(start)]
         for entry in entries:
             yield entry.to_message()
+
+    def pending_count(self, topic, group) -> int:
+        """See :meth:`_RedisBus.pending_count`."""
+        with self._pel_lock:
+            return len(self._pel[topic].get(self._group_key(group), {}))
 
     def unprocessed(self, topic, group, ids) -> set:
         """See :meth:`_RedisBus.unprocessed`."""
@@ -516,8 +519,7 @@ class _RedisBus:
         ``<topic>.deadletter`` and XACK it so it leaves the PEL, then skip it.
         """
         try:
-            return Message(topic, fields.get("key"), json.loads(fields["payload"]), eid,
-                           delivered_at, id_order(eid)[0])
+            return Message(topic, fields.get("key"), json.loads(fields["payload"]), eid, delivered_at)
         except (KeyError, ValueError, TypeError):
             try:
                 self.r.xadd(f"{topic}.deadletter", {
@@ -731,6 +733,11 @@ class _RedisBus:
             if len(entries) < 500:
                 return
             start = _next_id(entries[-1][0])
+
+    def pending_count(self, topic, group) -> int:
+        """How many messages the group has read and not acknowledged."""
+        summary = self.r.xpending(topic, group)
+        return int((summary.get("pending") if isinstance(summary, dict) else summary[0]) or 0)
 
     def unprocessed(self, topic, group, ids) -> set:
         """Those of ``ids`` that the group has not read or not acknowledged yet."""
@@ -1094,6 +1101,9 @@ class _RedisSentinelBus:
 
     def history(self, topic, start):
         return self._iter_with_failover("history", topic, start)
+
+    def pending_count(self, topic, group) -> int:
+        return self._with_failover("pending_count", topic, group)
 
     def unprocessed(self, topic, group, ids):
         return self._with_failover("unprocessed", topic, group, ids)
