@@ -344,17 +344,24 @@ def main() -> int:
     holders = []
     try:
         holders = [socket.create_connection(("127.0.0.1", c.port), timeout=5) for _ in range(2)]
-        time.sleep(0.2)
+        assert c._server is not None  # set by start()
+        peers = c._server._peer_conns  # noqa: SLF001 -- the per-address slots the server has handed out
+        held = wait_for(lambda: peers.get("127.0.0.1") == 2)
         st = post(c.port, pki.client_context(alpha))
         refused_peer = wait_for(lambda: c.conn_refused_peer == 1)
         for h in holders:
             h.close()
         holders = []
-        ok_after = wait_for(lambda: post(c.port, pki.client_context(alpha))[0] == 200, timeout=10)
-        check(st[0] is None and refused_peer and ok_after and len(fresh.new()) == 1
+        # A closed client socket frees its slot only once the server's connection thread has noticed it. A POST
+        # sent before that is refused too (and counted), so wait for the server to hand the slots back.
+        let_go = wait_for(lambda: not peers)
+        ok_after = post(c.port, pki.client_context(alpha))[0] == 200
+        timed_out = [w for w, done in (("the server holding both slots", held), ("the refusal count", refused_peer),
+                                       ("the server freeing the slots", let_go)) if not done]
+        check(held and st[0] is None and refused_peer and let_go and ok_after and len(fresh.new()) == 1
               and c.metrics().get("http_conn_refused_peer") == 1,
               "3 an address holding its connection cap without finishing a handshake gets no further slot "
-              f"(counted); once it lets go, a certificate POST passes ({st})")
+              f"(counted); once it lets go, a certificate POST passes ({st}; timed out waiting for: {timed_out or 'nothing'})")
     finally:
         for h in holders:
             h.close()
@@ -401,9 +408,11 @@ def main() -> int:
                         idle_timeout_s=5)
     s.start()
     try:
-        check(syslog_send(s.port, pki.client_context(alpha), [frame(SYSLOG_LINE), frame(SYSLOG_LINE)]) is None
-              and syslog_send(s.port, pki.client_context(beta), [frame(SYSLOG_LINE)]) is None,
-              "6 alpha and beta connect and send")
+        sent_a = syslog_send(s.port, pki.client_context(alpha), [frame(SYSLOG_LINE), frame(SYSLOG_LINE)])
+        # Each connection has its own server thread: without this wait beta's frame can be produced before alpha's.
+        wait_for(lambda: s.events_produced >= 2)
+        sent_b = syslog_send(s.port, pki.client_context(beta), [frame(SYSLOG_LINE)])
+        check(sent_a is None and sent_b is None, "6 alpha and beta connect and send")
         wait_for(lambda: s.events_produced >= 3)
         msgs = fresh.new()
         auth = [m.payload["meta"].get("sender_auth") for m in msgs]
@@ -476,7 +485,10 @@ def main() -> int:
     s.start()
     stall = socket.create_connection(("127.0.0.1", s.port), timeout=10)
     try:
-        time.sleep(0.3)   # the server has wrapped the socket and waits for a ClientHello
+        def in_handshake() -> bool:  # the server has wrapped the socket and waits for a ClientHello
+            with s._conn_lock:  # noqa: SLF001
+                return any(isinstance(x, ssl.SSLSocket) for x in s._conns)  # noqa: SLF001
+        stalled = wait_for(in_handshake)
         t0 = time.monotonic()
         s.stop()
         stall.settimeout(5)
@@ -486,7 +498,7 @@ def main() -> int:
             closed = True
         except socket.timeout:
             closed = False
-        check(closed and time.monotonic() - t0 < 5,
+        check(stalled and closed and time.monotonic() - t0 < 5,
               f"6 stop() closes a connection still in its TLS handshake ({time.monotonic() - t0:.1f}s)")
     finally:
         stall.close()
