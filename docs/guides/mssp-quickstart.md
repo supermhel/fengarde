@@ -60,7 +60,9 @@ proof trail if you want to check any of it yourself):
    allow-list** (`FENGARDE_TENANTS` or `contracts/tenants/allowed-tenants.txt`, see
    [contracts/tenants/README.md](../../contracts/tenants/README.md)), add the id to it
    before the customer sends anything: an unlisted tenant's messages are refused by
-   detection and indexing. WS-6 inventory does not read the list.
+   detection, indexing and the device inventory's bus consumer (the inventory's HTTP API does not
+   check the list). **Also list `default`** unless every source sets a tenant: an event or
+   asset observation without one counts as `default`, and WS-1's asset observations carry none.
 2. (Optional) If this customer needs fewer rules than the global set — e.g. no OT rules
    for a pure-office customer — add `contracts/tenants/acme.yml` with their
    `disabled_rules` list.
@@ -110,6 +112,9 @@ own technical claims:
   (`AI_MAX_WORKERS`, default 4) with a bounded queue (`AI_QUEUE_CAP`, default 4). Under heavy
   multi-tenant incident load the LLM is still the throughput ceiling for AI triage
   specifically (rule-based detection is unaffected).
+- **WS-5 AI triage is an optional helper whose quality is not proven.** All four models measured
+  miss the project's bar ([RESULTS.md](../../eval/llm_triage/RESULTS.md)). Do not promise its
+  verdicts to customers.
 
 ## Running this for customers today
 

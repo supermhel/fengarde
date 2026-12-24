@@ -15,6 +15,8 @@ APP is the program, a numeric PROCID the pid, and facility, PROCID, MSGID and th
 are kept under ``unmapped.syslog``, with the timestamp as sent. A nil HOST or APP is left out. The header
 timestamp is the event time only within ``_MAX_PAST_MS`` / ``_MAX_FUTURE_MS`` of receipt, else receipt time is.
 
+An RFC 3164 timestamp has no year: the event gets the year closest to receipt (``_best_effort_epoch_ms``).
+
 class_uid 1002 (Kernel / Process) is used — it covers "process exec,
 privilege use" and is the closest match for arbitrary system-level syslog
 messages that do not belong to a more-specific OCSF class.  activity_id 1
@@ -35,6 +37,7 @@ from __future__ import annotations
 import hashlib
 import re
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from .base import Parser, SEV_INFO, SEV_LOW, SEV_MEDIUM, SEV_HIGH, SEV_CRITICAL, SEV_FATAL
@@ -89,18 +92,39 @@ def _sev_from_pri(pri: int) -> int:
     return _SYSLOG_SEV_MAP.get(pri & 0x07, SEV_INFO)
 
 
-def _best_effort_epoch_ms(month_str: str, day: int, hms: str) -> int:
-    """Parse a no-year RFC 3164 timestamp to epoch ms (best-effort; uses current year)."""
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+#: The same day of two neighbouring years is at most 366 days apart, so the closest one is within 183 days of
+#: receipt. Only 29 February can be further away: outside a leap year it is not a date.
+_HALF_YEAR = timedelta(days=183)
+
+
+def _received_ms(meta: dict) -> int:
+    """The time of receipt in epoch ms; the current time only when the record carries none."""
+    stamped = to_epoch_ms(meta.get("received_at"))
+    return stamped if stamped is not None else int(time.time() * 1000)
+
+
+def _best_effort_epoch_ms(month_str: str, day: int, hms: str, received_ms: int) -> int:
+    """Epoch ms of an RFC 3164 timestamp, read as UTC, in the year that puts it closest to ``received_ms``.
+
+    The line carries no year, so one more than half a year older than its receipt lands in the wrong year.
+    A date that does not exist (30 February, hour 29) gives ``received_ms`` itself."""
     try:
-        import datetime
-        month = _MONTHS[month_str]
-        h, m, s = (int(x) for x in hms.split(":"))
-        year = datetime.datetime.now(datetime.timezone.utc).year
-        dt = datetime.datetime(year, month, day, h, m, s,
-                               tzinfo=datetime.timezone.utc)
-        return int(dt.timestamp() * 1000)
-    except Exception:
-        return int(time.time() * 1000)
+        received = _EPOCH + timedelta(milliseconds=received_ms)
+    except OverflowError:  # not a time of receipt at all
+        return _best_effort_epoch_ms(month_str, day, hms, int(time.time() * 1000))
+    hour, minute, second = (int(x) for x in hms.split(":"))
+    dates = []
+    for year in (received.year - 1, received.year, received.year + 1):
+        try:
+            dates.append(datetime(year, _MONTHS[month_str], day, hour, minute, second, tzinfo=timezone.utc))
+        except ValueError:
+            continue
+    closest = min(dates, key=lambda date: abs(date - received), default=None)
+    if closest is None or abs(closest - received) > _HALF_YEAR:
+        return received_ms
+    return int(closest.timestamp() * 1000)
 
 
 def _deterministic_ingest_id(line: str) -> str:
@@ -174,7 +198,7 @@ class GenericSyslogParser(Parser):
         pid_str = hdr.group("pid")
         msg = hdr.group("msg") or ""
 
-        time_ms = _best_effort_epoch_ms(month_str, day, hms)
+        time_ms = _best_effort_epoch_ms(month_str, day, hms, _received_ms(meta))
 
         # ingest_id: from meta, else deterministic from raw line
         ingest_id = meta.get("ingest_id") or _deterministic_ingest_id(line)

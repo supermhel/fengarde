@@ -902,7 +902,8 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
    S6, S7 and S9; owner's choice): at `MAX_HOSTS` the least recently ARRIVED host of the sender most past its
    reservation goes, and the `MAX_LIFETIMES` guard does the same in lifetimes plus tombstones plus held exits (at
    most `EXIT_HOLD_CAP` = 512 per host, limit 1). The sender is the
-   authenticated token when bound, else the peer address, else the source label, always per tenant: token ids are
+   authenticated token or client certificate when bound; everyone else counts together as one sender ("Token-less
+   senders" below), shared out inside by peer address, else source label. Always per tenant: token ids are
    chosen per ws1 instance (one `TENANT_ID` each), so the same id in two tenants is two senders (S9: merging them let
    tenant t2's "collector" burst take tenant t1's "collector" from 3 000/3 000 links to 0/3 000, reserved or not; per
    tenant it is 3 000/3 000). Eviction priority only, never a link or a trust claim. Arrival order, never the
@@ -915,20 +916,54 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
    (never unmarked once seen), since a typo reserves for nobody and shrinks the unreserved slots). The sender whose
    record forces an eviction takes the slot from the sender most past its reservation only when that sender holds
    more; on a tie it gives up its own least recently arrived host, so two senders never take hosts from each other in
-   turn. Who is safe: a reserved collector while it holds no more than its reservation, against any number of other
-   identities; and any sender holding no more than an equal share of the unreserved slots (`MAX_HOSTS` minus the
-   reservations, divided by the senders holding hosts). Measured at the default caps, collector token A with 8 000
+   turn. Who is safe, in every order of arrival: a reserved collector while it holds no more than its reservation,
+   against any number of other identities; and any verified sender holding no more than its reservation (if any) plus an
+   equal share of the unreserved slots (`MAX_HOSTS` minus the reservations, divided by the verified senders holding
+   hosts past their reservation, plus one for all token-less ones); the memory guard applies the same condition to
+   lifetimes. A verified sender holding MORE is safe from
+   token-less senders only for the hosts it holds before they fill the table ("Token-less senders" below). Measured at
+   the default caps, collector token A with 8 000
    hosts against a 10 000-host burst from token B, links to parents started before the burst: A reserved at 8 000
    keeps 8 000/8 000 whether it is quiet during the burst or keeps shipping. A sender holding more than its share can
    lose ALL its pre-burst ancestry: A unreserved, quiet during the burst and returning after it, 0/8 000 (1 000/8 000
    if it keeps shipping during the burst: it is cut to 5 000 slots and its hosts cycle through them); A holding 8 000
    hosts with only 5 000 reserved, the same 0/8 000 and 1 000/8 000. A with 5 000 hosts, no reservation: 5 000/5 000
    (3 814/5 000 before S7); A with 3 000: 3 000/3 000. Before S6, one token's 10 000-host burst took other senders'
-   links from 50/50 to 0/50; it is 50/50 now. What remains: k colluding identities (k tokens, or k peer addresses for
-   unauthenticated input: UDP syslog addresses can be spoofed and an IPv6 /64 holds many) split the unreserved slots
-   with the other senders, each getting (`MAX_HOSTS` minus the reservations) / (k + other senders). A reservation
-   names a token, so it does not cover input without one: token-less hosts behind one forwarder share the forwarder's
-   address as one identity and are the sender most at risk (give the forwarder a per-sender token and a reservation).
+   links from 50/50 to 0/50; it is 50/50 now. What remains: k colluding tokens split the unreserved slots
+   with the other verified senders. **Token-less senders** (built 2026-12-24; before, each peer address was a sender of
+   its own, so 10 000 addresses with one host each took a quiet, unreserved collector token's 8 000 hosts from
+   8 000/8 000 links to 0/8 000): a peer address or a source label can be made up (UDP addresses can be spoofed, an
+   IPv6 /64 holds many), so shares go out in two levels, in the host table, the `MAX_LIFETIMES` guard and the
+   dropped-host table alike. Level one: every verified sender is one sender, and all senders ws1 did not verify are ONE
+   sender together. Level two: they share what they hold among themselves by address or label, by the rule above. On top
+   of that a token-less record never takes a place from a verified sender: when no other token-less host can go, its
+   host is refused or dropped, which counts as a drop, so its covered time is kept (`lineage_tokenless_refused_total`).
+   A verified sender that needs a slot takes it from the token-less ones while they hold at least as much as any other
+   sender past its reservation and more than it does itself. Measured with the change: the same collector keeps
+   8 000/8 000, quiet or shipping, when it was there first. When the 10 000 addresses come first (they can after a ws4
+   restart) or arrive mixed in, it takes slots from them only up to an equal part and then gives up its own oldest
+   host for each new one: 5 000 slots, 0/8 000 links (0/8 000 before the change too). The limit is exact: 5 000 hosts
+   keep 5 000/5 000, 5 001 that send in turn keep 0/5 001; with 5 000 reserved it is 7 500 and 7 501; with 8 000 reserved all 8 000 keep
+   their links in every order (`test_lineage.py`, `arrival_order_cases`).
+   *How a deployment without tokens is recognised:* it is not. There is no switch and no detection that could be wrong or
+   flip: with no verified host held there is nobody to share level one with, so level two has the whole table and is
+   the rule from before (checked against the code before the change on 810 000 random records: same hosts, dropped
+   hosts, chains and counters; `test_lineage.py` keeps comparing twelve addresses alone with twelve tokens alone). The
+   first verified sender takes slots one by one as it needs them. The rejected alternatives: a setting (one more thing
+   to get wrong), and "a token was seen once" (one record would change the shares of a whole deployment at once).
+   *What it costs:* in a mixed deployment all token-less senders together get one part, however many real forwarders
+   they are; a token-less forwarder with many hosts is the sender most at risk, from verified senders' demand and from
+   other addresses (0/3 000 links after 10 000 addresses with one host each), and token-less hosts behind one forwarder
+   share its address as one identity. And because a verified host never goes for a token-less one, verified senders that
+   fill the table first leave the token-less ones only the slots they hold at that moment, down to none; that number
+   does not grow back while those hosts are held, and held hosts do not expire (a ws4 restart clears them). THIS LIMIT IS
+   NEW with the change and needs no attacker: a token with 10 000 hosts, then an honest token-less forwarder with 3 000
+   hosts, 0/3 000 links, where it had 3 000/3 000 before. It is counted and logged:
+   `lineage_tokenless_lost_total` goes up for every record refused and every token-less host pushed out while verified
+   senders hold hosts, and ws4 logs one warning with that count, at most every 10 minutes.
+   `lineage_tokenless_refused_total` alone would miss it: with 100 token-less slots held nothing is refused, the
+   forwarder's hosts push each other out of those. Path to yes for such a forwarder: a per-sender token and a reservation
+   (a reservation names a token, so it does not cover input without one).
    Input with no token, address or source label shares one identity per tenant. A DROPPED host that comes back
    rejects a link when the child, or the parent start it would link to, falls at or before the latest event time its
    dropped state covered (`host_dropped`; re-reviews S8, S10). That time is the latest of its last clock epoch and of
@@ -943,25 +978,27 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
    a parent that never exited linked again, probe GL). The cost (LG): a TRUE parent whose start record arrives after
    the return, dated inside the covered time, never links either; it cannot be told apart from G, and it is the same
    rule as a child of a process started before the drop never linking. The covered times are held for the last 32 768
-   dropped hosts (128-bit key digests), SHARED OUT PER SENDER like hosts: past the cap, the oldest entry of the
-   sender holding the most entries is forgotten (`lineage_dropped_floors_forgotten_total`), so a sender holding no
-   more than an equal share of the table keeps its entries whatever another sender drops, and one holding more can
-   lose its oldest down to that share (two senders: 20 000 entries fell to 16 384 after one other token's 200 000
-   drops). Before the share, 42 768 new-host records from one other token, 2.1 s, made the tracker forget a dropped
-   host's time and probe R's wrong link came back; once the table was full, 32 768 records did. What remains:
-   colluding identities split the table like hosts and shrink the share; about 32 768 identities that each drop one
-   host make it forget a sender's single entry (42 769 records from distinct peer addresses, 2.0 s on a dev host, did;
-   UDP addresses can be spoofed). When that sender holds more, fewer make it forget its oldest entry (22 769 for the
-   oldest of 10 000; forgetting all 10 000 takes 65 535).
-   Reservations do not apply to this table. Path to yes, not built: apply the reserved shares to it too, and count all
-   token-less identities as one sender. A
+   dropped hosts (128-bit key digests), SHARED OUT PER SENDER like hosts, reservations and the two levels included: a
+   reservation covers the same fraction of this table as of `MAX_HOSTS` (8 000 of 10 000 hosts: 26 214 entries), all
+   token-less senders count as one, and a token-less entry never pushes out a verified sender's. Past the cap, the
+   oldest entry of the sender most past its reserved entries is forgotten (`lineage_dropped_floors_forgotten_total`), so
+   a verified sender holding no more than an equal share of the table keeps its entries whatever another sender drops,
+   and one holding more can lose its oldest down to that share (two tokens: 20 000 entries fell to 16 384 after the
+   other's 200 000 drops; with 8 000 hosts reserved all 20 000 stay). The same 16 384 are left when token-less entries
+   filled the table first and the 20 000 came after them; in the other order all 20 000 stay. Before the share,
+   42 768 new-host records from one other token, 2.1 s, made the tracker forget a dropped host's time and probe R's wrong link came back; once the table
+   was full, 32 768 records did. Before token-less senders counted as one, 42 769 records from distinct peer addresses
+   did the same to a verified sender's single entry, 22 769 to the oldest of 10 000, and 65 535 to all of them. What
+   remains: about 32 768 colluding tokens that each drop one host make it forget another token's single unreserved entry,
+   and as many token-less addresses do that to a token-less sender's (never to a verified one's), which is also
+   forgotten when verified senders' entries fill the table. A
    covered time in the future (a host whose last epoch is future-dated when dropped) blocks that host's links until
    its clock passes it (recall, that sender's own host only). A host whose first record is future-dated is cold from
    its first real record, not until that date (N16). Memory (S5): images are held as 128-bit digests, so a lifetime
    costs the same with any path length, and a host's tables are rebuilt once it holds less than a quarter of a peak
    of at least 8 entries (N17). Highest measured at the default caps, with the inputs named in ws4 `INTERFACE.md`:
    177.8 MiB (tracemalloc), plus a full dropped-host table measured on its own: 6.25 MiB when one sender's drops fill
-   it, 17.4 MiB when every drop comes from a different sender (195.2 MiB summed, from separate measurements). This is
+   it, 17.9 MiB when every drop comes from a different sender (195.7 MiB summed, from separate measurements). This is
    a measurement,
    not a proven bound: strings in the host key (tenant, sender,
    host name) are held per host and per redelivery identity. A
@@ -1003,6 +1040,10 @@ exists**, so that no result could influence them.
    results may still be shown one by one. For the planned network capture, all `FBLAB-N<n>` markers are one storyline.
 3. **Own lab.** A capture from the owner's lab is enough for `why-evidence`, `cap-causal-graph`, `causal-key-linked` and
    `causal-real-capture`, always labelled **"real recording, own lab, not independent"**.
+   Added 2026-12-24 (owner decision, before any recording exists): the network recording runs on a cloud machine, which
+   counts as the owner's lab for this, and is labelled **"real recording, own cloud lab, not independent"**. Windows
+   recordings on the owner's PC keep the label above. The grader takes the label from the recording's own description
+   and refuses any other value.
 
 **Which capture counts** (owner decision 2026-12-23). The first complete Windows capture and the first complete network
 capture, by the start time in their own metadata, count for the gate. All others, failed or incomplete attempts

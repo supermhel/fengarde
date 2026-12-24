@@ -10,7 +10,7 @@ server. All times UTC. The raw files and the scripts that wrote them are in `ben
 |---|---|---|
 | Demo start, images built, 3 runs | Alert in OpenSearch after 21-25 s. **Never visible in the console** | `try-make-demo` stays FAIL |
 | Demo start, fresh clone with nothing built, 2 runs | Run 2: 77.8 s from `git clone` to the alert in OpenSearch, never in the console. **Run 1: the alert was lost** | `try-make-demo` stays FAIL |
-| 100 events/s for 12 minutes, WS-4 x3, 60 rules | **Held**, with and without the sealer (WS-10); every backlog back at 0 | `perf-live`: the claim's number holds here |
+| 100 events/s for 12 minutes, WS-4 x3, 60 rules | **Held**, with and without the sealer (WS-10); every backlog back at 0 | `perf-live`: the claim's number holds here; the row is not changed |
 | Ramp, WS-2 x2, WS-4 x3 | Held through 400 events/s with the sealer, 600 without it. WS-3 falls behind first | |
 | 500 events/s for 12 minutes, WS-2 x2, WS-4 x3 | Without the sealer held, WS-8 included. **With the sealer, as shipped, not held:** WS-3 falls behind by about 4,100 messages a minute; nothing lost | |
 
@@ -47,6 +47,10 @@ minutes. It is not used anywhere here; the hold was repeated from the start. All
 
 `main` moved twice during part 1. The changes in between touch licence files in the images, one parser, documents and
 console texts, nothing on the path that was timed.
+
+**CPU-busy and load-average figures are approximate,** in every table of this report. This kernel counts busy time
+by sampling it 250 times a second, so work in short bursts, such as a paced load, is miscounted in both directions. CPU
+steal and free memory are not affected.
 
 Inside the virtual machine nothing else ran. What else ran on the physical host cannot be seen; CPU steal is the only
 hint, and it is reported per run.
@@ -183,7 +187,8 @@ The backlogs are the harness's seven streams; the sealing streams had at most 8 
 | 500 events/s with sealing on | Send WS-3's sealing messages in batches, then repeat section 11d of `benchmark/loadtest.md` |
 | The load test covers the shipped stack | Add `ws10-sealer` to its service list and to the capacity workflow |
 
-None of these was built or tested here, apart from the feeder's time.
+None of these was built or tested here, apart from the feeder's time. The first two and the fourth were built
+afterwards, on a branch of their own that starts from `main`.
 
 ## Not done or not proven here
 
