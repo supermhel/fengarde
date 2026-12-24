@@ -60,6 +60,10 @@ TEXT_LINE_SOURCE_TYPES: frozenset = frozenset(st for st, p in _REGISTRY.items() 
 # username) and must not be enough to route away from the real source parser.
 _ASA_TAG_RE = re.compile(r"%ASA-\d-\d+:")
 
+# The sshd tag of an RFC 3164 line. OpenSSH 9.8+ writes every login line as ``sshd-session[pid]:`` (seen on
+# Debian 13), so the helper suffix is accepted with the bound linux_ssh.py uses.
+_SSHD_SNIFF_RE = re.compile(r"sshd(?:-[a-z]{1,16})?\[")
+
 # Siemens SCALANCE / RUGGEDCOM (siemens_netsyslog.py): only shapes no other source writes are sniffed --
 # the SCALANCE firewall record ("ACCEPT(1) in:.. out:.. len:.. ... s-ip:"), the RUGGEDCOM "login failed,"
 # key='value' record and its "username:<u> usid:<n> started|stopped" session line. The plain
@@ -227,7 +231,8 @@ def _sniffed(raw: str) -> list[Parser]:
     # appear inside attacker-controlled content (e.g. a crafted SSH
     # username) and must never outrank a real sshd marker.
     five = read_header(raw)
-    if (five is not None and is_sshd_app(five.app)) or "sshd[" in raw or "pam_unix(sshd:" in raw:
+    if (five is not None and is_sshd_app(five.app)) or _SSHD_SNIFF_RE.search(raw) \
+            or "pam_unix(sshd:" in raw:
         out.append(_REGISTRY["linux_ssh"])
     if _ASA_TAG_RE.search(raw):
         out.append(_REGISTRY["cisco_asa"])

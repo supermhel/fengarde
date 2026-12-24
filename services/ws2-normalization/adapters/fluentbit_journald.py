@@ -21,8 +21,8 @@ record (nothing is invented):
   ``received_at``: without a date the rebuilt line has no RFC 3164 header, so ``generic_syslog`` could not parse it and
   a record ws1 accepted with 200 dead-lettered (#309 re-review, N7). The receipt time is a stand-in, not the entry's
   own clock;
-- ``sshd-session`` / ``sshd-auth`` (OpenSSH 9.8+, Debian 13) -> the same ``sshd[_PID]:`` header: the text sniff only
-  recognises ``sshd[``, so without this the login lines of those hosts would stay ``generic_syslog``;
+- ``sshd-session`` / ``sshd-auth`` (OpenSSH 9.8+, Debian 13) -> the same ``sshd[_PID]:`` header (since 2026-12-24 the
+  text sniff also takes the names as they are; the header is kept so that stored events do not change);
 - any other identifier -> ``<ident>[<_PID>]:`` as present.
 
 Fixture provenance: field NAMES from systemd's ``journal-fields(5)`` manual
