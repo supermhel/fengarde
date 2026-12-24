@@ -745,7 +745,7 @@ OpenSearch node; the load generator runs on the same 4 vCPU; `os_index_failed`
 counts rose during the soak (93,723 in run 1, 112,661 in run 2), which section 7a found to track
 the 409 conflicts of idempotent alert re-writes, not checked again here. **No
 statement about server hardware follows from this section;** the server envelope
-(`perf-live` in `docs/claims.yml`) stays open.
+(no claim in `docs/claims.yml` covers it) stays open.
 
 ## 9. WS-4 realistic-stage regression, 46 -> 58 rules: cause and fix (2026-12-08, CONTENDED host: a finding, not the claim result)
 
@@ -1020,12 +1020,13 @@ the claim names the shared cloud machine and says that the physical host is unkn
 The harness of section 2 against the current stack: 60 rules, and evidence sealing on in WS-3, which is the
 default since 2026-12-15. **A shared cloud virtual machine, not a server and not the laptop of sections 1-7.** The
 older sections stay as they are; the comparison at the end only puts their numbers next to these.
+Section 11d is the evidence behind the claim `perf-live` (`docs/claims.yml`).
 
 **Result.**
 
 * **100 events/s for 12 minutes with three WS-4 replicas: held,** in both runs, with every backlog back at 0 (11a, 11d).
 * **500 events/s for 12 minutes: held only without the sealer (WS-10),** which the older service list leaves out. With
-  it, as shipped, WS-3 falls behind and its backlog keeps growing (11c, 11d). WS-8 kept up in both.
+  it, as the shipped stack runs, WS-3 falls behind and its backlog keeps growing (11c, 11d). WS-8 kept up in both.
 * **Ramp, highest step held:** 400 events/s with the sealer, 600 without it, 800 with sealing switched off altogether. WS-3
   is the first stage to fall behind whenever sealing is on.
 * **No message was lost** in any run: every backlog drained after the producer stopped, with 0 failed items, no
@@ -1225,7 +1226,7 @@ shows more, 457 MB at the end of the 500 events/s hold, because it also counts c
 
 | | Laptop, busy (4d, 5b, 6b, 7) | CI runners (8) | This machine, without WS-10 | **This machine, with WS-10** |
 |---|---|---|---|---|
-| Rules / evidence sealing | before the 58-rule set / not on yet | 58 / not on yet | 60 / WS-3 only | 60 / complete, as shipped |
+| Rules / evidence sealing | before the 58-rule set / not on yet | 58 / not on yet | 60 / WS-3 only | 60 / complete |
 | 100 events/s, 12 min | held | not run | held | **held** |
 | Highest ramp step held | 500 | run 1: 800 (last offered), run 2: 1,200 | 600 | **400** |
 | First stage to fall behind in the ramp | WS-2 and WS-4 | run 2: WS-4 | WS-3 | **WS-3** |
@@ -1261,8 +1262,8 @@ numbers. This kernel counts busy time by sampling, so the percentages are approx
   runner numbers, not a server envelope.
 * **Measured on a busy host (sections 1-7 and 9).** The laptop was shared with
   other work and never verified idle. Section 1 is an older measurement and no
-  longer behind a claim; sections 2-7 are evidence behind `perf-live`,
-  INSUFFICIENT in `docs/claims.yml`; section 9 is a finding, not a claim.
+  longer behind a claim; sections 2-7 were the evidence behind `perf-live`
+  until 2026-12-24; section 9 is a finding, not a claim.
   * Zero-infra CPU ceilings per stage and end to end, on the 46-rule build
     (section 1). The 58-rule numbers in section 9 are contended too and do not
     replace that table.
@@ -1287,10 +1288,10 @@ numbers. This kernel counts busy time by sampling, so the percentages are approx
   server, and it says nothing about the live stack. This is the evidence behind the
   claim `perf-zero-infra`.
 * **Measured on a shared cloud machine, live stack (section 11).** 4 vCPU for the stack and the
-  load generator, 60 rules, evidence sealing on. With the sealer (WS-10), as
-  shipped, 100 events/s held for 12 minutes and 500 did not: WS-3 stored 467 a second and
+  load generator, 60 rules, evidence sealing on. With the sealer (WS-10), and
+  OpenSearch without its memory lock, 100 events/s held for 12 minutes and 500 did not: WS-3 stored 467 a second and
   fell behind. In 60-second steps 400 events/s was the highest held. One run each.
-  No claim rests on it yet.
+  Section 11d is the evidence behind the claim `perf-live`.
 * **Never measured:** server hardware; a reference host known to be idle as a whole
   (those of sections 10 and 11 were idle inside the guest only); a soak above 500
   events/s or longer than 12 minutes; a laptop live run offered more than 800

@@ -311,7 +311,7 @@ def measured_row_that_is_not_pass_keeps_its_own_count():
     assert "perf-zero-infra" not in out, out
     # its entry on the claims page is not swept against the repo; the entries around it still are
     text = check_counts.site_text(t / "docs/claims/index.html")
-    assert "4-vCPU cloud machine, idle inside the guest" not in text and "60 detection rules" in text
+    assert "Zero-infra throughput (one process in memory" not in text and "60 detection rules" in text
 
 
 @case

@@ -10,7 +10,7 @@ server. All times UTC. The raw files and the scripts that wrote them are in `ben
 |---|---|---|
 | Demo start, images built, 3 runs | Alert in OpenSearch after 21-25 s. **Never visible in the console** | `try-make-demo` stays FAIL |
 | Demo start, fresh clone with nothing built, 2 runs | Run 2: 77.8 s from `git clone` to the alert in OpenSearch, never in the console. **Run 1: the alert was lost** | `try-make-demo` stays FAIL |
-| 100 events/s for 12 minutes, WS-4 x3, 60 rules | **Held**, with and without the sealer (WS-10); every backlog back at 0 | `perf-live`: the claim's number holds here; the row is not changed |
+| 100 events/s for 12 minutes, WS-4 x3, 60 rules | **Held**, with and without the sealer (WS-10); every backlog back at 0 | `perf-live`: the claim's number holds here; the row was changed later the same day, by the owner's decision |
 | Ramp, WS-2 x2, WS-4 x3 | Held through 400 events/s with the sealer, 600 without it. WS-3 falls behind first | |
 | 500 events/s for 12 minutes, WS-2 x2, WS-4 x3 | Without the sealer held, WS-8 included. **With the sealer, as shipped, not held:** WS-3 falls behind by about 4,100 messages a minute; nothing lost | |
 

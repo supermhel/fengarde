@@ -5,7 +5,7 @@ Every capacity number here is a **measured** number from
 [`benchmark/loadtest.md`](../../benchmark/loadtest.md) — running a live Docker
 stack on ONE contended laptop (Intel i5-8365U, 8 vCPU / 7.9 GB Docker VM,
 OpenSearch 512 MB heap), except the CI runner envelope below (loadtest section 8)
-and what was measured on a shared cloud machine: the live stack as shipped today
+and what was measured on a shared cloud machine: today's live stack
 (loadtest section 11) and the zero-infra table, without Docker (section 10). All are labelled as such. **Nothing here is extrapolated to other hardware or
 to SIEM scale.** If a number for your situation is not in this file, it has
 not been measured; assume nothing between the rows.
@@ -13,7 +13,8 @@ not been measured; assume nothing between the rows.
 ## Measured capacity (headline numbers)
 
 The first two rows are the current stack: 60 rules, evidence sealing on, on a **shared cloud
-machine** (4 vCPU, idle inside the guest, physical host unknown), one run each. The rows below them are older
+machine** (4 vCPU, idle inside the guest, physical host unknown), one run each, with OpenSearch without its
+memory lock (`no-memlock.yml`, so not exactly as shipped). The rows below them are older
 builds on the contended laptop, before evidence sealing. Do not compare the two groups.
 
 | Configuration | Rate (measured) | Evidence |
@@ -51,7 +52,7 @@ laptop, by pipeline part:
   lag 49 in §6b, 756 in the §7 run).
 
 On the shared cloud machine with today's stack WS-3 is the limit, and evidence sealing is why: in the same
-ramp 400 events/s held as shipped, 600 without the sealer (WS-10) and 800 with sealing off
+ramp 400 events/s held with the sealer, 600 without the sealer (WS-10) and 800 with sealing off
 (`WS3_SEAL_LEAVES=0`), one run each (§11). No 12-minute run was made between 100 and 500 events/s.
 
 The component limiting the full pipeline moved between runs (WS-2 count, Redis,
@@ -195,7 +196,7 @@ machine alike: on the order of 100 events/s, not thousands.
 No multi-node OpenSearch, and nothing longer than 12 minutes was tested on either machine. The older
 `tools/fengarde_bench_live.py` (~43.9 events/s, 5,000-event drain, pre-bulk) remains a manual one-shot.
 
-**Next:** settle register row `perf-live` in [CLAIMS.md](../CLAIMS.md), which still describes the laptop; find the
+**Next:** find the
 highest rate that holds for 12 minutes with sealing on (between 100 and 500 events/s); make WS-3's sealing
 messages cheaper; then record a run on server hardware.
 

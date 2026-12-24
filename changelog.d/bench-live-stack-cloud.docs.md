@@ -5,5 +5,6 @@
 - `benchmark/loadtest.md` section 11: the live stack with 60 rules and evidence sealing. 100 events/s with three
   WS-4 replicas held for 12 minutes. 500 events/s held without the sealer (WS-10) and did not hold with it: WS-3
   fell behind, no message was lost. One run each. `tools/test_claim_guards.py` knows the new section's host.
-- `docs/guides/sizing.md` carries these numbers in table and prose; the laptop's stay as older measurements. No claim
-  status changed.
+- `docs/guides/sizing.md` carries these numbers in table and prose; the laptop's stay as older measurements.
+- `docs/claims.yml` row `perf-live`: INSUFFICIENT to PASS, by the owner's decision that a shared cloud machine
+  counts if the text says so. 100 events/s for 12 minutes, one run; 500 did not hold with sealing on.
