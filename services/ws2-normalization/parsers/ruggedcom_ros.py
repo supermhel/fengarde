@@ -249,8 +249,11 @@ class RuggedcomRosParser(Parser):
             event["src_endpoint"] = {"ip": src_ip}
         elif hit.get("mac"):
             event["src_endpoint"] = {"mac": hit["mac"]}
-        if host and hit["class_uid"] == _CONFIG:
-            event["device"] = device_object(host)  # OCSF 5019 is about the device; it has no destination
+        if hit["class_uid"] == _CONFIG:
+            # OCSF 5019 requires device and has no destination: the line's host, else the sender's address
+            name = host or valid_ip(meta.get("ip"))
+            if name:
+                event["device"] = device_object(name)
         elif host:
             dev_ip = valid_ip(host)
             event["dst_endpoint"] = {"ip": dev_ip} if dev_ip else {"hostname": host}

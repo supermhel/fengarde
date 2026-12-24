@@ -224,6 +224,14 @@ class TestDeviceState(unittest.TestCase):
         self.assertEqual(_routed("<14>Dec  8 10:00:00 app01 Console: Device configuration changed."), "generic_syslog")
 
 
+    def test_change_without_hostname(self):
+        line = "Console: Device configuration changed."
+        ev = _parse(line, {"ip": "192.0.2.9"})
+        self.assertEqual(ev["device"], {"type_id": 0, "ip": "192.0.2.9"})
+        self.assertNotIn("device", ev["unmapped"]["siemens"])
+        self.assertNotIn("device", _parse(line))
+
+
 class TestHonestNone(unittest.TestCase):
     """Lines the parser does not model return None (WS-2 dead-letters them); nothing is guessed."""
 

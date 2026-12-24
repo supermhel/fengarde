@@ -261,8 +261,10 @@ class SiemensNetSyslogParser(Parser):
         if hit.get("activity_name"):
             event["activity_name"] = hit["activity_name"]
         if cls == _CONFIG:
-            if host:
-                event["device"] = device_object(host)  # OCSF 5019 is about the device; it has no destination
+            # OCSF 5019 requires device and has no destination: the line's host, else the sender's address
+            name = host or valid_ip(meta.get("ip"))
+            if name:
+                event["device"] = device_object(name)
             return event
 
         if cls == _NET:

@@ -217,6 +217,13 @@ class TestDeviceState(unittest.TestCase):
         by_ip = _parse("<190>Dec 15 10:00:00 192.0.2.10 " + PFX + "Configuration changed.")
         self.assertEqual(by_ip["device"], {"type_id": 0, "ip": "192.0.2.10"})
 
+    def test_change_without_hostname(self):
+        ev = _parse(PFX + "Configuration changed", {"ip": "192.0.2.9"})
+        self.assertEqual(ev["device"], {"type_id": 0, "ip": "192.0.2.9"})
+        self.assertNotIn("device", ev["unmapped"]["siemens"])  # a sender address is not the name rules group on
+        self.assertEqual(_parse(self.CHANGE, {"ip": "192.0.2.9"})["device"], {"type_id": 0, "hostname": "rsg-cell2"})
+        self.assertNotIn("device", _parse(PFX + "Configuration changed"))
+
     def test_routing(self):
         self.assertEqual(_routed(self.LOCK), "ruggedcom_ros")
         self.assertEqual(_routed(self.CHANGE), "ruggedcom_ros")

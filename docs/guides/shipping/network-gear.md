@@ -220,6 +220,9 @@ as plain numbers is inferred, not proven. A locked login service (`Excessive fai
 service locked.`) is Authentication (3002), activity Other (99) named `Lockout`, with no account and no address. `Configuration
 changed` is Device Config State Change (5019): it says neither who changed nor what, and the event carries the switch as
 `device`. No rule in `contracts/rules/` fires on either.
+OCSF 5019 requires `device`: it is the line's hostname, else the sender's address (`meta.ip`; behind a relay that is
+the relay's). A line with neither gives a 5019 event with no `device`, so it lacks that required attribute. The same holds
+for `Device configuration changed.` above.
 
 What is dropped, and why:
 
