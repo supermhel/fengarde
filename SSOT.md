@@ -42,7 +42,7 @@ entries now, each moved word for word with `migrated: true`.
 | Eval harness, twin, scorecard (`eval-harness`) | The AI-to-OT digital twin and the generated scorecard run offline in the gate; every number is harness-measured, with an honest null where nothing exists; the nightly trend file has a viewer. | `cap-twin`, `cap-trend-viewer` | 2026-12-03, PR #268 | [2026-12-03-twin-logon-ids-for-windows-4624-4672](docs/status/log/2026-12-03-twin-logon-ids-for-windows-4624-4672.md); 21 entries |
 | Detection-accuracy corpora (`accuracy-corpora`) | `make eval-detection` replays real Windows Security and Sysmon attack corpora against an independent oracle (nightly CI); a small hand-labelled corpus is a precision and recall trip-wire (gate). | `eval-detection`, `eval-detection-quality` | 2026-12-04, PR #241 | [2026-12-04-truth-pass-accuracy-corpora](docs/status/log/2026-12-04-truth-pass-accuracy-corpora.md); 7 entries |
 | Adversarial and evasion lanes (`adversarial`) | The blocking 8-axis mutation matrix and the curated evasion corpus run in the gate; the nightly LLM adversary is advisory only. | `cap-adversarial` | 2026-10-22, PR #119 | [2026-10-22-evasion-findings-f4-f2](docs/status/log/2026-10-22-evasion-findings-f4-f2.md); 3 entries |
-| Performance and benchmarks (`performance`) | Laptop and CI-runner scale only, not server hardware: the CI envelope is a recorded run, and the zero-infra and live-stack throughput figures are INSUFFICIENT (see their claim rows); `benchmark/` holds the public snapshot. | `intro-limits`, `perf-ci-envelope`, `perf-zero-infra`, `perf-live` | 2026-12-04, PR #263 | [2026-12-04-truth-pass-performance](docs/status/log/2026-12-04-truth-pass-performance.md); 9 entries |
+| Performance and benchmarks (`performance`) | Laptop, CI-runner and shared-cloud-machine scale only, not server hardware: the CI envelope and the zero-infra figures (shared cloud machine, idle inside the guest) are recorded runs, the live-stack figures are INSUFFICIENT (see the claim rows); `benchmark/` holds the public snapshot. | `intro-limits`, `perf-ci-envelope`, `perf-zero-infra`, `perf-live` | 2026-12-04, PR #263 | [2026-12-04-truth-pass-performance](docs/status/log/2026-12-04-truth-pass-performance.md); 9 entries |
 | Supply chain (`supply-chain`) | Releases are cosign-signed with SLSA provenance; v0.13.0 was verified by a run started by hand. The release workflow's own verify job has not run on a tag yet. Tool-lock markers are checked in CI. | `release-verify` | 2026-12-08, PR #247, #273, #274, #276, #277, #278, #280, #289, #292 | [2026-12-08-release-verify-v0-13-0](docs/status/log/2026-12-08-release-verify-v0-13-0.md); 13 entries |
 | One-minute path and demo (`demo`) | `fengarde-demo` and `make e2e` run with no infrastructure in seconds (gate). `make demo` reached its first alert in 45-55 s on a quiet host with prebuilt images, but stays FAIL until the console and a cold build are timed. | `try-one-minute`, `try-make-e2e`, `try-make-demo` | 2026-12-11 | [2026-12-11-live-checks-demo](docs/status/log/2026-12-11-live-checks-demo.md); 6 entries |
 | Project site and docs (`site-docs`) | The GitHub Pages site (EN/DE) is generated from the repo and `docs/claims.yml`; its rule, tag and parser counts are checked in the gate. `docs/CLAIMS.md` lists every public claim with its status and a per-area tally. | `try-project-page`, `page-rule-count` | 2026-12-04, PR #232, #286, #233 | [2026-12-04-truth-pass-site-docs](docs/status/log/2026-12-04-truth-pass-site-docs.md); 11 entries |
@@ -71,7 +71,7 @@ Open proof gaps on `main` (2026-12-16), each a claim row that is not PASS:
 - Evidence: `why-evidence` is INSUFFICIENT and `evidence-tamper-evident` is NOT TESTED; the package checks its own
   consistency, not that the store is unchanged.
 - AI triage verdict quality: `why-ai-quality` and `cap-ai-triage` FAIL.
-- Throughput: `perf-zero-infra` and `perf-live` are INSUFFICIENT.
+- Throughput: `perf-live` is INSUFFICIENT.
 - Live demo: `try-make-demo` FAILS.
 - This file's own promise: `why-honest` is INSUFFICIENT.
 
@@ -146,13 +146,14 @@ This is a checklist, not a guard — nothing enforces it mechanically. If that
 turns out not to be good enough, the next fix is a real freshness check (e.g.
 extending `tools/check_lane_coverage.py`), not another paragraph here.
 
-- **Scorecard "accepted, not open work" wording is stale (flagged 2026-12-10):** the §1 hardening row
-  (`5a8e450`) still calls the remaining Scorecard alerts "accepted, not open work". The current per-check
-  picture, including the checks with a path to yes and the OSPS Baseline L1/L2 gaps, is the dated snapshot
-  [`docs/security/openssf-baseline-gap.md`](docs/security/openssf-baseline-gap.md) (2026-12-09, `2fa40983`).
-  The historical row is left as written; read it as history.
-  (SSOT split M2, 2026-12-16: that row, "CI (post-merge, 2026-07-19)", is now the log entry
-  [`2026-07-19-ci`](docs/status/log/2026-07-19-ci.md).)
+- **Scorecard alerts, current state (2026-12-24):** score 8.7/10 at `d44b1581` (public API). The checks below 10
+  are not written off as a block: each has its own status and path in
+  [`docs/security/openssf-baseline-gap.md`](docs/security/openssf-baseline-gap.md) (snapshot 2026-12-09), and the
+  Silver badge criteria in
+  [`docs/security/best-practices-silver-review.md`](docs/security/best-practices-silver-review.md). History: the
+  July entry [`2026-07-19-ci`](docs/status/log/2026-07-19-ci.md) calls the then 19 alerts "accepted, not open
+  work"; that no longer holds. The entry stays as written (the log is append-only) and is corrected by
+  [`2026-12-24-scorecard-wording`](docs/status/log/2026-12-24-scorecard-wording.md).
 - **Open decision, not made:** whether to rewrite git history to purge the strategy review removed in `b037962`
   (2026-07-29); rewriting shared history needs explicit sign-off. Detail in the log entry
   `2026-07-29-doc-debt-strategy-review-near-miss`.
