@@ -16,7 +16,7 @@ rollback test also ran the tag `v0.13.0`. All times are UTC.
 | `ism/` | index deletion with shortened ages |
 | `ism-first-start/` | which indices have a deletion policy after a fresh start, and adding one by hand |
 | `slow-start/` | `compose up` with OpenSearch delayed on purpose; `round1-fgsb` and `round2-fgsb` are the controls without `start_period`, `retry-fgsd` is a third control with a second `up -d` |
-| `rollback/` | the upgrade guide run step by step, in order |
+| `rollback/` | the upgrade guide run step by step, in order; `12` to `14` are checks after an outside review (volume names, leftover containers, a rollback with `down` before the checkout) |
 | `scripts/`, `overlays/` | what was run. `$WORK` is a scratch directory, `$REPO` the checkout |
 
 How to read them:

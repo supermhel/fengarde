@@ -66,7 +66,7 @@ under an **Upgrade notes** heading (added by the release-prep commit):
 
 ### Upgrade notes
 - None (no schema/migration/backward-incompatible changes).
-  Steps: stop the stack, `git pull` to the tag, restart, verify.
+  Steps: stop the stack, check out the tag, start it with `up -d --build`, verify.
 - If a release DOES change something:
   - "Breaks: ..." or "Migrates: ..." with the exact command/step an operator
     must run (e.g. a SQLite schema migration the service applies on first
@@ -90,16 +90,28 @@ heading is mandatory once any release adds a migration or a breaking change.
 > delete the named volumes, which are exactly the stores this runbook backs up.
 > Plain `docker compose ... down` (no `-v`) keeps them.
 
+> **HA profile:** every `docker compose` command below also needs `--profile ha`, for example
+> `docker compose -f infra/docker-compose.yml -f infra/docker-compose.ha.yml --profile ha down`. Without
+> it Compose refuses the files (`depends on undefined service ...`). The procedure itself was not
+> run on that profile.
+
 ```sh
 # 1. stop the stack (services only; keep names/volumes -- NO `-v`, NOT `make down`)
 docker compose -f infra/docker-compose.yml -f <overlays...> down
 
 # 2. back up the local stores. backup.py runs on the HOST and cannot see
 #    Docker named volumes, so first copy the stores out of the (stopped)
-#    stack's volumes. `docker volume ls` shows the real names
-#    (<compose-project>_ws3-indexer-data, <project>_inventory-data,
-#    <project>_ws1-spool). Without `-p` the project is `infra`. Run live on Windows
-#    Docker Desktop and on Linux -- see the note above.
+#    stack's volumes. Run live on Windows Docker Desktop and on Linux -- see the
+#    note above. The volume names depend on your setup: `infra_ws3-indexer-data`
+#    with the base file, `fengarde-homelab-ws3-data` with the homelab profile.
+#    Print yours, with the same options (`-f`, `-p`, `--env-file`) as in step 1:
+docker compose -f infra/docker-compose.yml -f <overlays...> config | sed -n '/^volumes:/,$p'
+#    Use the `name:` under ws3-indexer-data, inventory-data and ws1-spool wherever a
+#    command in this guide says `<project>_...`. Do not guess: with a name that does
+#    not exist Docker makes a new empty volume, the copy ends with exit 0 and the
+#    backup is empty; and an `infra_...` volume left from before a move to homelab
+#    holds OLD data. This must print all three names and no error:
+docker volume inspect -f '{{.Name}}' <project>_ws3-indexer-data <project>_inventory-data <project>_ws1-spool
 mkdir -p stage/ws3 stage/inventory stage/spool
 docker run --rm -v <project>_ws3-indexer-data:/src:ro -v "$PWD/stage/ws3":/dst alpine cp -a /src/. /dst/
 docker run --rm -v <project>_inventory-data:/src:ro   -v "$PWD/stage/inventory":/dst alpine cp -a /src/. /dst/
@@ -187,12 +199,18 @@ Two independent layers; use the one that matches why you are backing out.
    Use this only when the failed release's **Upgrade notes** say "None" (no
    schema/migration change) and the failure is functional, not data corruption:
    ```sh
+   # still on the failed release's files; no `-v`, not `make down`
+   docker compose -f infra/docker-compose.yml -f <overlays...> down
    git checkout <previous-tag>      # images rebuild from the pinned tag
-   docker compose -f infra/docker-compose.yml -f <overlays...> up -d --build --remove-orphans
+   docker compose -f infra/docker-compose.yml -f <overlays...> up -d --build
    ```
-   `--remove-orphans` stops services that only the failed release has. Without it they
-   keep running from the new release's image: on the 2026-12-24 run `ws10-sealer` did,
-   and Compose only printed "Found orphan containers".
+   Run `down` **before** the checkout: only the failed release's files know the services
+   that are new in it. If you checked out first, those keep running from the new release's
+   image (on the 2026-12-24 run `ws10-sealer` did) and Compose lists them under "Found
+   orphan containers". Remove the ones you know as FENGARDE's by name, for example
+   `docker rm -f infra-ws10-sealer-1`. **Do not use `--remove-orphans` for this:** the
+   Compose project is called `infra` after the folder, and the option also deletes the
+   containers of any other Compose project on the machine whose folder is called `infra`.
    If the failed release's notes list **any** "Migrates:" entry, the new
    release has already rewritten that store on first start and the previous
    images may not read it: skip this layer and use the data restore (2).
@@ -256,6 +274,7 @@ Two independent layers; use the one that matches why you are backing out.
 
    ```sh
    # example: RBAC DB + audit log into ws3-indexer-data; repeat per volume
+   # (real volume names: step 2 of the upgrade procedure)
    docker run --rm -v <project>_ws3-indexer-data:/dst -v "$PWD/restored/rbac":/src:ro alpine        sh -c 'cp /src/rbac.sqlite /dst/ && chown 10001:10001 /dst/rbac.sqlite && chmod 600 /dst/rbac.sqlite'
    ```
    Verify a service-uid read works before starting the stack:

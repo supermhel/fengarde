@@ -281,6 +281,6 @@ were measured; these stand next to them. Machine: 4 vCPU (Intel Xeon 2.10 GHz, K
 
 **What would help most (not built, an estimate from these times):** take in all alerts of a read batch first, then read the track, rebuild and send the incident once per track instead of once per alert. The shared runner already supports batch handlers. It gains nothing when every alert has its own actor. A lower member cap helps less (medians 3.74 ms at 100 and 3.43 ms at 50, against 6.39 ms at 200 in the same loop) and drops older members from the incident.
 
-This closes two of the open points above for one shared cloud machine: the hot-track cost on a quiet host and the ws8 drain time in the full stack. In normal mixes ws8 is not the slowest stage of a burst: ws3 needs two to four times as long to index the same alerts. On a hot track ws8 is.
+This closes two of the open points above for one shared cloud machine: the hot-track cost on a quiet host and the ws8 drain time in the full stack. Which stage is slowest depends on the mix: with made-up bursts of new alerts ws3 needed 2.2 to 4.7 times as long as ws8, in the only recorded mix (mostly repeats of 27 alerts, from a load generator) ws8 was the slowest, and on a hot track it is too.
 
 Still not proven: other hardware; more than one ws8 replica in the full stack; a hot track beside normal traffic; any mitigation.

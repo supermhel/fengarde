@@ -187,8 +187,10 @@ curl -X POST 'localhost:9200/_plugins/_ism/change_policy/events-common-*' \
      -H 'Content-Type: application/json' -d '{"policy_id":"events-common-90d"}'
 ```
 
-Shortening an age this way deletes every index older than the new age within minutes. Verified on 2026-12-24 on the base
-stack with all ages cut to 5 minutes: new indices of all ten families were deleted, the older ones only after this call
+**Shortening an age this way deletes every index older than the new age**, at one of the next checks (OpenSearch checks every
+5 minutes by default, and a deletion takes several checks). Verified on 2026-12-24 on the base stack with all ages cut to
+5 minutes **and the check interval cut to 1 minute for the test** (`plugins.index_state_management.job_interval`): new
+indices of all ten families were deleted, the older ones only after this call
 (`docs/reports/live-checks-2026-12-24-correlation-cloud.md` section 3). The real ages of 90, 365 and 400 days were not waited
 for. Redis is not trimmed by age; it
 only drops entries every consumer has acknowledged. OpenSearch protects its own disk with the standard allocation watermarks;
@@ -286,7 +288,7 @@ migration, backup and restore on throwaway volumes, `ws3-indexer` starting after
 (minimal project), idle memory of the full stack.
 - **Not run:** any real shipper (Vector, Fluent Bit, Winlogbeat, rsyslog, syslog-ng) against this stack; LAN publication
   (`FENGARDE_*_BIND` was only config-validated, not tested from another machine); octet-counting framing through compose;
-  restore or migration of a real OpenSearch dataset; Docker-published ports versus `ufw`/`firewalld`; ISM policy edit and re-provision; the zero-loss spool actually draining after a bus outage (it is switched
+  restore or migration of a real OpenSearch dataset; Docker-published ports versus `ufw`/`firewalld`; an ISM policy edit on this profile (it was run on the base stack, see Retention) and the real retention ages; the zero-loss spool actually draining after a bus outage (it is switched
   on and the log shows it enabled, nothing more); `vm.max_map_count` preflight (not runnable on the Windows test host); a
   long-running soak, disk growth, and memory ceilings under real load (limits are idle-measured plus margin).
 - **Unit/synthetic only:** the HTTP and TCP listeners (WP-1.1, WP-1.2) have unit tests and the synthetic runs quoted in their

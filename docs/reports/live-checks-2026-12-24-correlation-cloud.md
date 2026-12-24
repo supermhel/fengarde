@@ -36,7 +36,7 @@ after the other. The last two blocks hold pass/fail checks only, so their stacks
 | Cost of a hot track on a quiet machine | **measured**: 164 / 171 / 182 alerts/s for two WS-8 replicas alone, 91 / 101 / 111 alerts/s for one replica in the full stack |
 | WS-8 drain rate in the full stack | **measured**: 691 / 788 / 875 alerts/s with separate actors, 435 / 513 / 575 with two alerts per actor |
 | Time until an alert is visible in the console | **measured for live events**: 2.7 / 6.7 / 10.4 s after sending. **FAIL for the demo**: the `make demo` alert was in OpenSearch after about 19 s in 4 of 5 starts and never appeared in the console |
-| Old indices are removed at the documented age | **PASS for the mechanism**, with the ages shortened to 5 minutes: all 10 index families. **FAIL on the default compose** for indices made at the first start: they get no policy and are never removed. The real 90, 365 and 400 days were not waited for |
+| Old indices are removed at the documented age | **PASS for the mechanism**, with the ages shortened to 5 minutes: all 10 index families. **FAIL on the default compose** for indices made at the first start: in 9 of 10 countable starts some got no policy, and those are never removed. The real 90, 365 and 400 days were not waited for |
 | The documented rollback after an upgrade | **PASS for both rollback layers**, **FAIL for the upgrade before them**: step 3 of the guide left the old release running. Guide corrected, corrected steps run |
 | A slow OpenSearch start no longer aborts `compose up` | **PASS**: 3 of 3 starts with a 160 s delay succeed; without `start_period` 3 of 3 abort. A 300 s delay still aborts, after 273 s |
 
@@ -75,10 +75,13 @@ lag and nothing pending. Rate = alerts / time until WS-8's group is idle. Six ru
 | one actor, 3,000 (hot track) | **91 / 101 / 111 alerts/s** | 27.1-33.2 s | 15.8-20.4 s |
 | 2,762 alerts recorded from WS-4 on this stack, actors made unique per run | 586 / 629 / 727 alerts/s | 3.8-4.7 s | 0.7-1.1 s |
 
-- With normal alert mixes WS-8 is **not** the slowest stage of a burst: indexing the alerts in OpenSearch takes two to
-  four times as long. In the recorded mix most messages repeat an alert that already exists (27 different ids), which
-  WS-3 handles in one bulk update, so there WS-8 is the last one.
+- **Which stage is slowest depends on the mix.** In the two made-up mixes in which every alert is new, WS-3 needed 2.2 to
+  4.7 times as long as WS-8 to index the same alerts. In the only **recorded** mix WS-8 was the slowest: 3.8 to 4.7 s
+  against 0.7 to 1.1 s. Most messages there repeat an alert that already exists (27 different ids), which WS-3 handles in
+  one bulk update. That recording comes from a load generator, not from a real network, so these runs do not say which
+  stage limits a real installation.
 - On a hot track WS-8 is the slowest stage. Its container used 71 to 73 % of one core while draining, Redis 21 to 25 %.
+- One raw series of these runs is not published.
 - During run 1 of 6 a few read-only queries were sent to the stack from outside. Its values are the slowest of the hot
   track and unremarkable elsewhere; they are included.
 
@@ -170,10 +173,12 @@ WS-3 is not. Alerts already on the stream at that moment are gone for the index.
 indexed: 16 of 16 in the ten starts, these three included, whose count was read late enough to tell. It needs a new or
 emptied Redis; a restart keeps WS-3's registration.
 
-- **Not fixed here** (this task builds nothing). Path to yes: register WS-3's reader groups before the clean-up starts,
-  or run the first clean-up only after one interval, plus a test that fails on today's order.
-- It is a chance of timing: the same start with WS-3 waiting for `provision` (section 3a) lost nothing in 5 of 5, which
-  is too few to call that a remedy.
+- Three more default starts at 11:28 and 11:34Z (section 3a) all had the alert, so 3 of 16 in total.
+- **Waiting for `provision` alone is not a remedy.** Of seven starts with WS-3 waiting for `provision` (section 3a), six
+  had the alert. In the seventh (`ism-first-start/fgsa-provfirst.txt`) there was no `alerts` index four minutes after
+  the start. WS-3's log of that start was not kept, so it looks like the same loss but is not shown to be.
+- **Not fixed in this run**, which builds nothing. A separate change made after it registers WS-3's reader groups before the
+  first clean-up; everything in this section describes the code **before that change**. This report did not measure it.
 
 ### 2c. The page opened too early stays on an error
 
@@ -207,13 +212,21 @@ name matches no policy.
 ### 3a. On the default compose, indices of the first start get no policy
 
 OpenSearch attaches a policy when an index is made. On the default compose WS-3 does not wait for `provision`, so on
-fresh volumes it makes its first indices before the policies exist. In 12 of the 13 starts of
-section 2 at least one index had no policy when it was read (`reports`, `entities`, `alerts`, sometimes `events-common` and
-`seal-receipts`). Eight of those 13 readings came only seconds after the start, so one more start was watched for three
-minutes: all six indices it had made stayed without a policy. Two further starts, read 20 seconds after `up` returned, had
-five such indices each. With `ws3-indexer` waiting for `provision`, two starts
-watched the same way had a policy on every index from the first reading on. (In five earlier starts with that order, four
-had a policy everywhere; the fifth was read within two seconds of the indices being made, too early to tell.)
+fresh volumes it can make its first indices before the policies exist. **In 9 of 10 default starts at least one index had
+no policy** (`reports`, `entities`, `alerts`, sometimes `events-common` and `seal-receipts`):
+
+| Default starts | Policies read | With at least one index without a policy |
+|---|---|---|
+| console runs 1 to 5 | 80 to 90 s after `provision` had finished | 4 of 5 |
+| console runs 9 and 10 | 22 s after `provision` had finished | 2 of 2 |
+| three further starts at 11:28 and 11:34Z | one watched for almost three minutes, two about 20 s after `up` returned | 3 of 3 |
+
+The other six console runs (6 to 8 and 11 to 13) also showed such indices, but were read within 1 to 3 seconds of the
+index being made. A policy can still arrive that late, so **those six are not counted**. In the start that was watched, all
+six indices it had made at first were still without a policy at the end.
+
+With `ws3-indexer` waiting for `provision`, six of seven starts had a policy on every index; the seventh was read about two
+seconds after the indices were made and is not countable either.
 
 These indices would never be removed. They are the ones of the first day only: later days get their policy normally. In
 the deletion test above, `reports-2026.12.24` was still without a policy after 23 minutes, and `change_policy` refused it
@@ -223,7 +236,8 @@ the deletion test above, `reports-2026.12.24` was still without a policy after 2
 - For an install that was started without it: find such indices with `GET _plugins/_ism/explain/*` and give each its
   policy with `POST _plugins/_ism/add/<index>`. Tried on two fresh stacks: ten indices without a policy, ten calls, all
   managed afterwards. The commands are now in `docs/guides/sizing.md`.
-- **Path to yes:** the same dependency in the base compose, with a test that reads the order from the compose file.
+- A separate change made after this run gives the base compose the same dependency. This section describes the state
+  **before that change**. Installs that were first started before it keep their unmanaged indices until they are repaired.
 
 ## 4. Upgrade and rollback, from start to end
 
@@ -239,7 +253,7 @@ an asset and a burst of failed logins that raises an alert, then read everything
 | Procedure 3, `up -d` | **fails silently**: exit 0 and every service healthy, but the old release's code keeps running, because Compose reuses the images it built before. Only the new service (`ws10-sealer`) came from the new release |
 | Procedure 3, corrected: `git fetch --tags && git checkout <tag>`, then `up -d --build` | works; old users, assets, alerts and events all there |
 | Procedure 4, "`/api/ops/ws*` all healthy" | only WS-1 to WS-5 and WS-8 have such a page; those answer 200 |
-| Rollback 1, checkout and `up -d --build` | works; data from before **and** after the upgrade readable. `ws10-sealer` of the new release keeps running as an orphan; with `--remove-orphans` it is gone |
+| Rollback 1, checkout and `up -d --build` | works; data from before **and** after the upgrade readable. `ws10-sealer` of the new release keeps running as an orphan (see below) |
 | Rollback 2 a, stop | works |
 | Rollback 2 b, `restore.py` into a staging folder | works; prints `v0.13.0` as the release to go back to |
 | Rollback 2 c, remove leftover SQLite files, copy into the volumes, fix ownership | works as written; the service user can read the files |
@@ -266,6 +280,21 @@ rollback 2.
 The corrected steps were then run once more from the beginning (v0.13.0, upgrade, rollback 1 with `--remove-orphans`): both
 releases ran their own code and all data was readable.
 
+**Corrections after an outside review** (checked again on this machine, 13:17-13:24Z, without load recording;
+`rollback/12` to `14` in the raw folder):
+
+- **`--remove-orphans` is no longer in the guide.** The first version of this correction used it. Compose names the project
+  after the folder, `infra`, so the option also deletes containers of any other project whose folder has that name: here it
+  deleted the container of an unrelated test project in `other/infra`. The guide now runs `down` with the failed release's
+  files **before** the checkout. Run once from v0.13.0 to `d44b158` and back: `ws10-sealer` gone, the unrelated container
+  still running, users, assets, alerts and events from before and after the upgrade readable. `docs/guides/tls-profile.md`
+  and the comments in `infra/docker-compose.tls.yml` still use `--remove-orphans`; they are not changed here.
+- **The volume names in the backup step depend on the setup.** On homelab they start with `fengarde-homelab-`, not `infra_`.
+  With a name that does not exist, Docker creates an empty volume and the copy ends with exit 0 and no file. The guide now
+  reads the names from `docker compose ... config` and checks them before copying. The copy itself was not run on homelab
+  here.
+- **The HA profile needs `--profile ha` in every command.** Without it Compose refuses the files.
+
 **Not covered:** the high-availability profile, a spool file in the backup, upgrades between other versions, and a
 rollback after a real failure (the upgrade was healthy when it was rolled back).
 
@@ -281,7 +310,7 @@ volumes. The control is the same stack without `start_period: 180s`, the fix fro
 | 300 s | as shipped | 1 | exit 1 after 273 s, the same message |
 
 - **PASS:** the fix does what it was made for. In two of the three runs the demo alert was then seen in OpenSearch; in
-  the third it was not seen within the 28 s the script looked, which may be the loss of section 2b or just too short.
+  the third it was not seen within the 39 s the script looked, which may be the loss of section 2b or just too short.
 - **The new limit** is about 270 s from the start of the container (180 s, then ten failed checks 10 s apart). A machine
   slower than that still sees the abort. OpenSearch itself keeps starting, and running `up -d` again once it is healthy
   finishes the start: tried once on a control stack, exit 0 and the demo alert in OpenSearch 3 s later.
@@ -301,9 +330,11 @@ volumes. The control is the same stack without `start_period: 180s`, the fix fro
 |---|---|---|
 | `docs/guides/upgrade.md` | Standard procedure, step 3 | `git fetch --tags && git checkout` instead of `git pull --ff-only && git checkout`; `up -d --build` instead of `up -d` |
 | `docs/guides/upgrade.md` | Standard procedure, step 4 | names the services that have a health page, adds `docker compose ... images` |
-| `docs/guides/upgrade.md` | Rollback, layer 1 | `--remove-orphans` |
+| `docs/guides/upgrade.md` | Standard procedure, step 2 | volume names come from `docker compose ... config` and are checked before the copy |
+| `docs/guides/upgrade.md` | Standard procedure | `--profile ha` for the HA files |
+| `docs/guides/upgrade.md` | Rollback, layer 1 | `down` before the checkout, and why not `--remove-orphans` |
 | `docs/guides/upgrade.md` | Table of persistent stores | the user database line is passed through and empty, not commented out |
 | `docs/guides/homelab.md` | Retention | changing an age is confirmed; `change_policy` for existing indices |
 | `docs/guides/sizing.md` | Retention | how to find and repair first-start indices without a policy; what was and was not proven about deletion |
-| `docs/guides/running-the-stack.md` | The console | the demo alert is outside the console's time ranges, and the command that shows it |
+| `docs/guides/running-the-stack.md` | The console | the demo alert is outside the console's time ranges, and the command that shows it; first alerts of an old first start can be missing |
 | `docs/guides/ops-lifecycle.md` | Backup and restore | the volume step is no longer "untested" |

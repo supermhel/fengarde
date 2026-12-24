@@ -197,14 +197,14 @@ covered: WS-3 never writes an `assets` index (WS-6 keeps the inventory in
 SQLite), so the `assets` index template in `infra/provision.sh` is currently
 unused. Experiment and development indices also keep no policy.
 
-**First start of the base compose.** A policy attaches when an index is created, and
-on fresh volumes `ws3-indexer` can create its first indices before `provision` has
-installed the policies. Those indices (the first start's only) are then never deleted:
-seen in 15 of 16 default starts on 2026-12-24
-(`docs/reports/live-checks-2026-12-24-correlation-cloud.md` section 3a).
-`infra/docker-compose.homelab.yml` avoids it by making `ws3-indexer` wait for
-`provision`. On a stack started without it, look for indices whose `policy_id` is
-`null` and add the policy from the table above, one call per index:
+**Installs first started before `ws3-indexer` waited for `provision`.** A policy
+attaches when an index is created. Before that change, on the base compose and fresh
+volumes, `ws3-indexer` could create its first indices before `provision` had installed
+the policies: seen in 9 of 10 default starts on 2026-12-24
+(`docs/reports/live-checks-2026-12-24-correlation-cloud.md` section 3a). Those indices
+(the first start's only) are never deleted, and the change does not repair them. The
+homelab profile already waited. Look for indices whose `policy_id` is `null` and add
+the policy from the table above, one call per index:
 
 ```sh
 curl -s 'localhost:9200/_plugins/_ism/explain/*?pretty'
