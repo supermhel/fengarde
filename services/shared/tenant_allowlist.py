@@ -26,9 +26,9 @@ A service can keep the last good list read from the file (``persist``, ws10:
 missing or unusable, it uses the saved list, marked :attr:`stale`, instead of
 refusing (configured file) or coming up with ``default`` only (default path),
 review of #329. With nothing saved, a configured file that is missing still
-refuses the start. Today ws10-sealer reads it (unknown tenants
-are dead-lettered before any log is opened); ws3 and ws4 can read the same
-list later.
+refuses the start. ws10-sealer reads it this way (unknown tenants are
+dead-lettered before any log is opened); ws3-indexer, ws4-detection and
+ws6-inventory read it through `shared.tenant_gate`, without a saved copy.
 """
 from __future__ import annotations
 
