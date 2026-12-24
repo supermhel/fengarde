@@ -211,6 +211,22 @@ covered: WS-3 never writes an `assets` index (WS-6 keeps the inventory in
 SQLite), so the `assets` index template in `infra/provision.sh` is currently
 unused. Experiment and development indices also keep no policy.
 
+**First start of the base compose.** A policy attaches when an index is created. On
+fresh volumes `ws3-indexer` does not wait for `provision` and can create its first
+indices before the policies are installed: seen in 9 of 10 default starts on 2026-12-24
+(`docs/reports/live-checks-2026-12-24-correlation-cloud.md` section 3a). Those indices
+(the first start's only) are never deleted. The homelab profile is started in the right
+order: `ws3-indexer` waits there. Look for indices whose `policy_id` is `null` and add
+the policy from the table above, one call per index:
+
+```sh
+curl -s 'localhost:9200/_plugins/_ism/explain/*?pretty'
+curl -X POST 'localhost:9200/_plugins/_ism/add/<index>' \
+     -H 'Content-Type: application/json' -d '{"policy_id":"<policy>"}'
+```
+
+`<policy>` is the file name without `ism-` and `.json`, for example `reports-365d`.
+
 **Sealing (ADR-013 WP-3).** Three costs, two of them growing with event volume.
 - **Sealer memory: flat.** `ws10-sealer` keeps its tree and checkpoints on disk (`services/ws10-sealer/INTERFACE.md`, Capacity). It holds about 20 MiB per active tenant for its dedupe window (`SEAL_DEDUPE_WINDOW`) and a few KiB per tenant beside it, however many leaves the log has; `test_tile_store.py` measures that. Only tenants on the allow-list get a log (`services/ws10-sealer/INTERFACE.md`); about 10 active tenants fill a 256 MiB limit.
 - **Sealer disk: grows.** With about 2 leaves per event plus one per alert write, a leaf took 544 bytes on the `seal-log` volume at 100,000 leaves (two leaves per document, 1,200 per checkpoint: what the 60 s policy cuts at 10 events/s), and 894 when every leaf was a new document (1,000 per checkpoint). `leaves.bin` and `nodes.bin` are 64 of those bytes; the rest is mostly the per-document index (`map.bin`, `inputs.log`), and `map.bin` grows faster than the log. At 10 events/s that is about 1 GB a day or more, at 100 events/s about 9 to 15 GB a day or more **[estimate]**. Nothing is pruned.
@@ -310,11 +326,13 @@ OpenSearch Dashboards can show both copies of a moved record. One bucket per day
 and tenant adds shards; count them on a small cluster. The live OpenSearch CI
 lane (`storage/test_opensearch_live.py`, 2.13.0) tests that the policy patterns
 (`entities-*.*.*`, `incident-graphs-*.*.*`) attach to day buckets and not to
-flat indices, and that entity lookups work across buckets. The 365-day delete
-itself is not exercised; a short-age test policy attached the same way
-(`ism_template`) deleted its index by age on a live cluster on 2026-12-08
-(`docs/reports/live-checks-2026-12-08.md` section 2c). On your cluster, check
-`GET _plugins/_ism/explain/entities-*` after provisioning.
+flat indices, and that entity lookups work across buckets. The 365 days
+themselves are not exercised. What was: a short-age test policy attached the same
+way (`ism_template`) deleted its index by age on a live cluster on 2026-12-08
+(`docs/reports/live-checks-2026-12-08.md` section 2c), and on 2026-12-24 the shipped
+policies of all ten families did, with their ages edited to 5 minutes
+(`docs/reports/live-checks-2026-12-24-correlation-cloud.md` section 3). On your
+cluster, check `GET _plugins/_ism/explain/entities-*` after provisioning.
 
 ### Migrating the older flat indices
 

@@ -1,0 +1,830 @@
+
+### 08:09:41Z git checkout v0.13.0 (the release installed first)
+6bfee46 Merge pull request #289 from supermhel/release/0.13.0
+
+### 08:09:42Z start v0.13.0 with the guide's overlay
+docker compose -f infra/docker-compose.yml -f /tmp/claude-0/s/666824791211/scratchpad/upg/overlay.yml -f /tmp/claude-0/s/666824791211/scratchpad/ca/nomemlock.yml -f /tmp/claude-0/s/666824791211/scratchpad/ca/override-v0130.yml up -d --build
+ Image infra-ws6-inventory Building 
+ Image infra-ws5-ai Building 
+ Image infra-ws8-correlation Building 
+ Image infra-devkit-feeder Building 
+ Image infra-ws9-resolver Building 
+ Image infra-ws7-dashboard Building 
+ Image infra-ws3-indexer Building 
+ Image infra-ws2-normalization Building 
+ Image infra-ws4-detection Building 
+ Image infra-ws1-collectors Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 6.86kB done
+#1 DONE 0.0s
+
+#2 [ws9-resolver internal] load build definition from Dockerfile
+#2 transferring dockerfile: 646B done
+#2 DONE 0.0s
+
+#3 [ws2-normalization internal] load build definition from Dockerfile
+#3 transferring dockerfile: 1.06kB 0.0s done
+#3 DONE 0.0s
+
+#4 [ws1-collectors internal] load build definition from Dockerfile
+#4 transferring dockerfile: 1.58kB 0.0s done
+#4 DONE 0.0s
+
+#5 [ws3-indexer internal] load build definition from Dockerfile
+#5 transferring dockerfile: 816B 0.0s done
+#5 DONE 0.0s
+
+#6 [ws5-ai internal] load build definition from Dockerfile
+#6 transferring dockerfile: 739B 0.0s done
+#6 DONE 0.0s
+
+#7 [ws6-inventory internal] load build definition from Dockerfile
+#7 transferring dockerfile: 1.60kB 0.0s done
+#7 DONE 0.0s
+
+#8 [ws7-dashboard internal] load build definition from Dockerfile
+#8 transferring dockerfile: 3.89kB 0.0s done
+#8 DONE 0.0s
+
+#9 [ws8-correlation internal] load build definition from Dockerfile
+#9 transferring dockerfile: 658B 0.0s done
+#9 DONE 0.0s
+
+#10 [ws4-detection internal] load build definition from Dockerfile
+#10 transferring dockerfile: 890B 0.0s done
+#10 DONE 0.1s
+
+#11 [devkit-feeder internal] load build definition from Dockerfile
+#11 transferring dockerfile: 936B 0.0s done
+#11 DONE 0.1s
+
+#12 [ws8-correlation context python:3.12-slim@sha256:57cd7c3a7a273101a6485ba99423ee568157882804b1124b4dd04266317710de] load metadata for fgca/py312:local
+#12 DONE 0.1s
+
+#13 [devkit-feeder internal] load .dockerignore
+#13 transferring context: 2B done
+#13 DONE 0.0s
+
+#14 [ws1-collectors internal] load build context
+#14 DONE 0.0s
+
+#15 [ws6-inventory internal] load build context
+#15 DONE 0.0s
+
+#16 [ws3-indexer internal] load build context
+#16 DONE 0.0s
+
+#17 [devkit-feeder context python:3.13-slim@sha256:6771159cd4fa5d9bba1258caf0b82e6b73458c694d178ad97c5e925c2d0e1a91] load metadata for fgca/py313:local
+#17 DONE 0.1s
+
+#18 [ws5-ai internal] load build context
+#18 DONE 0.0s
+
+#19 [ws2-normalization internal] load build context
+#19 DONE 0.0s
+
+#20 [ws9-resolver internal] load build context
+#20 DONE 0.0s
+
+#21 [ws8-correlation internal] load build context
+#21 DONE 0.0s
+
+#22 [devkit-feeder internal] load build context
+#22 DONE 0.0s
+
+#23 [ws4-detection internal] load build context
+#23 DONE 0.0s
+
+#24 [ws7-dashboard context node:22-alpine@sha256:0a7108bf6c7bf5de370ffb1a3ed6be93d405b43ff159f681a8d18c0e2bc2e402] load metadata for fgca/node:local
+#24 DONE 0.1s
+
+#25 [ws4-detection context python:3.12-slim@sha256:57cd7c3a7a273101a6485ba99423ee568157882804b1124b4dd04266317710de] fgca/py312:local
+#25 resolve docker.io/fgca/py312:local
+#25 ...
+
+#26 [ws7-dashboard internal] load metadata for docker.io/library/nginx:alpine@sha256:4a73073bd557c65b759505da037898b61f1be6cbcc3c2c3aeac22d2a470c1752
+#26 DONE 0.8s
+
+#13 [ws7-dashboard internal] load .dockerignore
+#13 transferring context: 2B done
+#13 DONE 0.0s
+
+#27 [ws7-dashboard internal] load build context
+#27 DONE 0.0s
+
+#28 [ws7-dashboard stage-1 1/4] FROM docker.io/library/nginx:alpine@sha256:4a73073bd557c65b759505da037898b61f1be6cbcc3c2c3aeac22d2a470c1752
+#28 resolve docker.io/library/nginx:alpine@sha256:4a73073bd557c65b759505da037898b61f1be6cbcc3c2c3aeac22d2a470c1752 0.0s done
+#28 DONE 0.0s
+
+#29 [devkit-feeder context python:3.13-slim@sha256:6771159cd4fa5d9bba1258caf0b82e6b73458c694d178ad97c5e925c2d0e1a91] fgca/py313:local
+#29 resolve docker.io/fgca/py313:local 0.7s done
+#29 DONE 0.7s
+
+#22 [devkit-feeder internal] load build context
+#22 transferring context: 3.75kB 0.0s done
+#22 DONE 0.0s
+
+#25 [ws2-normalization context python:3.12-slim@sha256:57cd7c3a7a273101a6485ba99423ee568157882804b1124b4dd04266317710de] fgca/py312:local
+#25 resolve docker.io/fgca/py312:local 0.8s done
+#25 DONE 0.8s
+
+#30 [devkit-feeder 1/6] COPY services/devkit-feeder/requirements.txt /tmp/requirements.txt
+#30 CACHED
+
+#31 [devkit-feeder 2/6] RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements.txt
+#31 CACHED
+
+#32 [devkit-feeder 3/6] WORKDIR /app
+#32 CACHED
+
+#33 [devkit-feeder 4/6] COPY services/devkit-feeder/feed.py /app/feed.py
+#33 CACHED
+
+#34 [devkit-feeder 5/6] RUN groupadd --system app && useradd --system --gid app --uid 10001 --no-create-home app     && chown -R app:app /app
+#34 CACHED
+
+#35 [devkit-feeder] exporting to image
+#35 exporting layers
+#35 exporting layers 0.1s done
+#35 exporting manifest sha256:91907af477ab4a8963bfc1131c4a2d270ba1cba3f9dd19541903157c92dc4df7 0.0s done
+#35 exporting config sha256:c126d69eeda04bfeccfd1b9088742be7dc085388eba0b58b24ed1b2c7e4f220b 0.0s done
+#35 exporting attestation manifest sha256:ee6f3065c044e1336153a1ee93a8c86a4b1bc12768be363bd961116a3937f5ed
+#35 ...
+
+#14 [ws1-collectors internal] load build context
+#14 transferring context: 931.71kB 0.3s done
+#14 DONE 0.3s
+
+#18 [ws5-ai internal] load build context
+#18 transferring context: 612.27kB 0.3s done
+#18 DONE 0.3s
+
+#15 [ws6-inventory internal] load build context
+#15 transferring context: 720.40kB 0.3s done
+#15 DONE 0.3s
+
+#36 [ws8-correlation 1/7] WORKDIR /app
+#36 CACHED
+
+#35 [devkit-feeder] exporting to image
+#35 exporting attestation manifest sha256:ee6f3065c044e1336153a1ee93a8c86a4b1bc12768be363bd961116a3937f5ed 0.1s done
+#35 exporting manifest list sha256:05d8c91976f6af05083e9392ff221b42d0a23c889bd8696e3d2068652d52bc36 0.1s done
+#35 naming to docker.io/library/infra-devkit-feeder:latest
+#35 ...
+
+#23 [ws4-detection internal] load build context
+#23 transferring context: 1.49MB 0.4s done
+#23 DONE 0.4s
+
+#20 [ws9-resolver internal] load build context
+#20 transferring context: 923.83kB 0.4s done
+#20 DONE 0.4s
+
+#37 [ws7-dashboard context node:22-alpine@sha256:0a7108bf6c7bf5de370ffb1a3ed6be93d405b43ff159f681a8d18c0e2bc2e402] fgca/node:local
+#37 resolve docker.io/fgca/node:local 0.6s done
+#37 DONE 0.6s
+
+#16 [ws3-indexer internal] load build context
+#16 transferring context: 1.74MB 0.4s done
+#16 DONE 0.5s
+
+#38 [ws3-indexer 2/7] COPY services/shared /app/shared
+#38 DONE 0.1s
+
+#39 [ws6-inventory 2/7] COPY services/shared /app/shared
+#39 CACHED
+
+#40 [ws1-collectors 2/7] COPY services/shared /app/shared
+#40 CACHED
+
+#41 [ws4-detection 2/9] COPY services/shared /app/shared
+#41 CACHED
+
+#35 [devkit-feeder] exporting to image
+#35 naming to docker.io/library/infra-devkit-feeder:latest 0.0s done
+#35 unpacking to docker.io/library/infra-devkit-feeder:latest 0.0s done
+#35 DONE 0.6s
+
+#38 [ws2-normalization 2/7] COPY services/shared /app/shared
+#38 DONE 0.1s
+
+#42 [ws5-ai 3/7] COPY services/ws5-ai /app/ws5-ai
+#42 DONE 0.1s
+
+#27 [ws7-dashboard internal] load build context
+#27 transferring context: 1.23MB 0.1s done
+#27 DONE 0.2s
+
+#43 [ws3-indexer 3/9] COPY contracts /app/contracts
+#43 DONE 0.1s
+
+#19 [ws2-normalization internal] load build context
+#19 transferring context: 3.29MB 0.6s done
+#19 DONE 0.6s
+
+#44 [ws9-resolver 2/8] COPY services/shared /app/shared
+#44 CACHED
+
+#45 [ws9-resolver 3/8] COPY contracts /app/contracts
+#45 CACHED
+
+#46 [ws3-indexer 3/8] COPY contracts /app/contracts
+#46 CACHED
+
+#47 [ws3-indexer 2/8] COPY services/shared /app/shared
+#47 CACHED
+
+#48 [ws6-inventory 3/7] COPY services/ws6-inventory /app/ws6-inventory
+#48 DONE 0.1s
+
+#49 [ws1-collectors 3/7] COPY services/ws1-collectors /app/ws1-collectors
+#49 DONE 0.1s
+
+#50 [ws2-normalization 2/9] COPY services/shared /app/shared
+#50 CACHED
+
+#51 [ws7-dashboard console 1/7] WORKDIR /build
+#51 CACHED
+
+#52 [ws2-normalization 3/9] COPY tools /app/tools
+#52 DONE 0.1s
+
+#38 [ws8-correlation 2/7] COPY services/shared /app/shared
+#38 DONE 0.1s
+
+#43 [ws8-correlation 3/9] COPY contracts /app/contracts
+#43 DONE 0.1s
+
+#21 [ws8-correlation internal] load build context
+#21 transferring context: 1.21MB 0.6s done
+#21 DONE 0.7s
+
+#53 [ws8-correlation 3/8] COPY contracts /app/contracts
+#53 CACHED
+
+#54 [ws8-correlation 2/8] COPY services/shared /app/shared
+#54 CACHED
+
+#55 [ws7-dashboard console 2/7] COPY services/ws7-dashboard/app/package.json services/ws7-dashboard/app/package-lock.json ./
+#55 DONE 0.1s
+
+#56 [ws9-resolver 4/8] COPY services/ws9-resolver /app/ws9-resolver
+#56 DONE 0.2s
+
+#57 [ws4-detection 4/9] COPY tools/validate_rules.py /app/tools/validate_rules.py
+#57 DONE 0.2s
+
+#58 [ws8-correlation 4/8] COPY services/ws8-correlation /app/ws8-correlation
+#58 DONE 0.1s
+
+#59 [ws4-detection 5/9] COPY services/ws4-detection /app/ws4-detection
+#59 DONE 0.2s
+
+#60 [ws3-indexer 4/8] COPY services/ws3-indexer /app/ws3-indexer
+#60 DONE 0.2s
+
+#61 [ws2-normalization 4/9] COPY contracts /app/contracts
+#61 DONE 0.1s
+
+#62 [ws2-normalization 5/9] COPY services/ws2-normalization /app/ws2-normalization
+#62 DONE 0.1s
+
+#63 [ws2-normalization 6/9] RUN pip install --no-cache-dir --require-hashes -r /app/ws2-normalization/requirements.txt
+#63 ...
+
+#64 [devkit-feeder] resolving provenance for metadata file
+#64 DONE 0.0s
+
+#65 [ws4-detection 6/9] RUN pip install --no-cache-dir --require-hashes -r /app/ws4-detection/requirements.txt
+#65 ...
+
+#66 [ws6-inventory 4/7] RUN pip install --no-cache-dir --require-hashes -r /app/ws6-inventory/requirements.txt
+#66 5.785 Collecting redis==8.1.0 (from -r /app/ws6-inventory/requirements.txt (line 6))
+#66 5.960   Downloading redis-8.1.0-py3-none-any.whl (560 kB)
+#66 6.001      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 560.6/560.6 kB 33.8 MB/s eta 0:00:00
+#66 6.130 Installing collected packages: redis
+#66 ...
+
+#67 [ws1-collectors 4/7] RUN pip install --no-cache-dir --require-hashes -r /app/ws1-collectors/requirements.txt
+#67 ...
+
+#68 [ws5-ai 4/7] RUN pip install --no-cache-dir --require-hashes -r /app/ws5-ai/requirements.txt
+#68 ...
+
+#69 [ws3-indexer 5/8] RUN pip install --no-cache-dir --require-hashes -r /app/ws3-indexer/requirements.txt
+#69 ...
+
+#70 [ws8-correlation 5/8] RUN pip install --no-cache-dir --require-hashes -r /app/ws8-correlation/requirements.txt
+#70 ...
+
+#71 [ws7-dashboard console 3/7] RUN npm ci --no-audit --no-fund
+#71 ...
+
+#72 [ws9-resolver 5/8] RUN pip install --no-cache-dir --require-hashes -r /app/ws9-resolver/requirements.txt
+#72 ...
+
+#68 [ws5-ai 4/7] RUN pip install --no-cache-dir --require-hashes -r /app/ws5-ai/requirements.txt
+#68 10.69 Collecting redis==8.1.0 (from -r /app/ws5-ai/requirements.txt (line 7))
+#68 11.35   Downloading redis-8.1.0-py3-none-any.whl (560 kB)
+#68 11.40      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 560.6/560.6 kB 18.5 MB/s eta 0:00:00
+#68 11.58 Installing collected packages: redis
+#68 ...
+
+#66 [ws6-inventory 4/7] RUN pip install --no-cache-dir --require-hashes -r /app/ws6-inventory/requirements.txt
+#66 12.67 Successfully installed redis-8.1.0
+#66 12.67 WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+#66 13.21 
+#66 13.21 [notice] A new release of pip is available: 25.0.1 -> 26.3.1
+#66 13.21 [notice] To update, run: pip install --upgrade pip
+#66 DONE 13.8s
+
+#67 [ws1-collectors 4/7] RUN pip install --no-cache-dir --require-hashes -r /app/ws1-collectors/requirements.txt
+#67 13.66 Collecting redis==8.1.0 (from -r /app/ws1-collectors/requirements.txt (line 7))
+#67 13.85   Downloading redis-8.1.0-py3-none-any.whl (560 kB)
+#67 13.98      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 560.6/560.6 kB 144.7 MB/s eta 0:00:00
+#67 14.24 Installing collected packages: redis
+#67 ...
+
+#73 [ws6-inventory 5/7] RUN groupadd --system app && useradd --system --gid app --uid 10001 --no-create-home app     && mkdir -p /data && chown -R app:app /app /data
+#73 0.821 useradd warning: app's uid 10001 is greater than SYS_UID_MAX 999
+#73 DONE 1.0s
+
+#74 [ws6-inventory 6/7] WORKDIR /app/ws6-inventory
+#74 DONE 0.0s
+
+#65 [ws4-detection 6/9] RUN pip install --no-cache-dir --require-hashes -r /app/ws4-detection/requirements.txt
+#65 14.09 Collecting PyYAML==6.0.2 (from -r /app/ws4-detection/requirements.txt (line 6))
+#65 14.35   Downloading PyYAML-6.0.2-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (767 kB)
+#65 14.39      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 767.5/767.5 kB 22.4 MB/s eta 0:00:00
+#65 14.64 Collecting redis==8.1.0 (from -r /app/ws4-detection/requirements.txt (line 21))
+#65 14.68   Downloading redis-8.1.0-py3-none-any.whl (560 kB)
+#65 14.70      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 560.6/560.6 kB 24.3 MB/s eta 0:00:00
+#65 14.74 Installing collected packages: redis, PyYAML
+#65 ...
+
+#68 [ws5-ai 4/7] RUN pip install --no-cache-dir --require-hashes -r /app/ws5-ai/requirements.txt
+#68 14.65 Successfully installed redis-8.1.0
+#68 14.65 WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+#68 15.29 
+#68 15.29 [notice] A new release of pip is available: 25.0.1 -> 26.3.1
+#68 15.29 [notice] To update, run: pip install --upgrade pip
+#68 DONE 16.2s
+
+#75 [ws6-inventory] exporting to image
+#75 exporting layers 1.0s done
+#75 exporting manifest sha256:3110c581e2adf50b7797156cfc433c8f7357629be2600048ba6ab888aee1065d done
+#75 exporting config sha256:2432241db8cb43ec56005c5a14af694e26ddf31dd84503d64a67b987622649ba done
+#75 exporting attestation manifest sha256:e88559029a421281ebffb0378fe7fe160d3367fc10568b6372c2c9ce06535bc8 done
+#75 exporting manifest list sha256:19dad072872b2ba994b24e9acb6b2e92281ee0aa123fe0c7969334b0b7f81a31 0.0s done
+#75 naming to docker.io/library/infra-ws6-inventory:latest done
+#75 unpacking to docker.io/library/infra-ws6-inventory:latest 0.3s done
+#75 DONE 1.4s
+
+#76 [ws6-inventory] resolving provenance for metadata file
+#76 DONE 0.0s
+
+#63 [ws2-normalization 6/9] RUN pip install --no-cache-dir --require-hashes -r /app/ws2-normalization/requirements.txt
+#63 14.51 Collecting PyYAML==6.0.2 (from -r /app/ws2-normalization/requirements.txt (line 8))
+#63 14.91   Downloading PyYAML-6.0.2-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (767 kB)
+#63 14.93      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 767.5/767.5 kB 142.7 MB/s eta 0:00:00
+#63 15.29 Collecting redis==8.1.0 (from -r /app/ws2-normalization/requirements.txt (line 23))
+#63 15.35   Downloading redis-8.1.0-py3-none-any.whl (560 kB)
+#63 15.36      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 560.6/560.6 kB 789.8 MB/s eta 0:00:00
+#63 15.45 Installing collected packages: redis, PyYAML
+#63 ...
+
+#77 [ws5-ai 5/7] RUN groupadd --system app && useradd --system --gid app --uid 10001 --no-create-home app     && chown -R app:app /app
+#77 0.706 useradd warning: app's uid 10001 is greater than SYS_UID_MAX 999
+#77 DONE 0.8s
+
+#78 [ws5-ai 6/7] WORKDIR /app/ws5-ai
+#78 DONE 0.0s
+
+#72 [ws9-resolver 5/8] RUN pip install --no-cache-dir --require-hashes -r /app/ws9-resolver/requirements.txt
+#72 13.17 Collecting redis==8.1.0 (from -r /app/ws9-resolver/requirements.txt (line 12))
+#72 13.41   Downloading redis-8.1.0-py3-none-any.whl (560 kB)
+#72 13.47      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 560.6/560.6 kB 262.6 MB/s eta 0:00:00
+#72 13.93 Collecting PyYAML==6.0.2 (from -r /app/ws9-resolver/requirements.txt (line 16))
+#72 13.98   Downloading PyYAML-6.0.2-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (767 kB)
+#72 14.05      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 767.5/767.5 kB 651.7 MB/s eta 0:00:00
+#72 14.16 Installing collected packages: redis, PyYAML
+#72 16.43 Successfully installed PyYAML-6.0.2 redis-8.1.0
+#72 16.43 WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+#72 16.60 
+#72 16.60 [notice] A new release of pip is available: 25.0.1 -> 26.3.1
+#72 16.60 [notice] To update, run: pip install --upgrade pip
+#72 DONE 17.0s
+
+#67 [ws1-collectors 4/7] RUN pip install --no-cache-dir --require-hashes -r /app/ws1-collectors/requirements.txt
+#67 16.98 Successfully installed redis-8.1.0
+#67 16.99 WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+#67 17.27 
+#67 17.27 [notice] A new release of pip is available: 25.0.1 -> 26.3.1
+#67 17.27 [notice] To update, run: pip install --upgrade pip
+#67 ...
+
+#70 [ws8-correlation 5/8] RUN pip install --no-cache-dir --require-hashes -r /app/ws8-correlation/requirements.txt
+#70 12.10 Collecting redis==8.1.0 (from -r /app/ws8-correlation/requirements.txt (line 9))
+#70 12.30   Downloading redis-8.1.0-py3-none-any.whl (560 kB)
+#70 12.37      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 560.6/560.6 kB 14.6 MB/s eta 0:00:00
+#70 12.77 Collecting PyYAML==6.0.2 (from -r /app/ws8-correlation/requirements.txt (line 13))
+#70 12.82   Downloading PyYAML-6.0.2-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (767 kB)
+#70 12.86      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 767.5/767.5 kB 13.8 MB/s eta 0:00:00
+#70 13.02 Installing collected packages: redis, PyYAML
+#70 16.22 Successfully installed PyYAML-6.0.2 redis-8.1.0
+#70 16.22 WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+#70 16.48 
+#70 16.48 [notice] A new release of pip is available: 25.0.1 -> 26.3.1
+#70 16.48 [notice] To update, run: pip install --upgrade pip
+#70 DONE 17.2s
+
+#63 [ws2-normalization 6/9] RUN pip install --no-cache-dir --require-hashes -r /app/ws2-normalization/requirements.txt
+#63 17.18 Successfully installed PyYAML-6.0.2 redis-8.1.0
+#63 17.18 WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+#63 ...
+
+#67 [ws1-collectors 4/7] RUN pip install --no-cache-dir --require-hashes -r /app/ws1-collectors/requirements.txt
+#67 DONE 17.6s
+
+#65 [ws4-detection 6/9] RUN pip install --no-cache-dir --require-hashes -r /app/ws4-detection/requirements.txt
+#65 17.34 Successfully installed PyYAML-6.0.2 redis-8.1.0
+#65 17.34 WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+#65 ...
+
+#79 [ws9-resolver 6/8] RUN groupadd --system app && useradd --system --gid app --uid 10001 --no-create-home app     && chown -R app:app /app
+#79 0.533 useradd warning: app's uid 10001 is greater than SYS_UID_MAX 999
+#79 DONE 0.8s
+
+#63 [ws2-normalization 6/9] RUN pip install --no-cache-dir --require-hashes -r /app/ws2-normalization/requirements.txt
+#63 17.35 
+#63 17.35 [notice] A new release of pip is available: 25.0.1 -> 26.3.1
+#63 17.35 [notice] To update, run: pip install --upgrade pip
+#63 DONE 17.6s
+
+#80 [ws9-resolver 7/8] WORKDIR /app/ws9-resolver
+#80 DONE 0.1s
+
+#65 [ws4-detection 6/9] RUN pip install --no-cache-dir --require-hashes -r /app/ws4-detection/requirements.txt
+#65 17.62 
+#65 17.62 [notice] A new release of pip is available: 25.0.1 -> 26.3.1
+#65 17.62 [notice] To update, run: pip install --upgrade pip
+#65 DONE 17.9s
+
+#81 [ws9-resolver] exporting to image
+#81 ...
+
+#82 [ws8-correlation 6/8] RUN groupadd --system app && useradd --system --gid app --uid 10001 --no-create-home app     && chown -R app:app /app
+#82 0.503 useradd warning: app's uid 10001 is greater than SYS_UID_MAX 999
+#82 DONE 0.8s
+
+#69 [ws3-indexer 5/8] RUN pip install --no-cache-dir --require-hashes -r /app/ws3-indexer/requirements.txt
+#69 14.12 Collecting redis==8.1.0 (from -r /app/ws3-indexer/requirements.txt (line 6))
+#69 14.20   Downloading redis-8.1.0-py3-none-any.whl (560 kB)
+#69 14.30      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 560.6/560.6 kB 38.0 MB/s eta 0:00:00
+#69 14.57 Collecting PyYAML==6.0.2 (from -r /app/ws3-indexer/requirements.txt (line 11))
+#69 14.60   Downloading PyYAML-6.0.2-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (767 kB)
+#69 14.62      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 767.5/767.5 kB 129.0 MB/s eta 0:00:00
+#69 14.81 Installing collected packages: redis, PyYAML
+#69 17.00 Successfully installed PyYAML-6.0.2 redis-8.1.0
+#69 17.00 WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+#69 17.34 
+#69 17.34 [notice] A new release of pip is available: 25.0.1 -> 26.3.1
+#69 17.34 [notice] To update, run: pip install --upgrade pip
+#69 DONE 18.0s
+
+#83 [ws8-correlation 7/8] WORKDIR /app/ws8-correlation
+#83 DONE 0.1s
+
+#84 [ws8-correlation] exporting to image
+#84 ...
+
+#85 [ws1-collectors 5/7] RUN groupadd --system --gid 999 app && useradd --system --gid app --uid 10001 --no-create-home app     && chown -R app:app /app
+#85 0.680 useradd warning: app's uid 10001 is greater than SYS_UID_MAX 999
+#85 DONE 0.9s
+
+#86 [ws1-collectors 6/7] WORKDIR /app/ws1-collectors
+#86 DONE 0.1s
+
+#87 [ws1-collectors] exporting to image
+#87 ...
+
+#88 [ws2-normalization 7/9] RUN groupadd --system app && useradd --system --gid app --uid 10001 --no-create-home app     && chown -R app:app /app
+#88 0.659 useradd warning: app's uid 10001 is greater than SYS_UID_MAX 999
+#88 DONE 1.0s
+
+#89 [ws4-detection 7/9] RUN groupadd --system app && useradd --system --gid app --uid 10001 --no-create-home app     && chown -R app:app /app
+#89 0.604 useradd warning: app's uid 10001 is greater than SYS_UID_MAX 999
+#89 DONE 0.8s
+
+#90 [ws3-indexer 6/8] RUN groupadd --system app && useradd --system --gid app --uid 10001 --no-create-home app     && chown -R app:app /app
+#90 0.565 useradd warning: app's uid 10001 is greater than SYS_UID_MAX 999
+#90 DONE 0.8s
+
+#91 [ws3-indexer 7/8] WORKDIR /app/ws3-indexer
+#91 DONE 0.1s
+
+#92 [ws2-normalization 8/9] WORKDIR /app/ws2-normalization
+#92 DONE 0.1s
+
+#93 [ws4-detection 8/9] WORKDIR /app/ws4-detection
+#93 DONE 0.1s
+
+#94 [ws3-indexer] exporting to image
+#94 ...
+
+#95 [ws5-ai] exporting to image
+#95 exporting layers 1.5s done
+#95 exporting manifest sha256:03ed13e8fbf6896209d49ed8492b905d65de263949682b77c28fa33184c7d225 0.0s done
+#95 exporting config sha256:c2fd38f1f8793c4e95a950a2b20e3539d06a9d13d40b080d2a78edee7d3f2d80 done
+#95 exporting attestation manifest sha256:8a9ccfea4aae9ab669cdfa57bf5bf1a407e45264caecc5629b3605fccb1feec1 done
+#95 exporting manifest list sha256:c0906297f051f9b6d1aa050e30a25c5bf43f7c5705b1261eb4d62416865100c5 done
+#95 naming to docker.io/library/infra-ws5-ai:latest done
+#95 unpacking to docker.io/library/infra-ws5-ai:latest 0.4s done
+#95 DONE 2.6s
+
+#96 [ws4-detection] exporting to image
+#96 ...
+
+#71 [ws7-dashboard console 3/7] RUN npm ci --no-audit --no-fund
+#71 20.31 
+#71 20.31 added 50 packages in 18s
+#71 20.32 npm notice
+#71 20.32 npm notice New major version of npm available! 10.9.9 -> 12.2.3
+#71 20.32 npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+#71 20.32 npm notice To update run: npm install -g npm@12.2.3
+#71 20.32 npm notice
+#71 DONE 20.5s
+
+#97 [ws7-dashboard console 4/7] COPY services/ws7-dashboard/app/tsconfig.json services/ws7-dashboard/app/vite.config.ts services/ws7-dashboard/app/index.html ./
+#97 DONE 0.2s
+
+#98 [ws2-normalization] exporting to image
+#98 ...
+
+#99 [ws7-dashboard console 5/7] COPY services/ws7-dashboard/app/src ./src
+#99 DONE 0.1s
+
+#84 [ws8-correlation] exporting to image
+#84 exporting layers 2.6s done
+#84 exporting manifest sha256:2d443f0bfcca8ede95532d03c761796df83bf49baaabbf15d3e792643aa12f73 0.0s done
+#84 exporting config sha256:bfac9b31c2e5c0d2fdb0e522f3c625ab88543a02b1a560f744678aaa3bdbbea0 0.0s done
+#84 exporting attestation manifest sha256:2cf1672d425f4adea6acf19ec8bf8309d125166718346332d8321de24ae357f7
+#84 exporting attestation manifest sha256:2cf1672d425f4adea6acf19ec8bf8309d125166718346332d8321de24ae357f7 0.0s done
+#84 exporting manifest list sha256:9e08c5abcf72c1c47a09e14a5099dacfdd7f23dd0339cd596d870678af2d72d2 0.0s done
+#84 naming to docker.io/library/infra-ws8-correlation:latest done
+#84 unpacking to docker.io/library/infra-ws8-correlation:latest
+#84 ...
+
+#100 [ws5-ai] resolving provenance for metadata file
+#100 DONE 0.0s
+
+#87 [ws1-collectors] exporting to image
+#87 exporting layers 2.4s done
+#87 exporting manifest sha256:be055594f8f002cbc98bb4885071bf51cac56d30f8f7ac0bd0ce0d083254a2df 0.0s done
+#87 exporting config sha256:0f7d686cff4db007b1ff17bc5f860ef7ff5c9bfad47e048aec1d1c0aaac30576 0.0s done
+#87 exporting attestation manifest sha256:3198b674cd9b17525940bc50d8ab4adaeb4d4c791cf1c8b13b60bbbaef1af26d 0.0s done
+#87 exporting manifest list sha256:f666f9776971a65644e700d9bdf638d01273559ca8bb198c246d6e9060e785ed 0.0s done
+#87 naming to docker.io/library/infra-ws1-collectors:latest done
+#87 unpacking to docker.io/library/infra-ws1-collectors:latest
+#87 unpacking to docker.io/library/infra-ws1-collectors:latest 0.5s done
+#87 DONE 3.2s
+
+#84 [ws8-correlation] exporting to image
+#84 unpacking to docker.io/library/infra-ws8-correlation:latest 0.6s done
+#84 DONE 3.5s
+
+#94 [ws3-indexer] exporting to image
+#94 exporting layers 2.6s done
+#94 exporting manifest sha256:868289a305ef7418d535789263ff23b628d6ff01debf7f490c35812533096e96 0.1s done
+#94 exporting config sha256:e9ed9c8da4128e752ca66d7fa1f4818bded1d7f1b7a06ecbe9321030769273f6
+#94 ...
+
+#81 [ws9-resolver] exporting to image
+#81 exporting layers 2.9s done
+#81 exporting manifest sha256:48be90ae3b1893380ff9b212da0c76aa9da273f4d3baccdc2ac23b7876bea6df 0.0s done
+#81 exporting config sha256:594c3eca38c1cd739f095d6c6b264f4017a5d77d6d6ae27668acb4233efaba48 0.1s done
+#81 exporting attestation manifest sha256:4dd52b92ff435421e8ac8f46a992ed9ecb68d76ef7f970d8bb14fcfc4b1ab6bd 0.0s done
+#81 exporting manifest list sha256:888ba4b86abed81a40e9eaf6f1fb677f781fe8f51c8645ec3a4720a16112bbac 0.0s done
+#81 naming to docker.io/library/infra-ws9-resolver:latest 0.0s done
+#81 unpacking to docker.io/library/infra-ws9-resolver:latest 0.7s done
+#81 DONE 3.9s
+
+#94 [ws3-indexer] exporting to image
+#94 exporting config sha256:e9ed9c8da4128e752ca66d7fa1f4818bded1d7f1b7a06ecbe9321030769273f6 0.1s done
+#94 exporting attestation manifest sha256:b5f66ec7755e1edabade9485687ce8e5c13e2cf36ad76c42fe6894bed3b7cb4b
+#94 exporting attestation manifest sha256:b5f66ec7755e1edabade9485687ce8e5c13e2cf36ad76c42fe6894bed3b7cb4b 0.0s done
+#94 exporting manifest list sha256:8a133addfb566dddecb3aa79d23b240baee74bf35c096015429a6dcb614a8fa0 0.0s done
+#94 naming to docker.io/library/infra-ws3-indexer:latest 0.0s done
+#94 unpacking to docker.io/library/infra-ws3-indexer:latest
+#94 ...
+
+#101 [ws8-correlation] resolving provenance for metadata file
+#101 DONE 0.1s
+
+#102 [ws1-collectors] resolving provenance for metadata file
+#102 DONE 0.1s
+
+#103 [ws9-resolver] resolving provenance for metadata file
+#103 DONE 0.0s
+
+#96 [ws4-detection] exporting to image
+#96 exporting layers 2.6s done
+#96 exporting manifest sha256:73444efea76bc18327b966b61036627fd9f62749c97daa85c11e4a4c6efaa7d3 0.1s done
+#96 exporting config sha256:f8e0acfbc269dad97730e527338df986c7dc49f39a078a075946064c5a226bf6 0.1s done
+#96 exporting attestation manifest sha256:88d583f37b133a2930e35e75b698345826afc306a3e8924980e60b53668e8f43 0.0s done
+#96 exporting manifest list sha256:d44c621acb04db8800e96f917380580a324d9ab4d7a8a3061c8c73abe7cde362 0.0s done
+#96 naming to docker.io/library/infra-ws4-detection:latest done
+#96 unpacking to docker.io/library/infra-ws4-detection:latest
+#96 unpacking to docker.io/library/infra-ws4-detection:latest 0.5s done
+#96 DONE 3.4s
+
+#94 [ws3-indexer] exporting to image
+#94 unpacking to docker.io/library/infra-ws3-indexer:latest 0.5s done
+#94 DONE 3.4s
+
+#98 [ws2-normalization] exporting to image
+#98 exporting layers 2.7s done
+#98 exporting manifest sha256:5291f7f781104b823b068cf7025f5c39a68d8e703a6477c484b96090f4f24601 0.0s done
+#98 exporting config sha256:5cb6450c2c1373aadd7dce5b7249d539cc3ef907a58ba0bbd7dd4ee829a202ad 0.1s done
+#98 exporting attestation manifest sha256:4b536d68c8b0b77204304398292ca4e1a07dd48f1b52bc79aefe250d69e79805 0.1s done
+#98 exporting manifest list sha256:77182ff472c62c9d60e8d1fe2e88ecc674ffd8765e072c77a889762a1f90b173 0.0s done
+#98 naming to docker.io/library/infra-ws2-normalization:latest 0.0s done
+#98 unpacking to docker.io/library/infra-ws2-normalization:latest 0.5s done
+#98 DONE 3.5s
+
+#104 [ws7-dashboard console 6/7] RUN npm run build
+#104 0.688 
+#104 0.688 > fengarde-console@0.1.0 build
+#104 0.688 > tsc --noEmit && vite build
+#104 0.688 
+#104 ...
+
+#105 [ws3-indexer] resolving provenance for metadata file
+#105 DONE 0.1s
+
+#106 [ws4-detection] resolving provenance for metadata file
+#106 DONE 0.0s
+
+#107 [ws2-normalization] resolving provenance for metadata file
+#107 DONE 0.0s
+
+#104 [ws7-dashboard console 6/7] RUN npm run build
+#104 8.487 vite v8.3.4 building client environment for production...
+#104 8.502 transforming...
+#104 8.648 ✓ 53 modules transformed.
+#104 8.719 rendering chunks...
+#104 8.797 computing gzip size...
+#104 8.802 dist/index.html                                                       0.75 kB │ gzip:  0.48 kB
+#104 8.802 dist/assets/jetbrains-mono-cyrillic-ext-wght-normal-EocZY2iu.woff2    2.02 kB
+#104 8.802 dist/assets/jetbrains-mono-vietnamese-wght-normal-Bt-aOZkq.woff2      7.50 kB
+#104 8.802 dist/assets/jetbrains-mono-greek-wght-normal-Bw9x6K1M.woff2           9.00 kB
+#104 8.802 dist/assets/jetbrains-mono-cyrillic-wght-normal-D73BlboJ.woff2       12.10 kB
+#104 8.802 dist/assets/jetbrains-mono-latin-ext-wght-normal-DBQx-q_a.woff2      15.19 kB
+#104 8.802 dist/assets/archivo-vietnamese-wdth-normal-rJmnGBSt.woff2            34.46 kB
+#104 8.802 dist/assets/jetbrains-mono-latin-wght-normal-B9CIFXIH.woff2          40.40 kB
+#104 8.802 dist/assets/archivo-latin-ext-wdth-normal-7khWdh9v.woff2             86.24 kB
+#104 8.802 dist/assets/archivo-latin-wdth-normal-DY7AcnAa.woff2                 90.10 kB
+#104 8.802 dist/assets/index-BQMLVyzQ.css                                       21.76 kB │ gzip:  5.50 kB
+#104 8.802 dist/assets/DemoBar-x4lk6XY8.js                                       5.02 kB │ gzip:  2.07 kB
+#104 8.802 dist/assets/index-CaxN9vho.js                                       282.82 kB │ gzip: 88.25 kB
+#104 8.802 dist/assets/adapter-CwtAELTH.js                                     868.75 kB │ gzip: 94.83 kB
+#104 8.802 
+#104 8.804 [plugin builtin:vite-reporter] 
+#104 8.804 (!) Some chunks are larger than 500 kB after minification. Consider:
+#104 8.804 - Using dynamic import() to code-split the application
+#104 8.804 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+#104 8.804 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+#104 8.805 ✓ built in 315ms
+#104 DONE 8.9s
+
+#28 [ws7-dashboard stage-1 1/4] FROM docker.io/library/nginx:alpine@sha256:4a73073bd557c65b759505da037898b61f1be6cbcc3c2c3aeac22d2a470c1752
+#28 CACHED
+
+#108 [ws7-dashboard stage-1 2/4] COPY --from=console /build/dist/ /usr/share/nginx/html/
+#108 DONE 0.0s
+
+#109 [ws7-dashboard stage-1 3/4] COPY services/ws7-dashboard/templates/default.conf.template /etc/nginx/templates/default.conf.template
+#109 DONE 0.0s
+
+#110 [ws7-dashboard stage-1 4/4] RUN touch /etc/nginx/dashboard.htpasswd
+#110 DONE 0.2s
+
+#111 [ws7-dashboard] exporting to image
+#111 exporting layers 0.1s done
+#111 exporting manifest sha256:7d070a8d6822a9190f40f6aa3b374f4250b24f3d15cd528790e9314ed3917bab done
+#111 exporting config sha256:70edd69a9838278965c98fe5167724c67e25264ba15818a23d72dbae4c54b1a5 done
+#111 exporting attestation manifest sha256:44b42cd7a18481821a8a38abef0551ce75a961a9445cd2776411a58bf7f20f26 done
+#111 exporting manifest list sha256:2797cf93dfbd4e8339b1eb66a0356099b0aee7f663c9e96d5a4e8a670be3c733 done
+#111 naming to docker.io/library/infra-ws7-dashboard:latest done
+#111 unpacking to docker.io/library/infra-ws7-dashboard:latest 0.0s done
+#111 DONE 0.1s
+
+#112 [ws7-dashboard] resolving provenance for metadata file
+#112 DONE 0.0s
+ Image infra-ws4-detection Built 
+ Image infra-ws5-ai Built 
+ Image infra-ws6-inventory Built 
+ Image infra-ws1-collectors Built 
+ Image infra-ws8-correlation Built 
+ Image infra-ws7-dashboard Built 
+ Image infra-ws9-resolver Built 
+ Image infra-devkit-feeder Built 
+ Image infra-ws2-normalization Built 
+ Image infra-ws3-indexer Built 
+ Network infra_default Creating 
+ Volume infra_hardened-profile-state Creating 
+ Volume infra_ws1-spool Creating 
+ Volume infra_os-data Creating 
+ Volume infra_ws3-indexer-data Creating 
+ Volume infra_redis-data Creating 
+ Volume infra_inventory-data Creating 
+ Volume infra_tenants-config Creating 
+ Volume infra_os-data Created 
+ Volume infra_inventory-data Created 
+ Volume infra_ws1-spool Created 
+ Volume infra_redis-data Created 
+ Volume infra_hardened-profile-state Created 
+ Volume infra_tenants-config Created 
+ Volume infra_ws3-indexer-data Created 
+ Network infra_default Created 
+ Container siem-demo-profile-mark Creating 
+ Container siem-demo-profile-mark Created 
+ Container siem-ws3-indexer-init Creating 
+ Container siem-ws1-spool-init Creating 
+ Container siem-store Creating 
+ Container siem-bus Creating 
+ Container siem-store Created 
+ Container siem-provision Creating 
+ Container siem-dashboards Creating 
+ Container siem-ws3-indexer-init Created 
+ Container siem-ws1-spool-init Created 
+ Container siem-bus Created 
+ Container infra-ws9-resolver-1 Creating 
+ Container infra-ws8-correlation-1 Creating 
+ Container infra-ws1-collectors-1 Creating 
+ Container infra-devkit-feeder-1 Creating 
+ Container infra-ws2-normalization-1 Creating 
+ Container infra-ws3-indexer-1 Creating 
+ Container infra-ws6-inventory-1 Creating 
+ Container infra-ws4-detection-1 Creating 
+ Container infra-ws5-ai-1 Creating 
+ Container siem-provision Created 
+ Container siem-dashboards Created 
+ Container infra-devkit-feeder-1 Created 
+ Container infra-ws9-resolver-1 Created 
+ Container infra-ws8-correlation-1 Created 
+ Container infra-ws1-collectors-1 Created 
+ Container infra-ws5-ai-1 Created 
+ Container infra-ws6-inventory-1 Created 
+ Container infra-ws7-dashboard-1 Creating 
+ Container infra-ws3-indexer-1 Created 
+ Container infra-ws4-detection-1 Created 
+ Container infra-ws2-normalization-1 Created 
+ Container infra-ws7-dashboard-1 Created 
+ Container siem-demo-profile-mark Starting 
+ Container siem-demo-profile-mark Started 
+ Container siem-demo-profile-mark Waiting 
+ Container siem-demo-profile-mark Exited 
+ Container siem-store Starting 
+ Container siem-ws3-indexer-init Starting 
+ Container siem-ws1-spool-init Starting 
+ Container siem-bus Starting 
+ Container siem-store Started 
+ Container siem-store Waiting 
+ Container siem-ws3-indexer-init Started 
+ Container siem-ws3-indexer-init Waiting 
+ Container siem-ws3-indexer-init Exited 
+ Container siem-ws1-spool-init Started 
+ Container siem-ws1-spool-init Waiting 
+ Container siem-ws1-spool-init Exited 
+ Container siem-bus Started 
+ Container siem-bus Waiting 
+ Container siem-bus Healthy 
+ Container infra-ws9-resolver-1 Starting 
+ Container infra-ws2-normalization-1 Starting 
+ Container infra-devkit-feeder-1 Starting 
+ Container infra-ws6-inventory-1 Starting 
+ Container infra-ws8-correlation-1 Starting 
+ Container infra-ws5-ai-1 Starting 
+ Container infra-ws1-collectors-1 Starting 
+ Container infra-ws4-detection-1 Starting 
+ Container infra-ws9-resolver-1 Started 
+ Container infra-ws2-normalization-1 Started 
+ Container infra-devkit-feeder-1 Started 
+ Container infra-ws6-inventory-1 Started 
+ Container infra-ws6-inventory-1 Waiting 
+ Container infra-ws8-correlation-1 Started 
+ Container infra-ws5-ai-1 Started 
+ Container infra-ws1-collectors-1 Started 
+ Container infra-ws4-detection-1 Started 
+ Container infra-ws6-inventory-1 Healthy 
+ Container infra-ws7-dashboard-1 Starting 
+ Container infra-ws7-dashboard-1 Started 
+ Container siem-store Healthy 
+ Container siem-dashboards Starting 
+ Container infra-ws3-indexer-1 Starting 
+ Container siem-provision Starting 
+ Container siem-dashboards Started 
+ Container infra-ws3-indexer-1 Started 
+ Container siem-provision Started 
+exit 0
