@@ -229,7 +229,7 @@ ws10-sealer`) and do the same check before starting it again.
 - **Start time:** the service takes leaves right after the fast open (sizes, the frontier and the last
   checkpoint: O(log n) reads plus one pass over `checkpoints.jsonl` and one over the leaves and inputs that wait
   for a checkpoint, see Deferred signing above): 30 to 60 ms
-  at 100,000 document leaves. Below about 167 leaves/s the 60 s policy cuts more checkpoints than one per 10,000
+  at 100,000 document leaves (Windows laptop, before the signed tail record was built; about 1 ms with it on a shared Linux cloud machine, `docs/guides/sizing.md`). Below about 167 leaves/s the 60 s policy cuts more checkpoints than one per 10,000
   leaves: at 10 events/s about 830 per million leaves and about 525,000 lines a year (about 300 MB) **[estimate]**,
   which the fast open scans once. What grows with the log is the time until it **vouches**: the background verify
   re-reads every leaf and recomputes the per-document map. Measured CPU time (one Windows development laptop,
@@ -393,10 +393,19 @@ checkpoint 3 covers 8`, or `checkpoint 3 repeats the one before it`) there are t
 - A host admin with the key, and changes from before the first record of an upgraded store.
 
 **Cost** (`bench_tail.py`, 2026-12-23, one Windows laptop: i5-8365U, NVMe SSD, NTFS, Python 3.13, `cryptography` 49;
-other work ran at the same time, and Linux is not measured): the record took 3.2 ms in the median and 12.0 ms at worst
+other work ran at the same time; Linux below): the record took 3.2 ms in the median and 12.0 ms at worst
 over 1,000 batches of 100 leaves, whose append and fsyncs took 10.7 ms without it; 3.1 to 3.5 ms in the median for
 batches of 1, 13 and 500. The start of a log of a million leaves with 10,000 waiting took 0.43 s, and 0.44 s with half
 a batch behind the record.
+
+**On Linux, measured on a shared cloud machine** (`bench_tail.py`, 2026-12-24, 4 virtual CPUs of an Intel Xeon at
+2.10 GHz, ext4 without a journal and mounted `nobarrier`, Python 3.13, `cryptography` 51; ten runs for the batches, five for the start): the record took 0.3
+to 0.5 ms in the median and 10.4 ms at worst for batches of 100 leaves, whose append and fsyncs took 1.4 to 1.8 ms
+without it; 0.2 to 0.6 ms in the median for batches of 1, 13 and 500. The start of a log of a million leaves with 10,000
+waiting took 0.08 to 0.10 s, and 0.08 to 0.11 s with half a batch behind the record. **Do not size a server with these:**
+a 4 KiB write with `fsync` there took 0.03 to 0.06 ms, because that machine never asks the disk to empty its write cache. About 0.2 ms of the
+record is computing; one real `fsync` of your disk comes on top **[estimate]**. The table, the machine and what is not
+proven: ADR-013, "Cost on Linux, measured later on a shared cloud machine".
 
 ## Configuration
 
