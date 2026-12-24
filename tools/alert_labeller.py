@@ -864,7 +864,7 @@ _FOLLOWS = (
     r"|host|domain|workstation|source|target|subject|client|server|status|type|reason|result|action|process|service"
     r"|message|event|permission|executing|command|security|group|member|object|privileges|exit|pid)(?![\w-]))")
 _NAME_WORD = (r"(?![\w.$-]*=)(?![a-z]:[\\/])(?![\w-]+ (?:id|name|domain|type|code)[ \t]*:)"
-              r"(?!(?-i:[A-Za-z]*[a-z][A-Z][A-Za-z]*)[ \t]*:)"   # the next key ("TargetUserName:")
+              r"(?!(?-i:[A-Za-z]*[a-z][A-Z][A-Za-z]*)[ \t]*:)(?![\w-]+:\d)"   # the next key ("TargetUserName:", "usid:41")
               r"(?P<word>[^\W\d_]+(?:['\u2019-][^\W\d_]+)*)(?![\w$])")
 
 

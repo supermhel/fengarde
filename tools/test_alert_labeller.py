@@ -723,7 +723,8 @@ def test_the_review_of_the_first_push():
         check("zedmann" not in out["message"].lower(), f"bracketed name survived: {out['message']!r}")
         check(lab.find_private({"message": text}), f"re-scan does not see {text!r}")
     for text in ("user=annazed Permission denied", "user=root Executing command", "tar -x -z -v -f a.tgz", "cd /a/b/c/d",
-                 "Account Name:\t\tannazed\t\tSecurity ID:\t\tS-1-5-18", "user=annazed C:\\x"):
+                 "Account Name:\t\tannazed\t\tSecurity ID:\t\tS-1-5-18", "user=annazed C:\\x",
+                 "username:annazed usid:1 started from 198.51.100.7"):
         out = lab.Scrubber(b"k").scrub_doc({"message": text})
         check(lab.find_private(out) == [], f"wrongly refused: {text!r} -> {out['message']!r} {lab.find_private(out)}")
 

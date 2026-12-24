@@ -228,7 +228,7 @@ the published files before you share them.** Known to pass:
   (`host=Anna Zedmann`); after anything but spaces and tabs (a line break, `-`, `(`,
   a closing quote: `user="Anna" Zedmann`); one of the words that usually follow a
   name in a log (`Server`, `Access`, `Command`, …, the full list is `_FOLLOWS` in
-  the tool); one that starts a label (`Zed Name:`, `McZed:`); and a name with no
+  the tool); one that starts a label (`Zed Name:`, `McZed:`, `zed:41`); and a name with no
   label and no `DOMAIN\` in front (`Anna Zedmann: denied`);
 - **a value in brackets:** in five brackets or more, holding a bracket or a quote of
   its own, longer than 256 characters (the scrub leaves these; `publish` refuses
