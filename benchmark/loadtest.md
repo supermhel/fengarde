@@ -896,11 +896,19 @@ virtual machine, not a server and not the laptop of section 1.** Section 1 stays
 recorded result for the laptop; the tables below repeat its medians only so that both can
 be read side by side.
 
-**Result.** Every throughput figure is higher than in section 1, none is lower. Peak memory
-is about the same (98 MB against 97 MB). **This does not show that FENGARDE became faster:**
-the processor, the operating system, the Python build and the load on the machine all differ
-from the laptop, and the 46-rule build was not run here. What the 14 additional rules cost is
-therefore not known from these numbers.
+**Result.** No throughput figure is lower than in section 1; 12 of the 16 medians are higher and
+4 are equal.
+
+* **Higher:** all six unpaced figures (WS-2, WS-4 and end to end, both mixes), and the paced
+  rates the laptop did not hold in every repeat: 1,000 and 2,000 events/s realistic; 250, 500,
+  1,000 and 2,000 alert-heavy.
+* **Equal (within 0.2%):** the paced rates both machines held in every repeat: 100, 250 and 500
+  events/s realistic, 100 alert-heavy. There the offered rate is the limit, not the machine.
+
+Peak memory is about the same (98 MB against 97 MB). **This does not show that FENGARDE became
+faster:** the processor, the operating system, the Python build and the load on the machine all
+differ from the laptop, and the 46-rule build was not run here. What the 14 additional rules
+cost is therefore not known from these numbers.
 
 ### Machine and command
 
@@ -988,18 +996,20 @@ at 863 and not at 880 as printed in section 1.
   alert messages as on the 46-rule build (250 and 26,537 per 20,000 events).
 * **Peak memory:** at most 98.0 MB (run 1) and 97.8 MB (run 2) per process at 20,000 events.
 
-**Spread between the two runs.** The medians differ by -9.5% to +10.5%. In the realistic
-unpaced end-to-end row the ranges do not overlap: run 2 was slower in all three repeats. One
+**Spread between the two runs.** The medians differ by -9.5% to +10.5%. In three of the six
+unpaced rows the ranges do not overlap: WS-2 realistic, WS-4 alert-heavy and end to end
+realistic. In each of them all three repeats of run 2 were slower than every repeat of run 1. One
 WS-4 repeat in run 1 reached 23,121 events/s, 1.8 times the other two; the WS-2 repeat just
 before it was the fastest realistic one as well. The cause is not known: steal is far too
 small to explain it, and the clock speed cannot be seen from inside. Read these medians as
 good to about 10%, and single repeats as worse than that.
 
 **Not shown here.** Server hardware; Redis, OpenSearch or a network (one Python process with
-an in-memory store); more than 10 s at a paced rate; Windows, Sysmon or real logs (three
-synthetic sources, so most rules are skipped by the `class_uid` prefilter); the laptop with 60
-rules. Whether an idle virtual machine on a shared host is the "idle host" that the exit of
-`perf-zero-infra` asks for is left to the review; `docs/claims.yml` is unchanged.
+an in-memory store); evidence sealing (the harness does not start it); more than 10 s at a
+paced rate; Windows, Sysmon or real logs (three synthetic sources, so most rules are skipped
+by the `class_uid` prefilter); the laptop with 60 rules. Whether a virtual machine that is idle
+inside, on a shared host, is the "idle host" that the exit of `perf-zero-infra` asks for is an
+open decision; that row is unchanged.
 
 ## What this does and does not show
 
@@ -1033,15 +1043,19 @@ rules. Whether an idle virtual machine on a shared host is the "idle host" that 
     correlation fell behind on the `alerts` stream (single consumer, lag growing
     ~1,150 messages/min) and Redis (one thread) was at 94% of a core. WS-2 vs
     Redis above 500 events/s is not separated.
+* **Measured on a shared cloud machine (section 10).** Without Docker only: one
+  Python process on a 4-vCPU virtual machine, with 60 rules, run twice. Idle inside
+  the guest before and after each run; the physical host cannot be seen. Not a
+  server, and it says nothing about the live stack.
 * **Never measured:** server hardware; an idle reference host; a soak above 500
   events/s or longer than 12 minutes; a laptop live run offered more than 800
   events/s or made with 58 rules or more; a multi-node OpenSearch; more than 2
   WS-2 or 3 WS-4 replicas in the full pipeline, or more than one of WS-3, WS-5,
   WS-8 or WS-9; real WS-1 ingest, UDP or other (the harness writes straight onto
   `raw.events`); a real LLM (WS-5 ran a stub); a Windows/Sysmon-heavy mix or
-  real logs (all load was synthetic). No load run used today's 60 rules (the CI
-  runner runs used 58), and none had evidence sealing switched on (on by default
-  since 2026-12-15).
+  real logs (all load was synthetic). No live-stack run used today's 60 rules (the
+  CI runner runs used 58); without Docker, section 10 did. No run of either kind had
+  evidence sealing switched on (on by default since 2026-12-15).
 * Scale-out caveat: with several WS-4 replicas the same consumer group is shared,
   so events of one source are no longer processed strictly in order. The global
   Redis window counter makes the threshold count correct, and alert ids are

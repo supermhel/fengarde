@@ -68,7 +68,8 @@ above and nothing more:
 - **Not measured:** server hardware, a verified-idle host (the laptop was never
   one; section 8's CI runners had a load average below 1 before each run, not
   checked during it), runs longer than 12 minutes, a soak above 500 events/s,
-  a load run with today's 60 rules or with evidence sealing on (on by default since
+  a live-stack run with today's 60 rules (without Docker there is one, on a shared cloud
+  machine: loadtest section 10), any load run with evidence sealing on (on by default since
   2026-12-15), multi-node OpenSearch, real WS-1 UDP ingest, a
   Windows/Sysmon-heavy log mix, more than two replicas of WS-2 in the full
   pipeline (three ran only in §6b's isolated WS-2 drain test) or more than one of
