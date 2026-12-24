@@ -3,6 +3,7 @@ import { api, type EvidencePackage, type Incident, type IncidentGraph, type Resu
 import { Graph } from "../hmi/hmi";
 import { EvidenceDetail, LinksTable, type Picked } from "./GraphEvidence";
 import { EvidenceSeal } from "./EvidenceSeal";
+import { isCut } from "../lib/seal";
 import { G } from "./graph.i18n";
 import { downloadText } from "../lib/download";
 import { fmtTime } from "../lib/time";
@@ -134,7 +135,7 @@ function IncidentFaceplate({ inc }: { inc: Incident }) {
               </p>
             )}
             {evidence.data.missing_events && evidence.data.missing_events.count === 0
-              && !(evidence.data.missing_events.alerts_without_evidence?.length) && !evidence.data.missing_alerts && (
+              && !(evidence.data.missing_events.alerts_without_evidence?.length) && !evidence.data.missing_alerts && !isCut(evidence.data) && (
               <p className="note evidence-complete">{t.eventsComplete}</p>
             )}
             {evidence.data.missing_events && evidence.data.missing_events.uncited_by_cap > 0 && (

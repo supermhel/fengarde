@@ -282,16 +282,20 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   its seal is proven. The console shows the two separately. The package also names what it does not hold:
   `missing_events` (events the alerts cite) and, only when there is one, `missing_alerts` (alerts the incident
   names). Both are recomputed from the chained blocks by `fengarde-verify`, which reports the package INCOMPLETE
-  (exit 1 under `--require-complete`). The incident document is not sealed: an alert id removed from it in the
-  store is not noticed, and past WS-8's member cap (`truncated`) older alerts are not named. Serves the package on demand
+  (exit 1 under `--require-complete`). The same holds for an incident a cap cut: past WS-8's member cap
+  (`truncated`) older alerts are not named, and past WS-4's per-alert cap (`uncited_by_cap`) events are not
+  cited. The incident document is not sealed: an alert id removed from it in the store is not noticed. Serves the package on demand
   (`evidence_package.py`'s first real HTTP consumer); 409 (never a silent
   200) if a freshly-built package fails `verify_evidence_package()`.
 - `POST /incidents/{id}/report` — builds and verifies the incident's evidence
   package, then renders and stores an incident-level draft report from it
   (`route_post_incident_report`; the same draft/disclaimer rules as the alert report). The report says two things
   apart: `evidence_chain_intact` (the package is consistent) and `evidence_seals` (alerts and events per seal
-  status), plus `evidence_complete` and `evidence_gaps` (`alerts`, `events`, `alerts_without_events`: the ids).
-  `evidence_verified` is true only when the chain is intact, nothing is missing and every block is `sealed`, so it
+  status), plus `evidence_gaps` (`alerts`, `events`, `alerts_without_events`: the ids of what is named and not
+  there), `evidence_cut` (`member_cap_reached`, `alerts_kept`, `uncited_events`: what a cap left out) and
+  `evidence_complete`, which is false for either. So a cut is told from a loss: a cut shows in `evidence_cut` with
+  empty `evidence_gaps`. `evidence_verified` is true only when the chain is intact, the package is complete and
+  every block is `sealed`, so it
   is false on an installation without sealing or without `WS3_SEAL_TRUSTED_KEYS`.
 - `/api/v1/...` (M4.3) — versioned aliases for every route above (`/alerts`,
   `/incidents`, `/events`, `/rules`, `/audit`, `/auth/*`, the entity/graph/evidence

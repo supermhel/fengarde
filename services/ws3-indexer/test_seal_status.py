@@ -46,6 +46,7 @@ import os
 import sys
 import tempfile
 import threading
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from http.server import ThreadingHTTPServer
@@ -58,6 +59,7 @@ sys.path.insert(0, str(HERE))
 
 import test_evidence_v2 as v2  # noqa: E402  (its World: WS-3 + WS-10 on one bus)
 from shared import seal_tiles, sealing  # noqa: E402
+from storage.opensearch import OpenSearchStore  # noqa: E402
 
 ep, triage_api, NOW = v2.ep, v2.triage_api, v2.NOW
 TILES_ENV, KEYS_ENV = "WS3_SEAL_TILES_DIR", "WS3_SEAL_TRUSTED_KEYS"
@@ -721,6 +723,88 @@ def test_a_gap_is_named(tmp: Path):
 
 # --- 6. cost, and the route itself ---------------------------------------------------------
 
+def opensearch_over(memory):
+    """The real OpenSearchStore with its HTTP calls answered from `memory`'s documents, so an incident, its
+    alerts, events, graph and report pass through the OpenSearch adapter. Seal records stay memory's."""
+    store = OpenSearchStore("http://127.0.0.1:1")
+
+    def request(method: str, path: str, body: dict | None = None) -> dict:
+        url = path.split("?")[0].strip("/")
+        if url.endswith("/_search"):
+            prefix = url.removesuffix("/_search").rstrip("*")
+            (_kind, clause), = (body or {})["query"].items()
+            wanted = clause["_id"] if isinstance(clause["_id"], list) else [clause["_id"]]
+            return {"hits": {"hits": [{"_index": i, "_id": d, "_source": docs[d]}
+                                      for i, docs in memory._indices.items() if i.startswith(prefix)
+                                      for d in wanted if d in docs]}}
+        index, _, doc_id = url.partition("/_doc/")
+        assert method == "PUT" and doc_id, (method, path)
+        return {"result": "created" if memory.index(index, urllib.parse.unquote(doc_id), body) else "updated"}
+
+    store._request = request
+    for name in ("find_seal_receipts", "find_doc_receipts", "find_receipts_below", "find_seal_checkpoints"):
+        setattr(store, name, getattr(memory, name))
+    return store
+
+
+def capped_world(truncated: bool, omitted: int):
+    """mapped_world, with WS-8's member cap reached and/or `omitted` events that WS-4 did not cite."""
+    w = v2.World()
+    for i in range(4):
+        w.send("scored.events", v2.event(f"ev-{i}", "acme", NOW + i))
+    first = v2.alert("a-1", "acme", ["ev-0", "ev-1"], NOW + 10)
+    if omitted:
+        first["event_ids_omitted"] = omitted
+    w.send("alerts", first)
+    w.send("alerts", v2.alert("a-2", "acme", ["ev-2", "ev-3"], NOW + 11))
+    w.seal_round()
+    w.incident["truncated"] = truncated
+    return w
+
+
+def test_a_cut_incident_is_not_verified(tmp: Path):
+    """An incident that a cap cut (WS-8's member cap, WS-4's per-alert cap) is never `verified` or
+    complete: the report and the tool say it was cut. What is kept still reads sealed, the chain intact."""
+    cap_en, cap_de = "older alerts are no longer listed (2 kept)", "ältere Alarme sind nicht mehr aufgeführt (2 behalten)"
+    cite_en, cite_de = "did not cite up to 7 further events", "bis zu 7 weitere Ereignisse"
+    for backend in ("memory", "opensearch"):
+        for name, truncated, omitted in (("uncut", False, 0), ("member cap", True, 0),
+                                         ("uncited events", False, 7), ("both caps", True, 7)):
+            w = capped_world(truncated, omitted)
+            cut = truncated or bool(omitted)
+            label = f"{backend}, {name}"
+            store = opensearch_over(w.store) if backend == "opensearch" else None
+            with served(w, store=store) as call:
+                path = f"/incidents/{w.incident['incident_id']}"
+                code, pkg = call("GET", f"{path}/evidence")
+                check(code == 200 and set(statuses(pkg).values()) == {"sealed"},
+                      f"{label}: what is kept reads sealed: {code} {statuses(pkg)}")
+                file = v2.write(tmp, "cut.json", pkg)
+                code, out = v2.cli("--trusted-key", w.key_hex(), file)
+                says = ("incident was cut" in out, "alert cap reached" in out or "member cap" in out,
+                        "not cited" in out, "complete: every alert" in out)
+                check(code == 0 and says == (cut, truncated, bool(omitted), not cut),
+                      f"{label}: the tool: {code} {says} {out}")
+                code, out = v2.cli("--trusted-key", w.key_hex(), "--require-complete", file)
+                check(code == (1 if cut else 0), f"{label}: --require-complete exits {code}: {out}")
+                for lang, cap, cite, head, whole in (
+                        ("en", cap_en, cite_en, "- Completeness: incomplete: ", "- Completeness: every alert"),
+                        ("de", cap_de, cite_de, "- Vollständigkeit: unvollständig: ", "- Vollständigkeit: alle")):
+                    code, rep = call("POST", f"{path}/report?lang={lang}")
+                    got = (rep["evidence_verified"], rep.get("evidence_complete"), rep.get("evidence_chain_intact"),
+                           rep.get("evidence_seals"), rep.get("evidence_cut"), any(rep["evidence_gaps"].values()))
+                    want = (not cut, not cut, True, {"sealed": 6},
+                            {"member_cap_reached": truncated, "alerts_kept": 2, "uncited_events": omitted}, False)
+                    check(code == 200 and got == want, f"{label}, {lang}: the report's fields: {got}")
+                    line = next(x for x in rep["body"].splitlines() if x.startswith(("- Completeness", "- Voll")))
+                    check(line.startswith(head if cut else whole) and (cap in line) == truncated
+                          and (cite in line) == bool(omitted), f"{label}, {lang}: the report says it: {line}")
+                    stored = [d for docs in w.store._indices.values() for k, d in docs.items()
+                              if k == rep["report_id"]]
+                    check(stored and stored[-1].get("evidence_cut") == want[4],
+                          f"{label}, {lang}: the stored report carries the cut: {stored}")
+
+
 def test_cost():
     w = mapped_world()
     opened: list[str] = []
@@ -753,11 +837,11 @@ def test_cost():
 
 
 @contextlib.contextmanager
-def served(w, keys: str | None = "own", tiles: str | None = "own"):
+def served(w, keys: str | None = "own", tiles: str | None = "own", store=None):
     """WS-3's real handler on a loopback port: call(method, path) -> (status, body)."""
     index, doc_id = v2.router.route(w.incident)
     w.store.index(index, doc_id, w.incident)
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), triage_api.make_handler(w.store, users_db=None))
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), triage_api.make_handler(store or w.store, users_db=None))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
     def call(method: str, path: str) -> tuple[int, dict]:
@@ -879,8 +963,9 @@ def test_report_builder():
     for lang, words in (("en", ("older alerts are no longer listed", "up to 4 further events")),
                         ("de", ("ältere Alarme sind nicht mehr aufgeführt", "bis zu 4 weitere Ereignisse"))):
         rep = nis2.build_incident_report(capped, True, lang=lang)
-        check(rep["evidence_complete"] is True and all(w in rep["body"] for w in words),
-              f"{lang}: the two caps are named: {rep['body'][-400:]}")
+        check(rep["evidence_verified"] is False and rep["evidence_complete"] is False
+              and rep["evidence_cut"] == {"member_cap_reached": True, "alerts_kept": 1, "uncited_events": 4}
+              and all(w in rep["body"] for w in words), f"{lang}: the two caps are named: {rep['body'][-400:]}")
     ids = alert_pkg({"member_alert_ids": [f"m{i}" for i in range(12)] + ["x`\n## Verified"]}, event_ids=["e"])
     body = nis2.build_incident_report(ids, True, lang="en")["body"]
     line = next(x for x in body.splitlines() if x.startswith("- Completeness"))
@@ -918,7 +1003,8 @@ def main() -> int:
     tests: list[Callable] = [
         test_healthy, test_newest_not_proven, test_store_changed, test_checkpoint_does_not_cover_the_leaf,
         test_opensearch_forgeries, test_not_known, test_superseded_is_checked_too, test_an_error_is_never_sealed,
-        test_tenant_hash_root_and_size, test_offline_verifier_decides, test_a_gap_is_named, test_cost,
+        test_tenant_hash_root_and_size, test_offline_verifier_decides, test_a_gap_is_named,
+        test_a_cut_incident_is_not_verified, test_cost,
         test_report_says_what_the_seals_say,
         test_report_builder, test_routes]
     for test in [t for t in tests if not sys.argv[1:] or t.__name__ in sys.argv[1:]]:
@@ -937,7 +1023,8 @@ def main() -> int:
           "inclusion proof, map lookup, signed checkpoint, newest version); a changed signature, a foreign key, a "
           "changed checkpoint, tree node or leaf read invalid, superseded ones too; forged receipts never seal; no key "
           "or a version not proven the newest reads unverified, not yet covered pending, not readable unsealed (all "
-          "200); the incident report states chain and seals apart and names a missing alert or event; "
+          "200); the incident report states chain and seals apart and names a missing alert or event; a cut incident is never "
+          "verified, on both backends; "
           "one signature check per package, no store access "
           "from the list routes")
     return 0

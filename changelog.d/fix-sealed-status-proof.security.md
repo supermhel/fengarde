@@ -6,11 +6,15 @@
   Proven by `services/ws3-indexer/test_seal_status.py` on the memory bus with real WS-3, WS-10 and Ed25519 keys; not run on
   a live stack.
 - The console and the incident report say: whether the package's hash chain is intact, for how many of its alerts and
-  events the seal is proven, and whether every alert the incident names and every event those alerts cite is in the
-  package. In the report, `evidence_verified` is true only when the chain is intact, nothing is missing and every alert
-  and event is `sealed`, so **it is false on an installation without sealing**. New report fields:
-  `evidence_chain_intact`, `evidence_seals`, `evidence_complete`, `evidence_gaps`. A package with a missing member
+  events the seal is proven, whether every alert the incident names and every event those alerts cite is in the
+  package, and whether a cap cut the incident. In the report, `evidence_verified` is true only when the chain is
+  intact, nothing is missing, the incident is not cut and every alert and event is `sealed`, so **it is false on an
+  installation without sealing**. New report fields: `evidence_chain_intact`, `evidence_seals`, `evidence_complete`,
+  `evidence_gaps`, `evidence_cut`. A package with a missing member
   alert carries `missing_alerts`, and `fengarde-verify` reports it INCOMPLETE (exit 1 under `--require-complete`).
+- **A cut incident is incomplete:** one that reached the member cap, or has events its alerts did not cite, reads
+  so in the report, the console and `fengarde-verify`; `--require-complete` now fails it (it passed uncited events
+  before).
   `tools/migrate_opensearch.py` applies the new `reports` mapping (version 3).
 - **Action needed to see `sealed`:** set `WS3_SEAL_TRUSTED_KEYS` on `ws3-indexer` to the value after `public_key=` in the log
   of `ws10-seal-keygen`. Without it, blocks read `unverified`. Before a change of the signing key, add the new public key to

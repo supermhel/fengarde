@@ -24,6 +24,17 @@ export function sealSummary(pkg: Pick<EvidencePackage, "blocks">): { total: numb
   return { total: docs.length, unproven: list.reduce((n, o) => n + o.count, 0), open: list };
 }
 
+/** Whether WS-8's member cap cut the incident: older alerts are no longer named by it. */
+export function memberCapReached(pkg: Pick<EvidencePackage, "blocks">): boolean {
+  const content = pkg.blocks.find((b) => b.block_id === "incident")?.content as { truncated?: unknown } | undefined;
+  return !!content?.truncated;
+}
+
+/** Whether a cap cut the incident (member cap, or events the alerts did not cite): the package is not all of it. */
+export function isCut(pkg: Pick<EvidencePackage, "blocks" | "missing_events">): boolean {
+  return memberCapReached(pkg) || !!pkg.missing_events?.uncited_by_cap;
+}
+
 /** Whether something the incident or its alerts name is not in the package: then "all" is not everything. */
 export function hasGap(pkg: Pick<EvidencePackage, "missing_events" | "missing_alerts">): boolean {
   const m = pkg.missing_events;

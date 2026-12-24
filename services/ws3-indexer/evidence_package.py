@@ -269,6 +269,22 @@ def missing_alerts_of(blocks) -> list:
     return [i for i in dict.fromkeys(named) if i not in held]
 
 
+def cut_of(blocks) -> dict:
+    """What a cap left out of the incident, from the chained blocks: whether it reached WS-8's member cap
+    (`truncated`: older alerts are no longer named), how many alerts it kept, and how many events WS-4 did
+    not cite because of its per-alert cap. A cut package is not the whole incident, however well it verifies."""
+    content = next((b.get("content") for b in blocks or []
+                    if isinstance(b, dict) and b.get("type") == "incident"), None)
+    content = content if isinstance(content, dict) else {}
+    return {"member_cap_reached": bool(content.get("truncated")),
+            "alerts_kept": len(content.get("member_alert_ids") or []),
+            "uncited_events": missing_events_of(blocks)["uncited_by_cap"]}
+
+
+def is_cut(cut: dict) -> bool:
+    return bool(cut["member_cap_reached"] or cut["uncited_events"])
+
+
 def is_complete(missing: dict, missing_alerts=()) -> bool:
     """Every member alert and referenced event is held and every alert cites at least one event."""
     return not missing_alerts and not missing.get("count") and not missing.get("alerts_without_evidence")

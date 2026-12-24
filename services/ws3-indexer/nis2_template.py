@@ -453,7 +453,8 @@ _INCIDENT_LABELS: dict[str, dict[str, Any]] = {
            "gaps": {"alerts": "vom Vorfall genannte(r) Alarm(e) fehlen im Paket",
                     "events": "von den Alarmen genannte(s) Ereignis(se) fehlen im Paket",
                     "alerts_without_events": "Alarm(e) nennen kein Ereignis"},
-           "capped": "der Vorfall hat seine Obergrenze erreicht: ältere Alarme sind nicht mehr aufgeführt",
+           "capped": lambda n: ("gekürzt: der Vorfall hat seine Obergrenze erreicht, ältere Alarme sind nicht mehr "
+                               f"aufgeführt ({n} behalten)"),
            "uncited": lambda n: f"bis zu {n} weitere Ereignisse haben die Alarme nicht genannt (Obergrenze je Alarm)",
            "seal_open": lambda k, n: f"nicht nachgewiesen für {k} von {n} Alarmen und Ereignissen",
            "seal_states": {"invalid": "Prüfung fehlgeschlagen", "mismatch": "nach der Versiegelung geändert",
@@ -492,7 +493,8 @@ _INCIDENT_LABELS: dict[str, dict[str, Any]] = {
            "gaps": {"alerts": "alert(s) the incident names are not in the package",
                     "events": "event(s) the alerts cite are not in the package",
                     "alerts_without_events": "alert(s) cite no event"},
-           "capped": "the incident reached its member cap: older alerts are no longer listed",
+           "capped": lambda n: ("cut: the incident reached its member cap, older alerts are no longer listed "
+                               f"({n} kept)"),
            "uncited": lambda n: f"the alerts did not cite up to {n} further events (per-alert cap)",
            "seal_open": lambda k, n: f"not proven for {k} of {n} alerts and events",
            "seal_states": {"invalid": "check failed", "mismatch": "changed after sealing",
@@ -546,24 +548,24 @@ def _ids(ids: list[str]) -> str:
     return shown + (", ..." if len(ids) > 10 else "")
 
 
+def _partial(pkg: dict) -> bool:
+    """Whether the package is less than the incident: something named is not in it, or a cap cut it."""
+    return bool(_gaps(pkg)) or evidence_package.is_cut(evidence_package.cut_of(pkg.get("blocks")))
+
+
 def _completeness_line(pkg: dict, IL: dict) -> str:
-    gaps = _gaps(pkg)
-    line = IL["complete"]
-    if gaps:
-        line = IL["incomplete"] + "; ".join(f"{len(ids)} {IL['gaps'][kind]} ({_ids(ids)})"
-                                            for kind, ids in gaps.items() if ids)
-    blocks = pkg.get("blocks") or []
-    if any(b.get("type") == "incident" and b["content"].get("truncated") for b in blocks):
-        line += f"; {IL['capped']}"
-    uncited = evidence_package.missing_events_of(blocks)["uncited_by_cap"]
-    if uncited:
-        line += f"; {IL['uncited'](uncited)}"
-    return line
+    parts = [f"{len(ids)} {IL['gaps'][kind]} ({_ids(ids)})" for kind, ids in _gaps(pkg).items() if ids]
+    cut = evidence_package.cut_of(pkg.get("blocks"))
+    if cut["member_cap_reached"]:
+        parts.append(IL["capped"](cut["alerts_kept"]))
+    if cut["uncited_events"]:
+        parts.append(IL["uncited"](cut["uncited_events"]))
+    return IL["incomplete"] + "; ".join(parts) if parts else IL["complete"]
 
 
 def _seal_line(counts: dict[str, int], IL: dict, gap: bool) -> str:
-    """What the package's seal statuses prove, one count per status that is not `sealed`. With a gap,
-    "all" means those the package holds."""
+    """What the package's seal statuses prove, one count per status that is not `sealed`. With a gap
+    or a cut incident, "all" means those the package holds."""
     total = sum(counts.values())
     if not total:
         return IL["seal_none"]
@@ -622,7 +624,7 @@ def render_incident_report(pkg: dict, chain_intact: bool, *, lang: str = "de") -
         "",
         IL["evidence_section"],
         f"- {IL['chain']}: {IL['chain_states'][0 if chain_intact else 1]}",
-        f"- {IL['seal']}: {_seal_line(evidence_package.seal_counts(pkg), IL, bool(_gaps(pkg)))}",
+        f"- {IL['seal']}: {_seal_line(evidence_package.seal_counts(pkg), IL, _partial(pkg))}",
         f"- {IL['completeness']}: {_completeness_line(pkg, IL)}",
         f"- {IL['evidence_id']}: `{pkg.get('package_id', ph)}`",
         f"- {IL['evidence_blocks']}: {(pkg.get('chain') or {}).get('block_count', 0)}",
@@ -642,8 +644,9 @@ def build_incident_report(pkg: dict, chain_intact: bool, *, lang: str = "de",
 
     An intact chain only shows that the package is consistent.
     `evidence_verified` is true when, besides, the package holds every alert the incident names and
-    every event those alerts cite (`evidence_complete`; `evidence_gaps` names what is missing) and every
-    alert and event in it is `sealed` (evidence_seal.plan checked them); `evidence_seals` counts them."""
+    every event those alerts cite (`evidence_gaps` names what is missing), no cap cut the incident
+    (`evidence_cut` says which did; `evidence_complete` needs both) and every alert and event in it is
+    `sealed` (evidence_seal.plan checked them); `evidence_seals` counts them."""
     if lang not in LANGUAGES:
         _warn(f"nis2 build_incident_report lang {lang!r} is not one of "
               f"{LANGUAGES}; coercing to 'de' default")
@@ -652,6 +655,8 @@ def build_incident_report(pkg: dict, chain_intact: bool, *, lang: str = "de",
     incident_id = pkg.get("incident_id")
     seals = evidence_package.seal_counts(pkg)
     gaps = _gaps(pkg)
+    cut = evidence_package.cut_of(pkg.get("blocks"))
+    whole = not gaps and not evidence_package.is_cut(cut)
     return {
         "report_id": f"{incident_id}:incident-report",
         "incident_id": incident_id,
@@ -661,11 +666,12 @@ def build_incident_report(pkg: dict, chain_intact: bool, *, lang: str = "de",
         "disclaimer": _DISCLAIMER[lang],
         "generated_at": int(requested_at * 1000),
         "backend": "template-nis2-incident-de",
-        "evidence_verified": chain_intact and not gaps and set(seals) == {"sealed"},
+        "evidence_verified": chain_intact and whole and set(seals) == {"sealed"},
         "evidence_chain_intact": chain_intact,
         "evidence_seals": seals,
-        "evidence_complete": not gaps,
+        "evidence_complete": whole,
         "evidence_gaps": {"alerts": [], "events": [], "alerts_without_events": [], **gaps},
+        "evidence_cut": cut,
         "evidence_package_id": pkg.get("package_id"),
         "language": lang,
         "citations": _citations(),

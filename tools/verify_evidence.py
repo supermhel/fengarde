@@ -29,9 +29,9 @@ What a PASS means, and what it does not (read this before quoting a result):
   COMPLETENESS  every PASS also says whether the package holds every event its alerts
         reference. Missing events (aged out by retention, never stored, or not found) are
         listed as INCOMPLETE, never verified silently, and so is an alert that cites no
-        event at all; `--require-complete` turns either into a failure. Events WS-4 did not
-        cite because of its per-alert cap are reported but do not make a package
-        incomplete. The list is recomputed from the chained alert and event blocks, so an
+        event at all. So is an incident that a cap cut: it reached WS-8's member cap (older
+        alerts are no longer named), or WS-4's per-alert cap left events uncited.
+        `--require-complete` turns each of these into a failure. The list is recomputed from the chained alert and event blocks, so an
         edited `missing_events` field in the package fails verification (roadmap S11).
         Alerts the incident block names and the package does not hold are INCOMPLETE too
         (`missing_alerts`, a field only such a v2/v3 package has; an older verifier refuses
@@ -134,8 +134,8 @@ package is rebuilt from the store on each request and is not signed or externall
 anchored (roadmap S1), so a changed store, or blocks re-hashed end to end, yields a
 package that also passes.
 Every PASS states whether the package holds every event its alerts reference; missing
-events, missing member alerts, and alerts that cite no event, are listed as INCOMPLETE (--require-complete makes
-that a failure; events left uncited by WS-4's per-alert cap do not).
+events, missing member alerts, alerts that cite no event, and an incident that a cap cut (WS-8's member cap,
+WS-4's per-alert cap) are listed as INCOMPLETE (--require-complete makes that a failure).
 
 A v2 package (ADR-013 WP-4) hashes every field into its chain (consistency, not a
 signature: only tenant_id is authenticated, via the signed checkpoint), and with
@@ -230,10 +230,15 @@ def _completeness(pkg: dict, verifier: ModuleType) -> tuple[bool, str, list[str]
     missing = verifier.missing_events_of(pkg.get("blocks"))
     gone = verifier.missing_alerts_of(pkg.get("blocks"))
     bare = missing.get("alerts_without_evidence") or []
-    complete = verifier.is_complete(missing, gone)
+    cut = verifier.cut_of(pkg.get("blocks"))
+    complete = verifier.is_complete(missing, gone) and not verifier.is_cut(cut)
     why = f"{missing['count']} referenced event(s) missing, {len(bare)} alert(s) citing no event"
     if gone:
         why += f", {len(gone)} member alert(s) missing"
+    if cut["member_cap_reached"]:
+        why += ", incident cut at its member cap"
+    if cut["uncited_events"]:
+        why += f", up to {cut['uncited_events']} event(s) not cited"
     lines: list[str] = []
     if complete:
         lines.append("      complete: every alert cites at least one event, and every event the alerts "
@@ -249,10 +254,12 @@ def _completeness(pkg: dict, verifier: ModuleType) -> tuple[bool, str, list[str]
     if bare:
         lines.append(f"      INCOMPLETE: {len(bare)} alert(s) cite no event at all")
         lines += [f"        alert {b['alert_id']}: {b['reason']}" for b in bare]
-    if missing["uncited_by_cap"]:
-        lines.append(f"      up to {missing['uncited_by_cap']} further contributing event(s) were not cited by the "
-                     "alerts (WS-4's per-alert cap), so the package cannot name them; this does not make the "
-                     "package incomplete")
+    if cut["member_cap_reached"]:
+        lines.append(f"      INCOMPLETE: the incident was cut at its member cap: {cut['alerts_kept']} alert(s) kept, "
+                     "older ones are not named and not in the package")
+    if cut["uncited_events"]:
+        lines.append(f"      INCOMPLETE: the incident was cut by WS-4's per-alert cap: up to {cut['uncited_events']} "
+                     "further contributing event(s) were not cited, so the package cannot name them")
     return not complete, why, lines
 
 
@@ -423,9 +430,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("packages", nargs="+", type=Path, metavar="PACKAGE.json",
                         help="exported evidence package file(s)")
     parser.add_argument("--require-complete", action="store_true",
-                        help="fail (exit 1) when an event the alerts reference is not in the package, or an "
-                             "alert cites no event; events WS-4 did not cite because of its per-alert cap "
-                             "(uncited_by_cap) do not fail it")
+                        help="fail (exit 1) when an event the alerts reference or an alert the incident "
+                             "names is not in the package, an alert cites no event, or a cap cut the incident "
+                             "(member cap, or events WS-4 did not cite)")
     parser.add_argument("--trusted-key", action="append", metavar="HEX",
                         help="a trusted Ed25519 public key (64 hex characters, the raw key keygen prints); "
                              "repeat for retired keys. Checks a v2 package's checkpoint signature and proofs")

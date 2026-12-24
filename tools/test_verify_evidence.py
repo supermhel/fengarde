@@ -151,8 +151,11 @@ def main() -> int:
         capped = write(tmp, "capped.json", json.dumps(incomplete_package(
             event_ids=["ev-1"], event_ids_omitted=40)).encode())
         code, out = run(capped, flags=("--require-complete",))
-        expect("events left uncited by the per-alert cap do not fail --require-complete", code == 0
-               and "up to 40 further contributing event(s)" in out, out)
+        expect("events left uncited by the per-alert cap fail --require-complete as a cut", code == 1
+               and "incident was cut" in out and "up to 40 further contributing event(s)" in out, out)
+        code, out = run(capped)
+        expect("without the flag a cut package passes its chain, tagged INCOMPLETE and never complete", code == 0
+               and "(INCOMPLETE:" in out and "complete: every alert" not in out, out)
         pkg = incomplete_package()
         pkg["missing_events"] = {"count": 0, "event_ids": [], "by_alert": [], "alerts_without_evidence": [],
                                  "uncited_by_cap": 0}

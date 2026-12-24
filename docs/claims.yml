@@ -507,9 +507,9 @@ claims:
     and the regenerated sample is complete (36 blocks). Every package now states `missing_events`, which
     the verifier recomputes from the chained blocks (an edited field fails); fengarde-verify prints
     INCOMPLETE for missing events and for alerts that cite no event, and `--require-complete` makes
-    either a failure. Events left uncited by WS-4's per-alert cap are reported, not failed: "complete"
-    means every cited event is present, not that every contributing event is cited
-    (tools/test_verify_evidence.py).
+    either a failure. Since 2026-12-24 an incident that a cap cut is INCOMPLETE too (WS-8's member cap, or
+    events WS-4 left uncited): "complete" means every named alert and cited event is present and no
+    cap left any out (tools/test_verify_evidence.py, services/ws3-indexer/test_seal_status.py).
   exit: "The test or the CI step fails, or the README drops the 'internal consistency only' qualifier."
 
 - id: try-make-e2e
@@ -2156,7 +2156,8 @@ claims:
     sealed, and a superseded one says that the signature was not checked. pending, unsealed and mismatch come from
     WS-10's files without a signature check (test_seal_status.py, which compares each package with the offline
     tool and the same key). Only the reader's own key makes it a proof. The incident report is not
-    evidence_verified when an alert the incident names, or an event those alerts cite, is not in the package, and
+    evidence_verified when an alert the incident names, or an event those alerts cite, is not in the package, or a cap
+    cut the incident (member cap, uncited events), and
     names what is missing; the incident document itself is not sealed.
   exit: "Any check in test_evidence_v2.py or test_seal_index.py fails, a block is reported sealed without a proof, a block below map_from is reported proven newest, or the README or capability table states tamper evidence beyond sealed blocks and a pinned key."
 

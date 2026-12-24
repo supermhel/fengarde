@@ -570,13 +570,20 @@ components:
         incident_id: { type: string }
         body: { type: string, description: Markdown draft }
         status: { type: string, enum: [draft] }
-        evidence_verified: { type: boolean, description: "chain intact, package complete and every block sealed" }
+        evidence_verified: { type: boolean, description: "chain intact, package complete (nothing missing, incident not cut) and every block sealed" }
         evidence_chain_intact: { type: boolean }
         evidence_seals:
           type: object
           description: alerts and events per seal status
           additionalProperties: { type: integer }
-        evidence_complete: { type: boolean }
+        evidence_complete: { type: boolean, description: "nothing missing (evidence_gaps) and no cap cut the incident (evidence_cut)" }
+        evidence_cut:
+          type: object
+          description: what a cap left out of the incident; a cut is not a loss, which evidence_gaps names
+          properties:
+            member_cap_reached: { type: boolean, description: "WS-8's member cap: older alerts are no longer named" }
+            alerts_kept: { type: integer }
+            uncited_events: { type: integer, description: "events the alerts did not cite (WS-4's per-alert cap)" }
         evidence_gaps:
           type: object
           properties:

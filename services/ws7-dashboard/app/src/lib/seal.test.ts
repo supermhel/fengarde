@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { EvidencePackage } from "../data/api";
 import { EvidenceSeal } from "../views/EvidenceSeal";
-import { hasGap, sealSummary } from "./seal";
+import { hasGap, isCut, sealSummary } from "./seal";
 
 let lang: "en" | "de" = "en";
 vi.mock("../store", () => ({ useConsole: () => ({ lang }) }));
@@ -80,6 +80,21 @@ describe("a package with a gap", () => {
     expect(html).toMatch(/<b>1<\/b> alert\(s\) the incident names are not in this package: <span class="mono">a-2/);
     expect(html).not.toContain("ok-text");
     expect(render("de", { missing_alerts: ["a-2"] }, block("alert:a", "sealed"))).toMatch(/im Paket.*Alarm\(e\) des Vorfalls fehlen/);
+  });
+  it("shows no green for a cut incident, and says when the member cap cut it", () => {
+    const kept = block("alert:a", "sealed");
+    const incident = { block_id: "incident", content: { truncated: true } };
+    const capped = render("en", { blocks: [incident, kept] });
+    expect(capped).toContain("Cut: the incident reached its member cap");
+    expect(capped).toContain("alerts and events in the package");
+    expect(capped).not.toContain("ok-text");
+    expect(render("de", { blocks: [incident, kept] })).toContain("Gekürzt: Der Vorfall hat seine Obergrenze erreicht");
+    const uncited = render("en", { missing_events: none }, kept); // none.uncited_by_cap is 9
+    expect(uncited).not.toContain("ok-text");
+    expect(uncited).not.toContain("member cap");
+    const whole = render("en", { missing_events: { ...none, uncited_by_cap: 0 } }, kept);
+    expect(whole).toContain("ok-text");
+    expect(isCut({ blocks: [{ block_id: "incident", content: { truncated: false } }] })).toBe(false);
   });
   it("shows no green for missing events either", () => {
     const html = render("en", { missing_events: { ...none, count: 1, event_ids: ["e"] } }, block("alert:a", "sealed"));
