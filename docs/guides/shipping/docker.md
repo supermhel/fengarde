@@ -2,7 +2,8 @@
 
 > **Status of this recipe.** The configs were linted with the official container images (Vector 0.61.0, Fluent Bit 5.1.5, rsyslog 8.2610.0,
 > syslog-ng 4.12.0) and, where Linux-capable, run live on Docker Desktop against a real ws1 listener and the real WS-2 path
-> (see the [Verification log](README.md#verification-log)). What was not run is stated below. The committed samples are still adapter
+> (see the [Verification log](README.md#verification-log)). The committed files ran again unchanged on 2026-12-24 with Fluent Bit 5.2.2 and
+> Vector 0.64.0 ([2026-12-24 run](../../reports/real-syslog-senders-2026-12-24.md)); that run found the Fluent Bit file did not start and corrected it. What was not run is stated below. The committed samples are still adapter
 > fixtures / templates; none of this recipe's samples is a capture ([sample provenance](README.md#sample-provenance)). `tools/test_shipping_recipes.py` runs them through WS-2.
 
 Parser: `generic_syslog` for ordinary container output; `linux_ssh` when the container line is an sshd line (via the text sniff).
@@ -26,6 +27,7 @@ recipe `docker_name` is the first 12 hex of the container id, not the human cont
 ```ini fluent-bit-docker.conf
 # Fluent Bit (Docker host) json-file logs -> FENGARDE HTTP ingest. Linted and run live on Linux containers 2026-11-05 (README Verification log).
 # WARNING: Authorization: Bearer goes over plain http:// -- cleartext on the wire; use the TLS front from docs/guides/deployment.md or keep it on a trusted segment.
+# Until 2026-12-24 DB and storage.type stood under [FILTER], and Fluent Bit did not start ("lua: unknown configuration property 'db'").
 # Outage handling (measured 2026-11-11, README 'Delivery guarantees'): Retry_Limit no_limits + filesystem storage + a tail DB. Create /var/lib/fluent-bit and make it writable by the Fluent Bit user first.
 [SERVICE]
     storage.path  /var/lib/fluent-bit/storage/
@@ -38,6 +40,8 @@ recipe `docker_name` is the first 12 hex of the container id, not the human cont
     Path_Key    path
     Parser      docker_keep_time
     Tag         docker.*
+    DB            /var/lib/fluent-bit/docker.db
+    storage.type  filesystem
 
 # The adapter needs docker_id / docker_name. This derives them from the file path
 # (name = first 12 hex of the id). Container NAMES are not in the path.
@@ -46,8 +50,6 @@ recipe `docker_name` is the first 12 hex of the container id, not the human cont
     Match     docker.*
     script    docker_ids.lua
     call      add_ids
-    DB            /var/lib/fluent-bit/docker.db
-    storage.type  filesystem
 
 [OUTPUT]
     Name             http
@@ -101,7 +103,9 @@ sender's clock is not trusted), so replayed or backlogged sshd lines (restart wi
 which uses the rebuilt header date instead (month/day/time, with the **current** year assumed), so those keep their original time unless the log crosses a year boundary. Docker's original `time` also survives as `meta.docker_time`.
 
 **Body cap.** ws1 rejects request bodies over `INGEST_HTTP_MAX_BODY_BYTES` (default 1 MiB, counted as `body_over_cap`). A big backlog flushed in one request (long ws1 outage, or a newly seen container with a large log read from the start)
-may exceed it. This was measured only on the Windows recipe; for Docker it is a risk, not an observation. Raise the cap before a backfill.
+exceeds it. Measured 2026-12-24 (Fluent Bit 5.2.2, a container that wrote 5,000 lines at once): none of the 5,000 arrived, because Fluent Bit put them into requests over the cap, got `413` and sent the same requests again; later lines did
+arrive. With `INGEST_HTTP_MAX_BODY_BYTES=8388608` and `INGEST_HTTP_MAX_EVENTS_PER_SEC=20000` on ws1 all 5,000 arrived in 4 s. Raise both before a backfill or for chatty containers; the compose file does not pass them on, see
+[syslog-tcp.md](../syslog-tcp.md#framing-syslog_tcp_framing) for the small extra file. Two Fluent Bit settings that look like a remedy were tried and are not one: `Event_Batch_Size 100k` and `rate_gate.max_records 1000` still produced requests of over 2,000 records.
 
 ## Vector -> TCP syslog 5515
 
