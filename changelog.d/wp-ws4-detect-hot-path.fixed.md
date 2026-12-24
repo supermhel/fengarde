@@ -9,7 +9,7 @@
   activity 1 with generic syslog and took 22% of rule time. A condition that does not compile keeps the parser path
   (same warn-once, fail closed). What a skipped selection no longer does: raise its own exception, or emit a broken
   allowlist's one-time load log before a `not_in` on it is reached. Measured on a contended host (a finding, not the
-  `perf-zero-infra` result, which stays INSUFFICIENT): `Path.resolve()` calls per 20,000 realistic events 7,841 -> 1,
+  `perf-zero-infra` result): `Path.resolve()` calls per 20,000 realistic events 7,841 -> 1,
   selection matches 823,680 -> 408,160, stage throughput 3.7-4.1x `main` in alternated rounds, alert counts
   unchanged; the rest of the gap to the 46-rule build is the per-rule cost of the 12 new rules
   (`benchmark/loadtest.md` section 9). Proven by `services/ws4-detection/test_detect_hot_path.py` (every shipped

@@ -318,6 +318,9 @@ class SyslogUDPServer:
     def per_source_metrics(self) -> dict:
         return self._dispatcher.per_source_metrics()
 
+    def sender_load_metrics(self) -> dict:
+        return self._dispatcher.sender_load_metrics()
+
     def _handle_datagram(self, data: bytes, peer_ip: str) -> None:
         # WP-1.2: the whole dispatch decision (empty guard, token buckets,
         # spool fallback, produce, counters, per-source metrics) is in the

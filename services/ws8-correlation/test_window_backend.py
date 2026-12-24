@@ -130,9 +130,12 @@ def run_failover_redelivery():
         payload = {"alert_id": "a-failover", "time": 1_750_000_000_000, "rule_id": "r1", "tenant_id": "acme",
                    "level": "high", "mitre": {"tactic": "TA0006"}, "actor": {"user": {"name": "jdoe"}}}
 
-    class _ZFake(_FakeRedis):  # ws4's fake has no zrange; the correlator reads members back with it
+    class _ZFake(_FakeRedis):  # the commands only the correlator uses
         def zrange(self, key, start, stop):
             return list(self.store.get(key, {}))
+
+        def zmscore(self, key, members):
+            return [self.store.get(key, {}).get(m) for m in members]
 
     store = _ZFake()
     wc = _Flaky(store, namespace="ws8:corr")

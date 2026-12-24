@@ -207,7 +207,8 @@ is not a demo, use the **hardened profile** (`make up-hardened`,
 **[docs/guides/hardened-profile.md](docs/guides/hardened-profile.md)**): TLS at a Caddy edge, console login
 (RBAC), OpenSearch and Dashboards security on, prod start-up gate. The hardened profile has no open surface in
 the configuration check (`tools/check_open_surfaces.py`); it was booted by hand on 2026-12-02, twice, and CI
-boots it on every PR (job `hardened-boot`). The RBAC session store is single-process, not yet HA. The
+boots it on every PR (job `hardened-boot`). RBAC sessions live in the WS-3 process by default; several replicas
+need the Redis session backend ([SECURITY.md](SECURITY.md) §2). The
 detection engine executes rule files — only run rules you trust. Threat boundary and how to report a
 vulnerability: **[SECURITY.md](SECURITY.md)**.
 

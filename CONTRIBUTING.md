@@ -42,10 +42,10 @@ run before and after your change.
 
 ## Add a parser (the best first contribution)
 
-21 parsers ship today (Linux SSH, Cisco ASA, Active Directory, VMware vSphere,
+23 parsers ship today (Linux SSH, Cisco ASA, Active Directory, VMware vSphere,
 generic syslog, Windows Event Log, DB audit, MCP/AI-agent, OPC UA/OT, n8n, DNS query log,
 Kubernetes audit, CEF, AWS CloudTrail, Sysmon, Modbus/TCP, inventory-diff OT device,
-mail gateway, M365 audit, Suricata EVE, Zeek JSON). A new
+mail gateway, M365 audit, Suricata EVE, Zeek JSON, Siemens syslog, RuggedCom ROS). A new
 source parser is a self-contained module with a clean extension point — adding one never
 touches an existing parser. Good candidates still open:
 

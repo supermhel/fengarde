@@ -96,7 +96,8 @@ mapping:
   share or URL, service principals (`cifs/SRV1`), `~name`, profile paths, command
   switches (`/node:`, `-ComputerName`), Windows default computer names
   (`DESKTOP-…`, `LAPTOP-…`, `WIN-…`, `MININT-…`), AWS ARNs and account numbers
-  behind an account label. **By label:** `user=`, `acct=`, `hostname=`, `owner:`,
+  behind an account label. A value in brackets behind a user or host label
+  (`user=<name>`, `owner=(name)`, `acct={name}`) is replaced whole. **By label:** `user=`, `acct=`, `hostname=`, `owner:`,
   `Account Name:`, XML `<Data Name=…>`, JSON inside a string. A label may follow an
   escaped line break or tab (`\n`, `\r`, `\t`, as JSON held in a string writes them).
   A rule can take a label word as a name (`login: user: x` becomes two pseudonyms),
@@ -179,6 +180,16 @@ still match. Some of that the scrub does not replace:
 - a profile name with spaces, two spaces or a parenthesis, where the end of the
   name is unknown (`C:\Users\Ann Marie Smith logged in: …`). This also refuses
   harmless text there (`C:\Users\bob ran x: …`);
+- a second word behind the pseudonym of a user or account label, or behind
+  `DOMAIN\name`. `publish` walks the line word by word: every word up to the next
+  `key=` or `key:` that looks like a name is refused (a capital, or a letter of a
+  script without capitals; behind `User Name:`, `Display Name:`, `Full Name:` or
+  `Real Name:` also a lower-case one), so `user=Anna Zedmann logged on`,
+  `user="Anna" Zedmann`, `user=Anna Zedmann7` and `user=Anna Zedmann id: 4`;
+- a value in brackets behind a user or host label, also in up to four brackets and
+  behind `SourceUserName:`, `TargetUserName:` and the like;
+- four or more single letters with signs, spaces or line breaks between them, and
+  four or more fields or list items in a row that hold one letter each;
 - a display name in front of an address (`Ann Smith <ann@…>`), a capitalised
   second word after `User Name:` or `Account Name:`, or after a comma behind
   `user=`, an unclosed `user="Ann Smith`;
@@ -191,8 +202,11 @@ still match. Some of that the scrub does not replace:
   short CIDR forms, auditd `saddr=`;
 - escaped or disguised values (`192.168.1[.]5`, full-width digits), binary SIDs.
 
-A 12-digit number that is not a MAC (a serial number, a cloud account) is
-refused as well, and so is a scrubbed `failed.\nuser=name` (`failed.\n` reads as a
+Some harmless text is refused too: a capitalised word anywhere behind a user name,
+before the next `key=` or `key:` (`user=bob Restarting`, `user=bob logged on from
+Berlin`), or four one-letter values in a row (`e.g. i.e.`,
+`a, b, c, d`). A 12-digit number that is not a MAC (a serial number, a cloud account)
+is refused as well, and so is a scrubbed `failed.\nuser=name` (`failed.\n` reads as a
 domain). To publish after a refusal, correct that text in the **review**
 file and run `scrub` again (editing the scrubbed copy breaks its digest).
 
@@ -211,12 +225,23 @@ the published files before you share them.** Known to pass:
 - **a name under a key that is not on the list** (`vm`, `server`, `device`,
   `node`, `cn`, `subject`, …), a name used as a dictionary key, a value split
   into a list (`argv`, address parts);
-- **the second word of an unquoted name:** `user=Anna Zedmann logged on`,
-  `User: Anna Zedmann`, `Display Name: …`, `Full Name: …`, `owner: …`,
-  `User Name: anna zedmann` (lower case), `ZEDCORP\Anna Zedmann`. After a tab or in
-  quotes, as Windows messages write it, the whole name goes;
-- **a value in brackets behind a label:** `user=<name>` (mail server logs),
-  `owner=(name)`, `acct={name}`;
+- **a second word of a name:** in lower case behind `user=`, `User:`, `acct=`,
+  `owner:` and the like (`user=anna zedmann`); behind a host label
+  (`host=Anna Zedmann`); on the next line; after the next `key=` or `key:`
+  (`user=Anna port=1 Zedmann`) or as such a key with `=`; directly followed by a
+  colon and a digit (`Zedmann:4`); one of the words that usually follow a name in a
+  log (`Server`, `Access`, `Command`, …, the full list is `_NOT_SECOND` in the
+  tool); one that ends like a field name (`ZedId`, `McType`); one with a dot or a
+  slash inside, or starting with a digit; and a name with no label and no `DOMAIN\`
+  in front (`Anna Zedmann: denied`);
+- **a value in brackets:** in five brackets or more, holding a bracket or a quote of
+  its own, longer than 256 characters (the scrub leaves these; `publish` refuses
+  most of them), or behind a label that is not a user or host label (`from=<name>`);
+- **a name in pieces:** fewer than four letters; letters with a literal `\n`, digits
+  or other letters between them (`a1n1n1a`); one-letter switches or folders, the
+  same `-` or `/` before every letter (`-a -n -n -a`, `/a/n/n/a`); one letter per
+  record or per event; and parts of two letters and more in two fields (`zed` and
+  `mann`) or with no key or label that taught the name;
 - **parts the scrub does not take:** `SN=` and `GN=` in an LDAP name, a domain that
   starts with a digit, the domain of a host name given alone
   (`zedbox.zedcorp.test` does not teach `zedcorp`), the CEF names `suser`,

@@ -11,7 +11,9 @@ deterministic and fast, and asserts:
 2. the per-source map stays bounded (never exceeds the cap, and LRU-evicts
    the oldest entry when a new IP overflows it);
 3. the aggregate counters still match the per-source sum when no eviction has
-   occurred (the totals are authoritative, the map is a visibility partition).
+   occurred (the totals are authoritative, the map is a visibility partition);
+4. ``sender_load_metrics`` says how many senders there are, how much the largest
+   one sends and how many were throttled, with and without a spool, and names none.
 
 No infra: this is a standalone ``check()``-style unittest script.
 """
@@ -19,6 +21,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -28,6 +31,7 @@ sys.path.insert(0, str(SERVICES))
 sys.path.insert(0, str(HERE))
 os.environ["BUS_BACKEND"] = "memory"
 
+from collectors.spool import BoundedSpool  # noqa: E402
 from collectors.syslog_udp_server import (  # noqa: E402
     SyslogUDPServer, DEFAULT_PEER_METRICS_MAX)
 
@@ -46,10 +50,10 @@ class _FakeBus:
 
 
 def _make_server(self, bus, *, rate: float = 0,
-                 peer_metrics_max: int = DEFAULT_PEER_METRICS_MAX):
+                 peer_metrics_max: int = DEFAULT_PEER_METRICS_MAX, spool=None):
     server = SyslogUDPServer(
         bus, host="127.0.0.1", port=0, deterministic_id=True,
-        max_events_per_sec=rate, peer_metrics_max=peer_metrics_max)
+        max_events_per_sec=rate, peer_metrics_max=peer_metrics_max, spool=spool)
     self.addCleanup(server.stop)  # closes the bound socket
     return server
 
@@ -162,6 +166,45 @@ class TestPerSourceMetrics(unittest.TestCase):
         total = (server.events_produced + server.events_shed
                  + server.events_dropped)
         self.assertEqual(total, 17, "every datagram accounted for")
+
+
+class TestSenderLoadMetrics(unittest.TestCase):
+    def _spool(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return BoundedSpool(str(Path(tmp.name) / "spool.jsonl"))
+
+    def _load(self, server, per_sender):
+        for ip, n in per_sender.items():
+            for i in range(n):
+                server._handle_datagram(f"{ip} line {i}".encode(), ip)
+        return server.sender_load_metrics()
+
+    def test_no_sender_yet(self):
+        self.assertEqual(_make_server(self, _FakeBus()).sender_load_metrics(), {
+            "syslog_senders": 0, "syslog_top_sender_share": 0.0, "syslog_senders_throttled": 0})
+
+    def test_one_loud_sender_is_visible_without_its_address(self):
+        load = self._load(_make_server(self, _FakeBus()), {"10.0.0.1": 90, "10.0.0.2": 5, "10.0.0.3": 5})
+        self.assertEqual(load, {
+            "syslog_senders": 3, "syslog_top_sender_share": 0.9, "syslog_senders_throttled": 0})
+
+    def test_throttled_events_count_with_and_without_a_spool(self):
+        # the rate limit sheds the loud sender's events, or sends them to the spool: the share must be the same
+        for spool in (None, self._spool()):
+            with self.subTest(spool=spool is not None):
+                server = _make_server(self, _FakeBus(), rate=20, spool=spool)
+                load = self._load(server, {"10.0.0.2": 10, "10.0.0.1": 190})
+                self.assertGreater(server.events_spooled if spool else server.events_shed, 0)
+                self.assertEqual(load, {
+                    "syslog_senders": 2, "syslog_top_sender_share": 0.95, "syslog_senders_throttled": 1})
+
+    def test_bus_outage_is_load_but_not_throttling(self):
+        for spool in (None, self._spool()):
+            with self.subTest(spool=spool is not None):
+                server = _make_server(self, _FakeBus(fail=True), spool=spool)
+                self.assertEqual(self._load(server, {"10.0.0.1": 3, "10.0.0.2": 1}), {
+                    "syslog_senders": 2, "syslog_top_sender_share": 0.75, "syslog_senders_throttled": 0})
 
 
 if __name__ == "__main__":

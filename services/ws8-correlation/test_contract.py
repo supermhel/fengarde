@@ -47,6 +47,9 @@ class _BytesFakePipe:
     def zcard(self, key):
         self.ops.append(("zcard", key)); return self
 
+    def zscore(self, key, member):
+        self.ops.append(("zscore", key, member)); return self
+
     def expire(self, key, seconds):
         self.ops.append(("expire", key, seconds)); return self
 
@@ -69,6 +72,9 @@ class _BytesFakePipe:
             elif kind == "zcard":
                 _, key = op
                 results.append(len(self.store.get(key, {})))
+            elif kind == "zscore":
+                _, key, member = op
+                results.append(self.store.get(key, {}).get(str(member)))
             elif kind == "expire":
                 results.append(True)
         self.ops = []
@@ -79,7 +85,7 @@ class _BytesFakeRedis:
     def __init__(self):
         self.store: dict = {}
 
-    def pipeline(self):
+    def pipeline(self, transaction=True):
         return _BytesFakePipe(self.store)
 
     def zrange(self, key, start, stop, withscores=False):
@@ -330,9 +336,9 @@ def test_promotion_works_with_real_redis_bytes_semantics():
     """The exact live bug (2026-08-18): re-runs scenario 1's positive
     promotion through RedisWindowCounter against a fake that returns bytes
     from ZRANGE (real redis-py's default without decode_responses=True).
-    Must still promote correctly -- correlator.py normalizes member ids to
-    str before comparing, so this must pass regardless of what type the
-    window counter's backing client happens to return."""
+    Must still promote correctly -- correlator.py asks the window about its
+    own str member ids and gets those ids back, so this must pass regardless
+    of what type the window counter's backing client happens to return."""
     fake = _BytesFakeRedis()
     c = Correlator(RedisWindowCounter(fake), allowlist=Allowlist([]))
     incs = c.ingest_alert(_alert("bz1", tactic="TA0001", actor="ivan"))
