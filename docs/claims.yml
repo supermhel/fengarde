@@ -210,8 +210,9 @@ claims:
       cmd: python eval/attack/fire_check.py
   note: >-
     A limit statement, true as worded: every throughput number in the README, the performance summary in
-    docs/guides/sizing.md and benchmark/loadtest.md comes from one laptop or a GitHub-hosted 4-vCPU runner
-    (CI runner envelope, labelled as such), none from server hardware. The rule
+    docs/guides/sizing.md and benchmark/loadtest.md comes from one laptop, a GitHub-hosted 4-vCPU runner
+    (CI runner envelope, labelled as such) or a shared 4-vCPU cloud machine (loadtest section 10, without
+    Docker, labelled as such), none from server hardware. The rule
     count in the sentence is checked by tools/check_counts.py. Path to the
     stronger claim (claim exactly, build boldly): the perf-live exit (idle-host
     re-measure with the current rule set) and a server-hardware run; new rules go
@@ -221,10 +222,10 @@ claims:
     (docs/guides/sizing.md; the README's Performance section until 2026-12-16).
     H1, 2026-12-15: gate-checked (tools/test_claim_guards.py, tier fast). Every
     numbered measurement section of benchmark/loadtest.md is classified there as
-    laptop or CI runner; a new section fails the gate until its host is classified,
+    laptop, CI runner or shared cloud machine; a new section fails the gate until its host is classified,
     and a server-hardware section means this sentence changes in the same PR. The
     Machine table must still name the laptop, section 8 the GitHub-hosted runner,
-    and the README the sentence. fire_check runs in the gate (tier fast) and in CI
+    section 10 the shared cloud machine, and the README the sentence. fire_check runs in the gate (tier fast) and in CI
     job attack-scorecard.
   exit: "A server-hardware measurement is recorded in benchmark/loadtest.md (the sentence then changes), or a throughput number in the README or in the performance summary (docs/guides/sizing.md) stops being laptop- or runner-scale without this sentence changing."
 
