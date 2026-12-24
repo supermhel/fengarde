@@ -94,11 +94,11 @@ BASE_S = int(os.getenv("CHAOS_BASE_S", str(int(time.time()))))
 # chaos run -- killing ws6 here would exercise nothing verify() can observe,
 # which is the "test that can't fail" anti-pattern this project explicitly
 # guards against (eval/attack/test_fire_check.py's convention) rather than
-# real coverage. Separately and more importantly: ws6's OWN crash-recovery
-# has NO test anywhere (no /health route, no healthcheck in compose, the
-# bus_consumer thread is unsupervised) -- that gap is real but is not what
-# adding it to this list would prove; tracked as its own item, not solved by
-# a mechanical KILL_TARGETS addition. Corrected 2026-08-23.
+# real coverage. ws6's own recovery is tested elsewhere: its consumer is
+# supervised since 2026-12-16 (services/ws6-inventory/test_bus_supervisor.py),
+# and tools/ha_recovery_live.py counts its observations across a Redis
+# failover and a full restart. A SIGKILL of the ws6 container itself on this
+# default stack is still not tested. Corrected 2026-12-24.
 #
 # ws8-correlation (cg-correlate on `alerts` -> `incidents`, shipped 2026-08-18)
 # WAS missing here with no exclusion comment -- an oversight, not a decision:

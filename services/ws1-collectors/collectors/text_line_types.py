@@ -15,10 +15,9 @@ Two ws1 edges use it:
   text line (a bare JSON string, or one of ``message`` / ``raw`` / ``line``)
   becomes ``raw``, because the text parsers read ``raw`` as a string.
 
-``siemens_netsyslog`` (PR #304) and ``ruggedcom_ros`` are declarable on a port
-but are NOT HTTP types: they sit in ``NOT_HTTP_SOURCE_TYPES`` (400 on HTTP), and the HTTP
-text-line branch only runs for registered HTTP types, so the two lists stay
-consistent.
+Every type here is also an HTTP source type (``REGISTERED_SOURCE_TYPES``);
+``test_port_source_type.py`` checks that too, so a text parser cannot be
+reachable over a syslog port and refused over HTTP without anyone noticing.
 """
 from __future__ import annotations
 

@@ -38,7 +38,72 @@ make up-hardened  # non-demo install: TLS edge, console login, OpenSearch securi
 make check-surfaces  # list the open surfaces of both profiles (reads config, starts nothing)
 make ha-up    # opt-in: Redis Sentinel + 3-node OpenSearch HA (needs REDIS_PASSWORD)
 make ha-down  # stop the HA profile, remove its volumes
+make ha-recovery  # test, about 40 min: kill and restart the HA stack under traffic, count what is lost or doubled
 ```
+
+**Upgrading a running HA stack to a version with `infra/redis-node-entrypoint.sh`** (added 2026-12-24): the Redis nodes
+have no saved role at that first start and take the one from the compose file, `redis-1` as master. If a failover has
+moved the master since, what the bus accepted after it can be lost, as at every full restart before this version. Ask a Sentinel first:
+
+```sh
+docker exec siem-sentinel-ha-1 redis-cli -p 26379 sentinel get-master-addr-by-name mymaster   # want 172.28.0.11
+```
+
+If it names another node, hand the role back to `redis-1` before you run `make ha-up`:
+
+```sh
+docker exec siem-bus-ha-1 sh -c 'redis-cli -a "$REDIS_PASSWORD" config set replica-priority 1'
+sleep 11   # the Sentinels read the priority every 10 s
+docker exec siem-sentinel-ha-1 redis-cli -p 26379 sentinel failover mymaster
+```
+
+Then ask the nodes for their role. For some seconds the old master can still say `master` too, so repeat it until only
+`172.28.0.11` does:
+
+```sh
+for n in 1 2 3; do docker exec siem-bus-ha-$n sh -c 'echo "$(hostname -i) $(redis-cli --no-auth-warning -a "$REDIS_PASSWORD" role | head -1)"'; done
+```
+
+`replica-priority 1` only makes the Sentinels prefer `redis-1` (the default is 100). It goes back to 100 by itself when the
+container starts again, so also with `make ha-up` after an upgrade. If `redis-1` keeps running, set it back:
+
+```sh
+docker exec siem-bus-ha-1 sh -c 'redis-cli -a "$REDIS_PASSWORD" config set replica-priority 100'
+```
+
+Later restarts keep the role ([measured](../reports/ha-recovery-2026-12-24.md), with all nodes on one machine).
+
+**Do not reset the Sentinels' state after a failover.** The Redis nodes keep their role on their volumes, the Sentinels
+keep the name of the master on theirs. If only the Sentinels lose it (their volumes are deleted, or they start with
+`REDIS_SENTINEL_FORCE_RECONFIG=1`, which needs a compose override file because the HA profile does not pass it on), they watch `redis-1` again. If `redis-1` is a replica by then, they never find the
+real master: a service that connects anew cannot write (`ReadOnlyError`, later `MasterNotFoundError`), and a restart does
+not heal it. The Sentinels' own health checks stay green, and services keep working only as long as their old connection lasts.
+No data was lost in Redis when this was tried live on 2026-12-24, both ways.
+
+**Before a reset** you need: hand the role back to `redis-1` with the commands above, and reset only when it is the only
+master. **After a reset** that no longer works: the Sentinels know no replica and answer `NOGOODSLAVE`. Then repair it like
+this. Ask the nodes which one is the master:
+
+```sh
+for n in 1 2 3; do docker exec siem-bus-ha-$n sh -c 'echo "$(hostname -i) $(redis-cli --no-auth-warning -a "$REDIS_PASSWORD" role | head -1)"'; done
+```
+
+If exactly one says `master`, give its address to all three Sentinels (with no master or more than one, stop and find out
+why first: the Sentinels would make the others copy the node you name):
+
+```sh
+MASTER=172.28.0.12   # the address that says master
+for n in 1 2 3; do
+  docker exec -e MASTER="$MASTER" siem-sentinel-ha-$n sh -c '
+    redis-cli -p 26379 sentinel remove mymaster
+    redis-cli -p 26379 sentinel monitor mymaster "$MASTER" 6379 2
+    redis-cli -p 26379 sentinel set mymaster auth-pass "$REDIS_PASSWORD" \
+      down-after-milliseconds "${REDIS_SENTINEL_DOWN_AFTER_MS:-5000}" failover-timeout "${REDIS_SENTINEL_FAILOVER_TIMEOUT_MS:-20000}"'
+done
+```
+
+Writes work again at once, and the Sentinels save the new state themselves. Take `REDIS_SENTINEL_FORCE_RECONFIG` out again,
+or the next start resets them once more. Do not use `REDIS_PRIMARY_IP` for this: it also moves `redis-1` to that address.
 
 ### Windows without make
 
