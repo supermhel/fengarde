@@ -651,8 +651,6 @@ class _Waiting:
                 self.give_up_to = None
         self.sweeps += others_got_through       # not those during an outage
         self.got_at_sweep = self.got
-        if self.newest is None:                 # nothing was refused: no question to the bus
-            return
         if self.mark is not None:
             if self.clock < self.max_wait_s / 2 or self.sweeps < (10 if self.first_helped else 3) \
                     or self.got - self.got_at_mark <= self.bus.pending_count(self.topic, self.group):
