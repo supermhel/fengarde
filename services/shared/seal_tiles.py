@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections.abc import Iterator
 from pathlib import Path
 from typing import BinaryIO
@@ -169,6 +170,36 @@ class TileReader:
             return self._path(leaves, nodes, m, lo, lo + k) + [self._mth(leaves, nodes, lo + k, hi)]
         return self._path(leaves, nodes, m - k, lo + k, hi) + [self._mth(leaves, nodes, lo, lo + k)]
 
+    def consistency_proof(self, first: int, second: int) -> list[bytes]:
+        """RFC 9162 PROOF(first, D[second]): the tree of `second` leaves holds the
+        tree of `first` leaves unchanged. Empty for `first` 0 and for equal sizes.
+        Like every proof here it is only as good as the files: check it against
+        both roots (`sealing.verify_consistency`) before relying on it."""
+        self._check(first)
+        self._check(second)
+        if first > second:
+            raise TileError(f"no consistency proof from size {first} to the smaller size {second}")
+        if first in (0, second):
+            return []
+        leaves, nodes = self._open()
+        try:
+            return self._subproof(leaves, nodes, first, 0, second, True)
+        finally:
+            leaves.close()
+            if nodes is not None:
+                nodes.close()
+
+    def _subproof(self, leaves: BinaryIO, nodes: BinaryIO | None, m: int, lo: int, hi: int,
+                  whole: bool) -> list[bytes]:
+        """RFC 9162 SUBPROOF(m, D[lo:hi], whole)."""
+        n = hi - lo
+        if m == n:
+            return [] if whole else [self._mth(leaves, nodes, lo, hi)]
+        k = sealing._split(n)
+        if m <= k:
+            return self._subproof(leaves, nodes, m, lo, lo + k, whole) + [self._mth(leaves, nodes, lo + k, hi)]
+        return self._subproof(leaves, nodes, m - k, lo + k, hi, False) + [self._mth(leaves, nodes, lo, lo + k)]
+
 
 # --- ADR-013 Amendment 1: the per-document index (inputs, map, checkpoints) ----
 #
@@ -193,6 +224,8 @@ MAP_REC = 81
 MAP_NONE = (1 << 64) - 1                 # no child: an empty subtree
 _ENTRY, _INNER = 1, 2
 MAX_INPUT_LINE = 4096
+MAX_CHECKPOINT_LINE = 64 * 1024          # with its newline, as WS-10 reads them (log_store.py)
+LINE_MARK = 1024                         # checkpoint_lines remembers where every so many-th line starts
 
 
 def map_record_entry(key: bytes, leaf_index: int, doc_hash: str) -> bytes:
@@ -287,6 +320,55 @@ class IndexReader(TileReader):
     package's verifier."""
 
     MAX_TAIL = 64 * 1024
+
+    def __init__(self, root: str | Path, tenant_id: str):
+        super().__init__(root, tenant_id)
+        self._lines_file: tuple[int, int] | None = None
+        self._line_marks: list[tuple[int, int]] = [(1, 0)]      # (line number, where it starts)
+
+    def checkpoint_lines(self, first: int, count: int) -> Iterator[tuple[int, bytes]]:
+        """Up to `count` lines of `checkpoints.jsonl` from number `first` on, as
+        (number, line without its newline). Numbers start at 1, as in the tail
+        record's `checkpoints`. A line without its newline is not a line yet.
+
+        Nothing about a line is checked, not even that a record counts it: that
+        is up to the caller. This reader remembers where every 1,024th line
+        starts, so a later call does not read the file from its beginning. It
+        forgets that when the file is another one or got shorter. A file
+        changed in place at the same length can make a remembered place wrong:
+        take a new reader if the lines do not fit the record."""
+        for name, value in (("first", first), ("count", count)):
+            if not isinstance(value, int) or isinstance(value, bool) or value < (1 if name == "first" else 0):
+                raise TileError(f"{name} {value!r} is not a line number or a count")
+        try:
+            f = open(self.dir / CHECKPOINTS, "rb")
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            raise TileError(f"{CHECKPOINTS} unreadable: {type(exc).__name__}") from None
+        with f:
+            try:
+                st = os.fstat(f.fileno())
+                if self._lines_file != (st.st_dev, st.st_ino) or st.st_size < self._line_marks[-1][1]:
+                    self._lines_file, self._line_marks = (st.st_dev, st.st_ino), [(1, 0)]
+                number, start = max(m for m in self._line_marks if m[0] <= first)
+                f.seek(start)
+                while number < first + count:
+                    line = f.readline(MAX_CHECKPOINT_LINE + 1)
+                    if len(line) > MAX_CHECKPOINT_LINE:
+                        raise TileError(f"{CHECKPOINTS}: line {number} is longer than {MAX_CHECKPOINT_LINE} bytes")
+                    if not line.endswith(b"\n"):
+                        return
+                    start += len(line)
+                    if number >= first:
+                        yield number, line[:-1]
+                    number += 1
+                    if number % LINE_MARK == 0 and number > self._line_marks[-1][0]:
+                        self._line_marks.append((number, start))
+            except TileError:
+                raise
+            except OSError as exc:
+                raise TileError(f"{CHECKPOINTS} unreadable: {type(exc).__name__}") from None
 
     def latest_checkpoint(self) -> dict | None:
         """The last complete line of `checkpoints.jsonl`, parsed: its body's

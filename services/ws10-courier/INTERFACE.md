@@ -1,0 +1,197 @@
+# WS-10 courier: interface (ADR-013 Amendment 4, step 4)
+
+**Status: opt-in, off by default, tested against a small S3 server inside the test only. No run against a real
+storage product yet, and the image has not been built or booted by its author.** See "Not proven".
+
+The evidence sealer (WS-10) signs a Merkle log on the host it runs on. Whoever controls that host and holds the key can
+replace the whole history. The courier puts every signed checkpoint into a bucket with object lock, outside the host.
+From then on a replaced history can be seen by whoever compares the two: `fengarde-verify --outside`.
+
+It repairs nothing and prevents nothing on the host. Without the overlay nothing of this exists in a deployment.
+
+| It has | It does not have |
+|---|---|
+| the sealer's store, mounted read-only | the signing key (it refuses to start with `SEAL_KEY_FILE`) |
+| the public keys that checkpoints may be signed with | Redis, OpenSearch (it refuses to start with their variables) |
+| credentials that write and read objects in one bucket | credentials that delete, change a retention or bypass it |
+| its own volume `seal-outside` | a published port, or any request from WS-10: the sealer does not know of it |
+
+## Setting it up
+
+1. **The bucket.** On another host, with another admin: a bucket on the same host, or one that the same person
+   administers, adds nothing, and no software can see that. It needs object lock **and** a default retention, both set
+   on the bucket, because the courier sends no lock of its own. With the AWS command line (other products: their own
+   way, or the same with `--endpoint-url`):
+   ```sh
+   aws s3api create-bucket --bucket BUCKET --object-lock-enabled-for-bucket
+   aws s3api put-object-lock-configuration --bucket BUCKET --object-lock-configuration \
+     '{"ObjectLockEnabled": "Enabled", "Rule": {"DefaultRetention": {"Mode": "GOVERNANCE", "Days": 400}}}'
+   ```
+   400 days are as long as receipts are kept. With fewer the courier warns.
+2. **Credentials for the courier:** `s3:PutObject` and `s3:GetObject` on the objects, and
+   `s3:GetBucketObjectLockConfiguration` on the bucket. Nothing else: no delete, no `PutObjectRetention`, no
+   `BypassGovernanceRetention`, no change of the bucket's configuration or lifecycle. A storage that does not know
+   conditional writes (`If-None-Match`) needs `s3:ListBucket` too, or it answers 403 instead of 404 for a new name.
+   **Other credentials for the auditor:** `s3:ListBucketVersions`, `s3:GetObjectVersion`.
+3. **A directory on the host,** mounted read-only, readable by uid 10001:
+
+   | File | Content |
+   |---|---|
+   | `credentials` | AWS format: `[default]`, `aws_access_key_id`, `aws_secret_access_key`, optional `aws_session_token` and `region` (default `us-east-1`). Mode 0400, owner 10001, or 0440 with a group of its own. Read again before every request, so a new key needs no restart |
+   | `trusted-keys` | The deployment's public key as `ws10-seal-keygen` printed it (64 hex digits), one per line, `#` comments. Retired keys stay in it: old checkpoints are signed with them. Read at start |
+   | `ca.pem` | Optional, for a private CA |
+4. **Settings** in `infra/hardened.env` and the start:
+   ```sh
+   FENGARDE_SEAL_OBJECT_URL=https://s3.example.org/BUCKET/optional/prefix
+   FENGARDE_SEAL_OUTSIDE_DIR=/srv/fengarde/seal-outside
+   ```
+   ```sh
+   make up-hardened SEAL_OUTSIDE=1
+   ```
+   `make check-surfaces SEAL_OUTSIDE=1` and `make down-hardened SEAL_OUTSIDE=1` take the same switch.
+
+| Variable in the container | Default | |
+|---|---|---|
+| `FENGARDE_SEAL_OBJECT_URL` | - | `https://HOST[:PORT]/BUCKET[/PREFIX]`, path style only. `http` is refused in prod. No credentials in it |
+| `FENGARDE_SEAL_OBJECT_CREDENTIALS_FILE` | `/run/fengarde/seal-outside/credentials` | |
+| `FENGARDE_SEAL_OBJECT_CA_FILE` | the system's CAs | Only this CA is then trusted |
+| `SEAL_TRUSTED_KEYS_FILE` | `/run/fengarde/seal-outside/trusted-keys` | |
+| `SEAL_STORE_DIR`, `SEAL_OUTSIDE_DIR` | `/var/lib/fengarde/seal`, `/var/lib/fengarde/seal-outside` | |
+| `PORT` | 8011 | `/health`, `/metrics` |
+
+The overlay always sets `FENGARDE_PROFILE=prod`. Exit codes: 1 prod gate, 2 refused at start.
+
+### If the bucket has no lock
+
+Before the first object goes out, the courier asks the bucket for its object lock (`GET ?object-lock`):
+
+| The bucket says | The courier |
+|---|---|
+| object lock and a default retention | sends |
+| no object lock, or no default retention | **stops, exit 2.** Nothing was sent |
+| the credentials may not ask, or the product does not know the question | **warns at every start** ("NOT KNOWN whether the bucket has object lock"), `bucket_lock_confirmed` is 0, and sends |
+| nothing (down, wrong key, no such bucket) | sends nothing, is `behind`, and asks again |
+
+It asks again every hour. A lock that went away later is an error in the log and in the metrics, and sending goes on:
+to stop would only leave less outside. What the bucket says is all that software can know. Whether its admin helps the
+operator, it cannot.
+
+## What it sends
+
+One object for each line of a tenant's `checkpoints.jsonl` that the newest valid tail record counts, the newest first,
+then the rest from the oldest on. A line that no record counts is never sent: after a crash it can still be cut, and
+what is outside cannot be taken back.
+
+- **Name:** `[PREFIX/]<tenant directory>/<tree size, 20 digits>-<SHA-256 of the line>.json`. The directory is the one of
+  the store, a hash of the tenant id.
+- **Content:** the message that WS-10 publishes on `seal.checkpoints` for this line (`contracts/bus-topics.md`):
+  signature, root, size, previous size, consistency proof. The proof is checked before it goes out.
+- **The other side sees** tenant ids in clear text (they are signed), sizes, roots and times, so how busy each tenant
+  is. No documents and no document ids.
+- **Once:** a put asks for "only if nothing has this name". If the same bytes are there, that is a success. If other
+  bytes are there, somebody else wrote them: the courier's object goes in as another version next to them, and an error
+  says so. A product without conditional writes is asked first whether the name is there.
+
+It looks every 10 s. After a failure it waits twice as long each time, at most an hour. Up to 200 waiting lines of one
+tenant go in one pass, so that a long backlog does not hold up the others.
+
+## States
+
+`/health` gives the worst state of all tenants, `/metrics` the numbers, the log the tenants and reasons. Neither
+endpoint names a tenant: they have no login.
+
+| State | Means | What to do |
+|---|---|---|
+| `ok` | Everything that the record counts is outside | - |
+| `behind` | Something is not there yet: storage down or refusing, store or tail record not readable, a line that cannot be sent (its reason is in the log) | Look at the reason. Sealing goes on; nothing is lost, it is sent later |
+| `conflict` | The newest record it has sent under is **not an earlier state of the store**: it was put back or replaced, or the tenant's log is gone | Below |
+
+An outage is not unhealthy (HTTP 200, `behind`): a restart does not help against it. Only a loop that gives no sign of
+life for five minutes is.
+
+**After a `conflict`** the courier goes on and sends the other history as well, so both lie in the bucket. The state
+stays until somebody removes the note `conflict-*.json` in the tenant's directory on `seal-outside`. The note holds both
+signed records. If nobody of yours put an old copy of the store back, treat it as tampering.
+`services/ws3-indexer/seal_lost.py --upto SIZE ROOT` with `size` and `root` of the record `sent_under` lists the
+documents that the log has lost. A damaged `sent.json` gives a conflict too, because without it nobody can tell; a
+missing one does not, and everything is offered again under the same names.
+
+**A new installation, or a store that you deleted on purpose, needs a new prefix in the bucket** and an empty
+`seal-outside` volume. Under the old prefix both histories would lie side by side, and `--outside` would report two
+histories for as long as the bucket keeps the old one. `make down` deletes the volume together with the store.
+
+| Metric | |
+|---|---|
+| `tenants`, `tenants_behind`, `tenants_conflict` | |
+| `behind_s` | how long the tenant that waits longest has been behind; survives a restart |
+| `objects_sent`, `bucket_failures_in_a_row` | since the start |
+| `bucket_lock_confirmed` | 1 only while the bucket itself says that it locks new objects |
+| `bucket_retention_days` | its default retention |
+
+Alert on `tenants_conflict > 0`, `bucket_lock_confirmed == 0` and a `behind_s` that is too long for you. Prometheus:
+add `ws10-courier:8011` to the targets in `infra/prometheus.yml`. It is not there by default, because without the
+overlay it would read DOWN.
+
+## For the auditor
+
+Download with **your own** access, on another machine, all versions and the bucket's own list. The names come from the
+bucket, so the filter lets only the courier's names become paths:
+
+<!-- tools/test_verify_outside.py runs this block against a stand-in for `aws` -->
+```sh
+BUCKET=seals; PREFIX=""; DIR=outside        # PREFIX: "" or "some/prefix/"
+mkdir -p "$DIR/objects"
+aws s3api list-object-versions --bucket "$BUCKET" --prefix "$PREFIX" --output json > "$DIR/versions.json"
+python3 -c 'import json, sys
+for v in json.load(open(sys.argv[1])).get("Versions") or []: print(v["Key"], v["VersionId"])' "$DIR/versions.json" |
+grep -E "^$PREFIX[0-9a-f]{32}/[0-9]{20}-[0-9a-f]{64}\.json [A-Za-z0-9._-]{4,}\$" |
+while read -r key version; do
+  mkdir -p "$DIR/objects/$key"
+  aws s3api get-object --bucket "$BUCKET" --key "$key" --version-id "$version" "$DIR/objects/$key/$version" </dev/null >/dev/null
+done
+```
+
+Then, with the public key that you got by another way than the package:
+
+```sh
+fengarde-verify --trusted-key HEX --outside outside package.json
+```
+
+| It says | Exit |
+|---|---|
+| "also found in the copy you downloaded": the package's signed checkpoint is among the copies, and they form one history | 0 |
+| "contradicts the package" (the same size with another root), "two histories lie outside", "no consistency outside" | 1 |
+| "cannot be checked": no copies; the package is newer than the newest copy; its checkpoint is not among them; checkpoints in between or listed versions are missing | 3 |
+
+It also prints how old the newest copy is and the longest pause between two arrivals, **from the bucket's list only**.
+The time inside a checkpoint is the sealer's own clock, and a courier that was switched off sends everything later.
+Without the list: "arrival time unknown". A pause can also mean that the tenant had no new entries.
+
+The warning "local, not write-once" stays on every package. WS-10 signs before a copy is outside, so no package can say
+more; only somebody who has looked at the copies can.
+
+## What it cannot stop
+
+- A history that was changed before the first copy outside, or since the last one.
+- False documents that a host admin with the key seals from now on. The time is right, the content is not.
+- A courier that is switched off. It sends everything later, so nothing is missing then. Only the arrival times show
+  the pause, if somebody looks.
+- Whoever may bypass governance mode, and a storage admin who helps the operator.
+- Somebody with the courier's credentials can add objects. Without the signing key they change no verdict.
+
+## Not proven
+
+- **No run against a real storage product.** The tests use a server of their own, which answers as the S3 documentation
+  says. The request signature is checked against the examples of that documentation. **[UNVERIFIED]** for every
+  product: conditional writes, the answer about the object lock, that the lock covers a second version under one name,
+  that credentials can be limited as above, the format of the list.
+- **The image and the overlay were not booted.** The tests render the overlay and run `main.py` as a process over https.
+- fsync of the sealer's record through a read-only mount is a call that Linux allows; it was not tested with a power cut.
+
+What makes it proven: one run with a real product, the lock tried with a delete by version id, a server that is stopped
+and comes back, and `--outside` on what was downloaded; recorded here with the product's version.
+
+## Tests
+
+`test_courier.py` (this directory) and `tools/test_verify_outside.py`, both in the gate; the overlay in
+`tools/test_check_open_surfaces.py`.
