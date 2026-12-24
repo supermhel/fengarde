@@ -268,8 +268,9 @@ required attributes but **not** these constraints, so its counts do not include 
   requires, and the parser sets `siem.operation_class` (`privilege` or `unrecognised`) in our own namespace, declared
   in the `fengarde` extension and `contracts/ocsf-event.schema.json`. `bank_db_priv_esc` selects class 6005 and
   `siem.operation_class: privilege`.
-- **A separate finding, not fixed here.** The keyword `alter` includes `ALTER TABLE` (`db_audit.py:47-51`), which
-  raises the critical privilege rule today.
+- **A separate finding, fixed since (roadmap D16).** The keyword `alter` included `ALTER TABLE`, which raised the
+  critical privilege rule. A plain change of structure that the parser reads in full is now 6005/3, or 6005/4 for a
+  dropped column; row 26's `alter` covers the rest. The rebuild must keep that reading.
 - **Choice 4, A against B.** B is truer: `create user` to 3007/1, `grant` / `revoke` to 3007/14 and /15, `alter table`
   to 6005/2. But 3007 requires the affected `user`, the parser reads one `operation` keyword and no target account, a
   grant to a role is not a user event, and the critical rule would have to span several classes. A now.

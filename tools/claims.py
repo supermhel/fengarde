@@ -148,8 +148,9 @@ KNOWN_HEADERS = frozenset((
     "Capability | Status | Notes",
     "Way | Needs | What you get",
     "Command | What it proves | Needs",
-    "Zero-infra (measured 2026-10-28 on the 46-rule build, in-memory bus, realistic mix, median of 3; "
-    "not re-measured on the 60-rule set) | Value",
+    "Zero-infra (measured 2026-12-24 with 60 rules on one shared 4-vCPU cloud machine, idle inside the guest, "
+    "physical host unknown; without Docker, Redis or OpenSearch, evidence sealing off; in memory, synthetic realistic "
+    "mix, median of 3, two runs) | Run 1 / run 2",
     "Live stack (Redis streams + OpenSearch) | Held for 12 min | Falls behind | Limiting stage",
 ))
 

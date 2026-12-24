@@ -7,8 +7,8 @@
 # Bump header.last-updated/last-reviewed whenever a sourced fact changes.
 header:
   schema-version: 2.2.0
-  last-updated: "2026-10-22"
-  last-reviewed: "2026-10-22"
+  last-updated: "2026-12-24"
+  last-reviewed: "2026-12-24"
   url: https://raw.githubusercontent.com/supermhel/fengarde/main/SECURITY-INSIGHTS.yml
 
 project:
@@ -16,7 +16,10 @@ project:
   homepage: https://supermhel.github.io/fengarde/
   documentation:
     quickstart-guide: https://github.com/supermhel/fengarde#quickstart
-    release-process: https://github.com/supermhel/fengarde/blob/main/CHANGELOG.md
+    release-process: https://github.com/supermhel/fengarde/blob/main/changelog.d/README.md#release
+    design: https://github.com/supermhel/fengarde/blob/main/docs/design/architecture.md
+    code-of-conduct: https://github.com/supermhel/fengarde/blob/main/CODE_OF_CONDUCT.md
+    signature-verification: https://github.com/supermhel/fengarde/blob/main/SECURITY.md#verifying-release-artifacts
   administrators:
     - name: Mel Dylan Djomou
       email: dylandjomou@yahoo.de
@@ -58,6 +61,9 @@ repository:
   documentation:
     contributing-guide: https://github.com/supermhel/fengarde/blob/main/CONTRIBUTING.md
     security-policy: https://github.com/supermhel/fengarde/blob/main/SECURITY.md
+    dependency-management-policy: https://github.com/supermhel/fengarde/blob/main/CONTRIBUTING.md#dependencies
+    governance: https://github.com/supermhel/fengarde/blob/main/GOVERNANCE.md
+    review-policy: https://github.com/supermhel/fengarde/blob/main/GOVERNANCE.md#merge-policy-while-there-is-a-single-maintainer
   license:
     expression: Apache-2.0
     url: https://github.com/supermhel/fengarde/blob/main/LICENSE
@@ -66,50 +72,58 @@ repository:
     changelog: https://github.com/supermhel/fengarde/blob/main/CHANGELOG.md
     distribution-points:
       - uri: https://github.com/supermhel/fengarde/releases
-        comment: GitHub Releases (signed source/blobs + container image set)
+        comment: GitHub Releases (source tarball, its cosign signature bundle and the SLSA provenance file)
       - uri: https://ghcr.io/supermhel
-        comment: Container images, one per workstream service, pushed and signed keyless
+        comment: |
+          Container images ghcr.io/supermhel/fengarde-<service>, pushed and signed
+          keyless. v0.13.0 has ten; release.yml now also builds ws10-sealer, so
+          the next release has eleven.
     attestations:
       - name: SLSA v0.2 provenance (generator-generic) + keyless cosign signature
         predicate-uri: https://slsa.dev/provenance/v0.2
         location: https://github.com/supermhel/fengarde/releases
         comment: |
-          Every release runs .github/workflows/release.yml: cosign KEYLESS
-          (OIDC) signing of the tarball and each image, SLSA v0.2 provenance
-          (predicateType read from the v0.11.3 provenance) produced by the official SLSA generator's generic generate-provenance
-          reusable workflow. No private key or secret is used. (SBOM freshness
-          -- sbom.json must match every requirements.txt -- is gated in ci.yml
-          on every PR, not in release.yml.)
+          release.yml runs on every v* tag: cosign KEYLESS (OIDC) signing of the
+          tarball and each image, and SLSA v0.2 provenance from the official SLSA
+          generator's reusable workflow. No signing key is stored.
+          verify-release.yml checks the published artifacts as a consumer would.
+          Releases before v0.11.3 cannot be verified with the documented commands
+          (SECURITY.md, Verifying release artifacts). (SBOM freshness -- sbom.json
+          must match every requirements.txt -- is gated in ci.yml, not in
+          release.yml.)
   security:
     assessments:
       self:
-        evidence: https://github.com/supermhel/fengarde/blob/main/SSOT.md
-        date: "2026-10-14"
-        name: SSOT.md section 2 (proven vs. claim)
+        evidence: https://github.com/supermhel/fengarde/blob/main/docs/security/threat-assessment.md
+        date: "2026-12-24"
+        name: Threat assessment
         comment: |
-          The repo's own honesty discipline: every gate/measurement is marked
-          proven-by-execution or claim, and fabricated history is labeled
-          (eval/trend.jsonl keeps its pre-fix fabricated pilot row with its
-          own comment block rather than deleting it).
+          The project's own assessment of main at d44b1581, not a penetration test
+          or an outside audit. It is renewed for each release (changelog.d/README.md,
+          Release). Proven and unproven claims are listed in SSOT.md section 2.
       third-party:
         - evidence: https://api.securityscorecards.dev/projects/github.com/supermhel/fengarde
-          date: "2026-10-22"
+          date: "2026-12-24"
           name: OpenSSF Scorecard (live API)
           comment: |
-            Score 8.6/10 at commit f9065dd (API read 2026-10-22). 10/10:
-            Security-Policy, Token-Permissions, SAST (CodeQL), Fuzzing (19
-            Atheris targets nightly), Vulnerabilities, CI-Tests, Maintained,
-            Dangerous-Workflow, Dependency-Update-Tool, Binary-Artifacts,
-            License, Packaging. Weaker, all disclosed: Code-Review 0 (0/8
-            approved changesets as read; single maintainer), Contributors 3 (one organization), Signed-Releases
-            6 (2 of the last 3 releases carried signed artifacts; releases
-            before v0.11.3 have no verifiable signed provenance, see
-            SECURITY.md), Pinned-Dependencies 9 (a dependency not pinned by
-            hash), CII-Best-Practices 5 (badge detected: Passing).
-            Branch-Protection returned an internal API error (-1), not a
-            score. OpenSSF Best Practices badge (project 14443): level
-            passing, 100% of the passing criteria as read from
-            bestpractices.dev on 2026-10-22.
+            An automated check, not a human audit. Score 8.7/10 at commit d44b1581
+            (Scorecard v5.7.0, API read 2026-12-24). 10/10: Security-Policy,
+            Token-Permissions, SAST (CodeQL), Fuzzing, Vulnerabilities, CI-Tests,
+            Maintained, Dangerous-Workflow, Dependency-Update-Tool,
+            Binary-Artifacts, License, Packaging. Below 10: Code-Review 0 (0/7
+            approved changesets; single maintainer), Contributors 3 (one
+            organization), CII-Best-Practices 5 (badge: Passing), Signed-Releases
+            8 (4 of the last 5 releases carry signed artifacts),
+            Pinned-Dependencies 9. Branch-Protection returned an internal error
+            (-1), not a score. Per-check paths:
+            docs/security/openssf-baseline-gap.md.
+        - evidence: https://www.bestpractices.dev/projects/14443
+          date: "2026-12-24"
+          name: OpenSSF Best Practices badge (self-certification)
+          comment: |
+            Filled in by the project itself, not by an outside assessor. Level
+            passing (achieved 2026-10-21); silver not achieved. Criterion by
+            criterion: docs/security/best-practices-silver-review.md.
     champions:
       - name: Mel Dylan Djomou
         email: dylandjomou@yahoo.de
@@ -123,7 +137,7 @@ repository:
         rulesets: [security-extended]
         integration: {adhoc: false, ci: true, release: false}
         results: {}
-        comment: codeql.yml, Python; every PR, every push to main, weekly.
+        comment: codeql.yml, Python only; PRs and pushes to main, and weekly.
       - name: gitleaks
         type: secret
         rulesets: [.gitleaks.toml]
@@ -135,19 +149,19 @@ repository:
         rulesets: [default]
         integration: {adhoc: false, ci: true, release: false}
         results: {}
-        comment: ci.yml, --strict over every pinned services/*/requirements.txt.
+        comment: ci.yml, --strict over every pinned services/*/requirements.txt (Python only).
       - name: Dependabot
         type: SCA
         rulesets: [default]
         integration: {adhoc: true, ci: false, release: false}
         results: {}
-        comment: weekly pip updates per service directory plus GitHub Actions (.github/dependabot.yml).
+        comment: weekly updates for the service and eval pip requirements and GitHub Actions; no npm entry (.github/dependabot.yml).
       - name: Atheris
         type: fuzzing
         rulesets: [default]
         integration: {adhoc: false, ci: true, release: false}
         results: {}
-        comment: fuzz.yml nightly, 19 parser targets; Hypothesis property tests run in the PR gate.
+        comment: fuzz.yml nightly, 23 parser targets (tools/ci_fuzz_matrix.py --all), and on PRs that touch them; Hypothesis property tests run in the PR gate.
       - name: actionlint + tools/verify_action_pins.py
         type: other
         rulesets: [default]

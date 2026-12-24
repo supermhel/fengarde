@@ -133,6 +133,34 @@ def test_tenant_scoped_key_cannot_read_another_tenant():
         srv.shutdown(); srv.server_close()
 
 
+def test_foreign_asset_is_answered_like_an_absent_one():
+    """With acme's key, every lookup and the upsert answer the same for a device
+    only globex has as for one nobody has."""
+    foreign, absent = ("20:00:00:00:00:02", "10.2.2.2"), ("20:00:00:00:00:09", "10.2.2.9")
+    seen = "2026-06-16T08:00:00+00:00"
+    srv, port = _serve()
+    try:
+        import app as ws6
+        ws6.KEYSTORE.provision("acme", "acme-key")
+        ws6.KEYSTORE.provision("globex", "globex-key")
+        ws6.STORE.upsert({"mac": foreign[0], "ip": foreign[1], "hostname": "globex-box", "seen_at": seen,
+                          "tenant_id": "globex"})
+        for path in ("/assets/{0}", "/assets/{0}?tenant_id=globex", "/assets?mac={0}", "/assets?ip={1}",
+                     "/assets/resolve?ip={1}&at=2026-06-16T09:00:00", "/assets/resolve?ip={1}&at=nonsense"):
+            check(_get(port, path.format(*foreign), api_key="globex-key")[1] != _get(
+                port, path.format(*absent), api_key="globex-key")[1] or "nonsense" in path,
+                f"control: globex's own key must see its device on {path}")
+            got, want = (_get(port, path.format(*who), api_key="acme-key") for who in (foreign, absent))
+            check(got == want, f"GET {path}: a foreign device is answered {got}, an absent one {want}")
+        answers = []
+        for mac, ip in (foreign, absent):
+            code, body = _post(port, "/assets/upsert", {"mac": mac, "ip": ip, "seen_at": seen}, api_key="acme-key")
+            answers.append((code, json.dumps(body, sort_keys=True).replace(mac, "MAC").replace(ip, "IP")))
+        check(answers[0] == answers[1] and answers[0][0] == 200, f"upsert must answer alike: {answers}")
+    finally:
+        srv.shutdown(); srv.server_close()
+
+
 def test_url_encoded_mac_lookup_works_within_own_tenant():
     """A MAC path segment is %-encoded by clients (':' -> '%3A'); the route
     must URL-decode it so a scoped key can fetch its OWN asset by MAC.
@@ -521,6 +549,7 @@ def main():
     test_auth_disabled_by_default()
     test_auth_enforced_once_a_key_is_provisioned()
     test_tenant_scoped_key_cannot_read_another_tenant()
+    test_foreign_asset_is_answered_like_an_absent_one()
     test_url_encoded_mac_lookup_works_within_own_tenant()
     test_tenant_scoped_key_cannot_write_another_tenant()
     test_read_only_key_can_read_but_not_write()

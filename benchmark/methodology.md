@@ -191,8 +191,13 @@ M2 coverage gate runs (118 suite invocations, 0 failures), one combined
 The repo's own gate (`tools/coverage_gate.py`) does not block on a fixed
 80%: it enforces per-service measured floors (WS-2 88%, WS-3 65%,
 services-shared 42%, WS-4 40%, WS-6 60%, WS-8 60%, WS-9 68%) as regression
-guards. Against the OpenSSF tiers: Silver's `test_statement_coverage80`
-(≥80% statement) **is met** by the number above; Gold's
+guards. **What the number covers:** only the code under the gate's source folders
+(WS-2, WS-3, WS-4, WS-6, WS-8, WS-9 and `services/shared`), not WS-1, WS-5, WS-10, `tools/`, `eval/` or the console.
+
+**Does it still hold?** Not known. It was not reproduced on 2026-12-24: the run was not completed, because single
+suites take longer than the two-minute limit per command on the machine used. So
+[the Silver review](../docs/security/best-practices-silver-review.md) counts `test_statement_coverage80`
+(≥80% statement) as **not met**. The number above met it on 2026-10-14, for the folders named. Gold's
 `test_statement_coverage90` (≥90% statement) and `test_branch_coverage80`
 (≥80% branch) **are not met**. Raising them is a per-service test-writing
 program, not a gate edit.

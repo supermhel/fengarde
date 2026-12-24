@@ -350,8 +350,11 @@ unchanged by this view.
 - **Hard member cap** per incident. `member_cap` (default 200) bounds BOTH
   the emitted payload and the in-memory side table itself (`_sides[key]`,
   2026-08-26: it used to bound only the payload, so a sustained attack past
-  the cap grew memory unboundedly). On overflow the OLDEST members are
-  evicted and `truncated: true` is set — and the incident's `tactics`/
+  the cap grew memory unboundedly). An evicted member also leaves the window
+  list behind the track, and an alert asks that list only about the track's
+  current members, so the work per alert is bounded by the cap
+  (`test_track_bounds.py`). On overflow the OLDEST members (by time, then
+  member id) are evicted and `truncated: true` is set — and the incident's `tactics`/
   `first_seen` come from a stable per-track aggregate (`_side_meta`), so a
   1-recon + N-brute-force track keeps re-emitting under ONE incident_id
   with both tactics instead of silently freezing (2026-08-26 gap-hunt

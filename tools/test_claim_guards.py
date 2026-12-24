@@ -10,7 +10,8 @@ row's claim says, so the public text and the register have to change in the same
   notdone-s7          no S7/PROFINET parser is registered; siemens_netsyslog covers the network components
   cap-static-demo     the committed demo bundle (docs/console) labels its data as recorded, EN and DE
   upgrade-persistence  which stores persist on the shipped compose (docs/guides/upgrade.md)
-  intro-limits        every throughput section of benchmark/loadtest.md is classified as laptop or CI runner
+  intro-limits        every throughput section of benchmark/loadtest.md is classified as laptop, CI runner or
+                      shared cloud machine, none as server hardware
 
 Zero infra; pyyaml only (already the gate's one dependency).
 """
@@ -166,6 +167,8 @@ def upgrade_table_says_what_the_compose_persists():
     doc = yaml.load((ROOT / "infra" / "docker-compose.yml").read_text(encoding="utf-8"), Loader=_ComposeLoader)  # noqa: S506
     stores = {  # first words of the table row: (service, the settings its store needs, the mount the file goes into)
         "WS-3 audit log": ("ws3-indexer", ["FENGARDE_AUDIT_LOG"], "ws3-indexer-data:/app/ws3-indexer/data"),
+        "WS-10 sealing log": ("ws10-sealer", ["SEAL_STORE_DIR"], "seal-log:/var/lib/fengarde/seal"),
+        "WS-10 signing key": ("ws10-sealer", ["SEAL_KEY_FILE"], "seal-key:/run/fengarde/seal-key:ro"),
         "RBAC users DB": ("ws3-indexer", ["FENGARDE_RBAC_DB"], "ws3-indexer-data:/app/ws3-indexer/data"),
         "WS-6 inventory": ("ws6-inventory", ["INVENTORY_DB", "INVENTORY_KEYSTORE_DB"], "inventory-data:/data"),
         "WS-1 HTTP ingest spool": ("ws1-collectors", ["INGEST_HTTP_SPOOL_PATH"], "ws1-spool:/var/lib/fengarde/spool"),
@@ -185,10 +188,11 @@ def upgrade_table_says_what_the_compose_persists():
         assert default.startswith(f"**{state}**"), f"upgrade.md, {store}: the compose says {state!r} ({shipped}): {default!r}"
         path = mount.split(":")[1]
         assert mount in doc["services"][service]["volumes"], f"{service} does not mount {mount}"
-        assert variables[0] in setting and path in setting, \
-            f"upgrade.md, {store}: {setting!r} does not name {variables[0]} and a path in {path}"
+        # the sealer's two are not the operator's to set: their rows name the volume
+        named = [f"`{mount.split(':')[0]}`"] if service == "ws10-sealer" else [variables[0], path]
+        assert all(n in setting for n in named), f"upgrade.md, {store}: {setting!r} does not name {named}"
         for value in filter(None, shipped.values()):
-            assert value.startswith(path + "/"), f"{service}: {value} is outside the volume {mount}"
+            assert (value + "/").startswith(path + "/"), f"{service}: {value} is outside the volume {mount}"
     app = (ROOT / "services" / "ws6-inventory" / "app.py").read_text(encoding="utf-8")
     assert 'os.getenv("INVENTORY_DB", ":memory:")' in app and 'os.getenv("INVENTORY_KEYSTORE_DB", _INVENTORY_DB)' in app, \
         "WS-6 without INVENTORY_DB no longer runs in memory: upgrade.md says it does"
@@ -198,12 +202,12 @@ def upgrade_table_says_what_the_compose_persists():
 # classified here; a section on server hardware means the README's "not yet on server hardware" (row intro-limits)
 # has to change in the same PR.
 LOADTEST_HOSTS = {1: "laptop", 2: "laptop", 3: "laptop", 4: "laptop", 5: "laptop", 6: "laptop", 7: "laptop",
-                  8: "ci-runner", 9: "laptop"}
+                  8: "ci-runner", 9: "laptop", 10: "cloud-vm"}
 
 
 @case
-def loadtest_sections_are_laptop_or_ci_runner():
-    """intro-limits: every throughput number comes from the one laptop or a GitHub-hosted runner."""
+def loadtest_sections_are_not_server_hardware():
+    """intro-limits: every throughput number comes from the one laptop, a GitHub-hosted runner or a shared cloud VM."""
     text = (ROOT / "benchmark" / "loadtest.md").read_text(encoding="utf-8")
     sections = [int(n) for n in re.findall(r"^## (\d+)\. ", text, re.M)]
     assert sections, "no numbered sections found in benchmark/loadtest.md"
@@ -215,6 +219,8 @@ def loadtest_sections_are_laptop_or_ci_runner():
     assert "Intel Core i5-8365U" in text.split("## 1.")[0], "the Machine table no longer names the laptop"
     sec8 = text.split("## 8.")[1].split("\n## ")[0]
     assert "GitHub-hosted" in sec8, "section 8 no longer says it ran on a GitHub-hosted runner"
+    sec10 = " ".join(text.split("## 10.")[1].split("\n## ")[0].split())
+    assert "shared cloud virtual machine, not a server" in sec10, "section 10 no longer says it ran on a shared cloud VM"
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "not yet on server hardware" in re.sub(r"\s+", " ", readme), "README dropped 'not yet on server hardware'"
 

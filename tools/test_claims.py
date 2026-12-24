@@ -48,6 +48,12 @@ def make_tree() -> Path:
         if row.get("quote") and not row.get("readme") and (ROOT / src).is_file() and not (tmp / src).exists():
             (tmp / src).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / src, tmp / src)
+    # check_counts.py reads the rule count of a measured row from its raw file, so that one is copied whole.
+    for row in claims.load(ROOT):
+        if row.get("id") in check_counts.MEASURED_ROWS:
+            out = row["recorded"]["output"]
+            (tmp / out).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / out, tmp / out)
     # Evidence paths only need to exist; placeholders keep the copy small.
     for row in claims.load(ROOT):
         paths = [ev["path"] for ev in row["evidence"]]
@@ -242,6 +248,100 @@ def readme_try_it_row_must_match_site():
     edit(t, "README.md", "all 60 rules the repo ships today", "all 59 rules the repo ships today")
     code, out = run(check_counts.main, t)
     assert code == 1 and "Try-it page row says 59 for page:rules, what the site shows has 60" in out, out
+
+
+@case
+def site_count_error_names_the_file():
+    t = make_tree()
+    edit(t, "docs/evaluators/index.html", "</main>", "<p>50 detection rules</p></main>")
+    code, out = run(check_counts.main, t)
+    assert code == 1 and "(50 in docs/evaluators/index.html)" in out, out
+
+
+MEASURED = "docs/claims.yml, row 'perf-zero-infra': "
+
+
+def _measured(rows) -> dict:
+    return next(r for r in rows if r["id"] == "perf-zero-infra")
+
+
+def _type_61(t: Path, *fields: str) -> None:
+    def mutate(rows):
+        for f in fields:
+            old = _measured(rows)[f]
+            assert "60 rules" in old, f"test setup: no '60 rules' in {f}"
+            _measured(rows)[f] = old.replace("60 rules", "61 rules")
+    edit_register(t, mutate)
+
+
+def _add_rule(t: Path) -> None:
+    shutil.copyfile(t / "contracts/rules/common_bruteforce.yml", t / "contracts/rules/zz_planted.yml")
+
+
+@case
+def measured_claim_with_a_typed_rule_count_fails():
+    # without a new rule, and with one: typing 61 everywhere does not replace a run
+    for extra in (False, True):
+        t = make_tree()
+        if extra:
+            _add_rule(t)
+        _type_61(t, "claim", "quote", "note")
+        code, out = run(check_counts.main, t)
+        assert code == 1, out
+        for field in ("claim", "quote"):
+            assert (f"{MEASURED}its {field} names [61] rules, but benchmark/raw/zero-infra-2026-12-24-cloud.json "
+                    "was measured with 60. Do not type the count: run `python tools/fengarde_loadtest.py") in out, out
+        assert f"{MEASURED}mentions [61] rules" in out, out
+
+
+@case
+def measured_claim_without_a_rule_count_fails():
+    t = make_tree()
+    edit_register(t, lambda rows: _measured(rows).update(claim="Zero-infra throughput: fast."))
+    code, out = run(check_counts.main, t)
+    assert code == 1 and f"{MEASURED}its claim names no rules" in out, out
+
+
+@case
+def new_rule_makes_a_measured_pass_row_fail_with_the_way_out():
+    t = make_tree()
+    _add_rule(t)
+    code, out = run(check_counts.main, t)
+    line = next((x for x in out.splitlines() if MEASURED in x), "")
+    assert code == 1 and "PASS with a run on 60 rules, the repo has 61. Either run `python tools/" in line, out
+    assert "docs/guides/sizing.md" in line and "or set the row to INSUFFICIENT and leave its 60 as it is" in line, out
+
+
+@case
+def measured_row_that_is_not_pass_keeps_its_own_count():
+    t = make_tree()
+    _add_rule(t)
+    edit_register(t, lambda rows: _measured(rows).update(status="INSUFFICIENT"))
+    _, out = run(check_counts.main, t)
+    assert "perf-zero-infra" not in out, out
+    # its entry on the claims page is not swept against the repo; the entries around it still are
+    text = check_counts.site_text(t / "docs/claims/index.html")
+    assert "4-vCPU cloud machine, idle inside the guest" not in text and "60 detection rules" in text
+
+
+@case
+def measured_row_with_an_unusable_raw_file_fails():
+    raw = "benchmark/raw/zero-infra-2026-12-24-cloud.json"
+    for content, want in (('{"runs": [{"scenario": "e2e"}]}', "must hold one rule count, found []"),
+                          ('{"runs": [{"rules": 60}, {"rules": 61}]}', "must hold one rule count, found [60, 61]"),
+                          ("", "cannot read the rule count")):
+        t = make_tree()
+        (t / raw).write_text(content, encoding="utf-8")
+        code, out = run(check_counts.main, t)
+        assert code == 1 and MEASURED in out and want in out, out
+
+
+@case
+def measured_row_that_is_gone_fails():
+    t = make_tree()
+    edit_register(t, lambda rows: rows.remove(_measured(rows)))
+    code, out = run(check_counts.main, t)
+    assert code == 1 and f"{MEASURED}missing (renamed? update MEASURED_ROWS" in out, out
 
 
 @case

@@ -194,7 +194,7 @@ class SysmonParser(Parser):
             return None
         class_uid, activity_id, severity_id, verb = mapping
 
-        time_ms = self._epoch_ms(rec.get("TimeCreated") or meta.get("received_at"))
+        time_ms = to_epoch_ms(rec.get("TimeCreated")) or self._epoch_ms(meta.get("received_at"))
         host = safe_str(rec.get("Computer"))
         user = safe_str(rec.get("User"))
         image = safe_str(rec.get("Image"))

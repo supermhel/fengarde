@@ -165,7 +165,9 @@ The same gate, list, variables and order as ws3-indexer and ws4-detection
   the HTTP API until the restart. A kill between publishing a new-device notification and committing the
   row publishes it again on redelivery. `/metrics` carries `ws6_inventory.bus_consumer_progress_age_s`.
   A single message or bus call that legitimately takes longer than twice the setting would be restarted
-  over and over: raise the value then. The exit needs two looks in a row past the limit, so a process
+  over and over: raise the value then. While Redis takes no writes (full, for example), the consumer pauses up to 30 s
+  between two tries (`shared/dependency.py`), without a bus call: with a value under 30 `/health` can answer 503 in such
+  a pause, with one under 15 the process can exit. The exit needs two looks in a row past the limit, so a process
   that was paused (`docker pause`) normally gets to work again first; it may still exit once, which only
   restarts it.
 - `FENGARDE_API_KEY` / `FENGARDE_API_KEYS` / `FENGARDE_API_KEY_PEPPER` — auth;

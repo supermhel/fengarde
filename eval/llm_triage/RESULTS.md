@@ -118,6 +118,77 @@ Reading: qwen2.5:7b on the same HOLDOUT cases, with the prompts chosen on the 3B
 
 The always-malicious baseline on these holdout cases is 85.7%.
 
+## Run 2026-12-24  (`results/2026-12-24_qwen2.5-14b.json`)
+
+- hardware: Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39; x86_64; 4 logical CPUs; 15.7 GB RAM; GPU: not probed (assume none unless the operator says otherwise)
+- labelled set sha256 `13340f708cfe20dc...`, counts {'false_positive': 10, 'n': 54, 'reach_llm_tier_in_prod': 42, 'true_positive': 44}
+- **real-model run: performed (see per-model blocks)**
+
+- notes: qwen2.5:14b (Ollama tag, 14.8B, Q4_K_M, 9.0 GB, digest 7cdf5a0187d5), Ollama 0.40.25 with default settings, shipped prompt, OLLAMA_TIMEOUT_SECONDS=120, full 54 cases, one run each: production path (FallbackLLM) and --direct (no stub fallback). Machine: Claude cloud VM, 4 vCPUs (Intel Xeon 2.30 GHz with AMX), 15.7 GiB memory, no graphics card, so not the laptop of the earlier runs. During the run (267 samples, every 10 s): load 2.9 to 4.3 (median 4.0), CPU steal at most 0.2 %, available memory 5.6 GB falling to 1.8 GB, model process up to 13.6 GB, up to 2.2 GB of a 12 GB swap file in use. Latency: a new alert took about 30 s (production pass). The --direct pass was faster (19 s) because 21 of its 54 prompts were still in Ollama's prompt cache and because the machine generated 3.1 instead of 2.4 tokens per second; the second reason is not explained. Attempt 1 the same day broke off when the machine stopped after 37 of 108 calls; it left no result file and no verdict was seen. This is attempt 2, the first complete run, on commit 26dc53c7. Result: 0 errors, 0 % stub share, but 46 of 54 (--direct) and 47 of 54 (production) answers were suspicious, which counts as an abstention. 6/54 and 5/54 correct, below the stub (13/54; Wilson intervals overlap) and far below always-malicious (44/54). FAIL against the bar. Plan, conditions one by one and the error description: eval/llm_triage/PLAN_qwen2.5-14b.md. The file was renamed from results/2026-12-24.json and this note was added; nothing else was changed (raw file: commit 04c2bd4e).
+
+### `stub`
+
+- adapter: `StubLLM`; model: `None`; timeout: `None`; wall time 0.0 s; adapter fallback counter: `None`
+- **n = 54**  (44 true_positive, 10 false_positive); majority-class (always-malicious) baseline accuracy 81.5%
+- **accuracy 24.1%** (13/54; 95% Wilson 14.6% to 37.0%); abstain 57.4%; error 0.0%; accuracy when decisive 56.5% (coverage 42.6%); llm-tier subset n=42 accuracy 23.8%
+- **engine mix: {'stub': 54}; stub share 100.0%**; answered by a model: 0 (accuracy on those: n/a)
+- severity (vs rule-declared level, 54 scored): exact 64.8%, within one level 85.2%
+- latency per case (ms): mean 0.1, p50 0.1, p95 0.1, max 0.3
+
+| class | support | predicted | precision | recall | f1 |
+|---|---|---|---|---|---|
+| true_positive | 44 | 11 | 90.9% | 22.7% | 0.3636 |
+| false_positive | 10 | 12 | 25.0% | 30.0% | 0.2727 |
+
+Confusion matrix (rows = label, columns = prediction):
+
+| label \ predicted | true_positive | false_positive | needs_review | error |
+|---|---|---|---|---|
+| true_positive | 10 | 9 | 25 | 0 |
+| false_positive | 1 | 3 | 6 | 0 |
+
+### `ollama:qwen2.5:14b`
+
+- adapter: `FallbackLLM`; model: `qwen2.5:14b`; timeout: `120.0`; wall time 1634.6 s; adapter fallback counter: `0`
+- **n = 54**  (44 true_positive, 10 false_positive); majority-class (always-malicious) baseline accuracy 81.5%
+- **accuracy 9.3%** (5/54; 95% Wilson 4.0% to 19.9%); abstain 87.0%; error 0.0%; accuracy when decisive 71.4% (coverage 13.0%); llm-tier subset n=42 accuracy 11.9%
+- **engine mix: {'ollama': 54}; stub share 0.0%**; answered by a model: 54 (accuracy on those: 9.3%)
+- severity (vs rule-declared level, 54 scored): exact 24.1%, within one level 87.0%
+- latency per case (ms): mean 30270.2, p50 30596.7, p95 39970.1, max 40744.5
+
+| class | support | predicted | precision | recall | f1 |
+|---|---|---|---|---|---|
+| true_positive | 44 | 5 | 100.0% | 11.4% | 0.2041 |
+| false_positive | 10 | 2 | 0.0% | 0.0% | 0.0 |
+
+Confusion matrix (rows = label, columns = prediction):
+
+| label \ predicted | true_positive | false_positive | needs_review | error |
+|---|---|---|---|---|
+| true_positive | 5 | 2 | 37 | 0 |
+| false_positive | 0 | 0 | 10 | 0 |
+
+### `ollama:qwen2.5:14b:direct`
+
+- adapter: `OllamaLLM(direct)`; model: `qwen2.5:14b`; timeout: `120.0`; wall time 1035.7 s; adapter fallback counter: `None`
+- **n = 54**  (44 true_positive, 10 false_positive); majority-class (always-malicious) baseline accuracy 81.5%
+- **accuracy 11.1%** (6/54; 95% Wilson 5.2% to 22.2%); abstain 85.2%; error 0.0%; accuracy when decisive 75.0% (coverage 14.8%); llm-tier subset n=42 accuracy 14.3%
+- **engine mix: {'ollama': 54}; stub share 0.0%**; answered by a model: 54 (accuracy on those: 11.1%)
+- severity (vs rule-declared level, 54 scored): exact 25.9%, within one level 87.0%
+- latency per case (ms): mean 19180.4, p50 20963.7, p95 30674.8, max 33007.8
+
+| class | support | predicted | precision | recall | f1 |
+|---|---|---|---|---|---|
+| true_positive | 44 | 5 | 100.0% | 11.4% | 0.2041 |
+| false_positive | 10 | 3 | 33.3% | 10.0% | 0.1538 |
+
+Confusion matrix (rows = label, columns = prediction):
+
+| label \ predicted | true_positive | false_positive | needs_review | error |
+|---|---|---|---|---|
+| true_positive | 5 | 2 | 37 | 0 |
+| false_positive | 0 | 1 | 9 | 0 |
+
 ## Run 2026-12-02  (`results/2026-12-02_llama3.1-8b.json`)
 
 - hardware: Windows-11-10.0.26200-SP0; Intel64 Family 6 Model 142 Stepping 12, GenuineIntel; 8 logical CPUs; 15.3 GB RAM; GPU: not probed (assume none unless the operator says otherwise)

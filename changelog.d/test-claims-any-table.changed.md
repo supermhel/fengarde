@@ -4,7 +4,7 @@
   with the reason, in its new `tables_without_claim` list. An unknown table fails with its line, its name and what
   to do. The row or entry of a whole table says how many lines it has (`table_rows`), so an added line needs a look.
   A changed column in the capability, "Try it", evaluation and performance tables fails too.
-- The register grew from 80 to 110 rows: 30 tables made claims without one. Ten are PASS, 16 INSUFFICIENT, two FAIL
+- The register grew from 80 to 112 rows: 32 tables made claims without one. Ten are PASS, 18 INSUFFICIENT, two FAIL
   (`agent-rules-table`, `testing-paths`) and two AHEAD-OF-EVIDENCE (`console-views`, `homelab-volumes`); 12 tables
   are listed as making no claim. What was measured for them is in `docs/reports/claim-tables-2026-12-24.md`.
 - Guides corrected where a table was wrong: `upgrade.md` (the Compose file does pass the RBAC and HTTP spool settings,

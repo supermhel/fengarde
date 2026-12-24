@@ -53,8 +53,25 @@ pooled precision and in the precision of their basis. The same bytes cannot be g
 Windows record file or the same sensor logs are refused. A Zeek and a Suricata reading of one packet file may both be
 given; they are never pooled.
 
+ORDER CONTROLS (``result["order_controls"]``). A PASS MARK OF A REAL RECORDING (owner decision 2026-12-24, fixed before
+the first recording): one ``failed`` control makes the recording ``fail``, whatever the other figures say, and takes its
+basis out of ``claimable_bases``. ``not testable`` is not ``failed``: it changes no verdict and is reported beside the
+outcome (``result["gate"]["order_controls_not_testable"]``). The synthetic gate (``causal_links.gate``, ``eval/twin``)
+is not changed by this.
+ws8 runs again with the capture's alert times mirrored, with the times of the two steps of one truth link swapped, and
+shifted by 1 h (``link_order_controls``' own perturbations), and each control of each storyline reads ``ok``, ``failed``
+or ``not testable``. LINK BY LINK, NO EXCEPTION: in every run, each truth pair ws8 draws must read what the times of its
+own key-carrying alerts say (right when the cause is earlier, wrong when it is later, either way round a key-carried
+``process_tree`` link never turns child to parent). A record that contradicts the truth is part of that expectation, so
+honest data needs no allowance, and an allowance would only hide a linker. A basis is named as evidence for direction
+only if a key carries the direction there AND ``mirror`` AND ``swap`` read ``ok`` on every planned storyline. On
+``network_flow`` ws8 takes the direction from the time order, so an ``ok`` there is never evidence.
+
 WHAT THE VERDICT DOES NOT SAY. A ``pass`` on captures from the owner's lab is a "real recording, own lab, not
-independent" (``label``; "simulated" for made-up data). The gate's floors hold for the pooled links AND for each basis
+independent", or "... own cloud lab ..." for a recording made on a cloud machine (``label``; "simulated" for made-up
+data). The label is the recording's own (``label`` in ``network-truth.json``; in ``environment.json``, where a Windows
+capture without one is "own lab"); any other value refuses the run, and two halves with two labels show both.
+The gate's floors hold for the pooled links AND for each basis
 on its own (``causal_links.gate``). Network direction is right by construction (truth and ws8 both order by time), and an
 alert FENGARDE misses takes its links out of the gradable ones, not out of recall: compare ``planned_links``.
 
@@ -87,6 +104,7 @@ import rd1_capture_grade as g  # noqa: E402
 
 rl, cl = g.rl, g.cl
 import key_controls as kc  # noqa: E402  (eval/twin, on sys.path through rd1_capture_grade)
+import link_order_controls as loc  # noqa: E402
 
 SCHEMA = "fengarde.storyline-gate/1"
 PLAN = g.ROOT / "lab" / "windows" / "fblab-plan.json"
@@ -104,6 +122,9 @@ NETWORK_PLAN = {"stories": 3, "conns": 6, "rounds": 3}
 NETWORK_PLAN_SHA256 = "007f77c7699223cc82c73809f59582e3ee82c3b82870ee99e32a13a31e23686f"
 NETWORK_MARKERS = frozenset(f"FBLAB-N{i}" for i in range(1, NETWORK_PLAN["stories"] + 1))
 REAL_LABEL = "real recording, own lab, not independent"
+CLOUD_LABEL = "real recording, own cloud lab, not independent"
+#: The only labels a recording may describe itself with (owner decision 2026-12-24). Nothing here says "independent".
+LAB_LABELS = (REAL_LABEL, CLOUD_LABEL)
 #: The day the plans were fixed. A capture that started earlier never counts (owner decision 2026-12-23).
 PLAN_SINCE_MS = int(datetime(2026, 12, 23, tzinfo=timezone.utc).timestamp() * 1000)
 #: The twin's pre-registered ``key_shuffle`` seed (report.CAUSAL_SHUFFLE_SEED). Never chosen after looking at a result.
@@ -134,6 +155,15 @@ def planned_links() -> dict:
     n = NETWORK_PLAN
     return {"process_tree": sum(per[a] for a in plan_attacks().values()),
             BASIS: n["stories"] * n["conns"] * (n["rounds"] - 1)}
+
+
+def _label(said, name: str) -> str:
+    """The label a recording gives itself, one of ``LAB_LABELS``. Anything else refuses the whole run; the message
+    never repeats what the file said."""
+    if said not in LAB_LABELS:
+        raise ValueError(f"{name}: the recording's description must give its label, exactly "
+                         f"{' or '.join(repr(x) for x in LAB_LABELS)}: refusing to grade")
+    return said
 
 
 def _utc_ms(text) -> Optional[int]:
@@ -181,6 +211,8 @@ def load_process(folder: Path, index: int, machine: str) -> dict:
         # the old kit recorded no plan hash; an unreadable environment.json proves nothing of the kind
         "old_kit": (lambda e: bool(e) and not e.get("kit_plan_sha256"))(doc("environment.json", False)),
         "simulated": bool(env.get("simulated")),
+        # the Windows kit writes no label: its recordings are made on the owner's PC
+        "label": _label(env["label"], folder.name) if "label" in env else REAL_LABEL,
         "complete": (folder / "DONE.txt").is_file() and not (folder / "INCOMPLETE.txt").is_file(),
     }
     return cap
@@ -280,7 +312,10 @@ def load_network(folder: Path, index: int) -> dict:
                     continue
                 records.append({"cap": index, "line": len(records), "source_type": SENSOR_FILES[name], "rec": rec})
     truth, why = nt.read_truth(folder / TRUTH_FILE)
-    return {"index": index, "name": folder.name, "files": files, "records": records, "bad_lines": bad,
+    label = None   # a real network recording has no default: it may have been made on either machine
+    if truth is not None and (truth.recording_label is not None or not truth.simulated):
+        label = _label(truth.recording_label, folder.name)
+    return {"label": label, "index": index, "name": folder.name, "files": files, "records": records, "bad_lines": bad,
             "has_sums": bool(sums),
             "checksums_ok": bool(records) and all(
                 sums.get(n) == files.get(n) for n in (*SENSOR_FILES, TRUTH_FILE)),   # listed but gone is not ok either
@@ -446,6 +481,250 @@ def _shuffled(case: dict, seed: int) -> list:
     return kc.key_shuffle(case["alerts"], seed, lambda a, _k: scope[a["alert_id"]])[0]
 
 
+# ---------------------------------------------------------------------------
+# Order controls (mirror, swap, shift_1h): a failed one fails the recording
+# ---------------------------------------------------------------------------
+NOT_TESTABLE = "not testable"
+#: Owner decision 2026-12-24, fixed before the first recording: a ``failed`` order control makes the recording fail.
+#: ``not testable`` is a separate result and fails nothing. Never changed after a result has been seen.
+FAILED_ORDER_CONTROL_FAILS_GATE = True
+#: The key namespace that carries the links of a basis (ws8 links only these).
+KEY_NS = {"process_tree": "proc", BASIS: "flow"}
+RUNS = ("baseline", *loc.ORDER_CONTROLS)
+PAIR_KINDS = ("in_truth_order", "against_truth_order", "same_time", "without_time")
+#: What an ``ok`` of ``mirror`` / ``swap`` is worth on each basis.
+DIRECTION_EVIDENCE = {
+    "process_tree": "a key carries the direction, so mirror and swap can fail here",
+    BASIS: "NOT evidence for direction: the direction is the time order by construction, so mirror and swap follow it "
+           "whether or not it is right. An ok here is weak",
+}
+
+
+def _keyed(alert: dict, ns: str) -> bool:
+    return any(isinstance(k, dict) and k.get("ns") == ns for k in alert.get("causal_keys") or [])
+
+
+def _signs(alerts: list, items: list, truth: list, basis: str) -> dict:
+    """``{(cause, effect): 1, 0, -1 or None}`` for the gradable truth links: is the effect later, at the same time or
+    earlier than the cause? Read from the times of the alerts that carry the key, as ws8 reads them (integer ms, the
+    last version of an alert), never from a label ws8 put on a link. ``None``: one side has no such time."""
+    owned = cl.owner_items(items)
+    owner = cl.step_of_alert(owned)
+    last = {a.get("alert_id"): a.get("time") for a in alerts
+            if a.get("alert_id") in owner and _keyed(a, KEY_NS[basis])}
+    times: dict = defaultdict(list)
+    for aid, t in last.items():
+        if isinstance(t, int) and not isinstance(t, bool):
+            times[owner[aid]].append(t)
+    pick = max if basis in cl.SYMMETRIC_BASES else min   # network truth places a step at its latest alert
+    at = {step: pick(ts) for step, ts in times.items()}
+    alerted = {it["step"] for it in owned}
+    return {(lk["from"], lk["to"]): ((at[lk["to"]] > at[lk["from"]]) - (at[lk["to"]] < at[lk["from"]])
+                                     if lk["from"] in at and lk["to"] in at else None)
+            for lk in truth if lk["from"] in alerted and lk["to"] in alerted}
+
+
+def _drawn(links: list, items: list, pairs: dict, basis: str) -> dict:
+    """The truth pairs ws8 drew, in either direction: ``backwards`` (a link runs from effect to cause) and ``right``
+    (every link runs from cause to effect and none is ``conflict``)."""
+    index = cl.index_items(cl.owner_items(items))
+    out: dict = {}
+    for lk in links:
+        if lk.get("basis") != basis:
+            continue
+        fs = cl.endpoint_step(index, lk.get("from_event_id"), lk.get("from_ts_ms"))
+        ts = cl.endpoint_step(index, lk.get("to_event_id"), lk.get("to_ts_ms"))
+        for a, b in ((fs, ts), (ts, fs)):
+            if a != b and (a, b) in pairs:
+                d = out.setdefault((a, b), {"backwards": False, "right": True})
+                d["backwards"] |= fs == b
+                d["right"] &= cl.direction_ok(fs, ts, a, b, lk.get("order"))
+    return out
+
+
+def _wrong_pairs(drawn: dict, signs: dict, must_draw, directed: bool) -> int:
+    """Truth pairs that do not read what their alert times say, or that vanished. A time-less pair, and a tie on a basis
+    with no direction of its own, can read either way."""
+    wrong = 0
+    for pair in set(drawn) | set(must_draw):
+        d, sign = drawn.get(pair), signs.get(pair)
+        if d is None:
+            wrong += pair in must_draw
+        elif directed and d["backwards"]:
+            wrong += 1
+        elif sign is not None and (directed or sign):
+            wrong += d["right"] != (sign >= 0 if directed else sign > 0)
+    return wrong
+
+
+def _status(wrong: int, why_not_testable: str) -> dict:
+    if wrong:
+        return {"status": "failed", "wrong_pairs": wrong}
+    if why_not_testable:
+        return {"status": NOT_TESTABLE, "why": why_not_testable}
+    return {"status": "ok"}
+
+
+def _storyline_controls(name: str, case: dict, marker: str, correlate) -> dict:
+    """The three controls for one marker of one capture. ws8 sees the WHOLE capture, as in the gate's own run; only the
+    links ``_split`` gives this marker are graded. See "ORDER CONTROLS" above for the rule."""
+    basis = case["basis"]
+    directed = basis not in cl.SYMMETRIC_BASES
+
+    def part(alerts: list) -> dict:
+        parts: dict = defaultdict(lambda: {"items": [], "truth": [], "emitted": []})
+        _split({**case, "items": kc._items_with_keys(case["items"], alerts)}, correlate(alerts)[0], parts)
+        return parts[marker]
+
+    base = part(case["alerts"])
+    items, truth = base["items"], base["truth"]
+    signs = _signs(case["alerts"], items, truth, basis)
+    drawn = _drawn(base["emitted"], items, signs, basis)
+    movable = [pair for pair in signs if pair in drawn and signs[pair]]
+    nothing = "" if drawn else "no emitted link joins a truth pair"
+
+    keyed = [it for it in items if _keyed(it["alert"], KEY_NS[basis])]
+    swapped = movable[0] if movable else None
+    swap_alerts, swap_info = (loc.swap_step_times(case["alerts"], keyed, *swapped) if swapped
+                              else (case["alerts"], {}))
+    runs = {"baseline": case["alerts"], "mirror": loc.mirror_times(case["alerts"])[0], "swap": swap_alerts,
+            "shift_1h": loc.shift_times(case["alerts"])[0]}
+    wrong, direction, conflict, rates, grades, links, times = {}, {}, {}, {}, {}, {}, {}
+    for run, alerts in runs.items():
+        got = base if run == "baseline" else part(alerts)
+        now = kc._items_with_keys(items, alerts)
+        seen = _drawn(got["emitted"], now, signs, basis)
+        # without a key-carried direction, a swap also changes WHICH neighbours a chain joins: only the swapped pair
+        # itself has to stay
+        must = drawn if run != "swap" or directed else [p for p in (swapped,) if p in drawn]
+        times[run] = _signs(alerts, now, truth, basis)
+        wrong[run] = _wrong_pairs(seen, times[run], must, directed)
+        direction[run] = {"k": sum(d["right"] for d in seen.values()), "n": len(seen),
+                          "backwards": sum(d["backwards"] for d in seen.values())}
+        grades[run] = cl.grade_storyline(name, got["emitted"], truth, now)
+        links[run] = got["emitted"]
+        conflict[run] = loc.conflict_links(got["emitted"])
+        rates[run] = {m: grades[run][m]["value"] for m in ("precision", "recall")}
+
+    shift = loc.check_shift(grades["baseline"], grades["shift_1h"], links["baseline"], links["shift_1h"])
+    if not (shift["links_identical"] and shift["grades_identical"]):
+        wrong["shift_1h"] += 1
+    mirror_why = nothing or ("" if movable else "no linked truth pair has two different alert times")
+    # a swap that leaves the pair's own times in their old order has tested nothing, whatever ws8 then reads
+    swap_why = mirror_why or ("" if swapped and times["swap"].get(swapped) == -signs[swapped]
+                              else "the swap did not turn the order of the pair's times round")
+    counts = dict.fromkeys(PAIR_KINDS, 0)
+    for sign in signs.values():
+        counts[{1: "in_truth_order", -1: "against_truth_order", 0: "same_time", None: "without_time"}[sign]] += 1
+    return {
+        "basis": basis,
+        "gradable_pairs": counts,
+        "controls": {"mirror": _status(wrong["baseline"] + wrong["mirror"], mirror_why),
+                     "swap": _status(wrong["baseline"] + wrong["swap"], swap_why),
+                     "shift_1h": _status(wrong["baseline"] + wrong["shift_1h"], nothing)},
+        "direction": direction, "conflict": conflict, "precision_recall": rates,
+    }
+
+
+def _one_storyline(statuses: list) -> str:
+    """The runs or variants of one attack: any failure fails it; else one testable run is enough for ``ok``."""
+    return "failed" if "failed" in statuses else "ok" if "ok" in statuses else NOT_TESTABLE
+
+
+def _roll_up(statuses: list) -> dict:
+    """One basis: ``failed`` if any storyline failed; ``ok`` only if there is one and EVERY one is ok."""
+    n = Counter(statuses)
+    status = "failed" if n["failed"] else "ok" if n["ok"] and n["ok"] == len(statuses) else NOT_TESTABLE
+    return {"status": status, "storylines": {k: n[k] for k in ("ok", "failed", NOT_TESTABLE)}}
+
+
+def order_controls(cases: list, attacks: dict, correlate=None) -> dict:
+    """The order controls of every storyline and, per basis, their roll-up. ``storylines`` is per marker; the counts
+    under ``per_basis`` are over STORYLINES as the gate counts them (all runs or variants of one attack are one).
+    ``correlate`` is ``reconstructed_links.correlate`` unless a test hands in a broken linker."""
+    real = correlate or rl.correlate
+    done: dict = {}
+
+    def cached(alerts: list) -> tuple:
+        key = json.dumps(alerts, sort_keys=True)   # mirror and shift are the same run for every storyline
+        if key not in done:
+            done[key] = real(alerts)
+        return done[key]
+
+    stories: dict = {}
+    for index, case in enumerate(cases):
+        for marker in sorted({m for m, _why in case["marker"].values() if m is not None}):
+            name = marker if marker not in stories else f"{marker} (capture {index + 1})"
+            stories[name] = _storyline_controls(name, case, marker, cached)
+    planned = {"process_tree": [f"FBLAB-S: {a}" for a in sorted(set(attacks.values()))], BASIS: [NETWORK_ATTACK]}
+    per_basis: dict = {}
+    for basis, evidence in DIRECTION_EVIDENCE.items():
+        # every PLANNED storyline has a row: an attack that raised no alert at all reads "not testable", not nothing
+        counted: dict = {name: [] for name in planned[basis]}
+        for name, s in stories.items():
+            if s["basis"] == basis:
+                counted.setdefault(_counted_as(name.split(" ")[0], attacks), []).append(s)
+        rows = [s for group in counted.values() for s in group]
+        by_name = {n: {c: _one_storyline([s["controls"][c]["status"] for s in group]) for c in loc.ORDER_CONTROLS}
+                   for n, group in counted.items()}
+        per_basis[basis] = {
+            "note": evidence,
+            "controls": {c: _roll_up([v[c] for v in by_name.values()]) for c in loc.ORDER_CONTROLS},
+            "storylines": by_name,
+            "gradable_pairs": {k: sum(s["gradable_pairs"][k] for s in rows) for k in PAIR_KINDS},
+            "direction_correct": {r: {f: sum(s["direction"][r][f] for s in rows) for f in ("k", "n", "backwards")}
+                                  for r in RUNS},
+        }
+    return {
+        "in_gate_verdict": FAILED_ORDER_CONTROL_FAILS_GATE,
+        "direction_evidence_from": _direction_evidence(per_basis),
+        "per_basis": per_basis,
+        "storylines": stories,
+    }
+
+
+def _direction_evidence(per_basis: dict) -> list:
+    """The bases that are evidence for direction: a key carries it AND ``mirror`` AND ``swap`` read ``ok``."""
+    return [b for b, v in per_basis.items() if b not in cl.SYMMETRIC_BASES
+            and all(v["controls"][c]["status"] == "ok" for c in ("mirror", "swap"))]
+
+
+def apply_order_controls(gate: dict, res: dict) -> dict:
+    """The gate of a recording with its order controls. ``order_controls_not_testable`` names what could not be
+    tested; it changes nothing else. With ``FAILED_ORDER_CONTROL_FAILS_GATE`` a ``failed`` control is a gate failure,
+    the verdict is ``fail`` (also on too little data) and its basis is not claimable."""
+    untested = [f"{c} on {b}: {x['storylines'][NOT_TESTABLE]} of {sum(x['storylines'].values())} storylines"
+                for b, v in res["per_basis"].items() for c, x in v["controls"].items() if x["storylines"][NOT_TESTABLE]]
+    gate = {**gate, "order_controls_not_testable": untested}
+    if not FAILED_ORDER_CONTROL_FAILS_GATE:
+        return gate
+    bad = [f"order control {c} failed on {b}" for b, v in res["per_basis"].items()
+           for c, x in v["controls"].items() if x["status"] == "failed"]
+    hit = {b for b, v in res["per_basis"].items() if any(x["status"] == "failed" for x in v["controls"].values())}
+    return {**gate, "failures": gate["failures"] + bad,
+            "claimable_bases": [b for b in gate["claimable_bases"] if b not in hit],
+            "verdict": "fail" if bad else gate["verdict"]}
+
+
+def order_controls_text(res: dict) -> str:
+    """The order controls in plain words, for the terminal."""
+    lines = ["order controls (" + ("a failed one fails the recording; not testable is not a failure" if res["in_gate_verdict"]
+                                   else "reported, not part of the gate verdict") + "):"]
+    for basis, v in res["per_basis"].items():
+        states = ", ".join(f"{c} {x['status']}" for c, x in v["controls"].items())
+        lines.append(f"  {basis}: {states}. {v['note']}.")
+        pairs, seen = v["gradable_pairs"], v["direction_correct"]["baseline"]
+        lines.append(f"    truth pairs: {seen['k']} of {seen['n']} drawn ones right, {seen['backwards']} backwards; "
+                     f"{pairs['same_time']} at the same time, {pairs['against_truth_order']} with times against the "
+                     f"truth, {pairs['without_time']} without a time")
+        for name, c in v["storylines"].items():
+            if set(c.values()) != {"ok"}:
+                lines.append(f"    {name}: " + ", ".join(f"{k} {x}" for k, x in c.items()))
+    lines.append(f"  evidence that direction follows time and keys: "
+                 f"{', '.join(res['direction_evidence_from']) or 'none'}")
+    return "\n".join(lines)
+
+
 def grade_set(captures: list, networks: list) -> dict:
     """One set of captures through the split and the gate. ``grade`` decides which set counts."""
     attacks = plan_attacks()
@@ -455,11 +734,18 @@ def grade_set(captures: list, networks: list) -> dict:
     shuffled, _ = _grade(cases, [rl.correlate(_shuffled(c, SHUFFLE_SEED))[0] for c in cases])
     gate = cl.gate(_by_attack(results, attacks), _by_attack(shuffled, attacks))
     pooled = gate.pop("pooled")
+    controls = order_controls(cases, attacks)
     simulated = [c["meta"]["simulated"] for c in captures] + [
         n["truth"].simulated for n in networks if n["truth"] is not None]
+    said = {basis: label for basis, label in
+            [("process_tree", c["meta"]["label"]) for c in captures] + [(BASIS, n["label"]) for n in networks]
+            if label}
+    # two machines, two labels: each half keeps its own, neither is printed for both
+    real_label = (next(iter(said.values()), None) if len(set(said.values())) < 2
+                  else "; ".join(f"{basis}: {label}" for basis, label in said.items()))
     return {
         "schema": SCHEMA,
-        "label": None if not simulated else "simulated" if any(simulated) else REAL_LABEL,
+        "label": None if not simulated else "simulated" if any(simulated) else real_label,
         "kit_plan_sha256": g._sha256(PLAN),
         "planned_links": {b: {"planned": n, "gradable": pooled["per_basis"].get(b, {}).get("gradable", 0)}
                           for b, n in planned_links().items()},
@@ -482,7 +768,8 @@ def grade_set(captures: list, networks: list) -> dict:
             why for c in cases for m, why in c["marker"].values() if m is None).items())),
         "pooled": {**{k: pooled[k] for k in ("n_gradable", "n_predicted", "matched", "precision", "recall",
                                              "direction_accuracy", "coverage", "per_basis")}},
-        "gate": gate,
+        "gate": apply_order_controls(gate, controls),
+        "order_controls": controls,
     }
 
 
@@ -623,6 +910,9 @@ def main(argv: Optional[list] = None) -> int:
     print(f"{gate['verdict']} ({'; '.join(gate['reasons'] + gate['failures']) or 'ok'}); gradable {p['n_gradable']}, "
           f"precision {p['precision']['value']}, recall {p['recall']['value']}"
           f"{' [' + res['label'] + ']' if res['label'] else ''}")
+    print("order controls not testable (not a failure): "
+          f"{'; '.join(gate['order_controls_not_testable']) or 'none'}")
+    print(order_controls_text(res["order_controls"]))
     return 0
 
 
