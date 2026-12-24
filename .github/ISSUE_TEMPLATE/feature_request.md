@@ -12,6 +12,7 @@ detection rule, AI triage, multi-tenancy, RBAC, webhooks, the plugin
 interface, and the report/NIS2 generator are all real, shipped, in-scope
 subsystems today, not future milestones -- see CONTRIBUTING.md and the
 capability table in docs/guides/capabilities.md (or SSOT.md for the full authoritative status).
+AI triage is an optional helper: it runs, but its quality is not proven (all four models measured miss the bar).
 For a NEW LOG SOURCE, use the "Parser request" template instead.
 -->
 

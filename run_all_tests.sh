@@ -702,6 +702,9 @@ echo
 echo "== ws5 triage window-context experiment (protocol statistics, prompts, pinned cases, runner) =="; LAST_HEADER="== ws5 triage window-context experiment =="
 $PY eval/llm_triage/context/test_context_eval.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws5 triage unseen set (frozen hash, raw input replayed, leak and distance checks, one-run guard) =="; LAST_HEADER="== ws5 triage unseen set =="
+$PY eval/llm_triage/unseen/test_unseen_set.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws1 syslog UDP listener (v0.2) =="; LAST_HEADER="== ws1 syslog UDP listener (v0.2) =="
 $PY services/ws1-collectors/test_syslog_udp.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws1 syslog TCP listener (WP-1.2): RFC 6587 newline + octet-counting framing, partial reads, oversize reject, concurrency, shared dispatch =="; LAST_HEADER="== ws1 syslog TCP listener (WP-1.2): RFC 6587 newline + octet-counting framing, partial reads, oversize reject, concurrency, shared dispatch =="
