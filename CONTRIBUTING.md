@@ -303,20 +303,22 @@ signatures come from the Python standard library.
 **What is used at runtime.** The Python services need `redis` and, where they read YAML, `PyYAML`. WS-10 also needs
 `cryptography` (with `cffi` and `pycparser`). The console needs `react`, `react-dom` and two font packages.
 
-**How a dependency is chosen: proposed, not approved yet.** No criteria are in force today. The only written rule is to
-ask the maintainer before adding a heavy one ([docs/design/adr/README.md](docs/design/adr/README.md)). The proposal, for
-the owner to approve or change:
+**How a dependency is chosen.** These six rules apply to every new dependency; the owner approved them on 2026-12-24:
 
-1. **Needed.** The standard library or a package already in use cannot do it with reasonable effort. The pull request
-   says why.
-2. **Licence.** It may be shipped with Apache-2.0 software. No GPL or AGPL in the services or the console.
-3. **Maintained.** It had a release in the last 12 months or is clearly stable, and it has no known vulnerability
-   without a fix.
+1. **Needed.** The standard library or a package already in use cannot do the job. The pull request says why.
+2. **Licence.** It fits Apache-2.0. No GPL or AGPL.
+3. **Maintained.** It had a release in the last 12 months or is clearly stable, and it has no known open vulnerability.
 4. **Small.** The packages it brings along meet the same rules.
-5. **Pinned.** An exact version with hashes. Images and GitHub Actions by digest or commit. (The ready-made images
-   below do not meet this today.)
-6. **Tracked.** It is in `sbom.json`, in the audit in CI and in `.github/dependabot.yml`, or the pull request says which
-   of these does not cover it.
+5. **Pinned.** An exact version with hashes. Images and GitHub Actions by digest or commit.
+6. **Tracked.** It is covered by the SBOM (`sbom.json`), by the audit in CI and by Dependabot, or the pull request names
+   the gap.
+
+No automatic check enforces all six: the author and the reviewer of the pull request go through them. Before you add a
+heavy dependency, ask the maintainer first ([docs/design/adr/README.md](docs/design/adr/README.md)).
+
+What was in use before that date was **not** checked against the rules one by one. Known gaps, described below: the
+ready-made images and one GitHub Action are pinned by tag (rule 5), and the SBOM and the audit cover only the Python
+packages of the services (rule 6).
 
 **How it is obtained.**
 

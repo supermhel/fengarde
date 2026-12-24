@@ -97,9 +97,9 @@ entry is dated, so it is not false, but it is out of date (follow-up F7).
 
 ## 3. OSPS Baseline Level 2 (19 more requirements: 11 MET, 8 PARTIAL)
 
-**Update 2026-12-24 (roadmap E20).** The heading counts the snapshot of 2026-12-09. Since then SA-01.01, SA-02.01,
-SA-03.01 and VM-04.01 went from PARTIAL to MET, which makes 15 MET and 4 PARTIAL (BR-06.01, DO-06.01, LE-01.01,
-VM-01.01). Only these four rows and DO-06.01 were checked again; the other rows still show the snapshot.
+**Update 2026-12-24 (roadmap E20).** The heading counts the snapshot of 2026-12-09. Since then DO-06.01, SA-01.01,
+SA-02.01, SA-03.01 and VM-04.01 went from PARTIAL to MET, which makes 16 MET and 3 PARTIAL (BR-06.01, LE-01.01,
+VM-01.01). Only these five rows were checked again; the other rows of this section still show the snapshot.
 
 | ID | Requirement (paraphrased) | Status | Evidence | Path to yes, and who |
 |---|---|---|---|---|
@@ -108,7 +108,7 @@ VM-01.01). Only these four rows and DO-06.01 were checked again; the other rows 
 | OSPS-BR-04.01 | Each release carries a log of functional and security changes | MET | `CHANGELOG.md`, which has `### Security` sections; `changelog.d/` fragments with a `security` type (`changelog.d/README.md`, checked by `tools/changelog.py --check`); `docs/releases/`. | — |
 | OSPS-BR-05.01 | The build pulls dependencies with standard tooling | MET | pip with hash-pinned requirements, uv locks, npm with `package-lock.json`, Docker. | — |
 | OSPS-BR-06.01 | Each release is signed, or listed in a signed manifest of hashes | PARTIAL | v0.11.3, v0.12.0 and v0.13.0 are signed keyless with cosign, carry SLSA provenance, and verify with the documented tag-identity checks (`verify-release.yml` runs them as a consumer would). v0.11.2 is signed and has provenance, but as `release.yml@refs/heads/main` (a `workflow_dispatch` re-run), so the documented commands and `verify-release.yml` do not verify it as written. **v0.11.1 and v0.11.0 carry no signature or provenance** (Scorecard Signed-Releases warning; `SECURITY.md` discloses it). | The workflow already does this for every new release. Remaining work: mark the v0.11.0 and v0.11.1 release notes as "unsigned, superseded by v0.11.3", and the v0.11.2 notes as "signed with the main-branch identity, not verifiable with the documented commands, superseded by v0.11.3", so the gap is visible on the release page as well as in `SECURITY.md`. **Owner** (edits release notes). |
-| OSPS-DO-06.01 | Docs explain how dependencies are selected, obtained and tracked | PARTIAL | *Obtained and tracked* are documented: hash pinning, uv locks and Dependabot relocks (`CONTRIBUTING.md` "Dependabot relocks"), `pip-audit --strict` in CI, `sbom.json` freshness gate. *Selection* (which criteria a new dependency must meet) is not written down. **Update 2026-12-24:** `CONTRIBUTING.md` "Dependencies" now describes how dependencies are obtained and tracked today, and what no check in CI covers (licences, vulnerabilities in npm packages and images). It also holds six selection criteria, marked "proposed, not approved yet". | Approve or change the six criteria, then remove the mark: MET from then on. F3. **Owner.** |
+| OSPS-DO-06.01 | Docs explain how dependencies are selected, obtained and tracked | MET | *Obtained and tracked* are documented: hash pinning, uv locks and Dependabot relocks (`CONTRIBUTING.md` "Dependabot relocks"), `pip-audit --strict` in CI, `sbom.json` freshness gate. *Selection* (which criteria a new dependency must meet) is not written down. **Update 2026-12-24:** `CONTRIBUTING.md` "Dependencies" now describes how dependencies are obtained and tracked today, and what no check in CI covers (licences, vulnerabilities in npm packages and images). It also holds the six rules for choosing a new dependency, which the owner approved on 2026-12-24. No check enforces them, and the packages already in use were not checked against them one by one. | Apply the rules in the review of each new dependency. F3, done. |
 | OSPS-DO-07.01 | Docs explain how to build the software, with its dependencies | MET | `README.md` Quickstart, `CONTRIBUTING.md` "The zero-infra inner loop", `Makefile`, `pyproject.toml`, `docs/guides/deployment.md`. | — |
 | OSPS-GV-01.01 | Docs list the members with access to sensitive resources | MET | `MAINTAINERS.md` (one maintainer; no reviewers yet). `GOVERNANCE.md` states that AI sessions run `gh` with the owner's credentials. | — |
 | OSPS-GV-01.02 | Docs describe members' roles and responsibilities | MET | `GOVERNANCE.md` (roles table, contributor ladder, merge policy), `.github/CODEOWNERS`. | — |
@@ -133,7 +133,7 @@ Agent-doable. Each is a small PR of its own, none is in this one:
 - **F2** OSPS-QA-05.01: build the Pages demo console in a deploy workflow, and stop
   committing `docs/console/assets/`. Needs the owner's Pages setting switch.
 - **F3** OSPS-DO-06.01: a "Dependencies" section in `CONTRIBUTING.md` (the owner approves the
-  criteria). *Written 2026-12-24; open until the owner approves the criteria.*
+  criteria). *Done 2026-12-24, criteria approved the same day.*
 - **F4** OSPS-SA-01.01: `docs/security/actors-and-actions.md`. *Done 2026-12-24.*
 - **F5** OSPS-SA-02.01: an external-interface index, and a test that WS-3 routes match
   `contracts/triage-api.yaml`. *Done 2026-12-24 (`docs/security/external-interfaces.md`,
