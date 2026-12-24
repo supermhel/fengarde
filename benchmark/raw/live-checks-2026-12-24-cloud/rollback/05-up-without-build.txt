@@ -1,0 +1,30 @@
+
+### 08:11:23Z instead: git fetch --tags && git checkout <new release>
+fetch exit 0
+exit 0
+d44b158 Merge pull request #376 from supermhel/docs/claims-recorded-runs
+
+### 08:11:23Z guide step 3, second half, as written: up -d (no --build)
+ Container siem-provision Starting 
+ Container siem-dashboards Started 
+ Container infra-ws3-indexer-1 Started 
+ Container siem-provision Started 
+exit 0
+
+### 08:11:53Z which code is running?
+infra-ws1-collectors-1 infra-ws1-collectors Up 18 seconds (healthy)
+infra-ws10-sealer-1 infra-ws10-sealer Up 19 seconds (healthy)
+infra-ws2-normalization-1 infra-ws2-normalization Up 21 seconds (healthy)
+infra-ws3-indexer-1 infra-ws3-indexer Up 5 seconds (healthy)
+infra-ws4-detection-1 infra-ws4-detection Up 19 seconds (healthy)
+infra-ws5-ai-1 infra-ws5-ai Up 18 seconds (healthy)
+infra-ws6-inventory-1 infra-ws6-inventory Up 20 seconds (healthy)
+infra-ws7-dashboard-1 infra-ws7-dashboard Up 14 seconds (healthy)
+infra-ws8-correlation-1 infra-ws8-correlation Up 20 seconds (healthy)
+infra-ws9-resolver-1 infra-ws9-resolver Up 18 seconds (healthy)
+siem-bus redis:7-alpine Up 26 seconds (healthy)
+siem-dashboards opensearchproject/opensearch-dashboards:2.13.0 Up 5 seconds
+siem-store opensearchproject/opensearch:2.13.0 Up 26 seconds (healthy)
+ws3 image: sha256:8a133addfb566dddecb3aa79d23b240baee74bf35c096015429a6dcb614a8fa0 created 2026-12-24T08:11:25.280460192Z
+ws6 store has the MAC rewrite: 0
+checkout has the MAC rewrite: 2
