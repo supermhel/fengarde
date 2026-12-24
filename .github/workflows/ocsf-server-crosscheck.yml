@@ -1,0 +1,72 @@
+name: OCSF server cross-check (nightly)
+
+# WP4 of docs/design/proposals/2026-12-ocsf-conformance.md. tools/test_ocsf_strict.py is FENGARDE's own reading of
+# OCSF 1.10.0. This job sends the same events to the official validator (github.com/ocsf/ocsf-server) on the same
+# vendored schema and fails when the two disagree about any event. While the gate counts errors (count mode), errors
+# that both find do not fail the job; WP7 adds --require-zero.
+#
+# No server image is published, so it is built here: source at SERVER_COMMIT, base image at BASE_IMAGE's digest. Its
+# Dockerfile also runs `apk upgrade` and fetches hex packages (locked in mix.lock), so the layers are not
+# byte-for-byte repeatable. To move to a newer server, change both pins together and read its validator2.ex.
+on:
+  schedule:
+    - cron: "41 4 * * *"  # 04:41 UTC daily, off the hour and away from the other nightlies
+  workflow_dispatch: {}
+  pull_request:
+    paths:
+      - "services/ws2-normalization/parsers/**"
+      - "contracts/**"
+      - "tools/ocsf_server_crosscheck.py"
+      - "tools/ocsf_schema_pin.py"
+      - "tools/test_ocsf_strict.py"
+      - ".github/workflows/ocsf-server-crosscheck.yml"
+
+permissions:
+  contents: read
+
+# A new push to a PR cancels that PR's older run; nightly and manual runs are never cancelled.
+concurrency:
+  group: ocsf-server-crosscheck-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ocsf-server-crosscheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SERVER_COMMIT: b573f347f5cf2595a3f9ccc529e389458fe6407d  # 4.6.2, main on 2026-11-03
+      BASE_IMAGE: elixir:1.19.7-alpine@sha256:27ddc8d670904cba2455993cdf56b771f632a6bf0bb2a00b29ee1b862682c55f  # multi-arch index, 2026-12-24
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          repository: ocsf/ocsf-server
+          ref: ${{ env.SERVER_COMMIT }}
+          path: ocsf-server
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install deps
+        run: pip install --require-hashes -r .github/ci-requirements/yaml.txt
+      - name: Build the official server
+        run: docker build --build-arg "elixir_image=$BASE_IMAGE" -t ocsf-server ocsf-server
+      - name: Start it on the vendored schema
+        run: |
+          python tools/ocsf_server_crosscheck.py --write-schema "$RUNNER_TEMP/schema.json"
+          docker run -d --name ocsf-server -p 127.0.0.1:8080:8080 \
+            -v "$RUNNER_TEMP/schema.json:/schema.json:ro" -e SCHEMA_FILE=/schema.json ocsf-server
+      - name: Compare the two validators
+        run: python tools/ocsf_server_crosscheck.py --url http://127.0.0.1:8080 --out "$RUNNER_TEMP/crosscheck.json"
+      - name: Server log
+        if: failure()
+        run: docker logs --tail 100 ocsf-server
+      - name: Upload the comparison
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ocsf-server-crosscheck
+          path: ${{ runner.temp }}/crosscheck.json
+          if-no-files-found: ignore

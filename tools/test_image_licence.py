@@ -30,6 +30,11 @@ EXEMPT = {
     "tools/fuzz/oss-fuzz/Dockerfile": "build environment for Google's OSS-Fuzz: this project publishes and releases no "
                                       "image from it, and it clones the whole repository, LICENSE included",
 }
+# (workflow, build context) of images that are not FENGARDE's, each with the reason. Other builds there are still checked.
+EXEMPT_BUILDS = {
+    (".github/workflows/ocsf-server-crosscheck.yml", "ocsf-server"): "the official OCSF validator, built from its own "
+                                                                     "repository for that job only and never published",
+}
 
 
 def tree_files(root: Path) -> list[str]:
@@ -202,6 +207,8 @@ def check_contexts(root: Path) -> tuple[int, int, list[str]]:
                                  "so COPY LICENSE would not find the file")
         elif name.startswith(".github/workflows/") and name.endswith((".yml", ".yaml")):
             for what, at_root in workflow_builds(path.read_text(encoding="utf-8")):
+                if (name, what.split()[-1]) in EXEMPT_BUILDS:
+                    continue
                 direct += 1
                 if not at_root:
                     fails.append(f"{name}: keep the build context the repository root (`.` as the last word, no cd): {what}")
@@ -259,6 +266,16 @@ def controls() -> list[str]:
     }
     fails += [f"control workflow {body!r} gave {step(body)}" for body, expected in workflows.items() if step(body) != expected]
 
+    with tempfile.TemporaryDirectory() as tmp:  # an exemption covers one context in one workflow, nothing next to it
+        for (workflow, context), _reason in EXEMPT_BUILDS.items():
+            for name, folder, count in ((workflow, context, 0), (workflow, "services/x", 1), (".github/workflows/x.yml", context, 1)):
+                path = Path(tmp) / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f"jobs:\n  j:\n    steps:\n      - run: docker build -t x {folder}\n", encoding="utf-8")
+                if len(found := check_contexts(Path(tmp))[2]) != count:
+                    fails.append(f"control 'exempt build' {name} {folder} gave {found}")
+                path.unlink()
+
     with tempfile.TemporaryDirectory() as tmp:  # a new service with a bare Dockerfile, then an ignore file of its own
         service = Path(tmp) / "services" / "ws99-new"
         service.mkdir(parents=True)
@@ -292,7 +309,7 @@ def main() -> int:
         return 1
     print(f"[OK] image licence: {len(checked)} Dockerfiles set {LABEL_KEY}={SPDX} and copy LICENSE to {DEST} "
           f"(read, not built); {composed} compose and {direct} workflow builds start at the repository root; "
-          f"exempt: {', '.join(EXEMPT)}")
+          f"exempt: {', '.join([*EXEMPT, *(f'{context} in {workflow}' for workflow, context in EXEMPT_BUILDS)])}")
     return 0
 
 

@@ -43,6 +43,7 @@ $PY tools/test_ocsf_profile.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== S6b: strict OCSF 1.10.0 in count mode (errors per parser may not rise, 99 needs activity_name) + the nightly server cross-check can fail =="; LAST_HEADER="== S6b: strict OCSF, count mode =="
 $PY tools/test_ocsf_strict.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_ocsf_server_crosscheck.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== R1: claim register (docs/claims.yml -> docs/CLAIMS.md) + README/page/rules count agreement =="; LAST_HEADER="== R1: claim register + count agreement =="
 $PY tools/claims.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
