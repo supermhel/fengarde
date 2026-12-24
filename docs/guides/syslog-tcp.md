@@ -86,7 +86,10 @@ must not be able to pick any date. A timestamp outside that window is still reco
 
 Tested with lines in this format through the TCP listener's framing code and WS-2 in process
 (`services/ws2-normalization/test_rfc5424.py`), **not with a running syslog-ng** and not on the compose stack.
-`ruggedcom_ros` reads RFC 3164 and header-less lines only.
+`ruggedcom_ros` reads such a line too when APP is nil (`-`): the ROS documents describe RFC 3164 only, so this is
+the case of a relay that re-frames the message. A line with a program name, or with an RFC 3164 header left inside
+MSG, is not read as ROS. Lines passed on by a
+relay that fills in APP-NAME itself were not tried. Tested with synthetic lines, with no ROS device and no relay.
 
 ## Verified against the compose stack
 

@@ -186,6 +186,70 @@ class TestFraming(_Base):
         self.assertEqual(ev["siem"]["ingest_id"], "ros-1")
 
 
+HDR5424 = "<190>1 2026-12-15T10:00:00Z rsg-cell2 - - - - "   # a relay's RFC 5424 re-framing, nil APP-NAME
+
+
+class TestRfc5424(_Base):
+
+    def test_every_mapped_kind_reads_like_the_rfc3164_line(self):
+        messages = [
+            "Console user 'tech1' logged in with admin level",
+            "SSH user 'tech1' logged in with guest level 198.51.100.7",
+            "SSH user tech1 (pub id 3 fingerprint:aa:bb) logged in with operator access 198.51.100.7",
+            "Failed SSH user 'tech1' login attempt 198.51.100.7",
+            "Console user 'tech1', cmd: Logged out",
+            "SSH user 'tech1' logged out (IP:198.51.100.7).",
+            "HTTPS user 'tech1' (198.51.100.7) Passwords Guest Password - MODIFIED.",
+            "SSH user tech1 198.51.100.7, Passwords Guest Username, old: visitor, new: - MODIFIED.",
+        ]
+        meta = {"ingest_id": "i-1", "trace_id": "t-1", "received_at": 1_790_000_000.0}
+        for message in messages:
+            new, old = _parse(HDR5424 + PFX + message, meta), _parse(HDR + PFX + message, meta)
+            self.assertIsNotNone(old, message)
+            self.assertIsNotNone(new, message)
+            self.assertEqual(validate(new), [], message)
+            self.assertEqual(new, old, message)
+
+    def test_header_variants(self):
+        body = "Failed SSH user 'tech1' login attempt 198.51.100.7"
+        for head in ('<190>1 2026-12-15T10:00:00.123+01:00 rsg-cell2 - - - [a@1 k="v \\] x"] ',
+                     "<190>1 - rsg-cell2 - 7 ID1 - \ufeff", "  " + HDR5424):
+            ev = self.assertEvent(head + body, 3002, 4, "Failure", "tech1", "198.51.100.7")
+            self.assertEqual((ev["unmapped"]["siemens"]["device"], ev["unmapped"]["siemens"]["facility"]),
+                             ("rsg-cell2", 23), head)
+
+    def test_extra_blanks_before_msg_keep_the_ros_prefix(self):
+        ev = _parse(HDR5424 + "  " + PFX + "Console user 'tech1' logged in with admin level")
+        self.assertEqual(ev["unmapped"]["siemens"]["ros_level"], "INFO")
+
+    def test_nil_host_takes_meta_host(self):
+        line = "<134>1 - - - - - - " + "Console user 'tech1' logged in with admin level"
+        ev = self.assertEvent(line, 3002, 1, "Success", "tech1", meta={"host": "sw9"})
+        self.assertEqual((ev["unmapped"]["siemens"]["device"], ev["unmapped"]["siemens"]["facility"]), ("sw9", 16))
+        self.assertNotIn("dst_endpoint", self.assertEvent(line, 3002, 1, "Success", "tech1"))
+
+    def test_event_time_is_receipt_time_not_the_header(self):
+        ev = _parse("<190>1 2001-01-01T00:00:00Z sw1 - - - - Console user 'a' logged in with admin level",
+                    {"received_at": 1_790_000_000.0})
+        self.assertEqual(ev["time"], 1_790_000_000_000)
+
+    def test_what_is_not_read(self):
+        body = "Failed SSH user 'tech1' login attempt 198.51.100.7"
+        for line in ("<190>1 - app01 myapp - - - " + body,              # a named program is another product
+                     "<190>1 - sw1 ruggedcom - - - " + body,
+                     "<190>1 - sw1 - - - [a@1 k=\"" + body + "\"] up",    # structured data is never the message
+                     "<190>1 - sw1 - - - - note: " + body,               # the template starts MSG
+                     HDR5424 + HDR + body,                               # an RFC 3164 header left inside MSG
+                     "<190>1 - sw1 - - - " + body,                       # a header field is missing
+                     "<190>2 - sw1 - - - - " + body):                    # not version 1
+            self.assertIsNone(_parse(line), line)
+
+    def test_routing(self):
+        body = "Failed SSH user 'sshd[1' login attempt 198.51.100.7"
+        self.assertEqual(_routed(HDR5424 + body), "ruggedcom_ros")
+        self.assertEqual(_routed("<190>1 - app01 myapp - - - " + body), "generic_syslog")
+
+
 class TestRejects(unittest.TestCase):
 
     def test_malformed_and_partial(self):
