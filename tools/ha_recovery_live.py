@@ -124,9 +124,9 @@ def verdict(run: dict) -> tuple[list[str], dict]:
                 bad.append(f"no {what} were acknowledged between the failover and the restart: nothing was tested")
     n["bus_events_lost"] = check([i for i in ids if not topics["raw.events"].get(keys[i])],
                                  "acknowledged raw events are gone from the bus")
-    for name, what, topic in (("normalized_lost", "events never normalized (ws2)", "normalized.events"),
-                              ("ai_lost", "alerts without a triage result (ws5)", "ai.results"),
-                              ("sealed_lost", "events without a seal receipt (ws10)", "seal.receipts")):
+    for name, what, topic in (("normalized_lost", "events missing in normalized.events (ws2)", "normalized.events"),
+                              ("ai_lost", "alerts missing in ai.results (ws5)", "ai.results"),
+                              ("sealed_lost", "events missing in seal.receipts (ws10)", "seal.receipts")):
         n[name] = check([i for i in ids if not topics[topic].get(keys[i])], what)
     n["alerts_lost"] = check([i for i in ids if not seen["alerts"].get(alert_of[i])], "alerts missing on the bus (ws4)")
     n["events_unstored"] = check([i for i in ids if not store["events"].get(i)], "events not in OpenSearch (ws3)")
@@ -135,10 +135,10 @@ def verdict(run: dict) -> tuple[list[str], dict]:
     n["stored_twice"] = check([d for kind in ("events", "alerts", "incidents") for d, c in store[kind].items() if c > 1],
                               "documents stored twice")
     n["entities_lost"] = check([u["ip"] for u in units if not seen["entities"].get(u["ip"])],
-                               "source addresses never resolved to an entity (ws9)")
+                               "source addresses missing in entity.updates (ws9)")
     incidents = {u["ip"]: seen["incidents"].get(u["ip"], {}) for u in units}
     n["incidents_lost"] = check([ip for ip, found in incidents.items() if max(found.values(), default=0) < 2],
-                                "attacks without an incident that holds both alerts (ws8)")
+                                "attacks without an incident on the bus that holds both alerts (ws8)")
     n["incidents_doubled"] = check([ip for ip, found in incidents.items() if len(found) > 1],
                                    "attacks split over more than one incident (ws8)")
     n["incidents_unstored"] = check([i for found in incidents.values() for i in found if not store["incidents"].get(i)],
@@ -174,9 +174,9 @@ def verdict(run: dict) -> tuple[list[str], dict]:
     n["wrong_address"] = check(wrong_ip, "devices with an outdated current address (ws6)")
     n["intervals_lost"] = check(lost_interval, "address intervals missing in the inventory (ws6)")
     n["intervals_doubled"] = check(extra_interval, "devices with a doubled address interval (ws6)")
-    n["announcements_lost"] = check(not_announced, "new devices never announced (ws6)")
+    n["announcements_lost"] = check(not_announced, "new devices without a notification on the bus (ws6)")
     n["announcements_doubled"] = check(twice_announced, "new devices announced twice (ws6)")
-    n["device_alerts_lost"] = check(no_alert, "new devices without an alert")
+    n["device_alerts_lost"] = check(no_alert, "new devices without an alert on the bus")
     n["device_alerts_doubled"] = check(two_alerts, "new devices with two different alerts")
 
     n["direct_lost"] = check(seen["direct_lost"], "acknowledged sampler writes are gone")
@@ -351,6 +351,20 @@ def _traffic_flows(for_s: float, wait_s: float) -> bool:
     return False
 
 
+def _settled_health(services: list[str], wait_s: float) -> dict[str, dict]:
+    """Each service's container state, once all are healthy or after `wait_s`."""
+    end = time.monotonic() + wait_s
+    while True:
+        out = {}
+        for service in services:
+            status, health = _inspect(container(service), "{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}"
+                                                          "{{else}}none{{end}}").split()
+            out[service] = {"status": status, "health": health}
+        if time.monotonic() >= end or all(s["health"] in ("healthy", "none") for s in out.values()):
+            return out
+        time.sleep(2)
+
+
 def round_(scenario: str, before_s: float, after_s: float) -> dict:
     tag, slot = f"har{int(time.time())}", int(time.time() // 60) & 0xFFFFFF
     services = [s for s in SERVICES if cft.sh("docker", "inspect", container(s)).returncode == 0]
@@ -402,13 +416,13 @@ def round_(scenario: str, before_s: float, after_s: float) -> dict:
     drain = 420 if scenario == "stack-restart" else 200
     got = _exec_json(PROBE, "python", "/probe.py", "collect", "--tag", tag, "--slot", str(slot), "--drain-s", str(drain),
                      timeout=drain + 200)
+    # An outage makes a container unhealthy after three failed checks, 20 s apart; it needs one good check to recover.
+    health = _settled_health(services, 60)
     mac_prefix = probe.device_mac(slot, 0)[:11]
     run = {"scenario": scenario, "tag": tag, "slot": slot, "marks": marks, "promotion_s": promotion, **got,
            "syslog_sent": syslog.sent, "inventory": _exec_json(container("ws6-inventory"), "python", "-c",
                                                                READ_INVENTORY, mac_prefix + "%"),
-           "services": {s: {"status": _inspect(container(s), "{{.State.Status}}"),
-                            "health": _inspect(container(s), "{{if .State.Health}}{{.State.Health.Status}}{{else}}none"
-                                                             "{{end}}")} for s in services}}
+           "services": health}
     changes = got["ledger"]["changes"]
     run["outages"] = {"kill": outage(changes, killed)}
     if "restart" in marks:
