@@ -579,6 +579,8 @@ $PY services/ws2-normalization/test_syslog_udp_routing.py || { fail=1; FAILED="$
 $PY services/ws2-normalization/test_siemens_syslog_e2e.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws2 RFC 5424 syslog headers (shared reader; same brute-force alert as RFC 3164) =="; LAST_HEADER="== ws2 RFC 5424 syslog headers =="
 $PY services/ws2-normalization/test_rfc5424.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws2 event time without a year or a readable date (RFC 3164 over New Year, 29 February; receipt time, never the parser's clock) =="; LAST_HEADER="== ws2 event time without a year or a readable date =="
+$PY services/ws2-normalization/test_syslog_new_year.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== M4.5 parser plugin discovery (entry points, additive, collision-safe) =="; LAST_HEADER="== M4.5 parser plugin discovery (entry points, additive, collision-safe) =="
 $PY services/ws2-normalization/parsers/test_plugins.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
