@@ -34,7 +34,7 @@ def check(cond, msg):
 
 
 def ev(op, pid, ts, *, host="WKS-1", ppid=None, image=r"c:\x\a.exe", parent_image=None, tenant="t1", auth=None,
-       iid=None, ip=None, method="token"):
+       iid=None, ip=None, method="token", source=None):
     lin = {"family": "win_security", "op": op, "host": host, "pid": pid, "ts_ms": ts, "image": image}
     if ppid is not None:
         lin["ppid"] = ppid
@@ -45,6 +45,8 @@ def ev(op, pid, ts, *, host="WKS-1", ppid=None, image=r"c:\x\a.exe", parent_imag
         siem["sender"] = {"auth": {"method": method, "id": auth}}
     elif ip:
         siem["sender"] = {"ip": ip}                         # a token-less sender: only its peer address is known
+    elif source:
+        siem["sender"] = {"source": source}                 # a token-less sender: only a label it chose itself
     return {"time": ts, "siem": siem}
 
 
@@ -1350,13 +1352,210 @@ def reserved_drop_cases() -> None:
           f"99 of 100 hosts reserved, 4 dropped-host entries: 3 stay reserved: {got} {consistent(tr)}")
 
 
+def arrival_order_cases() -> None:
+    """What a verified sender keeps against token-less ones depends on its size and on who arrives first: up to its
+    reservation, or an equal part of the unreserved slots, always; past that only the hosts it already holds."""
+    svc = r"c:\windows\system32\services.exe"
+
+    def links(order, mine, reserved, max_hosts, crowd):
+        """(A's hosts held, A's links to parents from before) for ``mine`` hosts of A and ``crowd`` addresses."""
+        tr = L.LineageTracker(max_hosts=max_hosts, reserved=reserved)
+
+        def ship(i):
+            warm(tr, host=f"A{i}", auth="A")
+            tr.observe(ev("start", 600, T0, host=f"A{i}", auth="A", image=svc))
+
+        def flood(k):
+            tr.observe(ev("start", 1, T0 + k, host=f"F{k}", ip=addr(k)))
+
+        if order == "mixed":
+            for k in range(crowd):
+                flood(k)
+                if k < mine:
+                    ship(k)
+        else:
+            for step, n in ((ship, mine), (flood, crowd)) if order == "A first" else ((flood, crowd), (ship, mine)):
+                for i in range(n):
+                    step(i)
+        held, linked = _held_by(tr).get("A"), 0
+        for i in range(mine):
+            kid = ev("start", 700, T0 + 120 * S, host=f"A{i}", auth="A", ppid=600, parent_image=svc)
+            tr.observe(kid)
+            linked += len(chain(tr, kid)) == 1
+        check(consistent(tr) == "", f"{order}, {mine} hosts, {reserved or 'nothing reserved'}: {consistent(tr)}")
+        return held, linked
+
+    for order in ("A first", "addresses first", "mixed"):
+        late = order != "A first"                               # e.g. after a ws4 restart
+        for mine, reserved, want in (
+                (50, "", (50, 50)),                             # an equal part (1/2 of 100): safe in every order
+                (51, "", (50, 0) if late else (51, 51)),        # one more: its hosts push each other out in turn
+                (80, "", (50, 0) if late else (80, 80)),
+                (75, "t1/A=50", (75, 75)),                      # its reservation and half of the other 50
+                (76, "t1/A=50", (75, 0) if late else (76, 76)),
+                (80, "t1/A=80", (80, 80))):
+            got = links(order, mine, reserved, 100, 300)
+            check(got == want, f"{order}, A has {mine} of 100 hosts, {reserved or 'nothing reserved'}: {got}, not {want}")
+    # the numbers in SECURITY.md section 13, at the default caps
+    for reserved, want in (("", (5000, 0)), ("t1/A=8000", (8000, 8000))):
+        got = links("addresses first", 8000, reserved, L.MAX_HOSTS, 10_000)
+        check(got == want, f"10 000 addresses first, A has 8 000 hosts, {reserved or 'nothing reserved'}: {got}")
+
+    # The dropped-host table the same way: 20 of 32 entries, token-less entries first or after.
+    a = ("t1", "auth", '["token","A"]')
+    for first, reserved, kept in ((True, "", 16), (False, "", 20), (True, "t1/A=80", 20)):
+        tr = L.LineageTracker(max_hosts=100, drop_cap=32, reserved=reserved)
+        for d in [*range(100, 200), *range(20)] if first else [*range(20), *range(100, 200)]:
+            tr._remember_drop(d, 1, a if d < 100 else ("t1", "ip", addr(d)))
+        check(len(_drops_of(tr, a)) == kept, f"dropped hosts, token-less first={first}, {reserved or 'nothing reserved'}: "
+                                             f"{len(_drops_of(tr, a))} of 20 kept, not {kept}")
+
+
+def tokenless_loss_cases() -> None:
+    """A verified sender that fills the table first leaves a token-less forwarder without links. That is new with the two
+    levels (it had 30/30 before), so every host lost that way is counted, and ws4 says so once per period."""
+    svc = r"c:\windows\system32\services.exe"
+    # Token-less slots held when A comes. W sends two records for each of its 30 hosts, then one more for each. With no
+    # slot, all 90 records are refused. With ten, W gets one of them and each of its hosts pushes out the one before
+    # (30, then 30 again): nothing is refused, so the refusals alone would not show it.
+    for before, refused, lost in ((0, 90, 90), (10, 0, 60)):
+        tr = L.LineageTracker(max_hosts=100)
+        for k in range(before):
+            tr.observe(ev("start", 1, T0 - 130 * S + k, host=f"F{k}", ip=addr(k)))
+        for i in range(100):
+            tr.observe(ev("start", 1, T0 - 125 * S + i, host=f"A{i}", auth="A"))
+        start = tr.metrics()
+        check(start["tokenless_hosts"] == before and start["tokenless_lost_total"] == 0,
+              f"{before} token-less slots are left, none lost: {start['tokenless_hosts']} {start['tokenless_lost_total']}")
+        for i in range(30):
+            tr.observe(ev("start", 9999, T0 - 120 * S, host=f"W{i}", ip="198.51.100.7"))
+            tr.observe(ev("start", 600, T0, host=f"W{i}", ip="198.51.100.7", image=svc))
+        linked = 0
+        for i in range(30):
+            kid = ev("start", 700, T0 + 120 * S, host=f"W{i}", ip="198.51.100.7", ppid=600, parent_image=svc)
+            tr.observe(kid)
+            linked += len(chain(tr, kid)) == 1
+        m = tr.metrics()
+        check(linked == 0 and m["tokenless_refused_total"] == refused and m["tokenless_lost_total"] == lost
+              and _held_by(tr).get("A") == 100 - before,
+              f"a late token-less forwarder, {before} slots: {linked}/30 links, refused {m['tokenless_refused_total']}, "
+              f"lost {m['tokenless_lost_total']}, {_held_by(tr)}")
+
+    tr = L.LineageTracker()
+    for i in range(3):
+        for pid in (1, 2):
+            tr.observe(ev("start", pid, T0, host=f"W{i}", ip="198.51.100.7"))
+    check(tr.metrics()["tokenless_hosts"] == 3, f"slots are counted, not addresses or lifetimes: {tr.metrics()['tokenless_hosts']}")
+
+    # counted as well: a slot a verified sender takes (its first one too), and the memory guard. Not counted: no verified
+    # sender anywhere.
+    tr = L.LineageTracker(max_hosts=4)
+    for k in range(9):
+        tr.observe(ev("start", 1, T0 + k, host=f"F{k}", ip=addr(k)))
+    check(tr.stats["evicted_hosts_total"] == 5 and tr.stats["tokenless_lost_total"] == 0, "no token: nothing is counted")
+    for i in range(3):
+        tr.observe(ev("start", 1, T0 + S + i, host=f"A{i}", auth="A"))
+    check(_held_by(tr) == {"-": 2, "A": 2} and tr.stats["tokenless_lost_total"] == 2,
+          f"two slots taken, then A gives up its own: {_held_by(tr)} {tr.stats['tokenless_lost_total']}")
+    tr = L.LineageTracker(max_lifetimes=20)
+    for i in range(18):
+        tr.observe(ev("start", 1 + i, T0 + i, host="A", auth="A"))
+    for pid in range(1, 4):
+        tr.observe(ev("start", pid, T0 + pid, host="F", ip="192.0.2.1"))
+    check(_held_by(tr) == {"A": 1} and tr.stats["tokenless_lost_total"] == 1,
+          f"the memory guard counts too: {_held_by(tr)} {tr.stats['tokenless_lost_total']}")
+
+    # one line at most per period, with the number lost since the last one, and nothing a sender wrote
+    import contextlib  # noqa: PLC0415
+    import io  # noqa: PLC0415
+    from unittest import mock  # noqa: PLC0415
+    import main as ws4  # noqa: PLC0415
+    det = ws4.Detector(plugin_rule_dirs=[])
+    det.lineage = L.LineageTracker(max_hosts=2)
+    clock, out, n = [1000.0], io.StringIO(), 0
+
+    def send(count, **who):
+        nonlocal n
+        for _ in range(count):
+            n += 1
+            det.process(ev("start", 1, T0 + n, host=f"secret{n}", **who))
+
+    def lines():
+        got = [json.loads(x) for x in out.getvalue().splitlines() if "pushed out while verified senders" in x]
+        return [(x["level"], x["lost"], x["tokenless_hosts"], x["hosts"]) for x in got]
+
+    with mock.patch.object(ws4.time, "monotonic", lambda: clock[0]), contextlib.redirect_stdout(out):
+        send(5, ip="192.0.2.1")
+        check(lines() == [], f"no verified sender, no line: {lines()}")
+        send(2, auth="A")
+        check(lines() == [("warn", 1, 1, 2)], f"the first loss is logged at once: {lines()}")
+        send(50, ip="192.0.2.1")
+        clock[0] += ws4.LINEAGE_LOSS_LOG_S - 1
+        send(1, ip="192.0.2.1")
+        check(len(lines()) == 1, f"no second line within the period: {lines()}")
+        clock[0] += 1
+        det.process({"time": T0})                                  # any event: the losses may have ended by now
+        check(lines()[1:] == [("warn", 51, 1, 2)], f"after it, one line with all since the last: {lines()}")
+        clock[0] += 10 * ws4.LINEAGE_LOSS_LOG_S
+        det.process({"time": T0})
+        check(len(lines()) == 2, f"nothing lost since, no line: {lines()}")
+    check("secret" not in out.getvalue() and "192.0.2.1" not in out.getvalue(), "no host name or address in the line")
+    check(det.metrics().get("lineage_tokenless_lost_total") == 52, "and ws4 exports the count")
+
+
+def identity_and_unit_cases() -> None:
+    """Which senders count as verified, whose reservation it is, and what the memory guard compares (each case fails when
+    only its own line is broken; the outside review of this change found them untested)."""
+    # A source label is chosen by the sender itself: it is token-less, in both tables.
+    tr = L.LineageTracker(max_hosts=4, drop_cap=4)
+    for i in range(4):
+        tr.observe(ev("start", 1, T0 + i, host=f"A{i}", auth="A"))
+    for i in range(20):
+        tr.observe(ev("start", 1, T0 + S + i, host=f"L{i}", source=f"label{i}"))
+    check(_held_by(tr) == {"A": 4} and tr.stats["tokenless_refused_total"] == 20,
+          f"labels take no slot from a verified sender: {_held_by(tr)} {tr.stats['tokenless_refused_total']}")
+    tr = L.LineageTracker(max_hosts=6)
+    for i in range(20):
+        tr.observe(ev("start", 1, T0 + i, host=f"L{i}", source=f"label{i}"))
+        tr.observe(ev("start", 1, T0 + i, host=f"A{i}", auth="A"))
+    check(_held_by(tr) == {"A": 3, "-": 3} and consistent(tr) == "", f"all labels are one sender: {_held_by(tr)} {consistent(tr)}")
+    a = ("t1", "auth", '["token","A"]')
+    tr = L.LineageTracker(drop_cap=4)
+    for i in range(4):
+        tr._remember_drop(i, 1, a)
+    for i in range(20):
+        tr._remember_drop(100 + i, 1, ("t1", "source", f"label{i}"))
+    check(_drops_of(tr, a) == {0, 1, 2, 3}, f"labels push out no dropped host of a verified sender: {sorted(tr._dropped)}")
+
+    # A reservation names a token: a client certificate with the same id does not get it.
+    for method, want in (("token", 60), ("mtls", 50)):
+        tr = L.LineageTracker(max_hosts=100, reserved="t1/M=60")
+        for i in range(200):
+            tr.observe(ev("start", 1, T0 + i, host=f"M{i}", auth="M", method=method))
+            tr.observe(ev("start", 1, T0 + i, host=f"B{i}", auth="B"))
+        got = _held_by(tr)
+        check(got["M"] >= want if method == "token" else got == {"M": 50, "B": 50}, f"M=60 reserved, M is a {method}: {got}")
+        check(tr.metrics()["reserved_unseen"] == (method == "mtls"), f"the reservation is seen only for the token: {method}")
+
+    # The memory guard compares lifetimes, not hosts: 2 token-less hosts with 60 go before 3 verified ones with 30.
+    tr = L.LineageTracker(max_lifetimes=100)
+    for h, count, who in [(f"F{i}", 30, {"ip": addr(i)}) for i in range(2)] + [(f"A{i}", 10, {"auth": "A"}) for i in range(3)]:
+        for pid in range(1, count + 1):
+            tr.observe(ev("start", pid, T0, host=h, **who))
+    for pid in range(1, 12):
+        tr.observe(ev("start", pid, T0, host="B0", auth="B"))
+    check(_held_by(tr) == {"A": 3, "B": 1, "-": 1} and consistent(tr) == "",
+          f"past the memory guard the token-less senders' lifetimes count together: {_held_by(tr)} {consistent(tr)}")
+
+
 def restart_and_reload_cases() -> None:
     """Who counts as one sender follows from the hosts held, so a restart needs no setting and a rule reload changes
     nothing; the reservations are read when ws4 starts."""
     svc = r"c:\windows\system32\services.exe"
 
-    # --- restart: the state is gone and the addresses are back first. A (no reservation) still gets its part and R its
-    # reservation, and both keep them while the flood goes on ---------------------------------------------------------
+    # --- restart: the state is gone and the addresses are back first. A (no reservation, exactly an equal part: more is
+    # not safe then, arrival_order_cases) still gets its part and R its reservation, and both keep them while the flood
+    # goes on ---------------------------------------------------------------------------------------------------------
     for run in ("first start", "restart"):
         tr = L.LineageTracker(max_hosts=100, reserved="t1/R=20")
         for k in range(300):
@@ -1618,6 +1817,9 @@ def main() -> int:
     tokenless_published_cases()
     tokenless_one_sender_cases()
     reserved_drop_cases()
+    arrival_order_cases()
+    tokenless_loss_cases()
+    identity_and_unit_cases()
     restart_and_reload_cases()
 
     # --- replicas / switch --------------------------------------------------------------------------------------------

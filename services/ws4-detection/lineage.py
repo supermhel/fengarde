@@ -80,8 +80,12 @@ checked, ``sender_binding``) is one sender, and all the others, called TOKEN-LES
 level: the token-less ones share what they hold among themselves by address or label, by the rule for all senders. A
 token-less record never takes a place from a verified sender: when no token-less host can go, its own is refused
 (``tokenless_refused_total``) or dropped. A verified sender that needs a place takes it from the token-less ones as
-long as they hold at least as much as any other sender past its reservation. There is no switch for a deployment without
-tokens and nothing to detect: with no verified host held, the second level has the whole table and is the only one.
+long as they hold at least as much as any other sender past its reservation and more than it does itself: past an equal
+part its own oldest host goes, also when the token-less ones filled the table first (after a restart). The other side:
+verified senders that fill the table first leave the token-less ones only what those hold by then, down to nothing.
+``tokenless_lost_total`` counts every token-less host refused or pushed out while verified senders hold hosts; ws4 logs
+it (``Detector._note_tokenless_loss``). There is no switch for a deployment without tokens and nothing to detect: with
+no verified host held, the second level has the whole table and is the only one.
 
 STATE IS PER PROCESS (memory backend only). Two WS-4 replicas would each see part of a host's starts and could link
 to a lifetime the other replica already saw closed: a false link, not only a miss. ``lineage_enabled`` therefore
@@ -376,7 +380,7 @@ class LineageTracker:
                       "reuse_tombstone_total": 0, "evicted_pid_units_total": 0, "evicted_hosts_total": 0,
                       "evicted_hosts_lifetime_cap_total": 0, "evicted_hosts_tomb_cap_total": 0,
                       "compacted_hosts_total": 0, "pruned_lifetimes_total": 0, "redelivered_total": 0,
-                      "dropped_floors_forgotten_total": 0, "tokenless_refused_total": 0,
+                      "dropped_floors_forgotten_total": 0, "tokenless_refused_total": 0, "tokenless_lost_total": 0,
                       "chains_emitted": 0}
         self.reject_counts: dict[str, int] = {}
 
@@ -483,6 +487,9 @@ class LineageTracker:
             victim = self._lru_of(mine, keep)                    # no other sender holds a host past its reservation
         if victim is None:
             return False
+        s = self._hosts[victim].snd
+        if s is not None and s.pool is crowd and (pool is not crowd or self._verified.hosts):
+            self.stats["tokenless_lost_total"] += 1              # not counted where no verified sender takes part
         self._drop_host(victim)
         return True
 
@@ -583,6 +590,7 @@ class LineageTracker:
                     d = _key_digest(key)
                     self._remember_drop(d, max(ts, self._forget_drop(d)), fid)
                     self.stats["tokenless_refused_total"] += 1
+                    self.stats["tokenless_lost_total"] += 1
                     return None
                 self.stats["evicted_hosts_total"] += 1
             h = self._hosts[key] = _Host(ts)
@@ -690,6 +698,7 @@ class LineageTracker:
                 if snd.pool is not self._tokenless or not self._verified.hosts or key not in self._hosts:
                     break
                 self._drop_host(key)
+                self.stats["tokenless_lost_total"] += 1
             self.stats["evicted_hosts_lifetime_cap_total"] += 1
 
     def _bucket(self, h: _Host, ts: int) -> list:

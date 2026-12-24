@@ -410,15 +410,24 @@ the highest measured memory, with its inputs). What a sender can still do to it:
   count together as ONE sender, because a peer address or a source label can
   be made up; they share that one part among themselves by peer address, else
   source label, always per tenant. A token-less record never takes a place
-  from a verified sender. Safe: a verified sender against any number of
-  token-less ones (measured: a collector with a token and 8 000 hosts, no
-  reservation, keeps 8 000/8 000 parent links through a burst of 10 000 hosts
-  from 10 000 addresses; it was 0/8 000 before); a collector token with a
-  reserved share (`FENGARDE_LINEAGE_RESERVED_HOSTS`,
+  from a verified sender. Safe in every order of arrival: a collector token
+  with a reserved share (`FENGARDE_LINEAGE_RESERVED_HOSTS`,
   `[<tenant>/]<sender id>=<hosts>`; a pair without a tenant is the `default`
   tenant's) while it holds no more than that share, against any number of
-  other identities; and any verified sender holding no more than an equal
-  share of the unreserved slots. Not safe:
+  other identities; and any verified sender holding no more than its
+  reservation (if any) plus an equal share of the unreserved slots, where all
+  token-less senders together count as one sender. The memory guard applies
+  the same condition to lifetimes instead of hosts. Not safe:
+  - A verified sender holding more than that is safe from token-less senders
+    only for the hosts it holds BEFORE they fill the table (measured: a
+    collector with a token and 8 000 hosts, no reservation, then 10 000 hosts
+    from 10 000 addresses: 8 000/8 000 parent links kept; 0/8 000 before this
+    rule). When the token-less ones come first, as they can after a ws4
+    restart, or arrive mixed in, it gets its equal share and no more, and its
+    own hosts push each other out there: 5 000 slots and 0/8 000 links, as
+    before this rule. One host too many is enough: 5 000 hosts keep
+    5 000/5 000; 5 001 that send in turn keep 0/5 001. With 8 000 reserved it
+    keeps 8 000/8 000 in every order.
   - A verified sender holding more than its share can lose ALL its pre-burst
     ancestry to another VERIFIED sender's burst (measured: a collector with
     8 000 hosts kept 0/8 000 parent links when it was quiet during a
@@ -430,13 +439,21 @@ the highest measured memory, with its inputs). What a sender can still do to it:
     hosts of a token-less forwarder (measured: 0/3 000 links left after 10 000
     addresses sent one host each). Token-less hosts behind one forwarder share
     its address as one identity.
-  - Verified senders that fill the table first leave the token-less ones only
-    the slots they hold at that moment, down to none. That number does not
-    grow back while those hosts are held, and held hosts do not expire (a ws4
-    restart clears them). A token-less host that finds no slot is refused: its
-    events are scored as usual, but its alerts name no ancestors
-    (`lineage_tokenless_refused_total`, and `lineage_tokenless_hosts` for the
-    slots held).
+  - **New with this rule (2026-12-24), and worse than before for token-less
+    senders:** verified senders that fill the table first leave the token-less
+    ones only the slots they hold at that moment, down to none. No attacker is
+    needed (measured: a token with 10 000 hosts, then an honest token-less
+    forwarder with 3 000 hosts: 0/3 000 parent links, 3 000/3 000 before).
+    That number does not grow back while those hosts are held, and held hosts
+    do not expire (a ws4 restart clears them). A token-less host without a slot
+    is refused or pushed out by the next one: its events are scored as usual,
+    but its alerts name no ancestors. How an operator sees it:
+    `lineage_tokenless_lost_total` counts every record refused and every
+    token-less host pushed out while verified senders hold hosts, and ws4 logs
+    one warning with that count, at most every 10 minutes.
+    `lineage_tokenless_refused_total` alone does not show it: with 100
+    token-less slots held it stays 0, because the forwarder's hosts push each
+    other out of those. `lineage_tokenless_hosts` is the number of slots held.
 
   Give every collector a per-sender token, and a reservation to those with
   many hosts. A deployment without any token works as before: with no verified
@@ -462,6 +479,8 @@ the highest measured memory, with its inputs). What a sender can still do to it:
   whatever another sender drops; one holding more can lose its oldest down to
   that share (two tokens, nothing reserved: 20 000 entries fell to 16 384
   after the other's 200 000 drops; with 8 000 hosts reserved all 20 000 stay).
+  The same 16 384 are left when token-less entries filled the table first and
+  the 20 000 came after them; in the other order all 20 000 stay.
   What remains: about 32 768 colluding TOKENS, each dropping one host, make
   the tracker forget another token's single unreserved entry, and as many
   token-less addresses do that to a token-less sender's, which is also
