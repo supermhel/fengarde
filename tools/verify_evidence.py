@@ -95,7 +95,8 @@ serves since then). Everything above still holds, plus:
         "cannot be checked" (exit 3) if they cannot tell: none is there, the package is
         newer than the newest copy, its own checkpoint is not among them, or the download is
         not complete: versions.json is missing or not usable, a version in it is not in
-        objects/ with the size it names, or a signed copy is not in it. Only if its checkpoint is there: "also found in the copy you downloaded".
+        objects/ with the size it names, or a signed copy is not in it.
+        Only if its checkpoint is there: "also found in the copy you downloaded".
         How old the newest copy is and how long the longest pause was comes from the
         arrival times in versions.json only, never from the times inside the checkpoints
         (the sealer's clock); without that list: "arrival time unknown", exit 3. It proves
