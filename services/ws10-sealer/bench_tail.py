@@ -6,16 +6,22 @@ the product code and an Ed25519 key made for the run. Not in the gate.
      batches of 100: at most 5 ms median and 50 ms worst for the record.
   2. The start of a log of a million leaves with 10,000 waiting, as it is and
      with half a batch behind the record, as a kill leaves it: at most 2 s.
+  3. `--copy` measures only this (Amendment 4, A8): 1,000 batches of 100 with a
+     second copy, in turn with as many without one, each up to where the receipts
+     may go out: at most 5 ms more in the median, both directories on one drive.
+     `--copy-dir DIR` puts the copy on another drive.
 
 Name the machine, the drive and the file system with the numbers, and run it on
 an idle machine. About two minutes, half of them to build the log.
 
-Run: python services/ws10-sealer/bench_tail.py [--leaves 1000000] [--dir DIR]
+Run: python services/ws10-sealer/bench_tail.py [--leaves 1000000] [--dir DIR] [--copy [--copy-dir DIR]]
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
+import io
 import statistics
 import sys
 import tempfile
@@ -29,6 +35,7 @@ sys.path.insert(0, str(HERE.parent))
 from shared import seal_tiles as st  # noqa: E402
 from shared import sealing  # noqa: E402
 
+import copy_command  # noqa: E402
 import log_store  # noqa: E402
 import sealer as sl  # noqa: E402
 from ed25519_signer import Ed25519Signer, TrustedKeys  # noqa: E402
@@ -45,11 +52,52 @@ def show(what: str, ms: list[float]) -> str:
     return f"{what} median {statistics.median(ms):.1f} ms, worst {max(ms):.1f} ms"
 
 
+def second_copy(directory: str | None, copy_directory: str | None, batches: int = 1000) -> None:
+    """The time of a batch of 100 with and without a second copy, in turn, so that
+    what else the machine does hits both."""
+    key = Ed25519Signer.generate()
+    keys = sl.KeyMap(key, TrustedKeys([key.public_key]).verify)
+    with tempfile.TemporaryDirectory(dir=directory) as tmp, tempfile.TemporaryDirectory(dir=copy_directory) as other:
+        store, copy = Path(tmp) / "store", Path(other) / "copy"
+        store.mkdir()
+        copy.mkdir()
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert copy_command.set_up(store, copy, keys, yes=True) == 0
+        both = {"without a copy": sl.Sealer(Path(tmp) / "plain", keys), "with a copy": sl.Sealer(store, keys, copy=copy)}
+        took: dict[str, list[float]] = {name: [] for name in both}
+        waited: list[float] = []
+        for i in range(batches):
+            batch = docs(i * 100, 100)
+            for name, s in list(both.items())[::1 if i % 2 else -1]:
+                t = time.perf_counter()
+                s.append("bench", batch, T0)
+                s.tenant("bench").sync()
+                synced = time.perf_counter()
+                s.copy_wait(["bench"])
+                done = time.perf_counter()
+                took[name].append((done - t) * 1000)
+                if name == "with a copy":
+                    waited.append((done - synced) * 1000)
+        info = both["with a copy"].copy_info()
+        assert info["copy"] == "ok" and not info["copy_errors"], info
+        for s in both.values():
+            s.close()
+    more = [a - b for a, b in zip(took["with a copy"], took["without a copy"])]
+    print(f"{batches} batches of 100: {'; '.join(show(name, ms) for name, ms in took.items())}; "
+          f"{show('the wait for the copy', waited)}; "
+          f"median of the difference {statistics.median(more):.1f} ms (same file system: {bool(info['copy_same_device'])})")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Cost of the signed tail record.")
     ap.add_argument("--leaves", type=int, default=1_000_000)
     ap.add_argument("--dir", help="where to write; default: the temporary directory")
+    ap.add_argument("--copy", action="store_true", help="measure the second copy instead")
+    ap.add_argument("--copy-dir", help="with --copy: where the copy goes; default: the temporary directory")
     args = ap.parse_args()
+    if args.copy:
+        second_copy(args.dir, args.copy_dir)
+        return 0
     key = Ed25519Signer.generate()
     keys = sl.KeyMap(key, TrustedKeys([key.public_key]).verify)
     took: list[float] = []

@@ -10,20 +10,28 @@ publishes is WP-2b, after the owner accepts ADR-013's derived points.
   only when a tenant has new leaves (ADR-013 decision 2).
 - The clock is passed in (`now_ms`), never read here, so policy and tests are
   deterministic.
+- With a second copy of the tail records (`copy`, ADR-013 Amendment 4) a start
+  compares every log with both places before it changes anything, and each new
+  record goes to the copy's writer (`tail_copy.py`).
 """
 from __future__ import annotations
 
+import threading
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
 
-from shared import sealing
+from shared import seal_state, sealing
+from shared.tail_record import RecordRefused
 
 import insecure_test_signer
 import log_store
+import tail_copy
 import tail_file
 
 CHECKPOINT_EVERY_MS = 60_000
 CHECKPOINT_EVERY_LEAVES = 10_000
+MAX_VERDICTS = 100                # logs that one message names
 
 
 class Signer(Protocol):
@@ -44,6 +52,14 @@ class KeyMap:
 
     def signer_for(self, tenant_id: str) -> Signer:
         return self.per_tenant.get(tenant_id, self.default)
+
+    def knows(self, key_id: str) -> bool:
+        """Whether a signature with this key can be checked: the key of a signer, or
+        one that the object behind `verify` holds (`TrustedKeys`)."""
+        if key_id in {s.key_id for s in (self.default, *self.per_tenant.values())}:
+            return True
+        contains = getattr(getattr(self.verify, "__self__", None), "__contains__", None)
+        return contains is not None and bool(contains(key_id))
 
 
 class TickResult(NamedTuple):
@@ -91,7 +107,7 @@ class Sealer:
 
     def __init__(self, root: Path, keys: KeyMap, *, every_ms: int = CHECKPOINT_EVERY_MS,
                  every_leaves: int = CHECKPOINT_EVERY_LEAVES, allow_test_signer: bool = False,
-                 defer_verify: bool = False):
+                 defer_verify: bool = False, copy: Path | None = None, copy_threaded: bool = True):
         if every_ms <= 0 or every_leaves <= 0:
             raise ValueError("checkpoint intervals must be positive")
         test_signers = [s for s in [keys.default, *keys.per_tenant.values()] if _is_test_signer(s)]
@@ -114,6 +130,12 @@ class Sealer:
         self._pending_since: dict[str, int] = {}
         # tenant -> time of the first catch-up line not yet applied (ADR-013 Amendment 1)
         self._catchup_since: dict[str, int] = {}
+        # Held by whoever uses the logs: the service's two threads, and the copy's writer while it compares.
+        self.lock = threading.Lock()
+        self.copy = Path(copy) if copy is not None else None
+        self._copy_threaded = copy_threaded
+        self._writer: tail_copy.CopyWriter | None = None
+        self.copy_notes: list[tuple[str, str]] = []      # tenant -> how its two records differed at the start
         try:
             self.open_all()
         except BaseException:
@@ -121,9 +143,11 @@ class Sealer:
             raise
 
     def close(self) -> None:
-        """Close the file each open log keeps open (`tail.sig`)."""
+        """Close the file each open log keeps open (`tail.sig`), and the copy's."""
         for log in self._logs.values():
             log.close()
+        if self._writer is not None:
+            self._writer.close()
 
     def open_all(self) -> list[str]:
         """Open and verify every tenant log under `root`; returns the tenant ids.
@@ -134,12 +158,24 @@ class Sealer:
         empty log. Every other entry is listed in `skipped_entries`.
 
         The store's marker (ADR-013 Amendment 3, `tail_file.MARKER`) is checked
-        before any log is opened, and written for a new store."""
+        before any log is opened, and written for a new store.
+
+        With a copy (Amendment 4, A3) the order is: its place, all of it, the
+        marker, each log, then the marker `ready`, then the store's `copy.mark`."""
         self.skipped_entries: list[str] = []
         self.root.mkdir(parents=True, exist_ok=True)
+        in_copy: dict[str, list[bytes] | None] = {}
+        same_device = False
+        if self.copy is not None:
+            same_device = tail_copy.check_place(self.root, self.copy)
+            in_copy = tail_copy.read_all(self.copy, tail_copy.ANSWER_S)
+        elif tail_copy.store_has_mark(self.root):
+            raise tail_copy.CopyNotAvailable(
+                f"{self.root / tail_copy.MARK} says that this store has a second copy, but SEAL_COPY_DIR is not set "
+                "(INTERFACE.md, The second copy)")
         found = []
         for d in sorted(self.root.iterdir()):
-            if d.name == tail_file.MARKER:
+            if d.name in (tail_file.MARKER, tail_copy.MARK):
                 continue
             if not log_store.is_tenant_dir_name(d.name):
                 if log_store.is_tenant_dir_name(d.name.lower()):
@@ -152,6 +188,8 @@ class Sealer:
             tid = log_store.read_tenant_id(d)
             if tid is not None:
                 found.append(tid)
+        if self.copy is not None:
+            return self._open_with_copy(self.copy, found, in_copy, same_device)
         tail_file.check_open_files(len(found))
         self._check_marker(found)
         for tid in found:
@@ -159,33 +197,148 @@ class Sealer:
                 self._open(tid, fast=self.defer_verify)
         return found
 
+    # --- a start with a second copy (ADR-013 Amendment 4, A3) -----------------------
+    def _open_with_copy(self, copy: Path, found: list[str], in_copy: dict[str, list[bytes] | None],
+                        same_device: bool) -> list[str]:
+        """Every log that is in the store or in the copy. All but one are compared
+        without a write first, so that a refused start leaves both places as they
+        were: A3 says so of the refused log only, but the others would be repaired
+        and written by then. The last one needs no such pass, because its own open
+        writes nothing before it has passed."""
+        bad: dict[str, str] = {}
+        for name in sorted(set(in_copy) - {log_store.tenant_dir(self.root, t).name for t in found}):
+            slots = in_copy[name]
+            if slots is None:
+                continue
+            try:
+                found.append(tail_copy.tenant_of(name, slots))
+            except log_store.CopyMismatch as exc:
+                bad[name] = str(exc)
+        tail_file.check_open_files(len(found), places=2)
+        exact = self._marker_with_copy(found, any(in_copy.values()))
+        pairs: dict[str, tail_copy.Pair] = {}
+        todo = [t for t in found if t not in self._logs]
+
+        def compared(tenant: str, **kw: Any) -> log_store.TenantLog | None:
+            """The log, opened (`dry` or not), or None with the verdict in `bad`."""
+            try:
+                return tail_copy.open_compared(self._log, self.root, tenant, pairs[tenant], exact=exact,
+                                               fast=self.defer_verify, **kw)
+            except log_store.CopyMismatch as exc:
+                bad[tenant] = str(exc)
+            except log_store.LogIntegrityError as exc:
+                raise self._inexact(exc) if exact else exc
+            return None
+        for t in todo:
+            try:
+                name = log_store.tenant_dir(self.root, t).name
+                pairs[t] = tail_copy.compare(self.root, t, in_copy.get(name), self.keys)
+            except log_store.CopyMismatch as exc:
+                bad[t] = str(exc)
+        for t in todo[1:] + todo[:1]:
+            if t in pairs and (t != todo[0] or bad):
+                compared(t, dry=True)
+        if not bad:
+            if self._writer is None:
+                self._writer = tail_copy.CopyWriter(copy, self._copy_not_earlier, threaded=self._copy_threaded)
+                self._writer.same_device = same_device
+            for t in todo:
+                if (in_the_copy := pairs[t].copy) is not None:
+                    self._writer.compared(t, in_the_copy)
+                log = compared(t)
+                if log is None:
+                    break                        # the first one: nothing was written yet
+                self._logs[t] = log
+                self.copy_wait([t])
+                if note := pairs[t].note():
+                    self.copy_notes.append((t, note))
+        if bad:
+            shown = list(bad.values())[:MAX_VERDICTS]
+            more = f"; and {len(bad) - len(shown)} more" if len(bad) > len(shown) else ""
+            raise log_store.CopyMismatch(f"{log_store.COPY_VERDICT}: {'; '.join(shown)}{more}")
+        if tail_file.read_marker(self.root) is None:
+            tail_file.write_marker(self.root, tail_file.READY)
+        if not tail_copy.store_has_mark(self.root):
+            tail_copy.write_mark(self.root)
+        return found
+
+    def _marker_with_copy(self, tenants: list[str], records_in_copy: bool) -> bool:
+        """Rows 6 to 8, only read here: whether every log must hold exactly what the
+        record that counts says."""
+        if self._marker_ready():
+            return False
+        dirs = [log_store.tenant_dir(self.root, t) for t in tenants]
+        if records_in_copy or any(tail_file.exists(d) for d in dirs):
+            return True
+        self._no_entries(dirs)
+        return False
+
+    def _copy_not_earlier(self, tenant_id: str, found: seal_state.Found) -> str | None:
+        """For the copy's writer, in its thread: why a record it found there is not an
+        earlier state of the open log. Takes the lock, so nobody may wait for the
+        writer while holding it. An `OSError`: ask again later."""
+        with self.lock:
+            log = self._logs.get(tenant_id)
+            if log is None or log.poisoned:
+                raise OSError(f"the log of tenant {tenant_id!r} waits to be opened again, so the copy cannot be compared")
+            try:
+                seal_state.newest([found.raw], tenant_id, self.store_kind, self.keys.verify)
+            except RecordRefused as exc:
+                return str(exc)
+            return log.why_not_earlier(found.record.held)
+
+    def copy_wait(self, tenants: Iterable[str]) -> None:
+        """Wait until the copy has the newest record of these tenants, or they are
+        behind. Before anything about them goes to the bus, and never with the
+        lock held."""
+        if self._writer is not None:
+            self._writer.wait(tenants)
+
+    def copy_info(self) -> dict[str, Any]:
+        """The state of the copy; empty without the setting."""
+        return self._writer.info() if self._writer is not None else {}
+
     def _check_marker(self, tenants: list[str]) -> None:
         """Whether this store's logs may be opened (ADR-013 Amendment 3, Part 3)."""
-        state = tail_file.read_marker(self.root)
-        where = self.root / tail_file.MARKER
-        if state == tail_file.READY:
+        if self._marker_ready():
             return
-        if state == tail_file.ACCEPTING:
-            raise log_store.LogIntegrityError(
-                f"{where} says that `main.py --accept-unsigned` did not finish on this store. Run it again only if you "
-                "started it yourself (INTERFACE.md, The signed tail)")
-        if state is not None:
-            raise log_store.LogIntegrityError(f"{where} is not the marker WS-10 writes there")
         dirs = [log_store.tenant_dir(self.root, t) for t in tenants]
         if any(tail_file.exists(d) for d in dirs):
             for t in tenants:
                 try:
                     self._log(t, fast=self.defer_verify, dry=True, exact=True)
                 except log_store.LogIntegrityError as exc:
-                    raise log_store.LogIntegrityError(
-                        f"{where} is missing although logs have tail records, and not every log holds exactly what its "
-                        f"record says: an older WS-10 may have run on this store ({exc})") from None
-        elif any(log_store.entries(d) for d in dirs):
+                    raise self._inexact(exc) from None
+        else:
+            self._no_entries(dirs)
+        tail_file.write_marker(self.root, tail_file.READY)
+
+    def _marker_ready(self) -> bool:
+        """True for `ready`, False without a marker; anything else is refused."""
+        state = tail_file.read_marker(self.root)
+        where = self.root / tail_file.MARKER
+        if state == tail_file.READY:
+            return True
+        if state == tail_file.ACCEPTING:
+            raise log_store.LogIntegrityError(
+                f"{where} says that `main.py --accept-unsigned` did not finish on this store. Run it again only if you "
+                "started it yourself (INTERFACE.md, The signed tail)")
+        if state is not None:
+            raise log_store.LogIntegrityError(f"{where} is not the marker WS-10 writes there")
+        return False
+
+    def _inexact(self, exc: log_store.LogIntegrityError) -> log_store.LogIntegrityError:
+        return log_store.LogIntegrityError(
+            f"{self.root / tail_file.MARKER} is missing although logs have tail records, and not every log holds exactly "
+            f"what its record says: an older WS-10 may have run on this store ({exc})")
+
+    @staticmethod
+    def _no_entries(dirs: Sequence[Path]) -> None:
+        if any(log_store.entries(d) for d in dirs):
             raise log_store.LogIntegrityError(
                 "the store holds logs without a signed tail record. Either WS-10 was upgraded and this store needs "
                 "`main.py --accept-unsigned` once, or the records were removed: only you know which (INTERFACE.md, "
                 "The signed tail)")
-        tail_file.write_marker(self.root, tail_file.READY)
 
     def _signer(self, tenant_id: str) -> Signer:
         """The signer for a tenant's checkpoints and tail records, behind the
@@ -196,6 +349,9 @@ class Sealer:
         return signer
 
     def _log(self, tenant_id: str, **kw: Any) -> log_store.TenantLog:
+        writer = self._writer
+        if writer is not None:
+            kw["on_record"] = lambda raw: writer.submit(tenant_id, raw)
         return log_store.TenantLog(self.root, tenant_id, self.keys.verify, lambda: self._signer(tenant_id), **kw)
 
     def _open(self, tenant_id: str, *, fast: bool = False) -> log_store.TenantLog:
@@ -215,7 +371,8 @@ class Sealer:
         if log is not None:
             return log
         if tenant_id not in self._held:
-            tail_file.check_open_files(len({*self._logs, *self._held}) + 1)     # those that wait for a reopen too
+            tail_file.check_open_files(len({*self._logs, *self._held}) + 1,     # those that wait for a reopen too
+                                       places=2 if self._writer is not None else 1)
             log_store.refuse_existing_log(self.root, tenant_id, self.keys.verify)
         return self._open(tenant_id)
 
