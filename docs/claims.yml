@@ -782,6 +782,11 @@ claims:
     - path: services/ws3-indexer/storage/test_opensearch_ha_failover_live.py
       cmd: "FENGARDE_E2E_STRICT=1 OPENSEARCH_URL=http://127.0.0.1:9201,http://127.0.0.1:9202,http://127.0.0.1:9203 python services/ws3-indexer/storage/test_opensearch_ha_failover_live.py"
     - path: docs/archive/handoff/live-proof-ha-2026-10-23.md
+    - path: docs/reports/ha-recovery-2026-12-24.md
+    - path: tools/ha_recovery_live.py
+      cmd: "make ha-recovery  # needs the running HA stack (INVENTORY_BASELINE_SECONDS=0 make ha-up)"
+    - path: tools/test_redis_node_entrypoint.py
+      cmd: python tools/test_redis_node_entrypoint.py
   note: >-
     Reworded 2026-12-15 (owner decision on the PR #327 review): the row states what CI enforces,
     "promotion under 8 s, CI-enforced", with the values of the first CI run, instead of the recorded
@@ -814,6 +819,12 @@ claims:
     with #319, so sealing on): stack 26/26 healthy, promotions 6.29 s and 6.21 s, window count 5 then 6
     after the move, 21 of 21 acked writes on the new master (1 refused), OpenSearch node kill PASS, no
     skip; the job took 3 min 33 s.
+    2026-12-24: docs/reports/ha-recovery-2026-12-24.md measures what this row does not claim: every service, not the
+    probes' own writes, across a master kill and across a full restart after it (tools/ha_recovery_live.py, recorded
+    run in one cloud container with all nodes on it, not in CI). It found that a full restart after a failover brought the old master back
+    with its old data. If the old master was still down at the restart, every write acknowledged since the failover was
+    gone from the bus (15 of 15 rounds); if it had already rejoined and copied the new data, 1 of 4638 events was lost
+    in 5 rounds. infra/redis-node-entrypoint.sh fixes that. The row's own wording and its level (live-ci) are unchanged.
   exit: "CI job ha-live fails: a promotion of 8 s or more, an acked write or window count lost across the failover, or the store failing to index after an OpenSearch node kill."
 
 # ------------------------------------------------------ What is real: analyst workflow
