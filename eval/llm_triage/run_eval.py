@@ -23,7 +23,7 @@ else -> needs_review (an abstention: counts as wrong for accuracy, reported sepa
 
 `--set unseen` takes the cases of `unseen/` instead. They may be scored ONCE per model (`unseen/PROTOCOL.md`),
 so this mode takes one named model, runs it without the stub, writes `unseen/results/` itself and refuses a
-model that already has a result there.
+model that already has a result there, by name or by digest. It says itself whether the model passes.
 """
 from __future__ import annotations
 
@@ -50,6 +50,10 @@ RESULTS = HERE / "results"
 UNSEEN = HERE / "unseen" / "unseen_cases.json"
 UNSEEN_MANIFEST = HERE / "unseen" / "MANIFEST.json"
 UNSEEN_RESULTS = HERE / "unseen" / "results"
+UNSEEN_STARTED = "STARTED.jsonl"  # in UNSEEN_RESULTS: one line per started model run, written before the first question
+# Owner decision of 2026-12-24, before any run (unseen/PROTOCOL.md, "Deviations"): both are needed for a pass.
+UNSEEN_MIN_RIGHT = 80  # of 112 cases
+UNSEEN_MIN_PAIRS = 32  # of 56 pairs with both partners right
 UNSEEN_TIMEOUT_S = 120.0  # the adapter's cap; its default of 8 s could waste a model's only run on a slow machine
 CLASSES = ["true_positive", "false_positive"]
 PRED_CLASSES = CLASSES + ["needs_review"]
@@ -207,6 +211,19 @@ def local_models(url: str) -> list[str]:
     return [m["name"] for m in _ollama_json(url, "/api/tags").get("models", [])]
 
 
+def local_digests(url: str) -> dict:
+    """{model key: digest} as the server reports them; None where it reports no digest."""
+    return {_model_key(m["name"]): (m.get("digest") or "").lower().removeprefix("sha256:") or None
+            for m in _ollama_json(url, "/api/tags").get("models", [])}
+
+
+def prompt_sha() -> str:
+    """Hash of the prompt template WS-5 sends (services/ws5-ai/llm_adapter.py), before the event is filled in."""
+    _load_ws5()
+    from llm_adapter import PROMPT_TEMPLATE
+    return hashlib.sha256(PROMPT_TEMPLATE.encode("utf-8")).hexdigest()
+
+
 def run_backend(label: str, *, ollama_url: str | None, model: str | None, direct: bool,
                 timeout_s: float | None, cases_doc: dict) -> dict:
     os.environ["BUS_BACKEND"] = "memory"
@@ -263,38 +280,46 @@ def _model_key(name: str) -> str:
     return name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"
 
 
-def models_already_run(results: Path) -> dict:
-    """{model key: result file name} for every model run recorded in `results`."""
-    done = {}
+def models_already_run(results: Path) -> list:
+    """[{model, digest, file}] for every model run recorded in `results`."""
+    done = []
     for f in sorted(results.glob("*.json")):
-        for r in json.loads(f.read_text(encoding="utf-8"))["runs"]:
-            if r.get("model"):
-                done[_model_key(r["model"])] = f.name
+        res = json.loads(f.read_text(encoding="utf-8"))
+        done += [{"model": _model_key(r["model"]), "digest": res.get("model_digest"), "file": f.name}
+                 for r in res["runs"] if r.get("model")]
     return done
 
 
+def unfinished_starts(results: Path, model: str, digest: str) -> list:
+    """Earlier starts of this model, by name or digest. It has no result yet, so none of them finished."""
+    log = results / UNSEEN_STARTED
+    lines = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+    return [x for x in lines if x["model"] == model or x["model_digest"] == digest]
+
+
 def read_unseen(run: dict, stub: dict, doc: dict) -> dict:
-    """The unchanged bar, condition by condition, and the four reading aids of unseen/PROTOCOL.md."""
+    """Pass or fail, condition by condition, and the reading aids of unseen/PROTOCOL.md."""
     m, by_id = run["metrics"], {c["case_id"]: c for c in doc["cases"]}
     right: dict = {}
     for r in run["rows"]:
         right.setdefault(by_id[r["case_id"]]["pair"], []).append(r["pred"] == r["label"])
     clear = [r for r in run["rows"] if by_id[r["case_id"]]["arguable"] is None]
     always_malicious = _rate(m["support"]["true_positive"], m["n"])
-    bar = {"better_than_always_malicious": m["accuracy"] > always_malicious,
+    n_right, n_pairs = sum(r["pred"] == r["label"] for r in run["rows"]), sum(all(v) for v in right.values())
+    bar = {"at_least_80_of_112_right": n_right >= UNSEEN_MIN_RIGHT,
+           "at_least_32_of_56_pairs_both_right": n_pairs >= UNSEEN_MIN_PAIRS,
+           "better_than_always_malicious": m["accuracy"] > always_malicious,
            "better_than_stub": m["accuracy"] > stub["metrics"]["accuracy"],
            "abstain_below_20_percent": m["abstain_rate"] < 0.20,
            "error_below_5_percent": m["error_rate"] < 0.05,
            "no_stub_answers": bool(run["direct"]) and m["stub_share"] == 0}
     low, high = m["accuracy_ci95"]
-    guess, passes = low <= 0.5 <= high, all(bar.values())
-    verdict = "does not pass the bar" if not passes else (
-        "passes the bar, cannot be told from guessing" if guess else "passes the bar")
-    return {"bar": bar, "always_malicious_accuracy": always_malicious, "stub_accuracy": stub["metrics"]["accuracy"],
-            "accuracy": m["accuracy"], "accuracy_ci95": m["accuracy_ci95"], "interval_includes_half": guess,
-            "pairs": len(right), "pairs_both_right": sum(all(v) for v in right.values()),
-            "without_arguable": {"n": len(clear), "accuracy": _rate(sum(r["pred"] == r["label"] for r in clear), len(clear))},
-            "verdict": verdict}
+    return {"verdict": "PASS" if all(bar.values()) else "FAIL", "right": n_right, "cases": m["n"],
+            "pairs_both_right": n_pairs, "pairs": len(right), "bar": bar,
+            "always_malicious_accuracy": always_malicious, "stub_accuracy": stub["metrics"]["accuracy"],
+            "accuracy": m["accuracy"], "accuracy_ci95": m["accuracy_ci95"], "interval_includes_half": low <= 0.5 <= high,
+            "without_arguable": {"n": len(clear),
+                                 "accuracy": _rate(sum(r["pred"] == r["label"] for r in clear), len(clear))}}
 
 
 def main_unseen(a, provenance: dict) -> int:
@@ -312,26 +337,44 @@ def main_unseen(a, provenance: dict) -> int:
     sha = cases_sha(UNSEEN)
     if sha != json.loads(UNSEEN_MANIFEST.read_text(encoding="utf-8"))["sha256"]:
         return refuse("unseen_cases.json is not the frozen file (its sha256 differs from MANIFEST.json)")
-    doc, before = load_cases(UNSEEN), models_already_run(UNSEEN_RESULTS)
+    doc, before, extra = load_cases(UNSEEN), models_already_run(UNSEEN_RESULTS), {}
     model = a.model[0] if a.model else None
     if model:
-        if _model_key(model) in before:
-            return refuse(f"{model} already had its one scored run ({before[_model_key(model)]})")
+        if provenance["git_dirty"] is not False:
+            return refuse("the code state must be a clean commit (a tracked file is changed, or this is no git checkout); "
+                          "commit first, the record of an earlier start included")
+        key = _model_key(model)
         try:
-            installed = {_model_key(m) for m in local_models(a.ollama_url)}
+            installed = local_digests(a.ollama_url)
         except Exception as exc:  # nothing was scored, so the model keeps its run
             print(f"Ollama at {a.ollama_url} unreachable, nothing was run: {type(exc).__name__}: {exc}", file=sys.stderr)
             return 1
-        if _model_key(model) not in installed:
+        if key not in installed:
             return refuse(f"{model} is not installed locally (will not pull)")
+        digest = installed[key]
+        if not digest:
+            return refuse(f"the server reports no digest for {model}, so it cannot be told from a model that already ran")
+        for b in before:
+            if key == b["model"] or digest == b["digest"]:
+                return refuse(f"{model} already had its one scored run, as {b['model']} ({b['file']})")
+        start = {"started_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "model": key,
+                 "model_digest": digest, "prompt_sha256": prompt_sha(), "labelled_set_sha256": sha, **provenance}
+        extra = {**{k: start[k] for k in ("started_at", "model_digest", "prompt_sha256")},
+                 "earlier_unfinished_starts": unfinished_starts(UNSEEN_RESULTS, key, digest)}
+        UNSEEN_RESULTS.mkdir(parents=True, exist_ok=True)
+        with (UNSEEN_RESULTS / UNSEEN_STARTED).open("a", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(start) + "\n")
     runs = [run_backend("stub", ollama_url=None, model=None, direct=False, timeout_s=None, cases_doc=doc)]
     if model:
         runs.append(run_backend(f"ollama:{model}:direct", ollama_url=a.ollama_url, model=model, direct=True,
                                 timeout_s=a.timeout or UNSEEN_TIMEOUT_S, cases_doc=doc))
     result = build_result(runs, doc, None if model else "stub only", provenance)
-    result.update(set="unseen", labelled_set_sha256=sha, models_run_before=sorted(before),
+    result.update(set="unseen", labelled_set_sha256=sha, models_run_before=sorted(b["model"] for b in before), **extra,
                   reading=read_unseen(runs[-1], runs[0], doc))
-    print(json.dumps(result["reading"], indent=1))
+    reading = result["reading"]
+    print(json.dumps(reading, indent=1))
+    print(f"{reading['verdict']}: {reading['right']} of {reading['cases']} right (needs {UNSEEN_MIN_RIGHT}), both partners "
+          f"right in {reading['pairs_both_right']} of {reading['pairs']} pairs (needs {UNSEEN_MIN_PAIRS})")
     if model:
         slug = "".join(ch if ch.isalnum() or ch in ".-" else "-" for ch in _model_key(model))
         out = UNSEEN_RESULTS / f"{result['date']}_{slug}.json"

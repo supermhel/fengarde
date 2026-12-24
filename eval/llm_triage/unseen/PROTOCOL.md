@@ -204,3 +204,14 @@ All on 2026-12-24, before the freeze and before any model ran on the set.
 4. **Addresses from 198.18.0.0/15** (RFC 2544, reserved for tests) are used as well, because the sample
    address map gives the documentation ranges a country.
 5. **The set has 56 pairs (112 cases).** For this size the interval lies above 50 % from 67 correct answers.
+
+Also on 2026-12-24, after the freeze and still before any model ran on the set. No case was changed.
+
+6. **The bar is higher than "The bar: unchanged" says.** Owner decision, passed on by the coordinating session:
+   a model passes only with at least 80 of 112 cases right and both partners right in at least 32 of the 56
+   pairs. The four old conditions stay. Reason: the best one-line rule without AI gets 65 of 112 and word
+   counting 79, so a pass under the old bar would have said little.
+7. **The one-run guard compares the model's digest as well as its name**, and the runner starts only from a clean
+   commit and records the hash of the prompt.
+8. **Every started run is recorded** in `results/STARTED.jsonl` before the first question. A run that broke off may
+   still be started again; the result lists the earlier starts.

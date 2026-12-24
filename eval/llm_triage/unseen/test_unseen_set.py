@@ -137,6 +137,8 @@ class _Fake(BaseHTTPRequestHandler):
     """Answers like Ollama with a fixed verdict. It is not a model."""
     verdict = "malicious"
     calls = 0
+    models = [{"name": "fake:1b", "digest": "sha256:AA11"}, {"name": "other:latest", "digest": "bb22"},
+              {"name": "copy-of-fake:latest", "digest": "aa11"}, {"name": "nodigest:1b"}]
 
     def log_message(self, *a):
         pass
@@ -149,7 +151,7 @@ class _Fake(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        self._send({"models": [{"name": "fake:1b"}, {"name": "other:latest"}]})
+        self._send({"models": self.models})
 
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length", 0)))
@@ -173,9 +175,11 @@ class Runner(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir, True)
         self.results = self.dir / "results"
-        patch = mock.patch.object(run_eval, "UNSEEN_RESULTS", self.results)
-        patch.start()
-        self.addCleanup(patch.stop)
+        self.git = {"git_head": "0" * 40, "git_dirty": False}  # the tree under test is often dirty
+        for patch in (mock.patch.object(run_eval, "UNSEEN_RESULTS", self.results),
+                      mock.patch.object(run_eval, "git_state", lambda *a: dict(self.git))):
+            patch.start()
+            self.addCleanup(patch.stop)
         _Fake.calls = 0
 
     def run_it(self, *args):
@@ -185,7 +189,11 @@ class Runner(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def files(self):
-        return sorted(p.name for p in self.results.glob("*")) if self.results.exists() else []
+        return sorted(p.name for p in self.results.glob("*.json"))
+
+    def started(self):
+        log = self.results / run_eval.UNSEEN_STARTED
+        return [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
 
     def test_stub_alone_reads_the_new_set_and_does_not_pass(self):
         target = self.dir / "stub.json"
@@ -194,18 +202,23 @@ class Runner(unittest.TestCase):
         res = json.loads(target.read_text(encoding="utf-8"))
         self.assertEqual((res["set"], res["labelled_set_sha256"]), ("unseen", MANIFEST["sha256"]))
         self.assertEqual(res["runs"][0]["metrics"]["n"], len(CASES))
-        self.assertEqual(res["reading"]["verdict"], "does not pass the bar")
+        self.assertEqual(res["reading"]["verdict"], "FAIL")
         self.assertLessEqual(res["reading"]["accuracy"], 0.5, "partners share the score, so the stub cannot beat a coin")
-        self.assertEqual(self.files(), [], "a stub run is not a scored run")
+        self.assertEqual((self.files(), self.started()), ([], []), "a stub run is not a scored run")
 
     def test_one_scored_run_per_model(self):
-        code, _out, err = self.run_it("--ollama-url", self.url, "--model", "fake:1b")
+        code, out, err = self.run_it("--ollama-url", self.url, "--model", "fake:1b")
         self.assertEqual((code, len(self.files())), (0, 1), err)
+        self.assertIn("FAIL: 56 of 112 right (needs 80), both partners right in 0 of 56 pairs (needs 32)", out)
         self.assertEqual(_Fake.calls, len(CASES), "every case is asked exactly once")
         res = json.loads((self.results / self.files()[0]).read_text(encoding="utf-8"))
         self.assertEqual([r["label"] for r in res["runs"]], ["stub", "ollama:fake:1b:direct"])
         self.assertEqual(res["runs"][1]["timeout_seconds"], "120.0")
-        self.assertEqual(res["models_run_before"], [])
+        self.assertEqual((res["models_run_before"], res["earlier_unfinished_starts"]), ([], []))
+        self.assertEqual(res["model_digest"], "aa11")
+        import llm_adapter
+        self.assertEqual(res["prompt_sha256"], hashlib.sha256(llm_adapter.PROMPT_TEMPLATE.encode()).hexdigest())
+        self.assertEqual([(x["model"], x["started_at"]) for x in self.started()], [("fake:1b", res["started_at"])])
         reading = res["reading"]
         self.assertEqual((reading["accuracy"], reading["pairs_both_right"], reading["pairs"]), (0.5, 0, len(CASES) // 2))
         self.assertFalse(reading["bar"]["better_than_always_malicious"])
@@ -213,7 +226,7 @@ class Runner(unittest.TestCase):
         self.assertEqual(reading["without_arguable"]["n"], sum(c["arguable"] is None for c in CASES))
 
         _Fake.calls = 0
-        for spelling in ("fake:1b", "FAKE:1b"):
+        for spelling in ("fake:1b", "FAKE:1b", "copy-of-fake"):
             code, _out, err = self.run_it("--ollama-url", self.url, "--model", spelling)
             self.assertEqual((code, _Fake.calls, len(self.files())), (2, 0, 1))
             self.assertIn("already had its one scored run", err)
@@ -223,17 +236,49 @@ class Runner(unittest.TestCase):
         latest = json.loads(next(self.results.glob("*other*")).read_text(encoding="utf-8"))
         self.assertEqual(latest["models_run_before"], ["fake:1b"])
 
+    def test_same_name_with_another_digest_is_refused_too(self):
+        self.assertEqual(self.run_it("--ollama-url", self.url, "--model", "fake:1b")[0], 0)
+        with mock.patch.object(_Fake, "models", [{"name": "fake:1b", "digest": "cc33"}]):
+            self.assertEqual(self.run_it("--ollama-url", self.url, "--model", "fake:1b")[0], 2)
+
+    def test_dirty_tree_or_unknown_state_is_refused(self):
+        for dirty in (True, None):
+            self.git["git_dirty"] = dirty
+            code, _out, err = self.run_it("--ollama-url", self.url, "--model", "fake:1b")
+            self.assertEqual((code, _Fake.calls, self.files(), self.started()), (2, 0, [], []))
+            self.assertIn("clean commit", err)
+            self.assertEqual(self.run_it()[0], 0, "the stub may run on any tree")
+
+    def test_a_stopped_run_leaves_a_trace(self):
+        real = run_eval.run_backend
+
+        def stopped(label, **kw):
+            if kw["model"]:
+                raise KeyboardInterrupt
+            return real(label, **kw)
+        with mock.patch.object(run_eval, "run_backend", stopped), self.assertRaises(KeyboardInterrupt):
+            self.run_it("--ollama-url", self.url, "--model", "fake:1b")
+        self.assertEqual((self.files(), len(self.started())), ([], 1))
+        first = self.started()[0]
+        self.assertEqual((first["model"], first["model_digest"], first["git_head"]), ("fake:1b", "aa11", "0" * 40))
+        code, _out, err = self.run_it("--ollama-url", self.url, "--model", "copy-of-fake")
+        self.assertEqual(code, 0, err)
+        res = json.loads((self.results / self.files()[0]).read_text(encoding="utf-8"))
+        self.assertEqual(res["earlier_unfinished_starts"], [first])
+        self.assertEqual(len(self.started()), 2)
+
     def test_refusals_ask_no_model_and_write_nothing(self):
         for args in (["--ollama-url", self.url, "--all-local"], ["--ollama-url", self.url, "--model", "a", "--model", "b"],
                      ["--ollama-url", self.url], ["--model", "fake:1b"], ["--ollama-url", self.url, "--model", "missing:7b"],
+                     ["--ollama-url", self.url, "--model", "nodigest:1b"],
                      ["--ollama-url", self.url, "--model", "fake:1b", "--out", str(self.dir / "x.json")]):
             code, _out, err = self.run_it(*args)
-            self.assertEqual((code, _Fake.calls, self.files()), (2, 0, []), args)
+            self.assertEqual((code, _Fake.calls, self.files(), self.started()), (2, 0, [], []), args)
             self.assertIn("refused", err)
 
     def test_unreachable_server_does_not_cost_the_run(self):
         code, _out, err = self.run_it("--ollama-url", "http://127.0.0.1:9", "--model", "fake:1b")
-        self.assertEqual((code, self.files()), (1, []))
+        self.assertEqual((code, self.files(), self.started()), (1, [], []))
         self.assertIn("nothing was run", err)
 
     def test_changed_set_is_refused(self):
@@ -256,22 +301,44 @@ class Runner(unittest.TestCase):
 
 
 class Reading(unittest.TestCase):
-    def test_bar_and_reading_aids(self):
-        def run(right):
-            rows = [{"case_id": c["case_id"], "label": c["label"], "expected_level": "low", "prod_tier": "llm", "level": None,
-                     "engine": "ollama", "error": None, "latency_ms": 1.0,
-                     "verdict": "malicious" if (c["label"] == "true_positive") == (i < right) else "benign"}
-                    for i, c in enumerate(CASES)]
-            return {"direct": True, "metrics": run_eval.score(rows), "rows": rows}
-        stub = {"metrics": {"accuracy": 0.4}}
-        half = len(CASES) // 2
-        need = next(k for k in range(len(CASES)) if run_eval.wilson(k, len(CASES))[0] > 0.5)
-        self.assertIn(f"from {need} of {len(CASES)} right", (HERE / "README.md").read_text(encoding="utf-8"))
-        for right, verdict in ((half, "does not pass the bar"), (half + 1, "passes the bar, cannot be told from guessing"),
-                               (need - 1, "passes the bar, cannot be told from guessing"), (need, "passes the bar")):
-            self.assertEqual(run_eval.read_unseen(run(right), stub, DOC)["verdict"], verdict, right)
-        full = run_eval.read_unseen(run(len(CASES)), stub, DOC)
-        self.assertEqual((full["pairs_both_right"], full["without_arguable"]["accuracy"]), (half, 1.0))
+    """The bar: at least 80 of 112 right AND both partners right in at least 32 of 56 pairs."""
+
+    def read(self, both, one, **change):
+        """`both` pairs fully right, `one` pairs half right, the rest wrong."""
+        order = sorted({c["pair"] for c in CASES})
+        rows = []
+        for c in CASES:
+            place, malicious = order.index(c["pair"]), c["label"] == "true_positive"
+            right = place < both or (place < both + one and malicious)
+            rows.append({"case_id": c["case_id"], "label": c["label"], "expected_level": "low", "prod_tier": "llm",
+                         "level": None, "engine": "ollama", "error": None, "latency_ms": 1.0,
+                         "verdict": "malicious" if malicious == right else "benign", **change})
+        run = {"direct": True, "metrics": run_eval.score(rows), "rows": rows}
+        return run_eval.read_unseen(run, {"metrics": {"accuracy": 0.4}}, DOC)
+
+    def test_both_numbers_decide(self):
+        self.assertEqual((run_eval.UNSEEN_MIN_RIGHT, run_eval.UNSEEN_MIN_PAIRS), (80, 32))
+        self.assertEqual((len(CASES), len({c["pair"] for c in CASES})), (112, 56))
+        for both, one, right, verdict in ((32, 16, 80, "PASS"), (32, 15, 79, "FAIL"), (31, 18, 80, "FAIL"),
+                                          (31, 25, 87, "FAIL"), (39, 1, 79, "FAIL"), (40, 0, 80, "PASS"), (56, 0, 112, "PASS")):
+            got = self.read(both, one)
+            self.assertEqual((got["right"], got["pairs_both_right"], got["verdict"]), (right, both, verdict))
+            self.assertEqual(got["bar"]["at_least_80_of_112_right"], right >= 80)
+            self.assertEqual(got["bar"]["at_least_32_of_56_pairs_both_right"], both >= 32)
+
+    def test_old_conditions_still_count(self):
+        self.assertEqual(self.read(56, 0, engine="stub")["verdict"], "FAIL", "stub answers")
+
+    def test_readme_states_the_bar_and_the_levels_without_ai(self):
+        readme = (HERE / "README.md").read_text(encoding="utf-8")
+        doc, old, _context = checks.load()
+        words, n = checks.word_counting(CASES, old["cases"]), len(CASES)
+        rule = round(checks.single_rules(doc["cases"])[0][0] * n)
+        need = next(k for k in range(n) if run_eval.wilson(k, n)[0] > 0.5)
+        for text in (f"| {rule} of {n} |", f"| {need} of {n} |",
+                     f"| {words['new_left_out']} of {n}, {words['new_pairs']} of 56 pairs |",
+                     "**80 of 112, 32 of 56 pairs**", "proves nothing about real traffic"):
+            self.assertIn(text, readme)
 
 
 if __name__ == "__main__":

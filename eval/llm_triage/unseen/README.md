@@ -8,6 +8,9 @@ cases: [`CHECKS.md`](CHECKS.md) (generated).
 **No model has run on this set yet.** So it proves nothing about any model today. It makes a stronger
 statement possible than the 54 old cases do.
 
+**It proves nothing about real traffic, not even after a pass.** The alerts are invented, half of them are
+malicious (in a real network it is a tiny share), and one author wrote them all.
+
 | File | Role |
 |---|---|
 | `PROTOCOL.md` | The rules. Committed before any case. Changes only under "Deviations". |
@@ -17,7 +20,7 @@ statement possible than the 54 old cases do.
 | `MANIFEST.json` | sha256 of the set. |
 | `checks.py` | Leaks, simple rules, distance. Writes `CHECKS.md`. |
 | `test_unseen_set.py` | Gate test: hash, balance, checks, every raw input sent through today's code again, and the runner with the stub and a fake server. |
-| `results/` | One file per model, from its one scored run. Not there yet. |
+| `results/` | One file per model, from its one scored run, and `STARTED.jsonl`. Not there yet. |
 
 ## Running a model: once
 
@@ -25,7 +28,13 @@ statement possible than the 54 old cases do.
 python eval/llm_triage/run_eval.py --set unseen --ollama-url http://localhost:11434 --model <name>
 ```
 
-- **One scored run per model.** The runner refuses a second one. Commit the result file, pass or fail.
+- **One scored run per model.** The runner refuses a second one, by the model's name and by its digest, so a
+  copy under another name is refused too. A model rebuilt with other settings has a new digest and is not
+  recognised; do not do that. Commit the result file, pass or fail.
+- **Every start is recorded** in `results/STARTED.jsonl` before the first question, so a run stopped with Ctrl-C
+  leaves a trace. It may be started again, and the result then lists the earlier starts. Commit that file too.
+- The runner starts only from a clean commit. The result holds the commit, the hash of the prompt, the hash of the
+  set and the digest of the model.
 - Run the model on the old 54 cases first. That is the first hurdle, it loads the model into memory, and it
   shows whether the machine answers within the time limit (`--timeout`, here 120 seconds unless given).
   An answer that comes too late counts as an error and cannot be repeated.
@@ -34,13 +43,26 @@ python eval/llm_triage/run_eval.py --set unseen --ollama-url http://localhost:11
 - If the server cannot be reached, nothing is written and the model keeps its run.
 - Without `--model` only the stub runs. That is allowed at any time and is only printed.
 
-The output has a `reading` block: the unchanged bar condition by condition, the 95 % interval, the pairs with
-both partners right and the score without the arguable cases.
+## The bar: 80 of 112 and 32 of 56 pairs
 
-**Read the bar with care.** Half of the cases are malicious, so "always malicious" scores 50 % here, and a coin
-passes the first condition in almost half of all tries. A result counts for something only when the
-interval lies above 50 % (from 67 of 112 right), and it should also beat plain word counting, whose figure is
-in `CHECKS.md`. The bar itself is the owner's to change.
+A model passes only with **at least 80 of 112 cases right and both partners right in at least 32 of the 56
+pairs**. The conditions of the old bar hold as well (abstain below 20 %, error below 5 %, no stub answers).
+The runner prints `PASS` or `FAIL` itself. The owner set both numbers on 2026-12-24, before any model ran.
+
+Why so high:
+
+| What it takes | Right |
+|---|---|
+| always "malicious", or a coin on average | 56 of 112 |
+| the best one-line rule without AI (the length of the source address) | 65 of 112 |
+| the point where the 95 % interval lies above guessing | 67 of 112 |
+| counting words without AI, on pairs it has not seen | 79 of 112, 27 of 56 pairs |
+| **the bar** | **80 of 112, 32 of 56 pairs** |
+
+So 67 right is about the level of a one-line rule without AI. It would show that a model does not guess, not
+that it is worth running. The bar starts where word counting ends. The pairs guard against a model that leans
+to one answer: it gets one partner right for free and the other one wrong. The figures without AI come from
+[`CHECKS.md`](CHECKS.md).
 
 ## What is in it
 
