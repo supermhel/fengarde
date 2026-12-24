@@ -1,6 +1,7 @@
 # Proposal: more context in `ai.requests`
 
-**Status, 2026-12-24: proposal, waits for the owner's decision. No product code, contract or claim has changed.**
+**Status, 2026-12-24: the owner chose option A, test first, with the stop rule of section 4 as written. No product code,
+contract or claim has changed.** Protocol: [`window_set/PROTOCOL.md`](../../../eval/llm_triage/window_set/PROTOCOL.md).
 Code read at `50d9c41`. Numbers: `python eval/llm_triage/improve/window_facts.py` (known cases, no model) and
 [`RESULTS.md`](../../../eval/llm_triage/improve/RESULTS.md).
 
@@ -63,7 +64,7 @@ fields would make it a new set. It can still check once, at the end, that alerts
 **A new set is needed**, made like the frozen one (protocol first, raw logs through the real parsers and WS-4, then
 frozen):
 - **60 pairs** of attack and false alarm with the same rules and source, at least 12 of the 24 window rules, at most 5
-  pairs per rule. 20 more pairs for development.
+  pairs per rule (the protocol uses 20 rules with 3 pairs each). 20 more pairs for development.
 - **History balanced both ways:** harmless accounts with many earlier alerts, attackers with none.
 - Every case is asked twice, with and without `context`.
 - Baselines without AI, including word counting on the new fields. If they match the model, a rule is the better product.
@@ -85,7 +86,7 @@ We then state openly: "With the facts FENGARDE has, the local models we tested (
 false alarms reliably. AI triage writes a summary, not a verdict." The product change is not made. The way back is more
 facts (analyst decisions, account baseline) or a larger model, each as a new measurement.
 
-## 5. Decision for the owner
+## 5. The decision: A (owner, 2026-12-24, passed on by the coordinating session)
 
 | | What happens | Effort and risk |
 |---|---|---|
