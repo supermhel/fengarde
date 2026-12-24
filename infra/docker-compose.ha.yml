@@ -62,6 +62,9 @@ services:
   # OpenSearch nodes did not. `depends_on` ordering does not apply to restart-policy restarts. `docker kill`
   # (ha-live, chaos tools) counts as a manual stop, so the policy does not undo a test kill.
   # tools/check_ha_restart.py (gate) fails if a service the HA profile runs lacks a policy.
+  # The three data nodes start through redis-node-entrypoint.sh, which keeps the role Sentinel gave them on /data.
+  # `--replicaof` below counts on the first start only; without that a full restart after a failover brought the old
+  # primary back as master and wiped what the promoted node had taken since.
   redis-1:
     image: redis:7-alpine
     container_name: siem-bus-ha-1
@@ -76,15 +79,19 @@ services:
         # has not replicated; if the primary then dies, the replica promoted to
         # primary never received the acked tail -- silent event loss on exactly
         # the failover path Sentinel exists to survive. Trade-off: while every
-        # replica is down the primary goes read-only (write-availability lost),
-        # which is the honest cost of not losing the acked tail. See SSOT.md §2.
-        exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD" --masterauth "$$REDIS_PASSWORD" --min-replicas-to-write 1 --min-replicas-max-lag 10;
+        # replica is down the primary goes read-only (write-availability lost).
+        # It bounds the loss, it does not rule it out: replication stays
+        # asynchronous, so a write acked in the last moment before the kill can
+        # still be missing on the promoted replica. None was in the measured kills.
+        exec sh /redis-node-entrypoint.sh redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD" --masterauth "$$REDIS_PASSWORD" --min-replicas-to-write 1 --min-replicas-max-lag 10;
       else
         echo "REDIS_PASSWORD must be set for HA" >&2; exit 1;
       fi'
     environment:
       - REDIS_PASSWORD=${REDIS_PASSWORD:?Set REDIS_PASSWORD before starting HA Redis}
-    volumes: ["redis-data-ha-1:/data"]
+    volumes:
+      - ./redis-node-entrypoint.sh:/redis-node-entrypoint.sh:ro
+      - redis-data-ha-1:/data
     healthcheck:
       test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping"]
       interval: 5s
@@ -121,13 +128,15 @@ services:
         # FIX 23 must survive promotion: a replica ignores min-replicas-* while it
         # is a replica and enforces it the moment Sentinel promotes it, so every
         # data node carries the same flags (tools/check_ha_min_replicas.py gates it).
-        exec redis-server --appendonly yes --replicaof ${REDIS_PRIMARY_IP:-172.28.0.11} 6379 --masterauth "$$REDIS_PASSWORD" --requirepass "$$REDIS_PASSWORD" --min-replicas-to-write 1 --min-replicas-max-lag 10;
+        exec sh /redis-node-entrypoint.sh redis-server --appendonly yes --replicaof ${REDIS_PRIMARY_IP:-172.28.0.11} 6379 --masterauth "$$REDIS_PASSWORD" --requirepass "$$REDIS_PASSWORD" --min-replicas-to-write 1 --min-replicas-max-lag 10;
       else
         echo "REDIS_PASSWORD must be set for HA" >&2; exit 1;
       fi'
     environment:
       - REDIS_PASSWORD=${REDIS_PASSWORD:?Set REDIS_PASSWORD before starting HA Redis}
-    volumes: ["redis-data-ha-2:/data"]
+    volumes:
+      - ./redis-node-entrypoint.sh:/redis-node-entrypoint.sh:ro
+      - redis-data-ha-2:/data
     depends_on: {redis-1: {condition: service_healthy}}
     healthcheck:
       test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping"]
@@ -149,13 +158,15 @@ services:
         # FIX 23 must survive promotion: a replica ignores min-replicas-* while it
         # is a replica and enforces it the moment Sentinel promotes it, so every
         # data node carries the same flags (tools/check_ha_min_replicas.py gates it).
-        exec redis-server --appendonly yes --replicaof ${REDIS_PRIMARY_IP:-172.28.0.11} 6379 --masterauth "$$REDIS_PASSWORD" --requirepass "$$REDIS_PASSWORD" --min-replicas-to-write 1 --min-replicas-max-lag 10;
+        exec sh /redis-node-entrypoint.sh redis-server --appendonly yes --replicaof ${REDIS_PRIMARY_IP:-172.28.0.11} 6379 --masterauth "$$REDIS_PASSWORD" --requirepass "$$REDIS_PASSWORD" --min-replicas-to-write 1 --min-replicas-max-lag 10;
       else
         echo "REDIS_PASSWORD must be set for HA" >&2; exit 1;
       fi'
     environment:
       - REDIS_PASSWORD=${REDIS_PASSWORD:?Set REDIS_PASSWORD before starting HA Redis}
-    volumes: ["redis-data-ha-3:/data"]
+    volumes:
+      - ./redis-node-entrypoint.sh:/redis-node-entrypoint.sh:ro
+      - redis-data-ha-3:/data
     depends_on: {redis-1: {condition: service_healthy}}
     healthcheck:
       test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping"]
