@@ -624,7 +624,9 @@ def build_evidence_package_v2(incident: dict, alerts: list, events: list, graph,
         "seal": {
             "unsealed_fields": list(SEAL_UNSEALED_FIELDS),
             "checkpoint": cp,
-            "warning": LOCAL_STORE_WARNING if cp is not None and cp.get("store") == "local" else None,
+            # Always, whatever the checkpoint says about its store (ADR-013 Amendment 4, answer 5): WS-10
+            # signs before a copy is anywhere else, so only a look at the copies can say more.
+            "warning": LOCAL_STORE_WARNING if cp is not None else None,
         },
     }
     blocks.append(_make_block("manifest", "manifest", len(blocks), _manifest_content(pkg, blocks),
@@ -753,10 +755,8 @@ def _verify_seal_section(pkg: dict, failures: list[str]) -> dict | None:
     if problems:
         failures.append(f"seal.checkpoint malformed: {', '.join(problems)}")
         return None
-    expected_warning = LOCAL_STORE_WARNING if cp.get("store") == "local" else None
-    if section.get("warning") != expected_warning:
-        failures.append(f"seal.warning must be {expected_warning!r} for a checkpoint in store "
-                        f"{cp.get('store')!r}")
+    if section.get("warning") != LOCAL_STORE_WARNING:
+        failures.append(f"seal.warning must be {LOCAL_STORE_WARNING!r} with a checkpoint, whatever store it names")
     return cp
 
 
@@ -900,8 +900,7 @@ def verify_seals(pkg: dict, sealing, trusted) -> dict:
                 signed = True
             if cp.get("kind") == "backfill":
                 labels.append(BACKFILL_LABEL)
-            if cp.get("store") == "local":
-                labels.append(LOCAL_STORE_WARNING)
+            labels.append(LOCAL_STORE_WARNING)
     elif counts["sealed"] or counts["superseded"]:
         failures.append("blocks are marked sealed but the package carries no checkpoint (missing checkpoint)")
 

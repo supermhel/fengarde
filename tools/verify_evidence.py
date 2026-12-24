@@ -84,9 +84,27 @@ serves since then). Everything above still holds, plus:
         are listed, and fail with a pinned key unless --allow-unsealed is given. The
         incident and graph blocks are never sealed (ADR-013 seals events and alerts).
 
+  OUTSIDE  with `--outside DIR` (ADR-013 Amendment 4, step 4; needs a trusted key): compares
+        the package's checkpoint with the copies that the courier (services/ws10-courier)
+        put into a bucket with object lock, and that YOU downloaded, with access of your
+        own: `DIR/objects/` holds the objects (all versions), `DIR/versions.json` the
+        bucket's own list (`aws s3api list-object-versions`). How: services/ws10-courier/
+        INTERFACE.md, "For the auditor".
+        It FAILS (exit 1) if the copies contradict the package (the same size with another
+        root) or each other (two histories, or no consistency between two sizes).
+        "cannot be checked" (exit 3) if they cannot tell: none is there, the package is
+        newer than the newest copy, its own checkpoint is not among them, or some are
+        missing. Only if its checkpoint is there: "also found in the copy you downloaded".
+        How old the newest copy is and how long the longest pause was comes from the
+        arrival times in versions.json only, never from the times inside the checkpoints
+        (the sealer's clock); without that list: "arrival time unknown". It proves
+        something against whoever runs the sealer only if they could not change that
+        bucket, which no software can see.
+
   NOT   detected: a change made before the document's checkpoint was signed; a source that
-        lied; whoever holds the signing key and can rewrite the checkpoint store (the
-        package says so when the store is "local, not write-once"); and, for a block
+        lied; whoever holds the signing key and can rewrite the checkpoint store (every
+        package with a checkpoint says "local, not write-once"; --outside is the check
+        against that, for what was in the bucket before the change); and, for a block
         listed NEWEST NOT PROVEN (accepted only with --allow-unsealed), a newer version
         sealed in a leaf WS-10 holds no input for. "Newest" means newest as of the cited
         checkpoint: a genuine older package still passes as of its own checkpoint time.
@@ -94,26 +112,40 @@ serves since then). Everything above still holds, plus:
 Exit codes: 0 every file passes, 1 at least one file fails verification (or is
 incomplete under --require-complete, or not fully sealed with a pinned key and without
 --allow-unsealed, or is a v1 package checked with a pinned key),
-2 a file could not be read or is not JSON (or a trusted key is unusable), 3 nothing
-fails but a v2 package holds a superseded block. With several files the worst wins,
-in the order 2, 1, 3, 0.
+2 a file could not be read or is not JSON (or a trusted key or DIR is unusable), 3
+nothing fails but a v2 package holds a superseded block, or --outside could not check it.
+With several files the worst wins, in the order 2, 1, 3, 0.
 """
 from __future__ import annotations
 
 import argparse
+import datetime
+import hashlib
 import importlib.util
 import json
+import os
+import re
+import stat
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import NamedTuple
 
 _REL = Path("services") / "ws3-indexer" / "evidence_package.py"
 _REL_SEALING = Path("services") / "shared" / "sealing.py"
 _REL_TRUST = Path("services") / "shared" / "ed25519_trust.py"
 _RANK = {0: 0, 3: 1, 1: 2, 2: 3}             # worst-wins order of the exit codes
 
+OUTSIDE_OBJECTS = "objects"                  # DIR/objects/: what was in the bucket
+OUTSIDE_LIST = "versions.json"               # DIR/versions.json: the bucket's own list, never an object from it
+CANNOT = "cannot be checked"
+ALSO_FOUND = "also found in the copy you downloaded"
+MAX_OBJECT = 256 * 1024                      # a checkpoint message has a few kilobytes
+_KEY_TAIL = re.compile(r"(?:^|/)([0-9a-f]{32})/([0-9]{20})-[0-9a-f]{64}\.json")
+
 DESCRIPTION = ("Check an exported FENGARDE evidence package offline: hash-chain consistency, and for a v2 "
-               "package with --trusted-key, the signed seal of its alert and event blocks.")
+               "package with --trusted-key, the signed seal of its alert and event blocks. With --outside, "
+               "also against the copies of the checkpoints that you downloaded from a bucket.")
 EPILOG = """\
 A PASS means the hash chain is consistent: the incident, alert, event and graph blocks'
 content hashes, prev_hash links, chain head, block count and package_id all recompute.
@@ -143,10 +175,18 @@ Not detected: a change before the checkpoint; with --allow-unsealed, a newer ver
 a leaf WS-10 holds no input for. A "local, not write-once" store does not stop the
 host admin.
 
+--outside DIR compares the package's checkpoint with the copies that the opt-in courier put
+into a bucket with object lock: DIR/objects/ holds what you downloaded with access of your
+own, all versions, and DIR/versions.json the bucket's own list (aws s3api
+list-object-versions). Copies that contradict the package or each other fail it. If they
+cannot tell, it says "cannot be checked" and exits 3. It proves something against whoever
+runs the sealer only if they could not change that bucket, which no software can see.
+
 exit codes: 0 all pass, 1 a file fails verification (or is incomplete under
 --require-complete, or not fully sealed with a pinned key and without --allow-unsealed,
 or is a v1 package checked with a pinned key), 2 unreadable file,
-invalid JSON or unusable trusted key, 3 nothing fails but a block is superseded
+invalid JSON, unusable trusted key or DIR, 3 nothing fails but a block is superseded or
+--outside could not check the package
 """
 
 
@@ -310,8 +350,241 @@ def _seal_lines(pkg: dict, verifier: ModuleType, seals: SealContext | None,
     return (3 if report["superseded"] else 0), [], lines
 
 
+# --- --outside: the copies in a bucket (ADR-013 Amendment 4, step 4) -------------
+
+class _Copy(NamedTuple):
+    """One checkpoint of the package's tenant from DIR/objects, its signature verified.
+    `prev_size` and `proof` are not signed. A proof counts if it holds. A wrong one can hide
+    nothing: without a proof that holds, two sizes are a gap or a contradiction."""
+
+    size: int
+    root: bytes
+    body: bytes                              # what was signed
+    prev_size: int
+    proof: list[bytes]
+    arrived: datetime.datetime | None
+
+
+class _Listed(NamedTuple):
+    """The entries of versions.json for one tenant."""
+
+    times: dict[str, dict[str, datetime.datetime]]      # name -> version id -> arrival
+    delete_markers: int
+
+
+def _read_list(directory: Path, tenant_dir: str) -> tuple[_Listed | None, str]:
+    """(the list, "") or (None, why there is none). The format is that of `aws s3api
+    list-object-versions`; other tools' lists are not read."""
+    try:
+        obj = json.loads((directory / OUTSIDE_LIST).read_bytes())
+        if obj.get("IsTruncated") or obj.get("NextToken"):
+            return None, f"{OUTSIDE_LIST} is only a part of the bucket's list"
+        versions, markers = obj.get("Versions") or [], obj.get("DeleteMarkers") or []
+        times: dict[str, dict[str, datetime.datetime]] = {}
+        for v in versions:
+            m = _KEY_TAIL.search(v["Key"])
+            if m and m.end() == len(v["Key"]) and m.group(1) == tenant_dir:
+                when = datetime.datetime.fromisoformat(v["LastModified"])
+                if when.tzinfo is None:
+                    raise ValueError("a time without a time zone")
+                times.setdefault(m.group(0).lstrip("/"), {})[str(v["VersionId"])] = when
+        deleted = sum(1 for d in markers if f"{tenant_dir}/" in d["Key"])
+    except FileNotFoundError:
+        return None, f"there is no {OUTSIDE_LIST}"
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
+        return None, f"{OUTSIDE_LIST} is not a list as `aws s3api list-object-versions` prints it ({type(exc).__name__})"
+    return _Listed(times, deleted), ""
+
+
+def _objects(root: Path):
+    """Every regular file below `root`, links not followed: (relative name, content or
+    None if it is too large or cannot be read)."""
+    for where, dirs, names in os.walk(root):
+        dirs.sort()
+        for name in sorted(names):
+            path = Path(where) / name
+            data = None
+            try:
+                st = os.lstat(path)
+                if stat.S_ISREG(st.st_mode) and st.st_size <= MAX_OBJECT:
+                    data = path.read_bytes()
+            except OSError:
+                pass
+            yield path.relative_to(root).as_posix(), data
+
+
+def _copies(root: Path, tenant: str, sealing: ModuleType, trusted,
+            listed: _Listed | None) -> tuple[list[_Copy], dict[str, set[str]], dict[str, int]]:
+    """(the tenant's signed checkpoints, the names and versions that are there, what was left
+    out and why)."""
+    tenant_dir = hashlib.sha256(tenant.encode("utf-8")).hexdigest()[:32]
+    out: list[_Copy] = []
+    there: dict[str, set[str]] = {}
+    left_out = {"unsigned": 0, "unreadable": 0}
+    for rel, data in _objects(root):
+        m = _KEY_TAIL.search(rel)
+        name = m.group(0).lstrip("/") if m else None
+        version = rel[m.end():].lstrip("/") if m else ""
+        mine = m is not None and m.group(1) == tenant_dir
+        if mine and name is not None and data is not None:
+            there.setdefault(name, set()).add(version)
+        try:
+            if data is None:
+                raise ValueError("not read")
+            cp = json.loads(data)
+            if cp["tenant_id"] != tenant:
+                left_out["unreadable"] += mine      # under this tenant's name, but something else
+                continue
+            body = sealing.checkpoint_body_of(cp)
+            signature = bytes.fromhex(cp["signature"])
+            prev, proof = cp["prev_tree_size"], sealing.proof_from_hex(cp["consistency_proof"])
+            if not isinstance(prev, int) or isinstance(prev, bool) or prev < 0:
+                raise ValueError("prev_tree_size")
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            left_out["unreadable"] += mine
+            continue
+        if not trusted.verify(cp["key_id"], body, signature):
+            left_out["unsigned"] += 1
+            continue
+        arrived = None
+        if listed is not None and mine and m is not None and int(m.group(2)) == cp["tree_size"]:
+            times = listed.times.get(name or "", {})
+            # without a version id in the path it could be any of them: the latest claims the least
+            arrived = times.get(version) if version else max(times.values(), default=None)
+        out.append(_Copy(cp["tree_size"], bytes.fromhex(cp["root_hash"]), body, prev, proof, arrived))
+    return out, there, left_out
+
+
+def _history(copies: list[_Copy], sealing: ModuleType) -> tuple[list[str], list[tuple[int, int]]]:
+    """(contradictions among the copies, gaps as pairs of sizes). In one history each
+    checkpoint follows from the one before it, and the courier sends the proof of exactly
+    that. So a size that names a predecessor from before a size that is there too belongs
+    to a second history."""
+    at: dict[int, list[_Copy]] = {}
+    for c in copies:
+        at.setdefault(c.size, []).append(c)
+    failures, gaps = [], []
+    for size, same in sorted(at.items()):
+        roots = sorted({c.root.hex() for c in same})
+        if len(roots) > 1:
+            failures.append(f"two histories lie outside: the copies of size {size} have {len(roots)} different roots "
+                            f"({', '.join(r[:16] + '...' for r in roots[:4])})")
+    sizes = sorted(at)
+    for a, b in zip(sizes, sizes[1:]):
+        claims = [c for c in at[b] if c.prev_size < b]
+        if any(c.prev_size == a and sealing.verify_consistency(a, b, first.root, c.root, c.proof)
+               for c in claims for first in at[a]):
+            continue
+        if not claims or any(c.prev_size > a for c in claims):
+            gaps.append((a, b))
+        elif any(c.prev_size == a for c in claims):
+            failures.append(f"no consistency outside: the copy of size {b} does not extend the one of size {a}")
+        else:
+            failures.append(f"two histories lie outside: the copy of size {b} follows size "
+                            f"{max(c.prev_size for c in claims)}, but there is one of size {a} too")
+    return failures, gaps
+
+
+def _span(seconds: float) -> str:
+    minutes = int(abs(seconds)) // 60
+    days, hours = minutes // 1440, minutes // 60 % 24
+    return f"{days} d {hours} h" if days else f"{hours} h {minutes % 60} min"
+
+
+def _arrivals(copies: list[_Copy], listed: _Listed | None, no_list: str) -> list[str]:
+    """How old the newest copy is and the longest pause, from the bucket's list only. A
+    checkpoint counts from its first arrival: an old one that is sent once more must not
+    make a pause look shorter."""
+    first: dict[bytes, datetime.datetime | None] = {}
+    for c in copies:
+        known = [t for t in (first.get(c.body), c.arrived) if t is not None]
+        first[c.body] = min(known, default=None)
+    times = sorted(t for t in first.values() if t is not None)
+    if listed is None or len(times) < len(first):
+        why = no_list or f"{OUTSIDE_LIST} does not name {len(first) - len(times)} of them"
+        return [f"arrival time unknown ({why}): no age and no pause can be given. The time inside a checkpoint is the "
+                "sealer's own clock"]
+    size = max(c.size for c in copies)
+    newest = min(t for c in copies if c.size == size and (t := first[c.body]) is not None)
+    age = datetime.datetime.now(datetime.timezone.utc).timestamp() - newest.timestamp()
+    lines = [f"the newest copy (size {size}) arrived {newest.isoformat()}, "
+             + (f"{_span(age)} ago by this machine's clock" if age >= 0 else "which is in the future for this machine's clock")]
+    if len(times) > 1:
+        pause, start, end = max(((b - a).total_seconds(), a, b) for a, b in zip(times, times[1:]))
+        lines.append(f"longest pause between two arrivals: {_span(pause)}, from {start.isoformat()} to {end.isoformat()} "
+                     "(a pause can also mean that the tenant had no new entries)")
+    return lines
+
+
+def check_outside(pkg: dict, directory: Path, trusted) -> tuple[list[str], list[str]]:
+    """(failures, lines to print): the package's checkpoint against the copies in `directory`
+    (see OUTSIDE in the module docstring). A line that holds "cannot be checked" means that
+    this check did not pass, although nothing speaks against the package."""
+    sealing = load_sealing()
+    section = pkg.get("seal")
+    cp = section.get("checkpoint") if isinstance(section, dict) else None
+    if not isinstance(cp, dict):
+        return [], [f"{CANNOT}: the package carries no checkpoint"]
+    try:
+        body, signature = sealing.checkpoint_body_of(cp), bytes.fromhex(cp["signature"])
+    except (ValueError, KeyError, TypeError):
+        return ["the package's checkpoint is malformed"], []
+    if not trusted.verify(cp["key_id"], body, signature):
+        return ["the package's checkpoint is not signed by a trusted key"], []
+    tenant, size, root = cp["tenant_id"], cp["tree_size"], bytes.fromhex(cp["root_hash"])
+    objects = Path(directory) / OUTSIDE_OBJECTS
+    if objects.is_symlink() or not objects.is_dir():
+        return [], [f"{CANNOT}: {directory} has no directory {OUTSIDE_OBJECTS}/ with what you downloaded"]
+    listed, no_list = _read_list(Path(directory), hashlib.sha256(tenant.encode("utf-8")).hexdigest()[:32])
+    copies, there, left_out = _copies(objects, tenant, sealing, trusted, listed)
+    lines = []
+    if left_out["unsigned"]:
+        lines.append(f"{left_out['unsigned']} file(s) name this tenant, but no key you trust signed them: left out")
+    if left_out["unreadable"]:
+        lines.append(f"{left_out['unreadable']} file(s) lie under this tenant's name and are no checkpoint of it: left out")
+    if listed is not None:
+        if listed.delete_markers:
+            lines.append(f"{listed.delete_markers} delete marker(s) in the bucket's list: somebody deleted there. Locked "
+                         "versions stay, download them by their version id")
+        missing = sum(max(0, len(ids) - len(there.get(name, ()))) for name, ids in listed.times.items())
+        if missing:
+            lines.append(f"{CANNOT} completely: {missing} version(s) in the bucket's list are not in {OUTSIDE_OBJECTS}/")
+    if not copies:
+        return [], [*lines, f"{CANNOT}: no checkpoint of tenant {tenant} that a key you trust signed is in {objects}"]
+    failures, gaps = _history(copies, sealing)
+    same = [c for c in copies if c.size == size]
+    if any(c.root != root for c in same):
+        failures.insert(0, f"contradicts the package: a copy outside has the same size {size}, but another root")
+    if failures:
+        return failures, lines
+    sizes = sorted({c.size for c in copies})
+    lines.append(f"{len(copies)} signed checkpoint(s) of tenant {tenant}, sizes {sizes[0]} to {sizes[-1]}"
+                 + ("" if min(c.prev_size for c in copies if c.size == sizes[0]) == 0 else
+                    f"; those before size {sizes[0]} are not there"))
+    lines += _arrivals(copies, listed, no_list)
+    for a, b in gaps[:5]:
+        lines.append(f"{CANNOT} between size {a} and {b}: checkpoints in between are not there (not sent yet, or removed), "
+                     "so nothing shows that both belong to one history")
+    if len(gaps) > 5:
+        lines.append(f"... and {len(gaps) - 5} more gaps")
+    if any(c.body == body for c in same):
+        lines.append(f"the package's checkpoint (size {size}) is {ALSO_FOUND}")
+    elif same:
+        lines.append(f"the package's tree (size {size}, same root) is {ALSO_FOUND}, under another checkpoint of that size")
+    elif size > sizes[-1]:
+        lines.append(f"{CANNOT} yet: the package's checkpoint (size {size}) is newer than the newest copy outside "
+                     f"(size {sizes[-1]})")
+    else:
+        lines.append(f"{CANNOT}: the package's checkpoint (size {size}) is not among the copies, although newer ones are "
+                     "there. Nothing shows that they belong to the same history")
+    lines.append("This counts against whoever runs the sealer only if they could not change that bucket. No software can "
+                 "see that: ask who administers it")
+    return [], lines
+
+
 def verify_file(path: Path, verifier: ModuleType, require_complete: bool = False,
-                seals: SealContext | None = None, require_sealed: bool = False) -> tuple[int, list[str]]:
+                seals: SealContext | None = None, require_sealed: bool = False,
+                outside: Path | None = None) -> tuple[int, list[str]]:
     """(exit code, lines to print) for one file."""
     try:
         text = path.read_text(encoding="utf-8")
@@ -331,7 +604,7 @@ def verify_file(path: Path, verifier: ModuleType, require_complete: bool = False
         lines += [f"  - {f}" for f in failures]
         return 1, lines
     if pkg.get("schema") in (getattr(verifier, "SCHEMA_V2", None), getattr(verifier, "SCHEMA_V3", None)):
-        return _verify_v2_file(path, pkg, verifier, require_complete, seals, require_sealed)
+        return _verify_v2_file(path, pkg, verifier, require_complete, seals, require_sealed, outside)
     if seals is not None and (seals.trusted is not None or seals.unavailable) or require_sealed:
         return 1, [f"FAIL  {path}: 1 failure(s)",
                    f"  - {pkg.get('schema')} package carries no seals, so a trusted key (or --require-sealed) "
@@ -357,7 +630,8 @@ def verify_file(path: Path, verifier: ModuleType, require_complete: bool = False
 
 
 def _verify_v2_file(path: Path, pkg: dict, verifier: ModuleType, require_complete: bool,
-                    seals: SealContext | None, require_sealed: bool) -> tuple[int, list[str]]:
+                    seals: SealContext | None, require_sealed: bool,
+                    outside: Path | None = None) -> tuple[int, list[str]]:
     chain = pkg.get("chain") or {}
     missing, completeness = _completeness(pkg, verifier)
     code, seal_failures, seal_report = _seal_lines(pkg, verifier, seals, require_sealed)
@@ -371,6 +645,18 @@ def _verify_v2_file(path: Path, pkg: dict, verifier: ModuleType, require_complet
         return 1, [f"FAIL  {path}: incomplete ({why}, --require-complete)", *completeness]
     tag = f" (INCOMPLETE: {why})" if incomplete else ""
     head = "SUPERSEDED" if code == 3 else "PASS "
+    if outside is not None:
+        if seals is None or seals.trusted is None:
+            contradictions: list[str] = []
+            found = [f"{CANNOT}: " + (seals.unavailable if seals and seals.unavailable else "no --trusted-key given")]
+        else:
+            contradictions, found = check_outside(pkg, outside, seals.trusted)
+        seal_report += [f"      OUTSIDE: {line}" for line in found]
+        if contradictions:
+            return 1, [f"FAIL  {path}: {len(contradictions)} failure(s)", *[f"  - outside: {f}" for f in contradictions],
+                       *seal_report]
+        if any(CANNOT in line for line in found):
+            head, code = "SUPERSEDED, NOT CHECKED OUTSIDE" if code == 3 else "NOT CHECKED OUTSIDE", 3
     version = "v3" if pkg.get("schema") == getattr(verifier, "SCHEMA_V3", None) else "v2"
     return code, [
         f"{head} {path}: package {pkg.get('package_id')} ({version}){tag}",
@@ -422,6 +708,9 @@ def main(argv: list[str] | None = None) -> int:
                              "(needs a trusted key; the default once a key is given)")
     parser.add_argument("--allow-unsealed", action="store_true",
                         help="with a trusted key: list pending and unsealed blocks instead of failing them")
+    parser.add_argument("--outside", type=Path, metavar="DIR",
+                        help="with a trusted key: compare with the copies you downloaded from the courier's bucket, "
+                             "DIR/objects/ (all versions) and DIR/versions.json (the bucket's own list)")
     args = parser.parse_args(argv)
     keyed = bool(args.trusted_key or args.trusted_keys_file)
     if args.require_sealed and not keyed:
@@ -430,6 +719,11 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--allow-unsealed only applies with --trusted-key or --trusted-keys-file")
     if args.allow_unsealed and args.require_sealed:
         parser.error("--allow-unsealed and --require-sealed contradict each other")
+    if args.outside is not None and not keyed:
+        parser.error("--outside needs --trusted-key or --trusted-keys-file")
+    if args.outside is not None and not args.outside.is_dir():
+        print(f"ERROR --outside {args.outside}: not a directory")
+        return 2
     require_sealed = keyed and not args.allow_unsealed
     seals = _seal_context(args)
     if isinstance(seals, int):
@@ -438,7 +732,7 @@ def main(argv: list[str] | None = None) -> int:
     worst = 0
     for path in args.packages:
         code, lines = verify_file(path, verifier, require_complete=args.require_complete,
-                                  seals=seals, require_sealed=require_sealed)
+                                  seals=seals, require_sealed=require_sealed, outside=args.outside)
         print(*lines, sep="\n")
         worst = max(worst, code, key=lambda c: _RANK.get(c, 3))
     return worst
