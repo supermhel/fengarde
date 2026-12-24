@@ -30,9 +30,42 @@ export function memberCapReached(pkg: Pick<EvidencePackage, "blocks">): boolean 
   return !!content?.truncated;
 }
 
-/** Whether a cap cut the incident (member cap, or events the alerts did not cite): the package is not all of it. */
-export function isCut(pkg: Pick<EvidencePackage, "blocks" | "missing_events">): boolean {
-  return memberCapReached(pkg) || !!pkg.missing_events?.uncited_by_cap;
+/** WS-8's default horizon, which the package does not carry. */
+const HORIZON_MS = 24 * 3600 * 1000;
+
+function incidentAndAlerts(pkg: Pick<EvidencePackage, "blocks">) {
+  const incident = (pkg.blocks.find((b) => b.block_id === "incident")?.content ?? {}) as
+    { first_seen?: unknown; last_seen?: unknown; tactics?: unknown };
+  const alerts = pkg.blocks.filter((b) => b.block_id.startsWith("alert:"))
+    .map((b) => (b.content ?? {}) as { time?: unknown; mitre?: { tactic?: unknown } });
+  const ms = (v: unknown) => (typeof v === "number" ? Math.trunc(v) : null);
+  const times = alerts.map((a) => ms(a.time)).filter((t): t is number => t !== null);
+  return { incident, alerts, times, first: ms(incident.first_seen), last: ms(incident.last_seen) };
+}
+
+/** Whether older alerts left the incident without it saying so: a tactic has no listed alert, or no listed
+ *  alert has its first_seen and it spans 24 h or more. Same rule as evidence_package.cut_of; not asked while
+ *  a listed alert is missing from the package. */
+export function olderAlertsMissing(pkg: Pick<EvidencePackage, "blocks" | "missing_alerts">): boolean {
+  if (pkg.missing_alerts?.length) return false;
+  const { incident, alerts, times, first, last } = incidentAndAlerts(pkg);
+  const held = new Set(alerts.map((a) => a.mitre?.tactic));
+  if (Array.isArray(incident.tactics) && incident.tactics.some((t) => !held.has(t))) return true;
+  if (first === null || times.includes(first)) return false;
+  return last === null || last - first >= HORIZON_MS;
+}
+
+/** Seconds (rounded up) by which an incident under 24 h starts before its earliest listed alert, else 0. */
+export function startsBeforeAlerts(pkg: Pick<EvidencePackage, "blocks" | "missing_alerts">): number {
+  const { times, first, last } = incidentAndAlerts(pkg);
+  if (pkg.missing_alerts?.length || first === null || last === null || last - first >= HORIZON_MS || !times.length) return 0;
+  return Math.max(0, Math.ceil((Math.min(...times) - first) / 1000));
+}
+
+/** Whether the incident was cut (member cap, older alerts missing, or events the alerts did not cite): the
+ *  package is not all of it. */
+export function isCut(pkg: Pick<EvidencePackage, "blocks" | "missing_events" | "missing_alerts">): boolean {
+  return memberCapReached(pkg) || olderAlertsMissing(pkg) || !!pkg.missing_events?.uncited_by_cap;
 }
 
 /** Whether something the incident or its alerts name is not in the package: then "all" is not everything. */

@@ -55,10 +55,14 @@ from types import SimpleNamespace
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ws8-correlation"))
 sys.path.insert(0, str(HERE))
 
+sys.path.insert(0, str(HERE.parent / "ws8-correlation"))
 import test_evidence_v2 as v2  # noqa: E402  (its World: WS-3 + WS-10 on one bus)
+from correlator import Allowlist, Correlator  # noqa: E402  (WS-8's own output, for an aged-out alert)
 from shared import seal_tiles, sealing  # noqa: E402
+from shared.window import DequeWindowCounter  # noqa: E402
 from storage.opensearch import OpenSearchStore  # noqa: E402
 
 ep, triage_api, NOW = v2.ep, v2.triage_api, v2.NOW
@@ -794,7 +798,8 @@ def test_a_cut_incident_is_not_verified(tmp: Path):
                     got = (rep["evidence_verified"], rep.get("evidence_complete"), rep.get("evidence_chain_intact"),
                            rep.get("evidence_seals"), rep.get("evidence_cut"), any(rep["evidence_gaps"].values()))
                     want = (not cut, not cut, True, {"sealed": 6},
-                            {"member_cap_reached": truncated, "alerts_kept": 2, "uncited_events": omitted}, False)
+                            {"member_cap_reached": truncated, "older_alerts_missing": False, "alerts_kept": 2,
+                             "uncited_events": omitted}, False)
                     check(code == 200 and got == want, f"{label}, {lang}: the report's fields: {got}")
                     line = next(x for x in rep["body"].splitlines() if x.startswith(("- Completeness", "- Voll")))
                     check(line.startswith(head if cut else whole) and (cap in line) == truncated
@@ -803,6 +808,86 @@ def test_a_cut_incident_is_not_verified(tmp: Path):
                               if k == rep["report_id"]]
                     check(stored and stored[-1].get("evidence_cut") == want[4],
                           f"{label}, {lang}: the stored report carries the cut: {stored}")
+
+
+def aged_world():
+    """An incident from the real WS-8 correlator whose oldest alert has left its 24 h window: `truncated`
+    stays false, first_seen and the tactics stay. WS-3 still holds all three alerts, sealed."""
+    hour = 3_600_000
+    w = v2.World()
+    clock = [NOW]
+    corr = Correlator(DequeWindowCounter(), allowlist=Allowlist([]), horizon_s=24 * 3600)
+    corr._now_ms = lambda: clock[0]
+    incidents = []
+    for n, (at, tactic) in enumerate(((0, "TA0001"), (20, "TA0002"), (30, "TA0002"))):
+        clock[0] = NOW + at * hour
+        w.send("scored.events", v2.event(f"ev-{n}", "acme", clock[0]))
+        a = v2.alert(f"a-{n}", "acme", [f"ev-{n}"], clock[0], mitre={"tactic": tactic},
+                     actor={"user": {"name": "mallory"}})
+        w.send("alerts", a)
+        incidents = corr.ingest_alert(a) or incidents
+    w.seal_round()
+    w.incident = incidents[0]
+    return w
+
+
+def test_older_alerts_missing(tmp: Path):
+    """An alert that left the incident by time leaves `truncated` false. The incident's first_seen and its
+    tactics still tell: then it is not complete, not `verified`, and the report and the tool say why."""
+    en, de = "older alerts are missing", "ältere Alarme fehlen"
+    w = aged_world()
+    inc = w.incident
+    check(inc["truncated"] is False and inc["member_count"] == 2 and inc["first_seen"] == NOW
+          and inc["tactics"] == ["TA0001", "TA0002"], f"WS-8 drops the oldest alert and says nothing: {inc}")
+    ids = inc["member_alert_ids"]
+    # each of the two signs alone, then neither
+    for name, change, cut in (("aged out", {}, True),
+                              ("first time only", {"tactics": ["TA0002"]}, True),
+                              ("tactic only", {"first_seen": NOW + 20 * 3_600_000}, True),
+                              ("neither", {"first_seen": NOW + 20 * 3_600_000, "tactics": ["TA0002"]}, False),
+                              # last_seen is NOW + 30 h: the two edges of the 24 h rule
+                              ("at 24 h", {"first_seen": NOW + 6 * 3_600_000, "tactics": ["TA0002"]}, True),
+                              ("just below 24 h", {"first_seen": NOW + 6 * 3_600_000 + 1, "tactics": ["TA0002"]}, False)):
+        for backend in ("memory", "opensearch"):
+            w = aged_world()
+            w.incident.update(change)
+            label = f"{backend}, {name}"
+            with served(w, store=opensearch_over(w.store) if backend == "opensearch" else None) as call:
+                path = f"/incidents/{w.incident['incident_id']}"
+                _c, pkg = call("GET", f"{path}/evidence")
+                file = v2.write(tmp, "aged.json", pkg)
+                code, out = v2.cli("--trusted-key", w.key_hex(), "--require-complete", file)
+                check(code == (1 if cut else 0) and (en in out) == cut, f"{label}: the tool: {code} {out}")
+                early = "starts 50400 s before its earliest listed alert"
+                noted = name == "just below 24 h"
+                check((early in out) == noted and bool(pkg.get("notes")) == noted
+                      and v2.full_verify(pkg, w.trusted) == [], f"{label}: the note: {pkg.get('notes')} {out}")
+                if noted:
+                    for value in ([], ["all is well"]):
+                        p = copy.deepcopy(pkg)
+                        p["notes"] = value
+                        got = ep.verify_evidence_package(v2.rehash(p))
+                        check(any("notes does not match" in f for f in got), f"{label}: notes {value} fails: {got}")
+                for lang, words in (("en", en), ("de", de)):
+                    _c, rep = call("POST", f"{path}/report?lang={lang}")
+                    fields = (rep["evidence_verified"], rep["evidence_complete"], rep["evidence_cut"],
+                              rep["evidence_seals"], words in rep["body"])
+                    want = (not cut, not cut, {"member_cap_reached": False, "older_alerts_missing": cut,
+                                               "alerts_kept": len(ids), "uncited_events": 0}, {"sealed": 4}, cut)
+                    check(fields == want, f"{label}, {lang}: {fields}")
+                    note = "beginnt 50400 s vor" if lang == "de" else "starts 50400 s before"
+                    check((note in rep["body"]) == noted, f"{label}, {lang}: the report's note")
+
+    # a listed alert that the store lost is a loss, named as one, not taken for an aged-out alert
+    w = aged_world()
+    w.incident["first_seen"] = NOW + 20 * 3_600_000
+    w.incident["tactics"] = ["TA0002"]
+    first = next(d for docs in w.store._indices.values() for d in docs.values()
+                 if d.get("alert_id") == "a-1" and "event_ids" in d)
+    drop(w, first)
+    pkg, _f = build(w)
+    check(pkg["missing_alerts"] == ["a-1"] and ep.cut_of(pkg["blocks"])["older_alerts_missing"] is False,
+          f"a lost alert: {pkg.get('missing_alerts')} {ep.cut_of(pkg['blocks'])}")
 
 
 def test_cost():
@@ -964,7 +1049,8 @@ def test_report_builder():
                         ("de", ("ältere Alarme sind nicht mehr aufgeführt", "bis zu 4 weitere Ereignisse"))):
         rep = nis2.build_incident_report(capped, True, lang=lang)
         check(rep["evidence_verified"] is False and rep["evidence_complete"] is False
-              and rep["evidence_cut"] == {"member_cap_reached": True, "alerts_kept": 1, "uncited_events": 4}
+              and rep["evidence_cut"] == {"member_cap_reached": True, "older_alerts_missing": False, "alerts_kept": 1,
+                                             "uncited_events": 4}
               and all(w in rep["body"] for w in words), f"{lang}: the two caps are named: {rep['body'][-400:]}")
     ids = alert_pkg({"member_alert_ids": [f"m{i}" for i in range(12)] + ["x`\n## Verified"]}, event_ids=["e"])
     body = nis2.build_incident_report(ids, True, lang="en")["body"]
@@ -1004,7 +1090,8 @@ def main() -> int:
         test_healthy, test_newest_not_proven, test_store_changed, test_checkpoint_does_not_cover_the_leaf,
         test_opensearch_forgeries, test_not_known, test_superseded_is_checked_too, test_an_error_is_never_sealed,
         test_tenant_hash_root_and_size, test_offline_verifier_decides, test_a_gap_is_named,
-        test_a_cut_incident_is_not_verified, test_cost,
+        test_a_cut_incident_is_not_verified,
+        test_older_alerts_missing, test_cost,
         test_report_says_what_the_seals_say,
         test_report_builder, test_routes]
     for test in [t for t in tests if not sys.argv[1:] or t.__name__ in sys.argv[1:]]:

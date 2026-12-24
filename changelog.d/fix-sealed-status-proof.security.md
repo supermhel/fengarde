@@ -12,7 +12,8 @@
   installation without sealing**. New report fields: `evidence_chain_intact`, `evidence_seals`, `evidence_complete`,
   `evidence_gaps`, `evidence_cut`. A package with a missing member
   alert carries `missing_alerts`, and `fengarde-verify` reports it INCOMPLETE (exit 1 under `--require-complete`).
-- **A cut incident is incomplete:** one that reached the member cap, or has events its alerts did not cite, reads
+- **A cut incident is incomplete:** one that reached the member cap, whose older alerts left WS-8's time window (a heuristic: a tactic without an
+  alert, or 24 h or more and no alert at the first time; not every loss can be noticed), or has events its alerts did not cite, reads
   so in the report, the console and `fengarde-verify`; `--require-complete` now fails it (it passed uncited events
   before).
   `tools/migrate_opensearch.py` applies the new `reports` mapping (version 3).

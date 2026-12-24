@@ -563,6 +563,10 @@ components:
           type: array
           items: { type: string }
           description: alerts the incident names that the package does not hold; absent when there is none
+        notes:
+          type: array
+          items: { type: string }
+          description: what a reader should know that changes no verdict; absent when there is none
     IncidentReport:
       type: object
       properties:
@@ -582,6 +586,7 @@ components:
           description: what a cap left out of the incident; a cut is not a loss, which evidence_gaps names
           properties:
             member_cap_reached: { type: boolean, description: "WS-8's member cap: older alerts are no longer named" }
+            older_alerts_missing: { type: boolean, description: "a tactic has no listed alert, or the incident spans 24 h or more and no listed alert has its first_seen; a guess that cannot notice every loss (WS-3 does not know WS-8's horizon)" }
             alerts_kept: { type: integer }
             uncited_events: { type: integer, description: "events the alerts did not cite (WS-4's per-alert cap)" }
         evidence_gaps:

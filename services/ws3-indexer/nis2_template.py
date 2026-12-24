@@ -455,6 +455,11 @@ _INCIDENT_LABELS: dict[str, dict[str, Any]] = {
                     "alerts_without_events": "Alarm(e) nennen kein Ereignis"},
            "capped": lambda n: ("gekürzt: der Vorfall hat seine Obergrenze erreicht, ältere Alarme sind nicht mehr "
                                f"aufgeführt ({n} behalten)"),
+           "older": ("gekürzt: ältere Alarme fehlen (kein aufgeführter Alarm trägt den ersten Zeitpunkt des Vorfalls "
+                     "oder jede seiner Taktiken)"),
+           "starts": lambda s: (f"Hinweis: Der Vorfall beginnt {s} s vor seinem frühesten aufgeführten Alarm. Meist "
+                                "wurde dieser Alarm mit späterem Zeitpunkt erneut ausgelöst; ein Alarm, der den "
+                                "Vorfall verlassen hat, ist nicht auszuschließen"),
            "uncited": lambda n: f"bis zu {n} weitere Ereignisse haben die Alarme nicht genannt (Obergrenze je Alarm)",
            "seal_open": lambda k, n: f"nicht nachgewiesen für {k} von {n} Alarmen und Ereignissen",
            "seal_states": {"invalid": "Prüfung fehlgeschlagen", "mismatch": "nach der Versiegelung geändert",
@@ -495,6 +500,11 @@ _INCIDENT_LABELS: dict[str, dict[str, Any]] = {
                     "alerts_without_events": "alert(s) cite no event"},
            "capped": lambda n: ("cut: the incident reached its member cap, older alerts are no longer listed "
                                f"({n} kept)"),
+           "older": ("cut: older alerts are missing (no listed alert carries the incident's first time or each of its "
+                     "tactics)"),
+           "starts": lambda s: (f"Note: the incident starts {s} s before its earliest listed alert. Usually that alert "
+                                "was raised again with a later time; an alert that left the incident cannot be ruled "
+                                "out"),
            "uncited": lambda n: f"the alerts did not cite up to {n} further events (per-alert cap)",
            "seal_open": lambda k, n: f"not proven for {k} of {n} alerts and events",
            "seal_states": {"invalid": "check failed", "mismatch": "changed after sealing",
@@ -558,9 +568,13 @@ def _completeness_line(pkg: dict, IL: dict) -> str:
     cut = evidence_package.cut_of(pkg.get("blocks"))
     if cut["member_cap_reached"]:
         parts.append(IL["capped"](cut["alerts_kept"]))
+    if cut["older_alerts_missing"]:
+        parts.append(IL["older"])
     if cut["uncited_events"]:
         parts.append(IL["uncited"](cut["uncited_events"]))
-    return IL["incomplete"] + "; ".join(parts) if parts else IL["complete"]
+    line = IL["incomplete"] + "; ".join(parts) if parts else IL["complete"]
+    early = evidence_package.starts_before_alerts(pkg.get("blocks"))
+    return f"{line}. {IL['starts'](early)}" if early else line
 
 
 def _seal_line(counts: dict[str, int], IL: dict, gap: bool) -> str:

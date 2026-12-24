@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { EvidencePackage } from "../data/api";
 import { EvidenceSeal } from "../views/EvidenceSeal";
-import { hasGap, isCut, sealSummary } from "./seal";
+import { hasGap, isCut, olderAlertsMissing, sealSummary, startsBeforeAlerts } from "./seal";
 
 let lang: "en" | "de" = "en";
 vi.mock("../store", () => ({ useConsole: () => ({ lang }) }));
@@ -95,6 +95,25 @@ describe("a package with a gap", () => {
     const whole = render("en", { missing_events: { ...none, uncited_by_cap: 0 } }, kept);
     expect(whole).toContain("ok-text");
     expect(isCut({ blocks: [{ block_id: "incident", content: { truncated: false } }] })).toBe(false);
+  });
+  it("notices alerts that left by time: a tactic without an alert, or 24 h and no alert at the first time", () => {
+    const day = 24 * 3600 * 1000;
+    const incident = (first_seen: number, ...tactics: string[]) => ({ block_id: "incident", content: { truncated: false, first_seen, last_seen: day + 20, tactics } });
+    const kept = { block_id: "alert:a", content: { time: day + 20, mitre: { tactic: "TA0002" } }, seal: { status: "sealed" } };
+    expect(olderAlertsMissing({ blocks: [incident(day + 20, "TA0002"), kept] })).toBe(false);
+    expect(olderAlertsMissing({ blocks: [incident(20, "TA0002"), kept] })).toBe(true); // at 24 h
+    expect(olderAlertsMissing({ blocks: [incident(21, "TA0002"), kept] })).toBe(false); // just below
+    expect(olderAlertsMissing({ blocks: [incident(day + 20, "TA0001", "TA0002"), kept] })).toBe(true);
+    expect(olderAlertsMissing({ blocks: [incident(20, "TA0001"), kept], missing_alerts: ["a-0"] })).toBe(false);
+    const html = render("en", { blocks: [incident(20, "TA0002"), kept] });
+    expect(html).toContain("Cut: older alerts are missing");
+    expect(html).not.toContain("ok-text");
+    expect(render("de", { blocks: [incident(20, "TA0002"), kept] })).toContain("Gekürzt: Ältere Alarme fehlen");
+    expect(startsBeforeAlerts({ blocks: [incident(21, "TA0002"), kept] })).toBe(86400);
+    expect(startsBeforeAlerts({ blocks: [incident(20, "TA0002"), kept] })).toBe(0);
+    const noted = render("en", { blocks: [incident(day - 4980, "TA0002"), kept] });
+    expect(noted).toContain("starts 5 s before its earliest listed alert");
+    expect(noted).toContain("ok-text");
   });
   it("shows no green for missing events either", () => {
     const html = render("en", { missing_events: { ...none, count: 1, event_ids: ["e"] } }, block("alert:a", "sealed"));

@@ -164,6 +164,8 @@ def main() -> int:
                and "missing_events does not match" in out, out)
         code, out = run(SAMPLE, flags=("--require-complete",))
         expect("--require-complete passes a complete package", code == 0, out)
+        expect("the sample's early start is a note, not a cut",
+               "note: The incident starts 5 s before its earliest listed alert" in out and "incident was cut" not in out, out)
 
         for label, data in (("list", b"[]"), ("null", b"null"), ("string", b'"pkg"')):
             code, out = run(write(tmp, f"top-{label}.json", data))
@@ -215,6 +217,8 @@ def main() -> int:
             expect("freshly exported demo package passes", code == 0, out)
             expect("freshly exported demo package is complete (S11 root-cause fix)",
                    COMPLETE_LINE in out, out)
+            expect("freshly exported demo package: its early start is a note, not a cut",
+                   "note: The incident starts" in out and "incident was cut" not in out, out)
 
     if failed:
         print(f"[FAIL] verify_evidence: {len(failed)} check(s) failed: {failed}")

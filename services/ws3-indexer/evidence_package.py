@@ -58,6 +58,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
 from collections import Counter
 
 SCHEMA = "fengarde.evidence-package.v1"
@@ -269,20 +270,81 @@ def missing_alerts_of(blocks) -> list:
     return [i for i in dict.fromkeys(named) if i not in held]
 
 
+def _whole_ms(value) -> "int | None":
+    """A time as WS-8 stores it (whole milliseconds), or None for what is no finite number."""
+    return int(value) if isinstance(value, (int, float)) and math.isfinite(value) else None
+
+
+#: WS-8's default CORRELATION_HORIZON_SECONDS, which WS-3 does not know.
+_HORIZON_MS = 24 * 3600 * 1000
+
+
+def _incident_and_alerts(blocks) -> "tuple[dict, list[dict]]":
+    content: dict = {}
+    alerts: list[dict] = []
+    for b in blocks or []:
+        if isinstance(b, dict) and isinstance(b.get("content"), dict):
+            if b.get("type") == "incident":
+                content = content or b["content"]
+            elif b.get("type") == "alert":
+                alerts.append(b["content"])
+    return content, alerts
+
+
+def _older_alerts_missing(blocks) -> bool:
+    """Whether WS-8 dropped older alerts without saying so (its horizon leaves `truncated` false): a tactic of
+    the incident has no listed alert, or no listed alert has its `first_seen` and it spans 24 h or more.
+    Below 24 h a first_seen before every alert is normal (an alert raised again with a later time), see
+    :func:`incident_notes`. Not asked while a listed alert is missing from the package: that one may hold
+    both, and it is named as missing. A guess from what is left: the incident's members_recorded and
+    members_left (roadmap C27) replace this rule."""
+    content, alerts = _incident_and_alerts(blocks)
+    if missing_alerts_of(blocks):
+        return False
+    tactics = content.get("tactics")
+    held = {str(a["mitre"].get("tactic")) for a in alerts if isinstance(a.get("mitre"), dict)}
+    if isinstance(tactics, list) and any(str(t) not in held for t in tactics):
+        return True
+    first, last = _whole_ms(content.get("first_seen")), _whole_ms(content.get("last_seen"))
+    if first is None or any(_whole_ms(a.get("time")) == first for a in alerts):
+        return False
+    return last is None or last - first >= _HORIZON_MS
+
+
+def starts_before_alerts(blocks) -> int:
+    """Seconds (rounded up) by which a short incident (under 24 h) starts before its earliest listed alert;
+    0 when it does not, or when this is already a cut or a missing alert."""
+    content, alerts = _incident_and_alerts(blocks)
+    first, last = _whole_ms(content.get("first_seen")), _whole_ms(content.get("last_seen"))
+    times = [t for t in (_whole_ms(a.get("time")) for a in alerts) if t is not None]
+    if first is None or last is None or last - first >= _HORIZON_MS or not times or missing_alerts_of(blocks):
+        return 0
+    return max(0, -((first - min(times)) // 1000))
+
+
+def incident_notes(blocks) -> list[str]:
+    """What a reader should know that changes no verdict."""
+    early = starts_before_alerts(blocks)
+    return [f"The incident starts {early} s before its earliest listed alert. Usually that alert was raised "
+            "again with a later time; an alert that left the incident cannot be ruled out."] if early else []
+
+
 def cut_of(blocks) -> dict:
-    """What a cap left out of the incident, from the chained blocks: whether it reached WS-8's member cap
-    (`truncated`: older alerts are no longer named), how many alerts it kept, and how many events WS-4 did
-    not cite because of its per-alert cap. A cut package is not the whole incident, however well it verifies."""
+    """What the incident no longer holds, from the chained blocks: whether it reached WS-8's member cap
+    (`truncated`), whether older alerts are missing without it (:func:`_older_alerts_missing`), how many
+    alerts it kept, and how many events WS-4 did not cite because of its per-alert cap. A cut package is not
+    the whole incident, however well it verifies."""
     content = next((b.get("content") for b in blocks or []
                     if isinstance(b, dict) and b.get("type") == "incident"), None)
     content = content if isinstance(content, dict) else {}
     return {"member_cap_reached": bool(content.get("truncated")),
+            "older_alerts_missing": _older_alerts_missing(blocks),
             "alerts_kept": len(content.get("member_alert_ids") or []),
             "uncited_events": missing_events_of(blocks)["uncited_by_cap"]}
 
 
 def is_cut(cut: dict) -> bool:
-    return bool(cut["member_cap_reached"] or cut["uncited_events"])
+    return bool(cut["member_cap_reached"] or cut["older_alerts_missing"] or cut["uncited_events"])
 
 
 def is_complete(missing: dict, missing_alerts=()) -> bool:
@@ -631,8 +693,9 @@ def _manifest_content(pkg: dict, blocks: list) -> dict:
         "seal_sha256": _sha256_hex(_canonical_json(pkg.get("seal"))),
         "block_seals_sha256": _sha256_hex(_canonical_json(_block_seals(blocks))),
     }
-    if "missing_alerts" in pkg:
-        content["missing_alerts"] = pkg["missing_alerts"]
+    for key in ("missing_alerts", "notes"):
+        if key in pkg:
+            content[key] = pkg[key]
     return content
 
 
@@ -688,6 +751,9 @@ def build_evidence_package_v2(incident: dict, alerts: list, events: list, graph,
     gone = missing_alerts_of(blocks)
     if gone:
         pkg["missing_alerts"] = gone
+    notes = incident_notes(blocks)
+    if notes:
+        pkg["notes"] = notes
     blocks.append(_make_block("manifest", "manifest", len(blocks), _manifest_content(pkg, blocks),
                               _header_hash(blocks[-1])))
     pkg["package_id"] = f"{package_id_prefix}:{incident_id}:{_package_digest(_evidence_blocks(blocks))}"
@@ -709,7 +775,7 @@ def _is_proof(v) -> bool:
 
 def _verify_v2(pkg: dict) -> list[str]:
     failures: list[str] = []
-    unknown = sorted(str(k) for k in pkg if k not in _V2_TOP_KEYS + ("missing_alerts",))
+    unknown = sorted(str(k) for k in pkg if k not in _V2_TOP_KEYS + ("missing_alerts", "notes"))
     if unknown:
         failures.append(f"unknown top-level key(s) {unknown}: a v2 package has no unhashed fields")
     for key in _V2_TOP_KEYS:
@@ -756,6 +822,9 @@ def _verify_v2(pkg: dict) -> list[str]:
     if "missing_alerts" in pkg and pkg["missing_alerts"] != missing_alerts_of(blocks):
         failures.append("missing_alerts does not match the member alerts the chained incident block names "
                         "but the package does not hold (edited)")
+    # absent is fine (a package built before notes); a stated one must be what the blocks give
+    if "notes" in pkg and pkg["notes"] != incident_notes(blocks):
+        failures.append("notes does not match what the chained incident and alert blocks give (edited)")
     if manifests == [len(blocks) - 1] and isinstance(blocks[-1], dict):
         stated = blocks[-1].get("content")
         expected = _manifest_content(pkg, blocks)

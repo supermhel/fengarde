@@ -2176,7 +2176,7 @@ claims:
     WS-10's files without a signature check (test_seal_status.py, which compares each package with the offline
     tool and the same key). Only the reader's own key makes it a proof. The incident report is not
     evidence_verified when an alert the incident names, or an event those alerts cite, is not in the package, or a cap
-    cut the incident (member cap, uncited events), and
+    cut the incident (member cap, older alerts missing as far as tactics or a 24 h span show it, uncited events), and
     names what is missing; the incident document itself is not sealed.
   exit: "Any check in test_evidence_v2.py or test_seal_index.py fails, a block is reported sealed without a proof, a block below map_from is reported proven newest, or the README or capability table states tamper evidence beyond sealed blocks and a pinned key."
 

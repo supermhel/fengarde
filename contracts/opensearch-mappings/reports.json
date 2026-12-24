@@ -35,6 +35,7 @@
         "evidence_cut": {
           "properties": {
             "member_cap_reached": { "type": "boolean" },
+            "older_alerts_missing": { "type": "boolean" },
             "alerts_kept": { "type": "integer" },
             "uncited_events": { "type": "integer" }
           }

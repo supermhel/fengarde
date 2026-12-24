@@ -30,7 +30,11 @@ What a PASS means, and what it does not (read this before quoting a result):
         reference. Missing events (aged out by retention, never stored, or not found) are
         listed as INCOMPLETE, never verified silently, and so is an alert that cites no
         event at all. So is an incident that a cap cut: it reached WS-8's member cap (older
-        alerts are no longer named), or WS-4's per-alert cap left events uncited.
+        alerts are no longer named), older alerts are missing although it does not say so (a tactic
+        has no listed alert, or the incident spans 24 h or more and no listed alert has its first
+        time), or WS-4's per-alert cap left events uncited. Below 24 h, a first time earlier than every
+        listed alert is a note, not a verdict. This is a guess from what is left: WS-8 drops alerts by
+        the time it processed them, after CORRELATION_HORIZON_SECONDS, which this tool does not know.
         `--require-complete` turns each of these into a failure. The list is recomputed from the chained alert and event blocks, so an
         edited `missing_events` field in the package fails verification (roadmap S11).
         Alerts the incident block names and the package does not hold are INCOMPLETE too
@@ -134,8 +138,8 @@ package is rebuilt from the store on each request and is not signed or externall
 anchored (roadmap S1), so a changed store, or blocks re-hashed end to end, yields a
 package that also passes.
 Every PASS states whether the package holds every event its alerts reference; missing
-events, missing member alerts, alerts that cite no event, and an incident that a cap cut (WS-8's member cap,
-WS-4's per-alert cap) are listed as INCOMPLETE (--require-complete makes that a failure).
+events, missing member alerts, alerts that cite no event, and an incident that was cut (WS-8's member cap or
+24 h window, WS-4's per-alert cap) are listed as INCOMPLETE (--require-complete makes that a failure).
 
 A v2 package (ADR-013 WP-4) hashes every field into its chain (consistency, not a
 signature: only tenant_id is authenticated, via the signed checkpoint), and with
@@ -237,6 +241,8 @@ def _completeness(pkg: dict, verifier: ModuleType) -> tuple[bool, str, list[str]
         why += f", {len(gone)} member alert(s) missing"
     if cut["member_cap_reached"]:
         why += ", incident cut at its member cap"
+    if cut["older_alerts_missing"]:
+        why += ", older alerts missing"
     if cut["uncited_events"]:
         why += f", up to {cut['uncited_events']} event(s) not cited"
     lines: list[str] = []
@@ -254,9 +260,13 @@ def _completeness(pkg: dict, verifier: ModuleType) -> tuple[bool, str, list[str]
     if bare:
         lines.append(f"      INCOMPLETE: {len(bare)} alert(s) cite no event at all")
         lines += [f"        alert {b['alert_id']}: {b['reason']}" for b in bare]
+    lines += [f"      note: {n}" for n in verifier.incident_notes(pkg.get("blocks"))]
     if cut["member_cap_reached"]:
         lines.append(f"      INCOMPLETE: the incident was cut at its member cap: {cut['alerts_kept']} alert(s) kept, "
                      "older ones are not named and not in the package")
+    if cut["older_alerts_missing"]:
+        lines.append("      INCOMPLETE: the incident was cut: older alerts are missing (no listed alert carries its first "
+                     "time or each of its tactics)")
     if cut["uncited_events"]:
         lines.append(f"      INCOMPLETE: the incident was cut by WS-4's per-alert cap: up to {cut['uncited_events']} "
                      "further contributing event(s) were not cited, so the package cannot name them")
@@ -431,8 +441,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="exported evidence package file(s)")
     parser.add_argument("--require-complete", action="store_true",
                         help="fail (exit 1) when an event the alerts reference or an alert the incident "
-                             "names is not in the package, an alert cites no event, or a cap cut the incident "
-                             "(member cap, or events WS-4 did not cite)")
+                             "names is not in the package, an alert cites no event, or the incident was cut "
+                             "(member cap, older alerts missing, or events WS-4 did not cite)")
     parser.add_argument("--trusted-key", action="append", metavar="HEX",
                         help="a trusted Ed25519 public key (64 hex characters, the raw key keygen prints); "
                              "repeat for retired keys. Checks a v2 package's checkpoint signature and proofs")

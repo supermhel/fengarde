@@ -177,7 +177,8 @@ built from (since roadmap C4, 2026-12-24, with `evidence_chain_intact`, a
 boolean, `evidence_seals`, the number of alerts and events per seal status,
 `evidence_gaps`, the ids of the named alerts, cited events and eventless
 alerts the package lacks, `evidence_cut`, what a cap left out of the incident
-(`member_cap_reached`, `alerts_kept`, `uncited_events`), and
+(`member_cap_reached`, `older_alerts_missing`, `alerts_kept`,
+`uncited_events`), and
 `evidence_complete`, a boolean that is false for either;
 `evidence_verified` is true only when the chain is intact, the package is
 complete AND every alert and event in it is `sealed`), and a `body` ordered by the causal graph's own edge

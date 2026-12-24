@@ -284,7 +284,17 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   names). Both are recomputed from the chained blocks by `fengarde-verify`, which reports the package INCOMPLETE
   (exit 1 under `--require-complete`). The same holds for an incident a cap cut: past WS-8's member cap
   (`truncated`) older alerts are not named, and past WS-4's per-alert cap (`uncited_by_cap`) events are not
-  cited. The incident document is not sealed: an alert id removed from it in the store is not noticed. Serves the package on demand
+  cited. WS-8 also drops an alert `CORRELATION_HORIZON_SECONDS` (default 24 h) after it last **processed** it
+  (processing time, not the alert's own time) and leaves `truncated` false. WS-3 guesses from what is left:
+  older alerts are missing when a tactic of the incident has no listed alert, or when the incident spans 24 h
+  or more (event time) and no listed alert has its `first_seen`. Below 24 h, a `first_seen` earlier than every
+  listed alert changes no verdict, since it usually means an alert was raised again with a later time; the
+  package (`notes`), the report, the console and `fengarde-verify` say so. **This rule cannot notice every
+  loss**, and WS-3 does not know the horizon: with a shorter setting, or backlogged data whose event times lie
+  within 24 h although processing took longer, alerts can leave unnoticed, as can alerts that took neither the
+  first time nor a whole tactic with them. The other way round, such a re-raised alert in an incident spanning
+  24 h or more reads as cut. WS-8's record of each alert that leaves (roadmap C27) is to replace the rule.
+  The incident document is not sealed: an alert id removed from it in the store is not noticed. Serves the package on demand
   (`evidence_package.py`'s first real HTTP consumer); 409 (never a silent
   200) if a freshly-built package fails `verify_evidence_package()`.
 - `POST /incidents/{id}/report` — builds and verifies the incident's evidence
@@ -292,7 +302,8 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   (`route_post_incident_report`; the same draft/disclaimer rules as the alert report). The report says two things
   apart: `evidence_chain_intact` (the package is consistent) and `evidence_seals` (alerts and events per seal
   status), plus `evidence_gaps` (`alerts`, `events`, `alerts_without_events`: the ids of what is named and not
-  there), `evidence_cut` (`member_cap_reached`, `alerts_kept`, `uncited_events`: what a cap left out) and
+  there), `evidence_cut` (`member_cap_reached`, `older_alerts_missing`, `alerts_kept`, `uncited_events`: what the
+  incident no longer holds) and
   `evidence_complete`, which is false for either. So a cut is told from a loss: a cut shows in `evidence_cut` with
   empty `evidence_gaps`. `evidence_verified` is true only when the chain is intact, the package is complete and
   every block is `sealed`, so it
