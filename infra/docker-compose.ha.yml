@@ -82,7 +82,8 @@ services:
         # replica is down the primary goes read-only (write-availability lost).
         # It bounds the loss, it does not rule it out: replication stays
         # asynchronous, so a write acked in the last moment before the kill can
-        # still be missing on the promoted replica. None was in the measured kills.
+        # still be missing on the promoted replica. None was in 25 measured kills
+        # (docs/reports/ha-recovery-2026-12-24.md).
         exec sh /redis-node-entrypoint.sh redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD" --masterauth "$$REDIS_PASSWORD" --min-replicas-to-write 1 --min-replicas-max-lag 10;
       else
         echo "REDIS_PASSWORD must be set for HA" >&2; exit 1;

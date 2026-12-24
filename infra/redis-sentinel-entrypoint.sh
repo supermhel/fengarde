@@ -4,8 +4,9 @@ set -eu
 # docker-compose.ha.yml's redis-1, NOT by this script -- this script only runs
 # the *Sentinel*) carries `--min-replicas-to-write 1 --min-replicas-max-lag 10`.
 # That makes the primary refuse writes while no replica is connected (or all
-# replicas lag >10s), so the acked tail can never be silently lost to a failover
-# that promotes a replica which never received the last writes. This script adds
+# replicas lag >10s), which bounds the acked tail a failover can lose to a
+# replica that never received the last writes. It does not make that loss
+# impossible: replication stays asynchronous. This script adds
 # no config of its own for those knobs -- Sentinel has no equivalent setting --
 # but it is listed here so the durability guarantee stays discoverable next to
 # the failover machinery it protects. Trade-off documented in docker-compose.ha.yml

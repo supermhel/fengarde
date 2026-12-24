@@ -38,7 +38,26 @@ make up-hardened  # non-demo install: TLS edge, console login, OpenSearch securi
 make check-surfaces  # list the open surfaces of both profiles (reads config, starts nothing)
 make ha-up    # opt-in: Redis Sentinel + 3-node OpenSearch HA (needs REDIS_PASSWORD)
 make ha-down  # stop the HA profile, remove its volumes
+make ha-recovery  # test, about 40 min: kill and restart the HA stack under traffic, count what is lost or doubled
 ```
+
+**Upgrading a running HA stack to a version with `infra/redis-node-entrypoint.sh`** (added 2026-12-24): the Redis nodes
+have no saved role at that first start and take the one from the compose file, `redis-1` as master. If a failover has
+moved the master since, what the bus accepted after it can be lost, as at every full restart before this version. Ask a Sentinel first:
+
+```sh
+docker exec siem-sentinel-ha-1 redis-cli -p 26379 sentinel get-master-addr-by-name mymaster   # want 172.28.0.11
+```
+
+If it names another node, hand the role back to `redis-1` before you run `make ha-up`:
+
+```sh
+docker exec siem-bus-ha-1 sh -c 'redis-cli -a "$REDIS_PASSWORD" config set replica-priority 1'
+sleep 11   # the Sentinels read the priority every 10 s
+docker exec siem-sentinel-ha-1 redis-cli -p 26379 sentinel failover mymaster
+```
+
+Later restarts keep the role ([measured](../reports/ha-recovery-2026-12-24.md)).
 
 ### Windows without make
 
