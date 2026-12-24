@@ -317,8 +317,10 @@ class Ws1:
         from shared.log import get_logger
         import main as ws1_main
 
-        max_body, http_rate = (8_388_608, 20_000) if raised else (DEFAULT_MAX_BODY_BYTES, DEFAULT_MAX_EVENTS_PER_SEC)
-        os.environ.update(INGEST_HTTP_MAX_BODY_BYTES=str(max_body), INGEST_HTTP_MAX_EVENTS_PER_SEC=str(http_rate))
+        max_body, http_rate, parallel = (8_388_608, 20_000, 4) if raised else (
+            DEFAULT_MAX_BODY_BYTES, DEFAULT_MAX_EVENTS_PER_SEC, 16)
+        os.environ.update(INGEST_HTTP_MAX_BODY_BYTES=str(max_body), INGEST_HTTP_MAX_EVENTS_PER_SEC=str(http_rate),
+                          INGEST_HTTP_MAX_CONCURRENT=str(parallel))
         self.bus = Bus()
         self.seen: list[tuple[float, str, dict]] = []  # (arrival, sender address, raw event)
         produce = self.bus.produce
@@ -340,7 +342,8 @@ class Ws1:
         self.octet = SyslogTCPServer(self.bus, host=WS1_IP, port=OCTET_PORT, framing=FRAMING_OCTET,
                                      dispatcher=self.udp.dispatcher, logger=log)
         self.http = HttpJsonCollector(self.bus, ingest_token=self.token, host=WS1_IP, port=8554, spool=http_spool,
-                                      max_body_bytes=max_body, max_events_per_sec=http_rate, logger=log)
+                                      max_body_bytes=max_body, max_events_per_sec=http_rate, max_concurrent=parallel,
+                                      logger=log)
         for listener in (self.tcp, self.octet, self.http):
             listener.start()
         os.environ.update({
@@ -684,7 +687,7 @@ def main() -> int:
     ap.add_argument("--json", type=Path)
     ap.add_argument("--dump", type=Path, help="write what each case put on raw.events to DIR/<case>.jsonl")
     ap.add_argument("--spool", action="store_true", help="give ws1 its on-disk spools")
-    ap.add_argument("--raised-limits", action="store_true", help="the two HTTP request limits as ingest-http.md raises them")
+    ap.add_argument("--raised-limits", action="store_true", help="the HTTP request limits as ingest-http.md sets them")
     ap.add_argument("--no-idle", action="store_true", help="skip the idle-timeout check (about 100 s per batch)")
     ap.add_argument("--no-burst", action="store_true")
     ap.add_argument("--batch", type=int, default=12, help="cases that run at the same time")

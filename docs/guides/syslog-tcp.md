@@ -24,20 +24,24 @@ TCP 127.0.0.1:5515   (SYSLOG_TCP_HOST / SYSLOG_TCP_PORT; compose publishes 127.0
 A sender that counts octets into the `newline` listener is not refused: the count stays in front of each line
 (`124 <13>1 2026-...`), so the lines arrive and every one of them ends in the dead-letter queue.
 
-`infra/docker-compose.yml` does not pass this setting on. To change it, or another one it does not list, add a small file and
-name it after the others:
+`infra/docker-compose.yml` does not pass this setting on. To change it, or another one it does not list, add a small file:
 
 ```yaml
-# infra/ws1-settings.yml
+# infra/ws1-syslog-framing.yml
 services:
   ws1-collectors:
     environment:
       - SYSLOG_TCP_FRAMING=octet-counting
 ```
 
+and name it last, after **all** the `-f` files that you start FENGARDE with. For the [homelab profile](homelab.md):
+
 ```sh
-docker compose -f infra/docker-compose.yml -f infra/ws1-settings.yml up -d ws1-collectors
+docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml -f infra/ws1-syslog-framing.yml up -d ws1-collectors
 ```
+
+With the base file alone the same command makes a homelab ws1 a demo one: UDP 5514 is published on all interfaces, both spools are
+off, and the bundled mock events are sent on every start. Later `up` commands need the new file too, otherwise the setting is gone.
 
 The listener holds a per-connection buffer, so a frame split across any
 number of TCP segments (including a length header arriving separately from
@@ -75,6 +79,8 @@ set `SYSLOG_TCP_FRAMING=octet-counting` on the listener; the setting applies to 
 - **rsyslog cuts messages at 8 KB.** For longer ones put `global(maxMessageSize="64k")` at the top of `/etc/rsyslog.conf`,
   before the first `module(...)`. FENGARDE takes frames up to 64 KiB.
 - A message of several lines arrives as one event with `#012` for each line break: rsyslog's own escaping.
+- **A relay that takes UDP can lose lines in a burst** before they reach ws1, and ws1 does not count them
+  ([shipping/network-gear.md](shipping/network-gear.md#opnsense--pfsense-relay)).
 - The same action with `Port="5514" Protocol="udp"` and no `TCP_Framing` sends over UDP.
 
 ## syslog-ng / netcat (newline)
@@ -126,7 +132,7 @@ handled as before. `linux_ssh` keeps using receipt time. `generic_syslog` uses t
 most 7 days before and 1 day after receipt, else receipt time: the index is named after the event time, so a sender
 must not be able to pick any date. A timestamp outside that window is still recorded as `siem.clock_skew_ms`.
 
-rsyslog, syslog-ng and real sshd logins were run against ws1's listeners over UDP, TCP and TLS on 2026-12-24
+rsyslog, syslog-ng and real sshd logins were run against ws1's listener code in a test process, over UDP, TCP and TLS, on 2026-12-24
 ([report](../reports/real-syslog-senders-2026-12-24.md)). The gate's own tests send
 lines in process (`services/ws2-normalization/test_rfc5424.py`, and lines of real senders in `test_real_sender_lines.py`).
 Neither was run on the compose stack.

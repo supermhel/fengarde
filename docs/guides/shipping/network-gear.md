@@ -118,6 +118,10 @@ destination d_fengarde { network("192.0.2.10" port(5515) transport("tcp") time-r
 log { source(s_gear); rewrite(r_one_line); destination(d_fengarde); };
 ```
 
+**A relay can lose lines in a burst.** The way from the appliance to the relay is UDP, which has no resend. With 5,000 lines at once and a spool in ws1,
+4,899 and 4,973 of them came through the rsyslog relay in two runs, 4,300 and 2,287 through the syslog-ng relay. ws1 did not refuse any and cannot count them. A larger
+receive buffer on the relay was not tried.
+
 **Hardening the relay.** As written, the relay binds UDP 514 on every interface and accepts syslog from anyone who can reach it
 (unauthenticated, spoofable). Bind it to the LAN address facing the appliance (rsyslog `imudp` `address=` parameter; syslog-ng
 `ip()` inside `network()`; both named in the config comments, not enabled, since the address is yours to fill in) and firewall

@@ -17,7 +17,7 @@ the data, the ingest path and what is **not** covered. Background: [../input-ada
 | Linux sshd, OpenSSH 9.8+ `sshd-session` (Fluent Bit journald, Debian 13) | [linux-auth.md](linux-auth.md) | HTTP, `source_type=generic_syslog`, `fluentbit-journald` | `linux_ssh` | [linux-sshd-session.journald.json](samples/linux-sshd-session.journald.json) | captured: a `journalctl -o json` entry from `debian:trixie-slim` (OpenSSH 10.0p2) in a container on 2026-11-07; it carries the field names Fluent Bit's systemd input emits but is journald output, not Fluent Bit output |
 | Linux sshd (Vector journald) | [linux-auth.md](linux-auth.md) | syslog TCP 5515 | `linux_ssh` | [linux-sshd.vector.syslog.txt](samples/linux-sshd.vector.syslog.txt) | adapter output shape plus `<38>` PRI (what the remap targets; not a Vector capture) |
 | Docker n8n container (Fluent Bit) | [docker.md](docker.md) | HTTP, `generic_syslog`, `docker-json` | `generic_syslog` | [docker-n8n.fluentbit.json](samples/docker-n8n.fluentbit.json) | documented example: adapter fixture shape, NOT this config's literal output (the config's Lua sets `docker_name` to a 12-hex id; `linux_ssh` needs a `sshd[pid]:` prefix in the container's own text, see docker.md) |
-| Docker sshd container (Fluent Bit) | [docker.md](docker.md) | same | `linux_ssh` | [docker-sshd.fluentbit.json](samples/docker-sshd.fluentbit.json) | documented example |
+| Docker container line that starts with `sshd[pid]:` (Fluent Bit) | [docker.md](docker.md) | same | `linux_ssh`. **A real `sshd` in a container does not write that prefix:** 0 of 12 logins were read and no alert came (2026-12-24), its lines are `generic_syslog` | [docker-sshd.fluentbit.json](samples/docker-sshd.fluentbit.json) | documented example, not what `sshd` writes |
 | Docker (Vector) | [docker.md](docker.md) | syslog TCP 5515 | `generic_syslog` | [docker-n8n.vector.syslog.txt](samples/docker-n8n.vector.syslog.txt) | adapter output with the container name in the host slot, as the remap emits (not a Vector capture) |
 | dnsmasq / Pi-hole (Vector, rsyslog, syslog-ng) | [dnsmasq-pihole.md](dnsmasq-pihole.md) | syslog TCP 5515 | `dns_query` | [dnsmasq.syslog.txt](samples/dnsmasq.syslog.txt) | documented (parser docstring) |
 | dnsmasq / Pi-hole, real log (Vector, Fluent Bit) | [dnsmasq-pihole.md](dnsmasq-pihole.md) | syslog TCP 5515 | `dns_query` | [pihole-v6.dnsmasq.txt](samples/pihole-v6.dnsmasq.txt) | captured from `pihole/pihole:2026.10.1` on 2026-11-05, client addresses scrubbed |
@@ -175,7 +175,9 @@ placeholder `192.0.2.10` for your ws1 host; for a remote shipper to reach it:
 1. Change the host-side mapping in the `ws1-collectors` `ports:` line of `infra/docker-compose.yml`: `"5515:5515/tcp"` and/or
    `"8554:8554"` (or prefix a specific LAN address, e.g. `"<lan-ip>:8554:8554"`). The in-container binds are already `0.0.0.0`
    (`INGEST_HTTP_HOST`, `SYSLOG_TCP_HOST`), so the publish is the only knob; see [../ingest-http.md](../ingest-http.md) and
-   [../syslog-tcp.md](../syslog-tcp.md) (Exposure). Then `docker compose up -d ws1-collectors`.
+   [../syslog-tcp.md](../syslog-tcp.md) (Exposure). Then `docker compose ... up -d ws1-collectors` with every `-f` file that you start
+   FENGARDE with. In the homelab profile leave the file alone and set `FENGARDE_SYSLOG_BIND` / `FENGARDE_HTTP_INGEST_BIND`
+   ([../homelab.md](../homelab.md)).
 2. Add a firewall rule on the ws1 host allowing only your shippers' addresses to TCP 8554 / 5515. The syslog listener is plaintext
    and unauthenticated, and the HTTP bearer token travels in cleartext over `http://` (every recipe config that sends it carries a
    WARNING comment): use the TLS front from [../deployment.md](../deployment.md) or keep it on a trusted segment.

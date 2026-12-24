@@ -295,29 +295,49 @@ shipper that catches up after a burst or an outage sends more than that in one r
 same request again, and it never gets in; on a `429` ws1 also stores the first records of the request once more on every try.
 Measured on 2026-12-24 with 5,000 lines written within 3 s:
 
-| Shipper | ws1's default limits | ws1's limits raised as below |
+| Shipper | ws1's default limits | ws1's limits changed as below |
 |---|---|---|
-| Fluent Bit `systemd` input, recipe in [linux-auth.md](shipping/linux-auth.md) | 3,000 arrived, the other 2,000 were in one request that got `413` again and again | 5,000 arrived once, in 4 s |
-| Fluent Bit `tail` input, recipe in [docker.md](shipping/docker.md) | 0 in four runs, 1,300 in a fifth | 5,000 arrived once, in 4 s |
+| Fluent Bit `systemd` input, recipe in [linux-auth.md](shipping/linux-auth.md) | 900 to 3,100 arrived in six of eight runs, all 5,000 in two; the missing ones were in a request that got `413` again and again | 5,000 arrived once, in 4 s |
+| Fluent Bit `tail` input, recipe in [docker.md](shipping/docker.md) | 0 in ten of twelve runs, 1,300 and 1,400 in the other two | 5,000 arrived once, in 4 s |
 | Vector `http` sink with `batch.max_events = 1000`, `request.rate_limit_num = 1`, `request.rate_limit_duration_secs = 1` ([tls-senders.md](shipping/tls-senders.md)) | 5,000 arrived once, in 5 s | not needed |
 
 Fluent Bit 5.2.2 has no setting we found that keeps a request under a given size; it filled requests with 4,000 records. **Raise
-both limits before you connect Fluent Bit.** `infra/docker-compose.yml` does not pass them on, so put them into a file of your own:
+the first two limits, and lower the third, before you connect Fluent Bit.** `infra/docker-compose.yml` does not pass them on, so put
+them into a file of your own:
 
 ```yaml
-# infra/ws1-settings.yml
+# infra/ws1-http-limits.yml
 services:
   ws1-collectors:
     environment:
       - INGEST_HTTP_MAX_BODY_BYTES=8388608
       - INGEST_HTTP_MAX_EVENTS_PER_SEC=20000
+      - INGEST_HTTP_MAX_CONCURRENT=4    # memory, see below
 ```
+
+Add the file to the `-f` files that you start FENGARDE with, as the last one. For the [homelab profile](homelab.md):
 
 ```sh
-docker compose -f infra/docker-compose.yml -f infra/ws1-settings.yml up -d ws1-collectors
+docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml -f infra/ws1-http-limits.yml up -d ws1-collectors
 ```
 
-Up to `INGEST_HTTP_MAX_CONCURRENT` (16) requests of that size can be in ws1's memory at once.
+**Do not leave out a file that you normally use.** With the base file alone the same command makes a homelab ws1 a demo one: UDP 5514
+is published on all interfaces, both spools are off, and the bundled mock events are sent on every start. The hardened profile has
+its own list of files and an `--env-file` ([hardened-profile.md](hardened-profile.md)). Later `up` commands need the new file too,
+otherwise ws1 goes back to its default limits.
+
+**Memory.** ws1 holds every request that it is reading in memory, up to `INGEST_HTTP_MAX_CONCURRENT` (16 by default) at once; the homelab
+profile gives it 512 MiB. Measured on 2026-12-24 with journal records sent to ws1's HTTP listener alone, in a container:
+
+| Requests at the same moment | ws1's peak memory | With homelab's 512 MiB |
+|---|---|---|
+| 16 of 8 MiB | 890 MiB | **the kernel killed ws1**, no record stored |
+| 8 of 8 MiB | about 460 MiB | ran, with nothing to spare |
+| 4 of 8 MiB | about 250 MiB | ran |
+| 16 of 2.3 MiB, the largest that Fluent Bit sent here | about 300 MiB | ran |
+
+A sender that finds all four places taken gets `503` and has to send again. For more places raise `mem_limit` of `ws1-collectors` in the
+same file. The TLS port 8555 has as many places of its own: with both ports in use count the memory twice.
 
 Filebeat→curl equivalent (or use `output.elasticsearch`-style custom output
 plugins that push HTTP):
