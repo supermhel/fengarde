@@ -65,14 +65,13 @@ not a server envelope; re-run them on your own host with the workflow
 From loadtest.md's own limits section — everything below applies to the rows
 above and nothing more:
 
-- **Not measured:** a verified-idle host (every run had neighbours at 27-78%
-  host CPU), runs longer than 12 minutes, a clean rate above ~500-800
-  events/s, multi-node OpenSearch, real WS-1 UDP ingest, a
+- **Not measured:** server hardware, a verified-idle host (the laptop was never
+  one; section 8's CI runners had a load average below 1 before each run, not
+  checked during it), runs longer than 12 minutes, a soak above 500 events/s,
+  multi-node OpenSearch, real WS-1 UDP ingest, a
   Windows/Sysmon-heavy log mix, more than two replicas of WS-2 in the full
   pipeline (three ran only in §6b's isolated WS-2 drain test) or more than one of
-  WS-8. loadtest's closing section still lists soaks above
-  100 events/s and more than one replica per service as not measured; its own
-  sections 4-7a report such runs. "This is
+  WS-8. "This is
   not evidence of SIEM-scale (thousands of events/s) capacity; the live stack
   as shipped does not reach it on this host."
 - **Scale-out caveat:** with several WS-4 replicas the shared consumer group
@@ -81,7 +80,8 @@ above and nothing more:
 - **Bottleneck order observed:** ws3-indexer single-doc writes (fixed by bulk,
   §3), then WS-4's Redis window round trips (fixed by EVALSHA + per-event
   batching, §5/§6), then WS-2/Redis contention near ~250-300+ events/s (§6b,
-  §7), then WS-8 correlation at 500 events/s (§7a).
+  §7), then WS-8 correlation at 500 events/s (§7a; on the CI runners it kept up
+  at that rate, §8).
 
 ### Memory observations (measured, this host)
 

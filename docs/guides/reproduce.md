@@ -203,7 +203,8 @@ Read these before you quote a result.
 - **Synthetic data.** The one-minute path, the twin storylines, the scorecard and the causal-link gate
   all run on data written by the project. No number on this page comes from real production traffic;
   [SSOT.md](../../SSOT.md) says which fixtures are real captures and which are derived.
-- **Laptop-scale capacity.** Every throughput number was measured on one contended laptop (Intel
+- **Laptop-scale capacity.** Throughput was measured on one contended laptop and on GitHub-hosted
+  4-vCPU CI runners, never on server hardware. On the laptop (Intel
   i5-8365U, 8 vCPU, 7.9 GB Docker VM): about 150 events/s for 12 minutes with one detection replica (event-path lag flat only for the
   first 6 minutes, so not a flat hold), 100
   events/s sustained with three. Nothing is extrapolated to other hardware; see
