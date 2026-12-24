@@ -73,6 +73,7 @@ import log_store  # noqa: E402
 import main as ws10  # noqa: E402
 import seal_index  # noqa: E402
 import sealer as sl  # noqa: E402
+import tail_file  # noqa: E402
 import service as svc  # noqa: E402
 from ed25519_signer import Ed25519Signer, TrustedKeys  # noqa: E402
 from sealer import KeyMap  # noqa: E402
@@ -176,7 +177,7 @@ def tenant_file_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> None
                 raise OSError(28, "No space left on device")
             return real_open(path, mode, *a, **kw)
         p = Proc(tmp / name, signer, now)
-        with mock.patch.object(log_store, "open", failing, create=True):
+        with mock.patch.object(tail_file, "open", failing, create=True):
             err = send(p, "gamma")
         check(isinstance(err, OSError), f"{name}: the tenant file is not written, the message not acked ({err!r})")
         p.stop()
@@ -200,7 +201,7 @@ def tenant_file_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> None
         (d / log_store.TENANT_FILE).write_bytes(bad)
         refused = False
         try:
-            log_store.TenantLog(root, "gamma", ws10.load_trusted(signer).verify)
+            log_store.TenantLog(root, "gamma", ws10.load_trusted(signer).verify, lambda: signer)
         except log_store.LogIntegrityError:
             refused = True
         check(refused and (d / log_store.TENANT_FILE).read_bytes() == bad,
@@ -375,16 +376,16 @@ def reopen_retry_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> Non
             return send(p, "gamma", doc_id)
 
     def read_error(**how: Any) -> Any:
-        return mock.patch.object(seal_index, "last_line_index", **(how or {"side_effect": eio}))
+        return mock.patch.object(seal_index.DocIndex, "read_header", autospec=True, **(how or {"side_effect": eio}))
 
     def read_error_once() -> Any:
-        real, calls = seal_index.last_line_index, []
+        real, calls = seal_index.DocIndex.read_header, []
 
-        def once(path: Path) -> Any:
-            calls.append(path)
+        def once(index: seal_index.DocIndex) -> Any:
+            calls.append(index)
             if len(calls) == 1:
                 raise eio
-            return real(path)
+            return real(index)
         return read_error(side_effect=once)
 
     def wait_for(done: Any) -> bool:
@@ -452,15 +453,45 @@ def reopen_retry_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> Non
     # --- 23. a failing open() at a reopen is no failed fsync ---------------------
     p = Proc(tmp / "open", signer, now)
     send(p, "gamma")
-    real_open = log_store._open_append
-
-    def no_open(path: Path) -> Any:
-        if path.name == log_store.LEAVES:
-            raise eio
-        return real_open(path)
-    poisoned(p, "e1", mock.patch.object(log_store, "_open_append", no_open))
+    poisoned(p, "e1", mock.patch.object(tail_file, "open", side_effect=eio, create=True))
     check(not p.fatal and p.service.counters["reopen_errors"] == 1 and send(p, "gamma", "e1") is None,
           f"a failing open() at a reopen is retried ({p.fatal})")
+    p.stop()
+
+    # --- 23a. a waiting tenant's catch-up records are not acked, so they come again
+    p = Proc(tmp / "catchup", signer, now)
+    send(p, "gamma")
+    poisoned(p, "e1", read_error())
+    catchup = svc.CatchupHandler(p.service)
+    rec = {"v": 1, "tenant_id": "gamma", "doc_type": "event", "doc_id": "e0", "doc_sha256": "0" * 64,
+           "recorded_at_ms": T0, "leaf_index": 0}
+    acks = catchup.handle_batch([rec])
+    check(isinstance(acks[0], RuntimeError) and p.service.counters["catchup_no_log"] == 0,
+          f"catch-up records of a log that waits for its reopen are not acked ({acks})")
+    send(p, "gamma", "e1")
+    check(catchup.handle_batch([rec]) == [None] and p.service.counters["catchup_no_log"] == 0, "they are once it is open")
+
+    # --- 23b. a log healed by a message starts its back-off anew -----------------
+    for doc_id in ("e2", "e3"):
+        poisoned(p, doc_id, read_error())
+        with read_error():
+            res = p.service.verify_all(reverify_s=60.0, retry_s=5.0)
+        check((res, p.service.metrics()["verify_backoff_s"]) == ({"gamma": "error"}, 5.0),
+              f"the back-off of an earlier failure is gone ({res}, {p.service.metrics()['verify_backoff_s']})")
+        check(send(p, "gamma", doc_id) is None, "a message opens the log again")
+
+    # --- 23c. an unverified log dropped between the reads of vouching() ----------
+    p.sealer.tenant("gamma").vouched = False
+    real_tenants = p.sealer.tenants
+
+    def dropped_first() -> list[str]:
+        log = p.sealer.open_log("gamma")
+        if log is not None:
+            p.sealer._held["gamma"] = log.kept()
+            del p.sealer._logs["gamma"]
+        return real_tenants()
+    with mock.patch.object(p.sealer, "tenants", dropped_first):
+        check(p.service.vouching() is False, "a log dropped while the flags are read is not vouched for")
     p.stop()
 
     # --- 24. a halted directory without a tenant file is not changed -------------
@@ -468,7 +499,7 @@ def reopen_retry_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> Non
     d.mkdir(parents=True)
     (d / log_store.HALT).write_text("why")
     try:
-        log_store.TenantLog(tmp / "halted-bare", "gamma", ws10.load_trusted(signer).verify)
+        log_store.TenantLog(tmp / "halted-bare", "gamma", ws10.load_trusted(signer).verify, lambda: signer)
     except log_store.LogIntegrityError:
         pass
     check(sorted(f.name for f in d.iterdir()) == [log_store.HALT], f"HALT is checked first ({list(d.iterdir())})")
@@ -860,7 +891,7 @@ def main() -> None:
     s.stop()
 
     # --- 15. an fsync that fails at open refuses to start ----------------------
-    real, fake = failing_fsync(1)                   # the fsync of leaves.bin at open
+    real, fake = failing_fsync(1)                   # the tail record, written again at open
     os.fsync = fake
     try:
         ws10.open_sealer(pub, KeyMap(signer, ws10.load_trusted(signer).verify))
@@ -869,9 +900,8 @@ def main() -> None:
         refused = str(exc)
     finally:
         os.fsync = real
-    check(refused is not None and "at open failed" in refused,
-          f"a log whose fsync fails at open is refused: leaves a dead process appended are fsynced before use "
-          f"({refused})")
+    check(refused is not None and "Input/output error" in refused,
+          f"a log whose fsync fails at open is not used: exit 2, tried again at the next start ({refused})")
     real_exists = Path.exists
 
     def eio_on_halt(self: Path, *a: Any, **kw: Any) -> bool:

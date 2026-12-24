@@ -224,7 +224,7 @@ ws1's syslog dispatcher -> WS-2 -> WS-4 with `common_bruteforce` firing), not on
 
 - Firewall rule/connection semantics: `filterlog` is stored as a generic event; no detection rule reads its fields.
 - Proxmox GUI/API auth (`pvedaemon`, `pveproxy`) and cluster/VM events.
-- RFC 5424 structured data from the appliance (whatever the generic path does with it is unchanged by this recipe).
+- RFC 5424 structured data from the appliance is not parsed: a generic event keeps it as text ([RFC 5424 headers](../syslog-tcp.md#rfc-5424-headers)). This recipe was not run with an RFC 5424 sender.
 - TLS syslog (ws1 has an opt-in listener, this recipe does not set it up); authenticated relay (the hardening note above is address binding and firewalling only).
 
 ## Surviving a ws1 outage (measured, not in the committed configs)

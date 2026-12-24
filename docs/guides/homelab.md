@@ -19,10 +19,12 @@ stack on a throwaway run (2026-11-06, `docker stats --no-stream`, no data ingest
 256 MiB) is on here, as in the base file: WS-3 feeds it one leaf per stored event or alert version (ADR-013 WP-3; an
 event's normalized and scored copies are two). It keeps its tree and checkpoints on disk, so its memory stays flat
 however long it runs: about 20 MiB per tenant for its dedupe window (`services/ws10-sealer/INTERFACE.md`, Capacity;
-measured with `tracemalloc` in `test_tile_store.py`). What grows is the `seal-log` volume, 64 bytes per leaf (about
-130 bytes per event), and the time it needs to vouch after a start: it takes leaves at once, but signs nothing
-until a background verify has re-read every leaf, 3.5 to 5.3 s per million leaves on a development laptop (up to
-about 85 minutes after a year at 10 events/s **[estimate]**); `/metrics` shows the progress. Only tenants on the
+measured with `tracemalloc` in `test_tile_store.py`). What grows is the `seal-log` volume, roughly 550 to 900 bytes per leaf as measured
+at 100,000 leaves (about 1 GB a day or more at 10 events/s **[estimate]**), and the time it needs to vouch after a start:
+it takes leaves at once, but signs no checkpoint until a background verify has re-read every leaf and recomputed the
+per-document map, about 240 s of CPU per million leaves at 100,000 leaves on a development laptop, more for a larger log
+(at 10 events/s about 3.5 hours after a month and at least 1.75 days after a year **[estimate]**; `docs/guides/sizing.md`,
+"Sealing"); `/metrics` shows the progress. Only tenants on the
 allow-list get a log (`default` plus `TENANT_ID` unless you list others, INTERFACE.md); about 10 active tenants
 fill its 256 MiB limit (the dedupe window); raise the limit for more. `/metrics` on port 8010 reports `leaves_total`. `WS3_SEAL_LEAVES=0` turns sealing off. Give Docker at least 4 GiB for an idle
 box, 8 GiB or more if you will ingest real traffic (not measured under load). OpenSearch's heap

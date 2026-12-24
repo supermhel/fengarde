@@ -1,4 +1,4 @@
-- ADR-013 Amendment 3 (proposed, not accepted, nothing built): WS-10 signs the entries that still wait for a
+- ADR-013 Amendment 3 (accepted 2026-12-23, PR #361): WS-10 signs the entries that still wait for a
   checkpoint. After each batch, before the receipts and the ack, it writes a small signed record of how many leaves
   the log holds, their root and the number of checkpoint lines; a start refuses files that do not match it, and a log
   that has none. An existing store needs one command after the upgrade, and an older WS-10 then refuses it. The text
