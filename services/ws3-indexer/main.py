@@ -844,7 +844,8 @@ def main():
     shutdown = threading.Event()
     reap_interval = float(os.getenv("STREAM_REAP_INTERVAL_S", "300"))
     reaper = start_stream_reaper(Bus(), log, shutdown, _ALL_BUS_TOPICS,
-                                 interval_s=reap_interval)
+                                 interval_s=reap_interval,
+                                 also_expected={"alerts": ("cg-webhook",)} if webhook_configs else None)
 
     # ADR-013 WP-3: seal.leaves for every event/alert write (WS3_SEAL_LEAVES=0 = off).
     leaves = seal.LeafPublisher(Bus(), log=log) if seal.leaves_enabled() else None
