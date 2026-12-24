@@ -9,7 +9,8 @@ row's claim says, so the public text and the register have to change in the same
   notdone-parsers     no SNMP, NetFlow, custom-JSON or proxy parser is registered; SNMP/NetFlow read mock files
   notdone-s7          no S7/PROFINET parser is registered; siemens_netsyslog covers the network components
   cap-static-demo     the committed demo bundle (docs/console) labels its data as recorded, EN and DE
-  intro-limits        every throughput section of benchmark/loadtest.md is classified as laptop or CI runner
+  intro-limits        every throughput section of benchmark/loadtest.md is classified as laptop, CI runner or
+                      shared cloud machine, none as server hardware
 
 Zero infra; pyyaml only (already the gate's one dependency).
 """
@@ -161,12 +162,12 @@ def static_demo_bundle_labels_recorded_data():
 # classified here; a section on server hardware means the README's "not yet on server hardware" (row intro-limits)
 # has to change in the same PR.
 LOADTEST_HOSTS = {1: "laptop", 2: "laptop", 3: "laptop", 4: "laptop", 5: "laptop", 6: "laptop", 7: "laptop",
-                  8: "ci-runner", 9: "laptop"}
+                  8: "ci-runner", 9: "laptop", 11: "cloud-vm"}
 
 
 @case
-def loadtest_sections_are_laptop_or_ci_runner():
-    """intro-limits: every throughput number comes from the one laptop or a GitHub-hosted runner."""
+def loadtest_sections_are_not_server_hardware():
+    """intro-limits: every throughput number comes from the one laptop, a GitHub-hosted runner or a shared cloud VM."""
     text = (ROOT / "benchmark" / "loadtest.md").read_text(encoding="utf-8")
     sections = [int(n) for n in re.findall(r"^## (\d+)\. ", text, re.M)]
     assert sections, "no numbered sections found in benchmark/loadtest.md"
@@ -178,6 +179,8 @@ def loadtest_sections_are_laptop_or_ci_runner():
     assert "Intel Core i5-8365U" in text.split("## 1.")[0], "the Machine table no longer names the laptop"
     sec8 = text.split("## 8.")[1].split("\n## ")[0]
     assert "GitHub-hosted" in sec8, "section 8 no longer says it ran on a GitHub-hosted runner"
+    sec11 = " ".join(text.split("## 11.")[1].split("\n## ")[0].split())
+    assert "shared cloud virtual machine, not a server" in sec11, "section 11 no longer says it ran on a shared cloud VM"
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "not yet on server hardware" in re.sub(r"\s+", " ", readme), "README dropped 'not yet on server hardware'"
 
