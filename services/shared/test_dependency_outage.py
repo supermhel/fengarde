@@ -240,6 +240,71 @@ def test_catching_up_after_an_outage_gives_nothing_up():
             check(len(set(handler.done)) == 1800, f"{kind}: {len(set(handler.done))} of 1800 processed")
 
 
+def sentinel_bus(server):
+    """The real Sentinel bus with its real failover wrapper; the server is its primary."""
+    from shared.bus import _RedisSentinelBus
+    bus = object.__new__(_RedisSentinelBus)
+    bus._url, bus._password, bus._sentinel, bus._master_name = "redis://primary:6379/0", "", None, "mymaster"
+    bus._bus = redis_bus(server)
+    return bus
+
+
+def test_a_slow_catch_up_gives_no_valid_message_up():
+    """20 minutes of 503, then the store takes 40 messages a minute and 20 arrive: the
+    oldest wait far longer than half of the limit, but fewer and fewer do. All the time
+    others arrive that are refused for ever (negative numbers). They are given up later."""
+    def run(kind, blocked, workers=1):
+        rig = Rig("memory" if kind == "memory" else "redis")
+        if kind == "sentinel":
+            rig.bus = sentinel_bus(rig.server)
+        if workers > 1:
+            rig.sim = Turns(rig.server)
+        sim, start, taken = rig.sim, rig.sim.now, {}
+
+        def fault(n):
+            sim.sleep(0.02)
+            minute = int((sim.now - start) // 60)
+            if n < 0:
+                return DependencyUnavailable("Store: read-only")
+            if minute < 20 or taken.get(minute, 0) >= 40:
+                return DependencyUnavailable("Store: busy")
+            taken[minute] = taken.get(minute, 0) + 1
+            return None
+        handlers = [BatchHandler(fault) for _ in range(workers)]
+        for k in range(78):                 # for 39 minutes
+            sim.at(1 + 30 * k, lambda k=k: rig.send(*range(10 * k, 10 * k + 10)))
+        for k in range(blocked):
+            sim.at(70 * k, lambda k=k: rig.send(-1 - k))
+        with limited(0.1):
+            if workers == 1:
+                rig.go(handlers[0], 3000)
+            else:
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    sim.run_all(rig.bus, handlers, 3000)
+        where = f"{kind}, {workers} workers, {blocked} refused for ever"
+        dead = [d["payload"]["n"] for d in rig.dead]
+        lost, done = [n for n in dead if n >= 0], {n for h in handlers for n in h.done}
+        check(not lost, f"{where}: {len(lost)} of 780 valid messages given up")
+        check(len(done) == 780, f"{where}: {len(done)} of 780 processed")
+        check(not blocked or -1 in dead, f"{where}: the first one was never given up: {len(dead)} dead")
+    for kind in ("memory",) if redis is None else ("memory", "redis", "sentinel"):
+        for blocked in (0, 1, 20):
+            run(kind, blocked)
+        run(kind, 20, workers=2)
+    run("memory", 20, workers=3)
+
+
+def test_no_question_to_redis_while_nothing_waits():
+    if redis is None:
+        return
+    rig, handler = Rig("redis"), BatchHandler()
+    for t in range(0, 600, 10):
+        rig.sim.at(t, lambda t=t: rig.send(*range(t, t + 10)))
+    rig.go(handler, 600)
+    asked = sum(1 for name, _a in rig.server.calls if name == "xpending")
+    check(len(handler.done) == 600 and not asked, f"{len(handler.done)} done, {asked} times asked how many wait")
+
+
 def test_a_refused_message_does_not_hold_its_topic_for_ever():
     """One, or a steady stream of them, next to more that get through."""
     for kind in KINDS:

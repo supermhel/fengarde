@@ -195,7 +195,8 @@ minute.
 
 **When OpenSearch refuses only some messages** (an index that is read-only, for example), the others are stored, but Redis
 keeps everything that came after the oldest refused one. A single log line with an old date can cause that. So such a message
-goes to the dead letters after 30 to 60 minutes in which others got through, if those were more than are waiting. An hour is
+goes to the dead letters after 30 to 60 minutes in which others got through, if those were more than are waiting (later while
+OpenSearch is still catching up and fewer and fewer wait). An hour is
 just below the shortest time in the table; it was about six minutes before. `BUS_REFUSED_MAX_WAIT_HOURS` changes the hour:
 more leaves you more time to unblock the index, and needs more memory. From the dead letters, `tools/dlq_peek.py --requeue` brings the messages
 back once the index takes writes.

@@ -15,8 +15,9 @@
     A refused message goes to the dead letters only after 30 to 60 minutes in which others got through, and only
     if those were more than are waiting. The reason for the limit: a waiting message keeps everything behind it
     in Redis. `BUS_REFUSED_MAX_WAIT_HOURS` changes the hour; 0 means never.
-    If OpenSearch needs longer than that half hour to catch up after an outage, valid messages can still end
-    there; `services/ws3-indexer/INTERFACE.md` has the numbers.
+    While OpenSearch catches up after an outage and fewer and fewer messages wait, that time starts again, so
+    valid messages are not given up only because their turn comes late. After an outage in which a few still got
+    through, a small number can still end there; `services/ws3-indexer/INTERFACE.md` has the numbers.
   - **One index without a working shard no longer fails the whole request.** OpenSearch waited a minute for the
     shard, longer than the indexer waits for an answer, so documents that had been written counted as failed.
     The indexer now tells it to answer after a third of its own time limit.

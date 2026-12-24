@@ -339,12 +339,15 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
     than are waiting. Only time in which others got through counts, so it takes longer when few messages
     arrive (or very many wait). A restart begins that time anew. The same holds with several indexers: each keeps
     its own time, and none starts it again while another one is just trying the message.
-  - **Limit: valid messages when catching up takes long.** While OpenSearch works off what piled up during an
-    outage and answers 429 to the rest, a valid message can be refused for that long as well and then ends in
-    the dead letters. This is possible when catching up takes longer than half of the setting. Simulated with
-    one indexer: with the default, two hours of outage, 20 messages a minute arriving and 40 taken, 750 of 3,600
-    valid messages (none with 60 taken); with the setting at 15 minutes (`0.25`), 15 minutes of outage, 120
-    arriving and 130 taken, 530 of 7,800. If OpenSearch has little to spare, set it higher or to `0`;
+  - **While OpenSearch catches up**, the time starts again whenever fewer messages wait than when it started: a
+    valid message that is answered with 429 may only not have had its turn yet. Simulated with one indexer: two
+    hours of outage, 20 messages a minute arriving and 40 taken, none of 3,600 valid messages given up (750
+    without this rule); setting `0.25`, 15 minutes of outage, 120 arriving and 130 taken, none of 7,800 (530).
+    The price: a message that is refused for ever may be given up only after the catch-up, and until then Redis
+    keeps what came after it.
+  - **Limit: an outage in which a few still get through.** The time runs then, and more messages can wait
+    afterwards than when it started, so valid ones can still end in the dead letters: 8 of 1,400 when one try in
+    a hundred got through during 30 minutes of outage (setting `0.25`; 18 without the rule).
     `tools/dlq_peek.py --requeue` brings such messages back.
   - Every write carries `timeout`, a third of the client's own: OpenSearch would wait a minute for a missing
     shard, and the client would leave before it hears that the other documents of the request were written.

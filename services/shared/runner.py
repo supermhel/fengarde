@@ -572,7 +572,7 @@ class _Waiting:
         self.got_at = time.monotonic()              # ... the last one
         # When to give up, see begin_sweep()
         self.mark: "str | None" = None
-        self.clock, self.got_at_mark = 0.0, 0
+        self.clock, self.got_at_mark, self.waiting_at_mark = 0.0, 0, 0
         self.sweeps, self.got_at_sweep = 0, 0
         self.helped = False                         # one that had been refused got through later
         self.give_up_to: "str | None" = None
@@ -631,6 +631,10 @@ class _Waiting:
         are in Redis as well, so with fewer it would gain nothing. Then it starts
         again for the rest, which so wait between half and all of ``max_wait_s``.
 
+        It also starts again whenever fewer messages wait than when it started: the
+        dependency is catching up, and a valid message may only not have had its turn
+        yet. A message that is refused for ever is then given up later.
+
         With very many waiting messages that time holds only a few sweeps. Three are
         enough when no refused message ever gets through. When some do (the
         dependency refuses at random because it is overloaded), it takes ten.
@@ -644,12 +648,16 @@ class _Waiting:
                 self.give_up_to = None
         self.sweeps += others_got_through       # not those during an outage
         self.got_at_sweep = self.got
-        if self.mark is not None:
+        if self.newest is None:                 # nothing was refused: no question to the bus
+            return
+        waiting = self.bus.pending_count(self.topic, self.group)
+        if self.mark is not None and waiting >= self.waiting_at_mark:
             if self.clock < self.max_wait_s / 2 or self.sweeps < (10 if self.helped else 3) \
-                    or self.got - self.got_at_mark <= self.bus.pending_count(self.topic, self.group):
+                    or self.got - self.got_at_mark <= waiting:
                 return
             self.give_up_to = self.mark
-        self.mark, self.clock, self.sweeps, self.got_at_mark = self.newest, 0.0, 0, self.got
+        self.mark, self.waiting_at_mark = self.newest, waiting
+        self.clock, self.sweeps, self.got_at_mark = 0.0, 0, self.got
         self.helped = False
 
     def got_through(self, count: int = 1) -> None:
