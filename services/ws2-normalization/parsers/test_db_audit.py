@@ -335,7 +335,7 @@ class TestDbAuditParser(unittest.TestCase):
                 self.assertFalse(_switches_role(op), op)
         self.assertGreater(unread, 500)
 
-    def test_a_huge_unclosed_comment_costs_little_more_than_plain_text(self):
+    def test_huge_text_costs_little_more_than_plain_text(self):
         def best(op):
             times = []
             for _ in range(5):
@@ -344,18 +344,32 @@ class TestDbAuditParser(unittest.TestCase):
                 times.append(time.perf_counter() - began)
             return min(times)
 
-        hostile = "/*set role " + "*a/x" * 250_000
-        plain = "set role " + "x" * len(hostile)
-        # Measured against this machine, so that a busy one does not fail it: the expression this replaced took
-        # about a hundred times as long as the plain text. (1 MB against 0.5 MB would not show it: it was linear.)
-        self.assertLess(best(hostile), 10 * best(plain) + 0.1)
-        self.assertIn(PRIV_RULE, _detect(hostile)[1])
+        size = 1 << 20
+
+        def fill(unit):
+            return (unit * (size // len(unit) + 1))[:size]
+
+        units = (" ", "\n", "\t", "\r", "\u3000", "/", "*", "!", "m", ";", "a", "/*", "*/", "/**/", "/**/ ", " /**/\n")
+        cases = {f"after a comment: {u!r}": "/**/" + fill(u) + "x set role" for u in units}
+        cases.update({f"alone: {u!r}": fill(u) + " set role" for u in units})
+        cases["unclosed comment"] = "/*set role " + fill("*a/x")
+        plain = "set role " + "x" * size
+        # Measured against this machine, so that a busy one does not fail it. (1 MB against 0.5 MB would not show a
+        # slow step, as its cost would grow linearly too.)
+        limit = 10 * best(plain) + 0.1
+        for name, hostile in cases.items():
+            with self.subTest(name):
+                self.assertLess(best(hostile), limit)
+        self.assertIn(PRIV_RULE, _detect(cases["unclosed comment"])[1])
 
     def test_the_first_word_is_found_behind_plain_comments_only(self):
         for text, word in (("update t", "update"), ("/* a */ /* b */\n update t", "update"), ("/**/set x", "set"),
                            ("/* a /* b */ update", ""), ("/* a /*/ update", ""), ("/*/ update", ""),
                            ("/* open", ""), ("/*! x */ update", ""), ("/*m! x */ update", ""), ("(select", ""),
-                           ("-- x\nupdate", ""), ("/**/" * 8 + "update", "update"), ("/**/" * 9 + "update", "")):
+                           ("-- x\nupdate", ""), ("/**/" * 8 + "update", "update"), ("/**/" * 9 + "update", ""),
+                           ("/**/" + " " * 4000 + "update t", "update"), ("/**/" + " " * 4100 + "update t", ""),
+                           ("/*" + "x" * 5000 + "*/ update", ""), ("/**/" + " " * 4089 + "settings", ""),
+                           ("x" * 5000, "")):
             with self.subTest(text=text[:30]):
                 self.assertEqual(db_audit._first_word(text), word)
 

@@ -258,25 +258,28 @@ def _names_a_switch(sql: str) -> bool:
     return bool(_SET_WORD.search(sql)) and any(w.search(sql) for w in _ROLE_WORDS)
 
 
-_WORD_AT = re.compile(r"\s*([a-z]*)")
+_FIRST_WORD_WITHIN = 4096   # characters; keeps the search for the first word the same cost however long the text is
+_SPACE = re.compile(r"\s*")
+_LETTERS = re.compile(r"[a-z]*")
 
 
 def _first_word(sql: str) -> str:
     """The word the text starts with, after up to eight comments that end at the same place in every reading (closed,
-    no "/*" inside, not MySQL's /*!); "" if there is none. str.find, as an expression is slow over a 1 MiB comment."""
+    no "/*" inside, not MySQL's /*!); "" if none ends within _FIRST_WORD_WITHIN characters."""
+    head = sql[:_FIRST_WORD_WITHIN]
     pos = 0
     for _ in range(8):
-        if not sql.startswith("/*", pos) or sql.startswith(("/*!", "/*m!"), pos):
+        if not head.startswith("/*", pos) or head.startswith(("/*!", "/*m!"), pos):
             break
-        end = sql.find("*/", pos + 2)
-        if end < 0 or sql.find("/*", pos + 2, end + 1) >= 0:
+        end = head.find("*/", pos + 2)
+        if end < 0 or head.find("/*", pos + 2, end + 1) >= 0:
             break
-        pos = end + 2
-        while sql[pos:pos + 1].isspace():
-            pos += 1
-    m = _WORD_AT.match(sql, pos)
-    assert m   # both parts may be empty
-    return m.group(1)
+        space = _SPACE.match(head, end + 2)
+        assert space   # may be empty
+        pos = space.end()
+    word = _LETTERS.match(head, pos)
+    assert word   # may be empty
+    return "" if word.end() == len(head) < len(sql) else word.group()   # cut off: unknown
 
 
 def _may_switch_unread(sql: str) -> bool:
