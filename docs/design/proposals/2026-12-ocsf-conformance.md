@@ -1,6 +1,7 @@
 # Proposal: S6b, from the FENGARDE mapping to strict OCSF 1.10.0
 
-**Status: Accepted plan; the build has not started (after the next release, owner 2026-12-23).** The owner decided D1-D6 on 2026-12-04, taking every
+**Status: Accepted plan. WP1 and WP4 are built (section 2.7); the rebuild of the events, WP2 to WP5, has not started
+(after the next release, owner 2026-12-23).** The owner decided D1-D6 on 2026-12-04, taking every
 recommendation (section 8). This is a design record. Nothing in `services/`, `contracts/`,
 `eval/` or the console changes because of it. The build starts from S6 (#270).
 Each work package in section 5 becomes its own PR.
@@ -272,6 +273,77 @@ Numbers per source (events affected; "move" counts `class_mismatch`, `enum_viola
 pairs the parsers can emit (listed at the end of the WP0 table), among them windows 4689 and every Account Change
 from `siemens_netsyslog` and `ruggedcom_ros`. The checker does not test the schema's "at least one of" constraints.
 
+### 2.7 The strict test in count mode, 2026-12-24 (WP1, WP4)
+
+- **Commit:** `a53149d` plus the test. The events are the same as on `d44b158`, where the server run below was made.
+  **Method:** `tools/test_ocsf_strict.py` over the same corpus, against the vendored subset. Errors are counted, not only affected events. The numbers per attribute are in `tools/ocsf_strict_counts.json`,
+  and the gate fails when one rises.
+- **Result: 0 of 1245 events pass; 7579 errors.** Nothing about the events changed: the unchanged `measure_gaps.py` still
+  gives the 2026-12-23 results on this commit, attribute by attribute.
+
+| Source | Events | Errors | `unknown_attribute` | `required_missing` | `enum_violation` | `class_mismatch` | `type_uid_mismatch` | `constraint_failed` | `profile_undeclared` | `activity_name_missing` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `active_directory` | 100 | 500 | 300 | 100 | 0 | 0 | 0 | 100 | 0 | 0 |
+| `cef` | 12 | 48 | 36 | 12 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `cisco_asa` | 71 | 213 | 213 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `cloudtrail` | 55 | 232 | 165 | 55 | 0 | 0 | 0 | 12 | 0 | 0 |
+| `db_audit` | 29 | 116 | 87 | 0 | 0 | 0 | 0 | 29 | 0 | 0 |
+| `dns_query` | 52 | 364 | 156 | 0 | 104 | 52 | 52 | 0 | 0 | 0 |
+| `generic_syslog` | 1 | 11 | 4 | 0 | 4 | 1 | 1 | 0 | 1 | 0 |
+| `inventory_diff` | 1 | 10 | 4 | 1 | 3 | 1 | 1 | 0 | 0 | 0 |
+| `k8s_audit` | 2 | 8 | 6 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `linux_ssh` | 26 | 130 | 78 | 26 | 0 | 0 | 0 | 26 | 0 | 0 |
+| `m365_audit` | 1 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `mail_gateway` | 1 | 4 | 3 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `mcp_agent` | 65 | 260 | 195 | 65 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `modbus_anomaly` | 4 | 12 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `n8n_audit` | 1 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `opcua_audit` | 7 | 31 | 21 | 5 | 0 | 0 | 0 | 5 | 0 | 0 |
+| `ruggedcom_ros` | 1 | 4 | 3 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `siemens_netsyslog` | 1 | 4 | 3 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `suricata_eve` | 136 | 934 | 408 | 136 | 174 | 87 | 87 | 0 | 0 | 42 |
+| `sysmon` | 256 | 1714 | 911 | 286 | 174 | 87 | 87 | 56 | 113 | 0 |
+| `vmware_vsphere` | 18 | 72 | 54 | 18 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `windows_eventlog` | 83 | 526 | 263 | 90 | 88 | 38 | 38 | 9 | 0 | 0 |
+| `zeek_json` | 322 | 2380 | 966 | 322 | 526 | 263 | 263 | 0 | 0 | 40 |
+| **all** | **1245** | **7579** | **3894** | **1121** | **1073** | **529** | **529** | **237** | **114** | **82** |
+
+**Events affected, compared with 2026-12-23.** Every difference comes from the checker, none from the events:
+
+| | 2026-12-23 | 2026-12-24 | Why |
+|---|---:|---:|---|
+| `unknown_attribute` | 1245 | 1245 | |
+| `class_mismatch`, `enum_violation`, `type_uid_mismatch` (each) | 528 | 529 | the one `inventory_diff` event: the WP0 table puts it in 5001, `measure_gaps.py` left it in 4001 |
+| `required_missing` | 971 | 964 | the WP0 classes require other attributes: 7 windows 1102 events (now 1008) miss none, `generic_syslog` (now Base Event) misses none, `inventory_diff` (now 5001) misses `device` |
+| `profile_undeclared` | 113 | 114 | `generic_syslog`: in the Base Event `actor` belongs to the `host` profile |
+| `constraint_failed` | not checked | 237 | new check, "at least one of": 3002 without `service` or `dst_endpoint` (143), Sysmon processes without an id (56), 6005 without a database (29), windows 1008 and 3003 (9) |
+| `activity_name_missing` | not checked | 82 | new check (WP0 table): 4001/99 from `suricata_eve` (42) and `zeek_json` (40) without the source's own name |
+
+For the 38 `windows_eventlog` events in moving classes the class also differs from 2.3: 1002 goes to 1008, 1009, 3003 or
+201004 and 3003 to 3004, 3006 or 3007, where `measure_gaps.py` used 1007 and 3007 for all. New checks without a hit
+today: number ranges, text lengths, null in a required attribute, unknown profiles, `metadata.version`.
+
+**`activity_id` 99.** The 82 events are recorded, not accepted: the gate fails on one more, in any parser. They need a
+name before zero-error mode (WP7); WP1 changes no parser.
+
+**Cross-check with `ocsf-server`** (one run by hand in Docker, 2026-12-24, server commit `b573f347`): both validators
+report the same errors, kind and path, on all 1791 cases: the 1245 events as emitted, the 529 moving events in their WP0
+class, and the 17 planted faults. The same holds with the full official export in place of the subset. Two differences are
+intended: the server accepts 99 without a name, and it only warns about an older `metadata.version`.
+
+A one-off probe (its script is not in the repository) sent 18,000 randomly damaged events the same way: 17,906 identical
+verdicts. On 88 the server gave none, it answers 500 when an enum attribute holds an object or a very long text
+(`validator2.ex` lines 909 and 910); our validator reports those as errors. The other 6 are the two checks named under
+Limits.
+
+**Limits.**
+- The limits of 2.6 hold for the corpus. The WP0 table gives two classes for `cisco_asa` 4001/7; no corpus event has that
+  pair, and the test reports one instead of guessing.
+- Not checked by our validator, but by the server: names inside `observables`, and the sibling names of enum arrays. No
+  corpus event has either.
+- In that run the server was built without its Dockerfile's `apk` steps (the host was blocked). The nightly job
+  `ocsf-server-crosscheck` builds the unchanged Dockerfile; it has not run yet.
+
 ## 3. What S6 (#270) already covers, and what it doesn't
 
 | Item | S6 (#270) | S6b (this plan) |
@@ -327,7 +399,8 @@ meaning. Conversely, the caption check does not see a missing `user`. The gate t
   `66bfcbc7d92861b2c5614526317d73f389928747edbe420f4ff24bc43dc042ec`) and `data-types.json` (sha256
   `3cf2f5f4823cfcc4be50f09cd3c2a805212f84c941bf41ed4d2bbd82032f31cb`). Both were downloaded on 2026-12-04 from
   `https://schema.ocsf.io/1.10.0/export/v2/schema` and `/api/data_types`. Two downloads of the export were
-  byte-identical.
+  byte-identical. On 2026-12-24 the server sent other bytes with the keys in another order, so the updater pins the
+  content instead; `contracts/ocsf/1.10.0/README.md` says what was compared.
 - **The test checks the hashes and never fetches.** An updater script (`tools/ocsf_schema_pin.py --update`) is the
   only thing that downloads, and it writes the new hashes into the test in the same change.
 - **Size (D4, decided by the owner 2026-12-04: subset).** Vendor a subset generated from the export: the emitted

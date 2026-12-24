@@ -105,9 +105,13 @@ event each without `user`). The proposed class and activity per event kind is in
 [the WP0 table](../docs/design/proposals/2026-12-ocsf-conformance/wp0-mapping.md),
 accepted by the owner on 2026-12-23; the rebuild follows after the next release.
 
+The gate counts these errors per parser and attribute (`tools/test_ocsf_strict.py`, 7579 on 2026-12-24, still 0 of 1245
+events pass) and fails when a number rises. An `activity_id` 99 needs the source's own name in `activity_name`; 82
+Suricata and Zeek 4001 events without one are recorded there.
+
 ## Path to conformance
 
-Not started; the plan is S6b (PR #282). Move process events to class 1007 with the upstream activity ids, move the
+The events have not changed yet; the plan is S6b (PR #282). Move process events to class 1007 with the upstream activity ids, move the
 other deviating classes and activities and the per-source mismatches to their upstream ids, emit `status_id`,
 define or move the undefined attributes (`siem` as a declared extension, owner decision D1; `metadata.schema_version`,
 `metadata.original_format`), fill the missing required attributes, declare the profiles in use, and change the rules,

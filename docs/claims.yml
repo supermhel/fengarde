@@ -2305,7 +2305,7 @@ claims:
   exit: "CI job hardened-boot fails, or tools/test_hardened_live_check.py shows a check that cannot fail; the parts listed as not in CI drop to NOT TESTED if docker-compose.hardened.yml changes them and no new hand run is recorded."
 
 # S6b (docs/design/proposals/2026-12-ocsf-conformance.md): the path from S6's declared FENGARDE mapping to strict OCSF
-# 1.10.0. Guard rows; nothing measures them in the gate yet. Measured gap 2026-12-04: 0 of 1243 corpus events
+# 1.10.0. Guard rows, not proven. tools/test_ocsf_strict.py counts the errors in the gate (count mode). Measured gap 2026-12-04: 0 of 1243 corpus events
 # pass strict validation (docs/design/proposals/2026-12-ocsf-conformance/gap-measurement.json).
 - id: ocsf-strict-structural
   area: parsers
@@ -2318,7 +2318,8 @@ claims:
     - path: docs/design/proposals/2026-12-ocsf-conformance/measure_gaps.py
     - path: docs/design/proposals/2026-12-ocsf-conformance/gap-measurement.json
     - path: docs/design/proposals/2026-12-ocsf-conformance/gap-measurement-2026-12-23.json
-  note: "Design measurement, not a gate test: 0 of 1243 events from the 2026-12-04 parser set (21 sources; siemens_netsyslog and ruggedcom_ros were added later and are not in it) pass on 2026-12-04 (siem, metadata.original_format and metadata.schema_version undefined on every event; 969 events miss a required attribute; 528 sit in a class that moves). Re-measured 2026-12-23 on 891030c6, all 23 sources: 0 of 1245 pass, 971 miss a required attribute. The OCSF rebuild has not started; it follows the next release (owner, 2026-12-23)."
+    - path: tools/ocsf_strict_counts.json
+  note: "Not true today: 0 of 1245 events pass. The gate runs tools/test_ocsf_strict.py in count mode: 7579 errors are recorded per parser and attribute, and a rise fails; that is not a proof of this claim. Agreement with the official ocsf-server was checked once by hand on 2026-12-24 (1791 of 1791 cases); its nightly job has not run yet. Design measurement: 0 of 1243 events from the 2026-12-04 parser set (21 sources; siemens_netsyslog and ruggedcom_ros were added later and are not in it) pass on 2026-12-04 (siem, metadata.original_format and metadata.schema_version undefined on every event; 969 events miss a required attribute; 528 sit in a class that moves). Re-measured 2026-12-23 on 891030c6, all 23 sources: 0 of 1245 pass, 971 miss a required attribute. The OCSF rebuild has not started; it follows the next release (owner, 2026-12-23)."
   exit: "tools/test_ocsf_strict.py runs in the gate in zero-error mode over the S6 corpus against the vendored, sha256-pinned 1.10.0 schema, every negative control is caught, and the ocsf-server cross-check job reports zero errors and agrees with it."
 
 - id: ocsf-upstream-semantics

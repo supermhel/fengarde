@@ -102,6 +102,9 @@ Now edit `acme_firewall.py`. The key pieces of a parser are:
 - The `siem.*` block is always set (handled by `base_event()`).
 - `category_uid == class_uid // 1000`.
 - The output validates: `shared.ocsf.validate(event) == []`.
+- An `activity_id` of 99 (Other) comes with the source's own name in `activity_name`.
+- No strict OCSF 1.10.0 error is added without being recorded (`tools/test_ocsf_strict.py`). Every parser still has some
+  from `base_event()`, so a new one needs `python tools/test_ocsf_strict.py --record --reason "<why>"`.
 
 ### Edit 2 — register the parser
 
