@@ -23,13 +23,14 @@ sys.path.insert(0, str(HERE))
 
 import check_counts  # noqa: E402
 import claims  # noqa: E402
+import md_tables  # noqa: E402
 
 SITE_PAGES = ["docs/index.html", "docs/evaluators/index.html", "docs/mittelstand/index.html",
               "docs/mssp/index.html", "docs/claims/index.html", "docs/reproduce/index.html",
               "docs/demo/index.html", "docs/rules/index.html"]
 COPY = ["README.md", "docs/CLAIMS.md", "docs/claims.yml", "docs/site/strings.json", *SITE_PAGES,
         *[d.as_posix() for d in check_counts.SWEPT_DOCS],
-        *[p.as_posix() for p in claims.CLAIM_PAGES],
+        *[p.as_posix() for p in claims.claim_pages(ROOT)],
         "services/ws2-normalization/parsers/__init__.py"]
 
 
@@ -77,11 +78,19 @@ def edit(root: Path, rel: str, old: str, new: str, count: int = 1) -> None:
     p.write_text(text.replace(old, new, count), encoding="utf-8")
 
 
-def edit_register(root: Path, mutate) -> None:
+_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)  # the safe dumper in C where pyyaml has it: much faster
+
+
+def edit_areas(root: Path, mutate) -> None:
+    """Change the register's top level (areas, tables_without_claim, claims)."""
     p = root / "docs" / "claims.yml"
-    data = yaml.safe_load(p.read_text(encoding="utf-8"))
-    mutate(data["claims"])
-    p.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    data = claims._data(root)
+    mutate(data)
+    p.write_text(yaml.dump(data, Dumper=_DUMPER, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+
+def edit_register(root: Path, mutate) -> None:
+    edit_areas(root, lambda data: mutate(data["claims"]))
 
 
 CASES: list = []
@@ -416,13 +425,6 @@ def exception_on_pass_row_fails():
     assert code == 1 and "cannot be PASS" in out, out
 
 
-def edit_areas(root: Path, mutate) -> None:
-    p = root / "docs" / "claims.yml"
-    data = yaml.safe_load(p.read_text(encoding="utf-8"))
-    mutate(data)
-    p.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
-
-
 # ------------------------------------------------------- areas (SSOT split M1)
 @case
 def missing_area_fails():
@@ -625,6 +627,271 @@ def recorded_run_is_rendered():
     text = claims.render(rows, claims.load_areas(ROOT))
     r = _first_manual(rows)
     assert f"Recorded run {r['recorded']['date']}" in text and "Not automated:" in text
+
+
+# ------------------------------------------------- every table has a row or a reason
+GUIDE = "docs/guides/testing.md"  # a guide whose tables no check looked at before
+
+
+def plant(md: str, page: str = GUIDE, t: Path | None = None) -> tuple[Path, str]:
+    """A tree with `md` planted at the end of `page`, under a heading of its own, and what --check prints."""
+    t = t or make_tree()
+    p = t / page
+    p.parent.mkdir(parents=True, exist_ok=True)
+    before = p.read_text(encoding="utf-8") if p.exists() else "# New page\n"
+    p.write_text(f"{before}\n\n## Planted\n\n{md}\n", encoding="utf-8")
+    code, out = run(claims.main, t, "--check")
+    assert code == (1 if "[FAIL]" in out else 0), out
+    return t, out
+
+
+_shared: list[Path] = []
+
+
+def plant_and_restore(md: str, page: str) -> str:
+    """What --check prints for `md` planted in `page`, in one tree that all these plants share (a tree is slow)."""
+    if not _shared:
+        _shared.append(make_tree())
+    p = _shared[0] / page
+    before = p.read_bytes() if p.exists() else None
+    try:
+        return plant(md, page, _shared[0])[1]
+    finally:
+        if before is None:
+            p.unlink(missing_ok=True)
+        else:
+            p.write_bytes(before)
+
+
+def assert_unknown(md: str, name: str, page: str = GUIDE) -> None:
+    out = plant_and_restore(md, page)
+    assert f"unknown table {name!r}" in out, f"{page}: not reported: {md!r}\n{out}"
+    assert out.count("[FAIL]") == 1, f"only the planted table may fail: {out}"
+
+
+def assert_no_table(md: str, page: str = GUIDE) -> None:
+    out = plant_and_restore(md, page)
+    assert "[FAIL]" not in out, f"{page}: {md!r}\n{out}"
+
+
+@case
+def table_with_a_new_header_fails():
+    md = "| Attack | Caught |\n|---|---|\n| every one | 100% |"
+    for page in ("README.md", "SSOT.md", GUIDE, "docs/guides/sizing.md", "docs/guides/shipping/README.md"):
+        assert_unknown(md, "Attack | Caught", page)
+    assert_unknown("Attack | Caught\n--- | ---\nevery one | 100%", "Attack | Caught")  # no outer pipes
+    assert_unknown("Our numbers:\n| Attack | Caught |\n|:-:|--:|\n| all | 100% |", "Attack | Caught")  # after text
+
+
+@case
+def table_on_a_new_guide_page_fails():
+    for page in ("docs/guides/planted.md", "docs/guides/planted/deep/page.markdown"):
+        assert_unknown("| Attack | Caught |\n|---|---|\n| every one | 100% |", "Attack | Caught", page)
+
+
+@case
+def indented_table_fails():
+    for ind in (" ", "  ", "   "):
+        assert_unknown("\n".join(ind + ln for ln in ("| Indented | B |", "|---|---|", "| x | y |")), "Indented | B")
+
+
+@case
+def table_in_a_list_fails():
+    assert_unknown("- point\n\n  | In list | B |\n  |---|---|\n  | x | y |", "In list | B")
+    assert_unknown("1. step\n\n    | In step | B |\n    |---|---|\n    | x | y |", "In step | B")
+    assert_unknown("- a\n  - b\n\n    | Nested | B |\n    |---|---|\n    | x | y |", "Nested | B")
+    assert_unknown("- | On the bullet | B |\n  |---|---|\n  | x | y |", "On the bullet | B")
+
+
+@case
+def table_in_a_quote_fails():
+    assert_unknown("> | In quote | B |\n> |---|---|\n> | x | y |", "In quote | B")
+    assert_unknown("> [!NOTE]\n> | In note | B |\n> |---|---|\n> | x | y |", "In note | B")
+    assert_unknown("> - point\n>\n>   | List in quote | B |\n>   |---|---|\n>   | x | y |", "List in quote | B")
+
+
+@case
+def html_table_fails():
+    row = "<tr><td>x</td><td>y</td></tr>"
+    for page in ("README.md", GUIDE):
+        assert_unknown(f"<table><tr><th>Html</th><th>B</th></tr>{row}</table>", "Html | B", page)
+    assert_unknown(f"<TABLE class='x'>\n<tr>\n<th><b>Html</b></th>\n\n<th>B</th>\n</tr>\n{row}\n</TABLE>", "Html | B")
+    assert_unknown(f"<details><summary>More</summary>\n\n<table>{row}</table>\n\n</details>", "x | y")
+    assert_unknown("text <table><tr><td></td></tr></table> text", "Planted › (no header)")
+
+
+@case
+def escaped_pipe_stays_in_its_cell():
+    assert_unknown("| Planted \\| one | B |\n|---|---|\n| x | y |", "Planted | one | B")
+    assert_unknown("| `a \\| b` | B |\n|---|---|\n| x | y |", "a | b | B")
+    # in a table where each row is a claim, the row's name is the whole first cell
+    out = plant("| Capability | Status |\n|---|---|\n| Reads A \\| B | works |", "docs/guides/capabilities.md")[1]
+    assert "claim has no register row: 'Reads A | B'" in out, out
+
+
+@case
+def table_in_a_code_block_is_no_claim():
+    table = "| Capability | Status |\n|---|---|\n| Planted | works |"
+    indented = "\n".join("    " + ln for ln in table.splitlines())
+    html = "<table><tr><th>Html</th></tr></table>"
+    for page in ("docs/guides/capabilities.md", GUIDE):
+        for md in (f"```\n{table}\n```", f"~~~~md\n```\n{table}\n~~~~", f"text\n\n{indented}",
+                   f"- point\n\n  ```\n  {table.replace(chr(10), chr(10) + '  ')}\n  ```", f"> ```\n> {html}\n> ```",
+                   f"<!--\n{table}\n{html}\n-->", f"<pre>\n{table}\n</pre>", f"write `{html}` for a table"):
+            assert_no_table(md, page)
+    # and the block ends where the reader sees it end: the table after it counts
+    assert_unknown("```\n| a | b |\n```\n| After code | B |\n|---|---|\n| x | y |", "After code | B")
+    assert_unknown("    code\n\n| After code | B |\n|---|---|\n| x | y |", "After code | B")
+
+
+@case
+def raw_pipes_a_reader_still_takes_for_a_table_fail():
+    # GitHub shows these as text with pipes; the claim in them is read all the same
+    assert_unknown("| Uneven | B |\n|---|---|---|\n| x | y |", "Uneven | B")
+    assert_unknown("<details>\n| In details | B |\n|---|---|\n| x | y |\n</details>", "In details | B")
+
+
+@case
+def table_with_a_header_row_only_fails():
+    # a "Capability" table is checked row by row; with no row it must not vanish
+    for page in ("README.md", "docs/guides/capabilities.md", GUIDE):
+        assert_unknown("| Capability | catches 100% |\n|---|---|", "Capability | catches 100%", page)
+    assert_unknown("<table><tr><th>Capability</th><th>100%</th></tr></table>", "Capability | 100%")
+
+
+UNKNOWN = "| Attack | Caught |\n|---|---|\n| every one | 100% |\n| the rest | 100% |"
+
+
+@case
+def unknown_table_message_says_what_to_do_and_that_works():
+    t, out = plant(UNKNOWN)
+    line = (t / GUIDE).read_text(encoding="utf-8").splitlines().index("| Attack | Caught |") + 1
+    for part in (f"{GUIDE}:{line}: unknown table 'Attack | Caught'", "add a row to docs/claims.yml", f"source: {GUIDE}",
+                 "anchor: 'Attack | Caught'", "table_rows: 2", "a quote and its honest status", "tables_without_claim"):
+        assert part in out, f"{part!r} not in: {out}"
+    listed = {"page": GUIDE, "table": "Attack | Caught", "why": "planted"}
+    edit_areas(t, lambda data: data["tables_without_claim"].append(listed))
+    assert run(claims.main, t)[0] == 0 and run(claims.main, t, "--check")[0] == 0
+
+    def as_row(data):
+        data["tables_without_claim"].remove(listed)
+        data["claims"].append({**data["claims"][0], "id": "planted", "source": GUIDE, "anchor": "Attack | Caught",
+                               "table_rows": 2, "quote": "| every one | 100% |"})
+        data["claims"][-1].pop("readme")
+    edit_areas(t, as_row)
+    code, out = run(claims.main, t)
+    assert code == 0 and run(claims.main, t, "--check")[0] == 0, out
+
+
+def no_claim_error(entry: object) -> str:
+    t = make_tree()
+    edit_areas(t, lambda data: data["tables_without_claim"].append(entry))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1, out
+    return out
+
+
+@case
+def table_without_claim_needs_a_reason():
+    t, _ = plant(UNKNOWN)
+    edit_areas(t, lambda data: data["tables_without_claim"].append({"page": GUIDE, "table": "Attack | Caught", "why": " "}))
+    out = run(claims.main, t, "--check")[1]
+    assert "needs 'page', 'table' and 'why'" in out and "unknown table 'Attack | Caught'" in out, out
+    assert "needs 'page', 'table' and 'why'" in no_claim_error("Attack | Caught")
+
+
+@case
+def stale_or_wrong_table_without_claim_fails():
+    first = dict(claims.load_no_claim(ROOT)[0])
+    assert "is listed twice" in no_claim_error(first)
+    assert "no table 'Gone'" in no_claim_error({**first, "table": "Gone"})
+    assert "is not a page this check reads" in no_claim_error({**first, "page": "docs/ROADMAP.md"})
+    row = next(r for r in claims.load(ROOT) if r.get("table_rows") and r["id"] not in ("perf-zero-infra", "perf-live"))
+    assert "has a register row and is listed under tables_without_claim" in no_claim_error(
+        {"page": row["source"], "table": row["anchor"], "why": "planted"})
+
+
+@case
+def tables_without_claim_that_is_no_list_fails():
+    t = make_tree()
+    edit_areas(t, lambda data: data.update(tables_without_claim={"page": GUIDE}))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "'tables_without_claim' must be a list" in out, out
+
+
+@case
+def table_without_a_row_and_without_a_reason_fails():
+    # dropping an entry or a row from the register brings the table back as unknown
+    t = make_tree()
+    edit_areas(t, lambda data: data["tables_without_claim"].pop(0))
+    edit_register(t, lambda rows: rows.remove(_row(rows, "testing-paths")))
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "README.md:" in out and "unknown table 'Topic | Pages'" in out, out
+    assert f"{GUIDE}:" in out and "unknown table 'Path | Needs | Time" in out, out
+
+
+@case
+def line_added_to_a_claim_table_fails():
+    t = make_tree()
+    edit(t, "docs/guides/agent-monitoring.md", "|---|---|---|\n", "|---|---|---|\n| R9 | every attack | 15 |\n")
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "(agent-rules-table): table_rows is 5" in out and "has 6 rows" in out, out
+
+
+@case
+def table_rows_belongs_to_a_whole_table_only():
+    t = make_tree()
+
+    def mutate(rows):
+        _row(rows, "perf-live").pop("table_rows")
+        _row(rows, "cap-ws9")["table_rows"] = 1
+        next(r for r in rows if not r.get("readme") and not r.get("anchor"))["table_rows"] = 1
+    edit_register(t, mutate)
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "(perf-live): table_rows is None" in out, out
+    assert "(cap-ws9): table_rows is 1, but its anchor is not a whole table" in out, out
+    assert "'table_rows' is only for a row whose anchor is a whole table" in out, out
+
+
+@case
+def two_claims_under_one_name_fail():
+    # one register row must not cover a second table or table row that has the same name
+    t = make_tree()
+    edit(t, "docs/guides/capabilities.md", "| Triage workflow |", "| Triage workflow | ✅ Works | x |\n| Triage workflow |")
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "2 tables or table rows share the anchor 'Triage workflow'" in out, out
+    out = plant(f"{UNKNOWN}\n\ntext\n\n{UNKNOWN}")[1]
+    assert "2 tables or table rows share the anchor 'Planted › Attack | Caught'" in out, out
+
+
+@case
+def same_header_under_two_headings_is_two_tables():
+    # a second table with the header of a covered or listed one is not covered by the first one's entry
+    md = "| You want to report | Template |\n|---|---|\n| x | y |"
+    out = plant(md)[1]
+    assert "unknown table 'Planted › You want to report | Template'" in out, out
+    out = plant("| Rule | Fires on | Level |\n|---|---|---|\n| R9 | all | 15 |", "docs/guides/agent-monitoring.md")[1]
+    assert "unknown table 'Planted › Rule | Fires on | Level'" in out, out
+
+
+@case
+def missing_ssot_page_fails():
+    t = make_tree()
+    (t / "SSOT.md").unlink()
+    code, out = run(claims.main, t, "--check")
+    assert code == 1 and "SSOT.md: claim page missing" in out, out
+
+
+@case
+def real_tables_are_all_accounted_for():
+    # independent of claims.py's own bookkeeping: every table md_tables sees is a row's anchor or a listed one
+    rows, listed = claims.load(ROOT), claims.load_no_claim(ROOT)
+    pages = [claims.README, *claims.claim_pages(ROOT)]
+    found = {p.as_posix(): md_tables.tables((ROOT / p).read_text(encoding="utf-8")) for p in pages}
+    whole = sum(1 for r in rows if r.get("table_rows"))
+    per_row = sum(1 for ts in found.values() for x in ts if x.header and x.header[0] in claims.ROW_TABLES)
+    assert sum(map(len, found.values())) == whole + per_row + len(listed), (whole, per_row, len(listed))
+    assert all(len(str(e["why"])) <= 160 for e in listed), "a reason is one short sentence"
 
 
 def main() -> int:

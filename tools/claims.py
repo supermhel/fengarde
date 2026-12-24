@@ -18,11 +18,18 @@ Validation fails (exit 1) when:
     `source` that is not a file, or its quote is no longer in that file;
   - a README claim anchor (hero, intro, Why bullets, callouts, Try-it and any capability
     table rows) has no row, or a row points at an anchor the README no longer has;
-  - a claim-table anchor on a page in CLAIM_PAGES (the capability table rows in
-    docs/guides/capabilities.md, the eval table rows in docs/guides/detection-quality.md, the two
-    performance tables in docs/guides/sizing.md, all moved out of the README) has no row whose `source` is that page and
-    whose `anchor` names it, or a row's `anchor` is not on its page. The tables are found
-    the same way as in the README (ROW_TABLES, WHOLE_TABLES).
+  - a table in README.md, SSOT.md or a page under docs/guides/ is neither covered by rows nor
+    listed under `tables_without_claim:` in the register with the reason why it makes no claim.
+    Every table is found (tools/md_tables.py: indented, in a quote or list, HTML; not in a code
+    block). In a ROW_TABLES table each row is an anchor; any other table is one anchor, named in
+    WHOLE_TABLES or by its header row, and its register row says how many rows it has
+    (`table_rows`), so a line added to a claim table needs a register edit. A row covers an
+    anchor with `readme:` (README.md) or with `source` = the page and `anchor`;
+  - two tables or table rows on one page share an anchor, a row's `anchor` is not on its page, or
+    a `tables_without_claim` entry names no table, a table a row covers, or gives no reason.
+
+Not checked: what a table listed as making no claim says in its cells (a claim written into one is
+for the reviewer to see), and any wording of a covered table outside the row's `quote`.
 
 Counts (rules, parsers, MITRE tags) are checked by tools/check_counts.py, not here.
 Only dependency: pyyaml.
@@ -34,9 +41,16 @@ import datetime
 import posixpath
 import re
 import sys
+from collections.abc import Container, Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 import yaml
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import md_tables  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 REGISTER = Path("docs/claims.yml")
@@ -47,12 +61,18 @@ def _href(repo_path: str) -> str:
     """A repo path as a link target from RENDERED's folder (the visible text keeps the repo path)."""
     return posixpath.relpath(repo_path, RENDERED.parent.as_posix())
 README = Path("README.md")
-# Pages other than the README whose claim tables (ROW_TABLES / WHOLE_TABLES below) are checked like the README's:
-# every table anchor needs a register row with `source` = the page and `anchor` = the anchor. These tables moved
-# out of the README (performance and eval tables 2026-12-16, the capability table 2026-12-22); prose, hero and
-# callouts on these pages are not anchors.
+# Pages whose claim tables moved out of the README (performance and eval tables 2026-12-16, the capability table
+# 2026-12-22): they must exist. claim_pages() is every page other than the README whose tables are checked; prose,
+# hero and callouts on those pages are not anchors.
 CLAIM_PAGES = (Path("docs/guides/sizing.md"), Path("docs/guides/detection-quality.md"),
                Path("docs/guides/capabilities.md"))
+GUIDES = Path("docs/guides")
+
+
+def claim_pages(root: Path) -> list[Path]:
+    guides = {p.relative_to(root) for p in (root / GUIDES).rglob("*") if p.suffix.lower() in (".md", ".markdown")}
+    return sorted({Path("SSOT.md"), *CLAIM_PAGES, *guides})
+
 
 STATUSES = ("PASS", "FAIL", "INSUFFICIENT", "NOT TESTED", "AHEAD-OF-EVIDENCE")
 RUNS_IN = ("gate", "live-ci", "manual", "none")
@@ -116,7 +136,8 @@ def _recorded_errors(root: Path, where: str, row: dict) -> list[str]:
 # (docs/guides/capabilities.md) and README Try-it table; "Command" is the eval table in
 # docs/guides/detection-quality.md.
 ROW_TABLES = ("Capability", "Way", "Command")
-# Tables that are one claim each, keyed by how their header starts (the docs/guides/sizing.md performance tables).
+# Anchors kept from before tables were named by their header (the docs/guides/sizing.md performance tables), keyed by
+# how the header starts. A new table needs no entry here.
 WHOLE_TABLES = {"Zero-infra": "Performance: zero-infra", "Live stack": "Performance: live stack"}
 
 
@@ -130,48 +151,56 @@ def _norm_cell(cell: str) -> str:
     return _ws(cell.replace("`", ""))
 
 
-def _cells(line: str) -> list[str]:
-    return [c.strip() for c in line.strip().strip("|").split("|")]
+class Anchor(NamedTuple):
+    name: str
+    line: int
+    size: int | None = None   # body rows of a table that is one anchor; None for every other anchor
+    known: bool = True        # False: a table named by its header, so only the register can say what it is
 
 
-def readme_anchors(text: str, tables_only: bool = False) -> list[str]:
-    """Every claim anchor in README.md, in order of appearance.
+def _table_names(tables: Sequence[md_tables.Table]) -> list[str]:
+    """A table's name is its header row, with the heading above it where the page has that header twice."""
+    heads = [" | ".join(_norm_cell(c) for c in t.header) if any(t.header) else "" for t in tables]
+    return [h if h and heads.count(h) == 1 else f"{_norm_cell(t.section)} › {h or '(no header)'}"
+            for t, h in zip(tables, heads)]
 
-    With tables_only, only the claim-table anchors (ROW_TABLES rows, WHOLE_TABLES): what a CLAIM_PAGES page has.
-    """
-    anchors = [] if tables_only else ["hero", "intro"]
-    lines = text.splitlines()
+
+def table_anchors(text: str, no_claim: Container[str] = ()) -> list[Anchor]:
+    """The claim anchors of every table in `text` but the ones named in `no_claim`."""
+    tables = md_tables.tables(text)
+    out: list[Anchor] = []
+    for t, name in zip(tables, _table_names(tables)):
+        head = _norm_cell(t.header[0]) if t.header else ""
+        whole = next((v for k, v in WHOLE_TABLES.items() if head.startswith(k)), None)
+        if name in no_claim:
+            continue
+        if head in ROW_TABLES and t.rows:
+            out += [Anchor(_norm_cell(r[0]), t.line) for r in t.rows]
+        else:
+            out.append(Anchor(whole or name, t.line, len(t.rows), known=whole is not None))
+    return out
+
+
+def readme_anchors(text: str, no_claim: Container[str] = ()) -> list[Anchor]:
+    """Every claim anchor in README.md, in order of appearance."""
+    anchors = [Anchor("hero", 0), Anchor("intro", 0)]
     section = ""
-    i = 0
-    while i < len(lines):
-        line = lines[i]
+    for n, line in enumerate(md_tables.split_lines(text), start=1):
         if line.startswith("## "):
             section = line[3:].strip()
-        m = None if tables_only else re.match(r"^- \*\*(.+?)\*\*", line)
-        if m and section == "Why FENGARDE":
-            anchors.append(_ws(m.group(1)))
-        m = None if tables_only else re.match(r"^> \*\*(.+?)\*\*", line)
+        m = re.match(r"^- \*\*(.+?)\*\*", line) if section == "Why FENGARDE" else None
+        m = m or re.match(r"^> \*\*(.+?)\*\*", line)
         if m:
-            anchors.append(_ws(m.group(1)))
-        nxt = lines[i + 1] if i + 1 < len(lines) else ""
-        if line.startswith("|") and re.match(r"^\|\s*:?-{3,}", nxt):
-            head = _norm_cell(_cells(line)[0])
-            whole = next((v for k, v in WHOLE_TABLES.items() if head.startswith(k)), None)
-            if whole:
-                anchors.append(whole)
-            j = i + 2
-            while j < len(lines) and lines[j].startswith("|"):
-                if head in ROW_TABLES:
-                    anchors.append(_norm_cell(_cells(lines[j])[0]))
-                j += 1
-            i = j
-            continue
-        i += 1
-    return anchors
+            anchors.append(Anchor(_ws(m.group(1)), n))
+    return sorted(anchors + table_anchors(text, no_claim), key=lambda a: a.line)
+
+
+# The safe loader in C where pyyaml has it: the same result, ten times faster on this file.
+_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 def _data(root: Path) -> dict:
-    data = yaml.safe_load((root / REGISTER).read_text(encoding="utf-8"))
+    data = yaml.load((root / REGISTER).read_text(encoding="utf-8"), Loader=_SAFE_LOADER)
     if not isinstance(data, dict) or not isinstance(data.get("claims"), list):
         raise ValueError(f"{REGISTER}: top level must be a mapping with a 'claims' list")
     return data
@@ -187,6 +216,14 @@ def load_areas(root: Path) -> list[dict]:
     if not isinstance(areas, list):
         raise ValueError(f"{REGISTER}: top level needs an 'areas' list (SSOT split M1)")
     return areas
+
+
+def load_no_claim(root: Path) -> list:
+    """The register's `tables_without_claim` list: [{page, table, why}]. Validated by _no_claim."""
+    entries = _data(root).get("tables_without_claim") or []
+    if not isinstance(entries, list):
+        raise ValueError(f"{REGISTER}: 'tables_without_claim' must be a list")
+    return entries
 
 
 def validate_areas(areas: list) -> list[str]:
@@ -207,16 +244,70 @@ def validate_areas(areas: list) -> list[str]:
     return errors
 
 
-def validate(root: Path, rows: list[dict], areas: list[dict] | None = None) -> list[str]:
+def _no_claim(entries: list, names: dict[str, list[str]]) -> tuple[dict[str, set[str]], list[str]]:
+    """({page: tables listed as making no claim}, problems). `names` has the table names of every checked page."""
+    out: dict[str, set[str]] = {page: set() for page in names}
+    errors: list[str] = []
+    for n, e in enumerate(entries, start=1):
+        where = f"tables_without_claim {n}"
+        page, table, why = (str(e.get(k) or "").strip() for k in ("page", "table", "why")) if isinstance(e, dict) else ("",) * 3
+        if not (page and table and why):
+            errors.append(f"{where}: needs 'page', 'table' and 'why' (the reason it makes no claim)")
+        elif page not in names:
+            errors.append(f"{where}: {page} is not a page this check reads (README.md, SSOT.md, docs/guides/)")
+        elif table not in names[page]:
+            errors.append(f"{where}: no table {table!r} on {page} (removed, or its header changed? update the entry)")
+        elif table in out[page]:
+            errors.append(f"{where}: {table!r} on {page} is listed twice")
+        else:
+            out[page].add(table)
+    return out, errors
+
+
+def _anchor_errors(page: str, found: list[Anchor], covered: dict[str, list[tuple[str, object]]]) -> list[str]:
+    """Compare a page's anchors with the register rows on it: {anchor: [(row, its table_rows)]}."""
+    label, key = ("README", "readme") if page == README.as_posix() else (page, "anchor")
+    errors: list[str] = []
+    names = [a.name for a in found]
+    for a in found:
+        if a.name not in covered and a.known:
+            errors.append(f"{label} claim has no register row: {a.name!r}")
+        elif a.name not in covered:
+            errors.append(
+                f"{page}:{a.line}: unknown table {a.name!r}. If it says what FENGARDE does, how well, or what was "
+                f"measured or checked, add a row to {REGISTER.as_posix()} with source: {page}, {key}: {a.name!r}, "
+                f"table_rows: {a.size}, a quote and its honest status. If it makes no claim (settings, links, "
+                f"definitions), list it there under tables_without_claim with the reason.")
+        for where, size in covered.get(a.name, []):
+            if size != a.size:
+                errors.append(f"{where}: table_rows is {size}, " + (
+                    f"but table {a.name!r} on {page} has {a.size} rows; check the claim against the table, then "
+                    f"set it to {a.size}" if a.size is not None else "but its anchor is not a whole table; remove it"))
+    for name in sorted({n for n in names if names.count(n) > 1}):
+        errors.append(f"{page}: {names.count(name)} tables or table rows share the anchor {name!r}, so one register "
+                      "row would cover them all; give each its own first cell, header or heading")
+    errors += [f"register row points at a {label} anchor that no longer exists: {n!r}"
+               for n in sorted(covered.keys() - set(names))]
+    return errors
+
+
+def validate(root: Path, rows: list[dict], areas: list[dict] | None = None, listed: list | None = None) -> list[str]:
     if areas is None:
         areas = load_areas(root)
+    if listed is None:
+        listed = load_no_claim(root)
     errors: list[str] = validate_areas(areas)
     slugs = {str(a.get("slug")) for a in areas if isinstance(a, dict)}
     readme = (root / README).read_text(encoding="utf-8")
     readme_ws = _ws(readme)
     seen: set[str] = set()
-    covered: set[str] = set()
-    page_covered: dict[str, set[str]] = {p.as_posix(): set() for p in CLAIM_PAGES}
+    texts = {README.as_posix(): readme}
+    for rel in claim_pages(root):
+        if (root / rel).is_file():
+            texts[rel.as_posix()] = (root / rel).read_text(encoding="utf-8")
+        else:
+            errors.append(f"{rel.as_posix()}: claim page missing (moved? update CLAIM_PAGES in tools/claims.py)")
+    covered: dict[str, dict[str, list[tuple[str, object]]]] = {page: {} for page in texts}
     for n, row in enumerate(rows):
         where = f"row {n + 1} ({row.get('id', '?') if isinstance(row, dict) else '?'})"
         if not isinstance(row, dict):
@@ -249,7 +340,7 @@ def validate(root: Path, rows: list[dict], areas: list[dict] | None = None) -> l
         if anchor and page_anchor:
             errors.append(f"{where}: has both 'readme' and 'anchor'; a row covers one page")
         if anchor:
-            covered.add(anchor)
+            covered[README.as_posix()].setdefault(str(anchor), []).append((where, row.get("table_rows")))
             if row.get("source") != "README.md":
                 errors.append(f"{where}: has a README anchor but source is not README.md")
             quote = row.get("quote")
@@ -261,20 +352,22 @@ def validate(root: Path, rows: list[dict], areas: list[dict] | None = None) -> l
             # A claim quoted from another page: its `source` is that file and the quote must still be in it,
             # so moving a claim out of the README keeps it checked word for word.
             src = str(row.get("source", ""))
-            page = root / src
-            if not src or not page.is_file():
+            src_page = root / src
+            if not src or not src_page.is_file():
                 errors.append(f"{where}: a quoted row without a README anchor needs 'source' to be the file it "
                               f"quotes; not a file: {src!r}")
-            elif _ws(str(row["quote"])) not in _ws(page.read_text(encoding="utf-8")):
+            elif _ws(str(row["quote"])) not in _ws(src_page.read_text(encoding="utf-8")):
                 errors.append(f"{where}: quote no longer in {src} (claim changed? update the row): {row['quote']!r}")
             if page_anchor:
-                if src in page_covered:
-                    page_covered[src].add(str(page_anchor))
+                if src in covered and src != README.as_posix():
+                    covered[src].setdefault(str(page_anchor), []).append((where, row.get("table_rows")))
                 else:
                     errors.append(f"{where}: 'anchor' is only for rows whose source is a claim page "
-                                  f"({', '.join(page_covered)}); source is {src!r}")
+                                  f"(SSOT.md or a page under docs/guides/); source is {src!r}")
         elif page_anchor:
             errors.append(f"{where}: rows with an 'anchor' need a verbatim 'quote' from their source page")
+        if row.get("table_rows") is not None and not (anchor or page_anchor):
+            errors.append(f"{where}: 'table_rows' is only for a row whose anchor is a whole table")
         exc = row.get("count_exception")
         if exc is not None:
             if not isinstance(exc, dict) or not exc.get("file") or not isinstance(exc.get("metrics"), dict):
@@ -283,23 +376,14 @@ def validate(root: Path, rows: list[dict], areas: list[dict] | None = None) -> l
                 errors.append(f"{where}: a row that carries a count_exception cannot be PASS")
     for rid in sorted(RECORD_PENDING - seen):
         errors.append(f"RECORD_PENDING in tools/claims.py lists '{rid}', which is no register row; remove it")
-    anchors = readme_anchors(readme)
-    for a in anchors:
-        if a not in covered:
-            errors.append(f"README claim has no register row: {a!r}")
-    for a in sorted(covered - set(anchors)):
-        errors.append(f"register row points at a README anchor that no longer exists: {a!r}")
-    for rel, have in page_covered.items():
-        page = root / rel
-        if not page.is_file():
-            errors.append(f"{rel}: claim page missing (moved? update CLAIM_PAGES in tools/claims.py)")
-            continue
-        found = readme_anchors(page.read_text(encoding="utf-8"), tables_only=True)
-        for a in found:
-            if a not in have:
-                errors.append(f"{rel} claim has no register row: {a!r}")
-        for a in sorted(have - set(found)):
-            errors.append(f"register row points at a {rel} anchor that no longer exists: {a!r}")
+    names = {page: _table_names(md_tables.tables(text)) for page, text in texts.items()}
+    no_claim, problems = _no_claim(listed, names)
+    errors += problems
+    for page, text in texts.items():
+        for name in sorted(no_claim[page] & covered[page].keys()):
+            errors.append(f"{page}: table {name!r} has a register row and is listed under tables_without_claim; keep one")
+        found = readme_anchors if page == README.as_posix() else table_anchors
+        errors += _anchor_errors(page, found(text, no_claim[page] - covered[page].keys()), covered[page])
     return errors
 
 
@@ -327,7 +411,8 @@ def render(rows: list[dict], areas: list[dict]) -> str:
         "",
         "Every public claim, the evidence behind it and what would change its status.",
         f"Source of truth: [`docs/claims.yml`]({_href('docs/claims.yml')}). CI fails when this file is stale,",
-        "when a README claim (or a claim-table row on a page listed in `tools/claims.py` CLAIM_PAGES) has no row,",
+        "when a README claim or a table in README.md, SSOT.md or `docs/guides/` has no row (tables that make no claim are",
+        "listed with the reason under `tables_without_claim` in the source),",
         "when a quoted claim changes without a register edit,",
         "and when README, project page and `contracts/rules/*.yml` disagree on counts",
         "(`tools/check_counts.py`).",
@@ -398,10 +483,11 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     try:
         rows = load(root)
         areas = load_areas(root)
+        listed = load_no_claim(root)
     except (OSError, ValueError, yaml.YAMLError) as e:
         print(f"[FAIL] cannot read {REGISTER}: {e}")
         return 1
-    errors = validate(root, rows, areas)
+    errors = validate(root, rows, areas, listed)
     if errors:
         for err in errors:
             print(f"[FAIL] {err}")
@@ -413,7 +499,8 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
         if current != text:
             print(f"[FAIL] {RENDERED.as_posix()} is stale; run: python tools/claims.py")
             return 1
-        print(f"[OK] {len(rows)} claims valid, every README and claim-page claim has a row, {RENDERED.as_posix()} is current")
+        print(f"[OK] {len(rows)} claims valid, every README claim and every table has a row or a reason, "
+              f"{RENDERED.as_posix()} is current")
         return 0
     target.write_text(text, encoding="utf-8", newline="\n")
     print(f"[OK] wrote {RENDERED.as_posix()} ({len(rows)} claims)")

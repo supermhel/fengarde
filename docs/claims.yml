@@ -15,12 +15,14 @@
 #             docs/guides/capabilities.md), docs/index.html, or an open PR
 #   readme    README anchor this row covers (see tools/claims.py: hero, intro,
 #             Why-bullet titles, Try-it rows, callouts). Every README anchor needs >= 1 row.
-#   anchor    claim-table anchor on a page in tools/claims.py CLAIM_PAGES (the
-#             capability table rows in docs/guides/capabilities.md, moved out of the
-#             README on 2026-12-22; the eval table rows in
-#             docs/guides/detection-quality.md and the performance tables in
-#             docs/guides/sizing.md, moved on 2026-12-16); the row's `source` is
-#             that page. Every such table anchor needs >= 1 row.
+#   anchor    a table on another page this row covers; the row's `source` is that page. Every
+#             table in README.md, SSOT.md and docs/guides/ needs >= 1 row or an entry in
+#             `tables_without_claim` below, and --check names the ones that have neither. In a
+#             "Capability", "Way" or "Command" table each row has its own anchor (its first
+#             cell); any other table is one anchor, named by its header cells joined with " | "
+#             (with "<heading> › " before it when the page has that header twice).
+#   table_rows  only, and always, with an anchor that is a whole table: its number of body rows,
+#             so that a line added to a claim table needs a look at the claim.
 #   quote     verbatim text (whitespace-insensitive) from the README, or, in a row
 #             without a README anchor, from the file named in `source` (the
 #             performance and evaluation claims moved to docs/guides/ on 2026-12-16).
@@ -44,6 +46,50 @@
 # derives them from contracts/rules/*.yml and the parser registry and compares
 # README.md and the project site against them. A known mismatch can be pinned
 # with a `count_exception` (file: site) on a non-PASS row; none is pinned today.
+
+# Tables that make no claim: settings, links, definitions, steps. Everything else needs a row. `table` is the
+# anchor name above; --check fails when it is gone, listed twice, covered by a row too, or has no reason.
+# What such a table says in its cells is not checked, so a claim does not belong in one.
+tables_without_claim:
+- page: README.md
+  table: "Topic | Pages"
+  why: "Links to other pages."
+- page: docs/guides/detection-quality.md
+  table: "bucket | label says the rule fires | engine actually fired the rule"
+  why: "Definitions of TP, FP, FN and TN."
+- page: docs/guides/hardened-profile.md
+  table: "Profile | Start it with | For"
+  why: "Which command starts which profile and when to use it; what the hardened profile does is row hardened-profile-surfaces."
+- page: docs/guides/homelab.md
+  table: "Source | Recipe | Path"
+  why: "Links to the shipping recipes; what they do is row shipping-recipes-parsers."
+- page: docs/guides/ingest-http.md
+  table: "Var | Default | Meaning"
+  why: "Settings."
+- page: docs/guides/plugin-development.md
+  table: "Extension point | Entry-point group | Target shape"
+  why: "The names a plugin author types; that plugins work is row cap-plugins."
+- page: docs/guides/running-the-stack.md
+  table: "The console › (no header)"
+  why: "Four screenshots."
+- page: docs/guides/syslog-tcp.md
+  table: "Value | Meaning"
+  why: "The two values of one setting (SYSLOG_TCP_FRAMING)."
+- page: docs/guides/syslog-tcp.md
+  table: "Var | Default | Meaning"
+  why: "Settings."
+- page: docs/guides/testing.md
+  table: "You want to report | Template"
+  why: "Links to the issue templates."
+- page: docs/guides/upgrade.md
+  table: "store | setting that makes it persistent | default on the shipped compose"
+  why: "Settings and their defaults."
+- page: docs/guides/upgrade.md
+  table: "archive path | put it back at"
+  why: "A restore step: where each file goes."
+- page: docs/guides/upgrade.md
+  table: "volume | owner after copy"
+  why: "A restore step: the owner to set."
 
 # SSOT.md section 1 areas (SSOT split, issue #246, owner-approved 2026-12-04).
 # One SSOT.md section 1 row per area; every claim names one with `area:`. tools/ssot.py and
@@ -383,7 +429,7 @@ claims:
       cmd: python tools/check_counts.py
     - path: tools/generate_scorecard.py
       cmd: python tools/generate_scorecard.py --check --lint-docs
-  note: "Counts, the scorecard and this register are test-enforced; most SSOT rows are prose that no test reads. H1, 2026-12-15: ten rows moved from manual or none onto the gate or a CI job, and tools/claims.py --check now fails a manual row that does not name its recorded run (date, command, output) and why it is not automated. Rows still manual or none keep this row INSUFFICIENT. On 2026-12-24 those are eight manual rows (why-ai-quality, cap-ai-triage, perf-zero-infra, perf-live, perf-ci-envelope, try-make-demo, causal-real-capture, reconstructed-real-capture) and three none rows (ocsf-strict-structural, ocsf-upstream-semantics, ocsf-fengarde-extension). In docs/CLAIMS.md every manual row shows its recorded run and reason; RECORD_PENDING in tools/claims.py is empty."
+  note: "Counts, the scorecard and this register are test-enforced; most SSOT rows are prose that no test reads. H1, 2026-12-15: ten rows moved from manual or none onto the gate or a CI job, and tools/claims.py --check now fails a manual row that does not name its recorded run (date, command, output) and why it is not automated. Rows still manual or none keep this row INSUFFICIENT. On 2026-12-24 those are 13 manual rows (why-ai-quality, cap-ai-triage, perf-zero-infra, perf-live, perf-ci-envelope, try-make-demo, causal-real-capture, reconstructed-real-capture, ci-gates-required, ci-gates-other, agent-rules-table, perf-measured-capacity, testing-paths) and seven none rows (ocsf-strict-structural, ocsf-upstream-semantics, ocsf-fengarde-extension, shipping-outage-delivery, shipping-live-runs, shipping-second-pass, sealer-verify-time). In docs/CLAIMS.md every manual row shows its recorded run and reason; RECORD_PENDING in tools/claims.py is empty."
   exit: "Every register row's evidence runs in a gate (runs_in: gate or live-ci)."
 
 # --------------------------------------------------------------------- callouts
@@ -1641,6 +1687,7 @@ claims:
   source: docs/guides/sizing.md
   anchor: "Performance: zero-infra"
   quote: "not re-measured on the 60-rule set"
+  table_rows: 6
   status: INSUFFICIENT
   runs_in: manual
   evidence:
@@ -1670,6 +1717,7 @@ claims:
   source: docs/guides/sizing.md
   anchor: "Performance: live stack"
   quote: "This is a laptop-scale result, not SIEM-scale."
+  table_rows: 6
   status: INSUFFICIENT
   runs_in: manual
   evidence:
@@ -2342,3 +2390,547 @@ claims:
     - path: docs/design/proposals/2026-12-ocsf-conformance.md
   note: "Owner decided D1 = OCSF extension (2026-12-04). On 2026-12-04 siem was a top-level key no OCSF class defines (1243 of 1243 events). The OCSF rebuild has not started; it follows the next release (owner, 2026-12-23)."
   exit: "The extension source is in contracts/, the vendored schema is compiled with it, events list it in metadata.extensions, and the strict test passes with siem present."
+
+# ------------------------------------------------------------- tables in the guides and SSOT.md
+# Added 2026-12-24, when tools/claims.py started to read every table. No page was changed; where a cell goes too far
+# the row says so. Measurements for these rows: docs/reports/claim-tables-2026-12-24.md.
+- id: ssot-area-state
+  area: governance
+  claim: "Each SSOT.md section 1 row says what is true on main for its area."
+  source: SSOT.md
+  anchor: "Area | State | Claims | Newest log entry | History"
+  table_rows: 22
+  quote: "A row describes `main`"
+  status: INSUFFICIENT
+  runs_in: gate
+  evidence:
+    - path: tools/ssot.py
+      cmd: python tools/ssot.py --check
+    - path: tools/test_ssot.py
+      cmd: python tools/test_ssot.py
+  note: "Checked: one row per area, the claim ids exist and belong to the area, the newest log entry is the newest, the state sentence keeps its length limit and does not describe unmerged work. Not checked: whether the state sentence is true. It is written by hand, and a claim id beside it does not tie the sentence to that claim."
+  exit: "Every fact in a State sentence is a claim id with a status in this register, and tools/ssot.py fails when a sentence states one that is not."
+
+- id: ssot-doc-trust
+  area: governance
+  claim: "The doc index says which document is current, which is dated and which is historical."
+  source: SSOT.md
+  anchor: "File | Purpose | Trust level"
+  table_rows: 24
+  quote: "what each file is for, and its trust level"
+  status: INSUFFICIENT
+  runs_in: gate
+  evidence:
+    - path: SSOT.md
+    - path: tools/check_doc_links.py
+      cmd: python tools/check_doc_links.py
+    - path: tools/claims.py
+      cmd: python tools/claims.py --check
+  note: "The generated files (docs/CLAIMS.md, eval/SCORECARD.md) and the API spec have a drift check. For every other row 'Current' is a judgement by hand, some with a date from August 2026, and nothing fails when the document goes stale. Example found on 2026-12-24: the guides are called current, and docs/guides/agent-monitoring.md lists patterns that the parser misses (row agent-rules-table)."
+  exit: "Each row that says Current names the check that fails when the document drifts, or the date and commit of its last review, and a gate test reads that."
+
+- id: ci-gates-required
+  area: governance
+  claim: "Every required CI check was seen to fail on a defect planted for it (13 plants, 2026-12-16); hardened-boot only at its static check, container-smoke through its panel test because its wait step let the plant pass."
+  source: docs/guides/ci-gates.md
+  anchor: "Required checks › Gate | The defect it exists for | Planted | Red? | Evidence"
+  table_rows: 13
+  quote: "These are the branch-protection contexts. A pull request cannot merge while one is red."
+  status: PASS
+  runs_in: manual
+  evidence:
+    - path: docs/guides/ci-gates.md
+    - path: docs/reports/claim-tables-2026-12-24.md
+    - path: .github/workflows/ci.yml
+  recorded:
+    date: "2026-12-16"
+    cmd: "CI workflow dispatched on scratch/ci-canary-1, -2 and -3 (runs 49766388103, 49766899209, 49769230240), one planted defect per gate"
+    output: docs/reports/claim-tables-2026-12-24.md
+  why_manual: "The plant is a deliberately broken branch, so a job that planted it on every pull request would always be red. Path: the audit repeated on a schedule from a script that plants each defect on a scratch branch and expects the named job to fail."
+  note: "The job logs were read again on 2026-12-24: every job in the table ended in failure and holds the line the table quotes; those lines are copied to the report because GitHub deletes logs. It shows each gate could fail on that day's workflow, not on every later version of it. Which checks branch protection requires was not read again. The page's sentence that jobs with no plant stayed green does not hold for gitleaks and ha-live, which were red in all three runs (report section 2)."
+  exit: "A required check is added or its job rewritten without a new planted run, or a planted defect no longer turns its job red."
+
+- id: ci-gates-other
+  area: governance
+  claim: "Seven more plants in jobs that are not required checks: six turned their job red, and a stale ratchet stamp stayed green by design (2026-12-16)."
+  source: docs/guides/ci-gates.md
+  anchor: "Other jobs › Gate | The defect it exists for | Planted | Red? | Evidence"
+  table_rows: 7
+  quote: "They are proven the same way."
+  status: PASS
+  runs_in: manual
+  evidence:
+    - path: docs/guides/ci-gates.md
+    - path: docs/reports/claim-tables-2026-12-24.md
+    - path: .github/workflows/ci.yml
+  recorded:
+    date: "2026-12-16"
+    cmd: "CI workflow dispatched on scratch/ci-canary-1, -2 and -3 (runs 49766388103, 49766899209, 49769230240) and fuzz run 49766927076"
+    output: docs/reports/claim-tables-2026-12-24.md
+  why_manual: "Same as ci-gates-required: the plant is a deliberately broken branch. Same path."
+  note: "Job logs read again on 2026-12-24 (report section 2). The coverage-step log names the failing suite (test_extreme_values.py), not the planted parser. The page itself lists five jobs that got no plant of their own: one-minute-path, redis-legacy, opensearch-integration, ws3-mfa-live-e2e and ha-compose-config."
+  exit: "One of these jobs is rewritten without a new planted run, or a planted defect no longer turns its job red."
+
+- id: ci-gates-weak-spots
+  area: governance
+  claim: "Each of the seven weak spots found in the 2026-12-16 gate audit has a test in the gate that plants the defect."
+  source: docs/guides/ci-gates.md
+  anchor: "Gate | What let it pass | Fix | Control that plants the defect"
+  table_rows: 7
+  quote: "Each fix comes with a control that plants the defect, and the control must fail."
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/test_generate_scorecard.py
+      cmd: python tools/test_generate_scorecard.py
+    - path: tools/test_ci_fuzz_matrix.py
+      cmd: python tools/test_ci_fuzz_matrix.py
+    - path: services/ws3-indexer/storage/test_opensearch_ha_failover_order.py
+      cmd: python services/ws3-indexer/storage/test_opensearch_ha_failover_order.py
+    - path: tools/test_prometheus_target_count.py
+      cmd: python tools/test_prometheus_target_count.py
+    - path: tools/test_gate_summary.py
+      cmd: python tools/test_gate_summary.py
+    - path: services/ws1-collectors/test_syslog_udp.py
+      cmd: python services/ws1-collectors/test_syslog_udp.py
+    - path: services/ws1-collectors/test_syslog_tcp_hardening.py
+      cmd: python services/ws1-collectors/test_syslog_tcp_hardening.py
+  note: "The row covers that the named controls exist and run. The table's history (which older version failed how often, 6 of 6 red on Windows) was measured by hand in the audit and is not repeated by the gate. The bypasses the table lists as not caught stay open."
+  exit: "One of the named tests fails or leaves run_all_tests.sh."
+
+- id: agent-rules-table
+  area: detection
+  claim: "The five AI-agent rules fire on what the table lists, among it TRUNCATE, an unconditional DELETE FROM, and paths ending in .pem or .key."
+  source: docs/guides/agent-monitoring.md
+  anchor: "Rule | Fires on | Level"
+  table_rows: 5
+  quote: "a catastrophic pattern: `rm -rf`, `DROP TABLE`/`DATABASE`, `TRUNCATE`, an unconditional `DELETE FROM`"
+  status: FAIL
+  runs_in: manual
+  evidence:
+    - path: docs/reports/claim-tables-2026-12-24.md
+    - path: services/ws2-normalization/parsers/mcp_agent.py
+    - path: services/ws4-detection/test_v05_agent_rules.py
+      cmd: python services/ws4-detection/test_v05_agent_rules.py
+    - path: services/ws2-normalization/parsers/test_mcp_agent.py
+      cmd: python services/ws2-normalization/parsers/test_mcp_agent.py
+    - path: eval/attack/fire_check.py
+      cmd: python eval/attack/fire_check.py
+  recorded:
+    date: "2026-12-24"
+    cmd: "McpAgentParser().parse() on one tools/call per listed pattern, alone and with a second argument after it (inputs in the report)"
+    output: docs/reports/claim-tables-2026-12-24.md
+  why_manual: "The gate runs these rules on other inputs (id_rsa, rm -rf, DROP TABLE), which pass; it has no case for the patterns that fail. Path: one case per listed pattern in test_mcp_agent.py, which is red today."
+  note: "Each rule fires on its own fixture in the gate, and the levels match the rule files. Three listed patterns do not hold: TRUNCATE without the word TABLE is never flagged, and DELETE FROM and a .pem or .key path are flagged only when nothing follows them in the arguments, so a second argument hides them. R2 is checked by its fixture only; R4 needs an allowlist, which ships empty."
+  exit: "The parser flags every listed pattern with and without a following argument and test_mcp_agent.py has a case for each (then PASS), or the table lists only what the parser catches."
+
+- id: hardened-profile-surfaces
+  area: hardened-access
+  claim: "What the hardened profile does to every surface SECURITY.md names, next to the demo profile."
+  source: docs/guides/hardened-profile.md
+  anchor: "§ | Surface | Demo profile | Hardened profile"
+  table_rows: 25
+  quote: "every SECURITY.md surface, and what the hardened profile does to it"
+  status: INSUFFICIENT
+  runs_in: gate
+  evidence:
+    - path: tools/check_open_surfaces.py
+      cmd: python tools/check_open_surfaces.py --profile hardened --env-file infra/hardened.env --observability --strict
+    - path: tools/test_check_open_surfaces.py
+      cmd: python tools/test_check_open_surfaces.py
+    - path: docs/guides/hardened-profile.md
+  note: "Most rows are covered by rows hardened-profile-config (configuration, gate) and hardened-profile-live (booted in CI). Not covered: no test compares the table with SECURITY.md or with the check's output, so a surface missing here would not be noticed, and the certificate lifetime (825 days, re-issued within 30) is read from the script only. One cell is out of date: it says all eight gated services, and the check gates nine since ws10-sealer."
+  exit: "The table is generated from tools/check_open_surfaces.py, or a gate test compares both and SECURITY.md's sections with it, and the count of gated services is right."
+
+- id: prod-gate-entrypoints
+  area: hardened-access
+  claim: "Under FENGARDE_PROFILE=prod the listed service entrypoints refuse to start without their credentials; the ws1 HTTP ingest refuses without a token in any profile, and ws7 has no gate."
+  source: docs/guides/secure-defaults.md
+  anchor: "Service | Gate | Why"
+  table_rows: 5
+  quote: "| ws1, ws2, ws4, ws5, ws8, ws9 `main` | Redis-bus password only |"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/test_prodcheck.py
+      cmd: python tools/test_prodcheck.py
+    - path: tools/test_ws3_prod_ordering.py
+      cmd: python tools/test_ws3_prod_ordering.py
+    - path: services/ws1-collectors/test_http_json_ingest.py
+      cmd: python services/ws1-collectors/test_http_json_ingest.py
+  note: "test_prodcheck.py starts each entrypoint under prod and expects the refusal. The table is incomplete in the safe direction: ws10-sealer is gated and tested the same way and is not listed."
+  exit: "One of the tests fails, or a listed entrypoint loses its gate."
+
+- id: ingest-http-status-codes
+  area: parsers
+  claim: "What POST /v1/ingest answers in each case: 11 status codes with their cause and body, in order of precedence."
+  source: docs/guides/ingest-http.md
+  anchor: "Status | When | Body"
+  table_rows: 11
+  quote: "| 403 | dev switch used from a non-loopback peer | `error` |"
+  status: INSUFFICIENT
+  runs_in: gate
+  evidence:
+    - path: services/ws1-collectors/test_http_json_ingest.py
+      cmd: python services/ws1-collectors/test_http_json_ingest.py
+    - path: services/ws1-collectors/test_http_json_ingest_hardening.py
+      cmd: python services/ws1-collectors/test_http_json_ingest_hardening.py
+    - path: services/ws1-collectors/test_port_source_type.py
+      cmd: python services/ws1-collectors/test_port_source_type.py
+    - path: docs/reports/claim-tables-2026-12-24.md
+  note: "Asserted by a test: 200, 202, 400, 401, 404, 413, 422, 429 and 503. Not asserted: 405 (the test only wants GET to fail; answered 405 in a local run), 403 for the dev switch, and the order of precedence in the heading. Another 403 exists for a refused client certificate and is not listed."
+  exit: "Tests assert 405, the dev-switch 403 and the precedence of two causes in one request."
+
+- id: syslog-tcp-limits
+  area: parsers
+  claim: "What the TCP syslog listener does at each limit and failure, and which counter shows it."
+  source: docs/guides/syslog-tcp.md
+  anchor: "Condition | Behaviour"
+  table_rows: 8
+  quote: "in octet mode an unfinished frame is counted in `tcp_syslog_truncated_frames`"
+  status: INSUFFICIENT
+  runs_in: gate
+  evidence:
+    - path: services/ws1-collectors/test_syslog_tcp.py
+      cmd: python services/ws1-collectors/test_syslog_tcp.py
+    - path: services/ws1-collectors/test_syslog_tcp_hardening.py
+      cmd: python services/ws1-collectors/test_syslog_tcp_hardening.py
+    - path: services/ws1-collectors/collectors/syslog_tcp_server.py
+  note: "Asserted by a test: oversize and bad length headers close the connection, both connection caps, an unterminated last line, the idle timeout, shedding over the rate limit, and the spool when the bus is down. Not asserted: the truncated-frame counter, the drop and its count without a spool on this listener, and the default values (65536 bytes, 16 per address, 2000 per second)."
+  exit: "Tests assert the truncated-frame counter, the drop without a spool over TCP, and the documented defaults."
+
+- id: input-adapters-table
+  area: parsers
+  claim: "Four shipper adapters turn Fluent Bit winevtlog, Winlogbeat, Fluent Bit journald and Docker records into the input the named parser reads."
+  source: docs/guides/input-adapters.md
+  anchor: "shipper id | source | target parser | what changes"
+  table_rows: 4
+  quote: "Winlogbeat 7/8 ECS output (Windows)"
+  status: INSUFFICIENT
+  runs_in: gate
+  evidence:
+    - path: services/ws2-normalization/test_adapters.py
+      cmd: python services/ws2-normalization/test_adapters.py
+    - path: tools/test_shipping_recipes.py
+      cmd: python tools/test_shipping_recipes.py
+    - path: docs/guides/shipping/README.md
+  note: "All four adapters are tested field by field on fixtures. The Fluent Bit winevtlog shape rests on a captured record and the journald one on a journalctl capture; the Winlogbeat fixtures are built from Elastic's field reference and no real Winlogbeat output was ever read, and the Docker fixture is a documented example."
+  exit: "A captured, scrubbed record of a real Winlogbeat 7 or 8 and of a Fluent Bit Docker tail is committed as a sample and maps as the fixtures do."
+
+- id: shipping-recipes-parsers
+  area: parsers
+  claim: "Each committed shipping sample reaches the parser its recipe names, through the real WS-2 path, and becomes a valid OCSF event; the unmapped Windows Application record becomes none, as the table says."
+  source: docs/guides/shipping/README.md
+  anchor: "Source / shipper | Recipe | Ingest path | Parser (source_type in the registry) | Sample checked | Sample provenance"
+  table_rows: 20
+  quote: "Each recipe names the parser that handles the data"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/test_shipping_recipes.py
+      cmd: python tools/test_shipping_recipes.py
+    - path: docs/reports/claim-tables-2026-12-24.md
+  note: "The row is about the committed samples, and only three of the 20 are captures (row shipping-sample-provenance). The test compares the parser with the recipe page, not with this table's own Parser cell: a wrong cell planted here stayed green. All 20 cells were compared with the test's expectations by hand on 2026-12-24 and agree."
+  exit: "The test fails, or a sample is added without a case in it."
+
+- id: shipping-sample-provenance
+  area: parsers
+  claim: "Every shipping sample carries one provenance class, and no page calls a sample a capture that is not one."
+  source: docs/guides/shipping/README.md
+  anchor: "Class | Meaning | Samples"
+  table_rows: 7
+  quote: "One class per sample, from this closed set"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/test_shipping_recipes.py
+      cmd: python tools/test_shipping_recipes.py
+    - path: docs/guides/shipping/README.md
+  note: "The test holds the pages to the class list. It cannot show that a sample called captured was captured; for the three captures that rests on the record in the same page (software, version, date)."
+  exit: "The test fails, or a sample called captured turns out not to be one."
+
+- id: shipping-outage-delivery
+  area: parsers
+  claim: "What each shipper delivers, delays or loses when ws1 is down for 60 seconds."
+  source: docs/guides/shipping/README.md
+  anchor: "Shipper and config | What ran (60 s outage) | Verdict"
+  table_rows: 12
+  quote: "**proven** = ran as stated, **contradicted** = ran and the earlier claim was wrong, **unverified** = not run"
+  status: INSUFFICIENT
+  runs_in: none
+  evidence:
+    - path: docs/guides/shipping/README.md
+    - path: docs/guides/shipping/configs
+  note: "Run by hand on 2026-11-11 against a real ws1 listener. The page holds the counts, but the driver script and the raw output were not kept, so nobody can repeat or check them, and 'proven' in the Verdict column means no more than that. Some cells say unverified themselves (the Windows, Docker, dnsmasq and journald configs). At most 40 records per run, connection refused only."
+  exit: "The outage driver is committed and a run's raw counts per shipper with it, or a CI job runs it."
+
+- id: shipping-live-runs
+  area: parsers
+  claim: "The shipping recipes were run live in containers with the shippers' own images, and their records reached the named parsers."
+  source: docs/guides/shipping/README.md
+  anchor: "Recipe | Image | Result"
+  table_rows: 12
+  quote: "configs copied with the placeholder address / ports substituted, nothing else changed unless noted"
+  status: INSUFFICIENT
+  runs_in: none
+  evidence:
+    - path: docs/guides/shipping/README.md
+    - path: docs/status/log/2026-11-05-shipper-recipes.md
+    - path: tools/lint_shipping_recipes.sh
+  note: "Run by hand on 2026-11-05 and 2026-11-11. The page says the driver script lives outside the repository; no raw output was kept. The configs changed after some of these runs."
+  exit: "The driver is committed and a CI job or a recorded run with its raw output shows each committed config delivering to its parser."
+
+- id: shipping-second-pass
+  area: parsers
+  claim: "Second pass by hand: a real Pi-hole log, the relay bindings of rsyslog and syslog-ng, the host field through a relay, and Vector's unit filter behave as written."
+  source: docs/guides/shipping/README.md
+  anchor: "Item | Setup | Result"
+  table_rows: 5
+  quote: "81 log lines committed as `samples/pihole-v6.dnsmasq.txt`"
+  status: INSUFFICIENT
+  runs_in: none
+  evidence:
+    - path: docs/guides/shipping/README.md
+    - path: docs/guides/shipping/samples/pihole-v6.dnsmasq.txt
+    - path: tools/test_shipping_recipes.py
+      cmd: python tools/test_shipping_recipes.py
+  note: "The Pi-hole log is committed and the gate checks its 81 lines and 25 queries. The other four items were run by hand on 2026-11-05 and left no output. The unit filter was replaced on 2026-11-11, so that row describes a config that no longer ships."
+  exit: "The relay and host-field checks run from a committed script with their output kept, and the unit-filter row describes the config that ships."
+
+- id: shipping-network-gear
+  area: parsers
+  claim: "Forwarded sshd lines from Proxmox, OPNsense and pfSense reach linux_ssh; filterlog arrives as generic_syslog, with no firewall parser."
+  source: docs/guides/shipping/network-gear.md
+  anchor: "Source | What reaches FENGARDE | Parser"
+  table_rows: 3
+  quote: "`generic_syslog` only: **no firewall parser exists**"
+  status: INSUFFICIENT
+  runs_in: gate
+  evidence:
+    - path: tools/test_shipping_recipes.py
+      cmd: python tools/test_shipping_recipes.py
+    - path: docs/guides/shipping/samples/proxmox-sshd.syslog.txt
+    - path: docs/guides/shipping/samples/opnsense-sshd.syslog.txt
+    - path: docs/guides/shipping/samples/pfsense-filterlog.syslog.txt
+  note: "The gate shows the parser for three hand-written lines. No line from a real Proxmox, OPNsense or pfSense was ever read."
+  exit: "A captured, scrubbed sshd line of each product and a filterlog line are committed as samples and resolve as the table says."
+
+- id: shipping-windows-channels
+  area: parsers
+  claim: "Which parser handles each Windows channel sent by Fluent Bit, and which EventIDs become events."
+  source: docs/guides/shipping/windows.md
+  anchor: "Channel | source_type sent | Shipper label | Parser that handles it"
+  table_rows: 4
+  quote: "every other EventID dead-letters as `parser returned None` (2,638 of 2,640 in the run)"
+  status: INSUFFICIENT
+  runs_in: gate
+  evidence:
+    - path: tools/test_shipping_recipes.py
+      cmd: python tools/test_shipping_recipes.py
+    - path: services/ws2-normalization/test_adapters.py
+      cmd: python services/ws2-normalization/test_adapters.py
+    - path: docs/guides/shipping/windows.md
+  note: "The gate shows the routing for template-derived Sysmon, Security and 4625 records and one captured Application record. The counts and the EventIDs called seen come from runs by hand on one lab host (2026-11-05 and 2026-11-13) whose records are not in the repository."
+  exit: "Scrubbed captures of the Security, Sysmon and System channels are committed as samples and pass the test, or an aggregate of a run (EventID, parser, count) is committed with the script that made it."
+
+- id: shipping-windows-dst
+  area: parsers
+  claim: "With FENGARDE_WINEVTLOG_TZ set, Fluent Bit records from both sides of a real clock change are dated exactly; unset, those from before it are an hour late."
+  source: docs/guides/shipping/windows.md
+  anchor: "FENGARDE_WINEVTLOG_TZ | 50 records before the switch | 386 records after it"
+  table_rows: 2
+  quote: "| `Europe/Berlin` | exact | exact |"
+  status: INSUFFICIENT
+  runs_in: gate
+  evidence:
+    - path: services/ws2-normalization/test_adapters.py
+      cmd: python services/ws2-normalization/test_adapters.py
+    - path: docs/status/log/2026-12-22-lab-dst-logonguid.md
+  note: "The gate checks one summer and one winter time in Europe/Berlin, with the setting and without it. The table's 436 records were measured by hand on one host on 2026-12-22 and are private, so the counts cannot be checked. The page lists what the run did not cover."
+  exit: "A scrubbed set of time stamps from both sides of a clock change (printed time, true UTC, EventRecordID) is committed and a gate test replays it."
+
+- id: perf-measured-capacity
+  area: performance
+  claim: "Measured on one laptop, 12 minutes without loss: 100 events/s with three WS-4 replicas, and about 150 with one while its lag grew; 300 events/s only in a 40-second step."
+  source: docs/guides/sizing.md
+  anchor: "Configuration | Rate (measured) | Evidence"
+  table_rows: 3
+  quote: "Every capacity number here is a **measured** number"
+  status: INSUFFICIENT
+  runs_in: manual
+  evidence:
+    - path: benchmark/loadtest.md
+    - path: benchmark/raw/live-soak-lua-cap-r1-2026-10-29.json
+    - path: benchmark/raw/live-soak-alerts-ws4x3-2026-10-28.json
+    - path: benchmark/raw/live-ramp-lua-cap-ws4x3-2026-10-29.json
+    - path: tools/fengarde_loadtest_live.py
+  recorded:
+    date: "2026-10-29"
+    cmd: "python tools/fengarde_loadtest_live.py --rates 300 400 500 600 --step-s 40 --drain-timeout-s 1500 --out benchmark/raw/live-ramp-lua-cap-ws4x3-2026-10-29"
+    output: benchmark/raw/live-ramp-lua-cap-ws4x3-2026-10-29.json
+  why_manual: "Same as perf-live: the numbers belong to one laptop with the full Docker stack under load. Same path: a CI job on a reserved, idle reference host."
+  note: "The three rows match benchmark/loadtest.md sections 5c, 4d and 5b, which name their raw files. The host was contended, and the table says 'current engine' for runs made on the 46-rule build; the shipped set is now 60 rules, and section 9 found a slowdown at 58 and its fix without a new capacity figure. The recorded run is the last table row; its command is put together from the parameters in the raw file."
+  exit: "Re-measured on an idle host with the current rule set, together with perf-live."
+
+- id: sealer-verify-time
+  area: evidence
+  claim: "How long the sealer re-verifies its log after a start before it signs again: from about 1 second at 10,000 leaves to 38 seconds at 100,000, growing per leaf."
+  source: docs/guides/sizing.md
+  anchor: "Leaves | Per checkpoint | Leaves per document | Verify | Per million leaves"
+  table_rows: 6
+  quote: "The cost per leaf **grows with the size of the log**"
+  status: INSUFFICIENT
+  runs_in: none
+  evidence:
+    - path: services/ws10-sealer/test_tile_store.py
+      cmd: python services/ws10-sealer/test_tile_store.py --bench-docs 100000
+    - path: docs/guides/sizing.md
+  note: "Measured by hand on 2026-12-24 on one Windows laptop, twice per row and once for the last. The benchmark is in the repository and anyone can run it; the output of these runs is not. Nothing above 100,000 leaves was measured; the day, month and year figures below the table are marked as estimates."
+  exit: "The benchmark's raw output is committed with the machine's specs, including one run at a million leaves or more."
+
+- id: ops-bucket-age
+  area: pipeline-core
+  claim: "Which day bucket a late entity or incident-graph record goes into, and that it is kept until that bucket's 365-day delete."
+  source: docs/guides/sizing.md
+  anchor: "First-seen when WS-3 first writes the id | Bucket | Kept until (if never updated again)"
+  table_rows: 3
+  quote: "as little as 35 days after it arrived"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/ws3-indexer/test_canonical_bucketing.py
+      cmd: python services/ws3-indexer/test_canonical_bucketing.py
+    - path: tools/test_ism_coverage.py
+      cmd: python tools/test_ism_coverage.py
+    - path: docs/reports/live-checks-2026-12-08.md
+  note: "The bucket for each case, the 330-day limit and the move on a later update are tested. The keep-until times follow from the policies' 365 days counted from index creation. That a policy deletes by age was seen live with a 3-minute test policy (2026-12-08); the 365 days themselves were never waited for, as in row ops-s7b-buckets."
+  exit: "One of the two tests fails."
+
+- id: ops-ism-policies
+  area: pipeline-core
+  claim: "The shipped policies delete events after 90 days (banking 400), alerts, incidents, reports, entities and incident graphs after 365, and sealing records after 400."
+  source: docs/guides/sizing.md
+  anchor: "Index pattern | Policy file | Lifecycle"
+  table_rows: 9
+  quote: "All policies are **age-based**"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/test_ism_coverage.py
+      cmd: python tools/test_ism_coverage.py
+    - path: contracts/opensearch-mappings
+    - path: docs/reports/live-checks-2026-12-08.md
+  note: "The test pins the delete age of all nine policies and that provision.sh installs them. The index patterns and the warm steps (7 and 30 days, force_merge, read_only) were compared with the policy files by hand on 2026-12-24 and agree; no test reads them. The receipts-per-document figures in the last table row are arithmetic and an estimate, not part of this claim. Deleting by age: see ops-bucket-age."
+  exit: "The test fails, or a policy file and the table disagree."
+
+- id: homelab-retention
+  area: pipeline-core
+  claim: "On a homelab install events are deleted after 90 days (banking 400) and alerts, incidents, reports, entities and incident graphs after 365."
+  source: docs/guides/homelab.md
+  anchor: "Index pattern | Policy | Deleted after"
+  table_rows: 5
+  quote: "installed by the `provision` service at start"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/test_ism_coverage.py
+      cmd: python tools/test_ism_coverage.py
+    - path: tools/test_homelab_compose.py
+      cmd: python tools/test_homelab_compose.py
+    - path: docs/guides/homelab.md
+  note: "The same policies as row ops-ism-policies; the homelab test also checks that WS-3 waits for provisioning, so no index is created without a policy. The page's own live observation (reports-365d attached on a throwaway stack) left no output."
+  exit: "One of the two tests fails."
+
+- id: stack-ports
+  area: pipeline-core
+  claim: "Which port each service listens on, that the triage API is not published and TCP syslog only on loopback, and that the visit counter sets no cookie and sends nothing out."
+  source: docs/guides/running-the-stack.md
+  anchor: "Port | Service | What it is"
+  table_rows: 11
+  quote: "cookie-free, nothing leaves your network"
+  status: INSUFFICIENT
+  runs_in: gate
+  evidence:
+    - path: infra/docker-compose.yml
+    - path: tools/test_check_open_surfaces.py
+      cmd: python tools/test_check_open_surfaces.py
+    - path: tools/test_tls_profile.py
+      cmd: python tools/test_tls_profile.py
+    - path: docs/reports/claim-tables-2026-12-24.md
+  note: "The ports agree with infra/docker-compose.yml (read 2026-12-24). Planted on 2026-12-24: each loopback port of the base file published on every interface. Seven of ten turned a gate test red; the console's 8080, TCP syslog 5515 and HTTP ingest 8554 did not (report section 3). Nothing measures the GoatCounter statement."
+  exit: "A gate test wants every published port of the base file except UDP 5514 on loopback, 8080, 5515 and 8554 included, and a check of a page view shows no cookie and no request to another host."
+
+- id: console-views
+  area: console
+  claim: "Eleven console views in three groups, among them incidents with a causal graph."
+  source: docs/guides/running-the-stack.md
+  anchor: "Group | Views"
+  table_rows: 4
+  quote: "Incidents (causal graph, evidence package, incident report)"
+  status: AHEAD-OF-EVIDENCE
+  runs_in: live-ci
+  evidence:
+    - path: tools/console_e2e/check.mjs
+      cmd: CI job container-smoke (console check.mjs strict)
+    - path: tools/console_e2e/lib.mjs
+    - path: .github/workflows/ci.yml
+  note: "All eleven views are opened by three roles in CI (row cap-console). 'Causal graph' says more than the console does: check.mjs itself requires the graph to be titled an entity graph with event-time evidence and never 'Causal graph', and row cap-causal-graph is INSUFFICIENT. The features in brackets are not each opened by the check."
+  exit: "The table calls it what the console calls it (then PASS for the views), or cap-causal-graph reaches PASS and the console names it so."
+
+- id: homelab-ports
+  area: pipeline-core
+  claim: "On a homelab install every port is published on loopback only until the operator opens syslog or HTTP ingest."
+  source: docs/guides/homelab.md
+  anchor: "Port | What | Default | Opt in to the LAN"
+  table_rows: 4
+  quote: "Everything is published to **loopback only** by default"
+  status: INSUFFICIENT
+  runs_in: gate
+  evidence:
+    - path: tools/test_homelab_compose.py
+      cmd: python tools/test_homelab_compose.py
+    - path: tools/test_tls_profile.py
+      cmd: python tools/test_tls_profile.py
+    - path: infra/docker-compose.homelab.yml
+    - path: docs/reports/claim-tables-2026-12-24.md
+  note: "It holds in the files as they are (read 2026-12-24). The homelab test checks the ws1 ports only. Redis, OpenSearch, Dashboards and the inventory API are covered by tests of other profiles that share the base file; the console's 8080 is covered by none: published on every interface, all 13 tests tried stayed green (report section 3)."
+  exit: "tools/test_homelab_compose.py renders the merged files and fails when any port is not on loopback by default."
+
+- id: homelab-volumes
+  area: pipeline-core
+  claim: "Which data each homelab volume holds and what its loss means, among them a 'zero-loss' syslog spool."
+  source: docs/guides/homelab.md
+  anchor: "Volume (<prefix>-...) | Holds | Loss means"
+  table_rows: 6
+  quote: "zero-loss syslog spool (enabled by this override)"
+  status: AHEAD-OF-EVIDENCE
+  runs_in: gate
+  evidence:
+    - path: tools/test_homelab_compose.py
+      cmd: python tools/test_homelab_compose.py
+    - path: services/ws1-collectors/collectors/spool.py
+    - path: services/ws1-collectors/test_syslog_tcp_hardening.py
+      cmd: python services/ws1-collectors/test_syslog_tcp_hardening.py
+  note: "The volumes, their names and the replay of spooled events after a bus outage are tested. 'Zero-loss' goes further: the spool has a size cap, and spool.py says an event over the cap is truly lost and counted; UDP syslog can also lose datagrams before ws1 reads them."
+  exit: "The table says bounded spool with its cap (then PASS), or a test shows no loss with the spool full."
+
+- id: testing-paths
+  area: demo
+  claim: "What each way to try FENGARDE needs, takes and shows; for `make demo`, a brute-force alert within about a minute."
+  source: docs/guides/testing.md
+  anchor: "Path | Needs | Time | What it shows | What it does not show"
+  table_rows: 5
+  quote: "a brute-force alert within about a minute"
+  status: FAIL
+  runs_in: manual
+  evidence:
+    - path: docs/reports/live-checks-2026-12-11.md
+    - path: docs/reports/live-verification-2026-12-02.md
+    - path: docs/reports/fresh-clone-2026-12-02.md
+  recorded:
+    date: "2026-12-11"
+    cmd: "docker compose -p <project> build, then docker compose -p <project> up -d with a once-a-second poller for the first alert in alerts-* (3 runs, fresh volumes)"
+    output: docs/reports/live-checks-2026-12-11.md
+  why_manual: "Same as try-make-demo: the claim is about a person's first run on their own machine. Same path: a timed fresh-clone run per release."
+  note: "The table repeats the claim of row try-make-demo, which is FAIL by the owner's decision (78 to 188 seconds in earlier runs; 45 to 54 on a quiet host with images built on 2026-12-11; it stays FAIL until the console itself, a cold build and a fresh clone are measured). The other four rows are covered by rows try-one-minute, try-make-e2e and try-project-page, all PASS; make test has no row of its own."
+  exit: "try-make-demo changes status, or the table states the measured time."
