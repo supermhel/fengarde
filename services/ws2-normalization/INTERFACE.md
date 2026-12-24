@@ -104,7 +104,7 @@ Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by def
 - `active_directory` → Authentication (3002), sector bank
 - `vmware_vsphere` → API Activity (6003), sector datacenter
 - `linux_ssh` → Authentication (3002), sector common
-- `generic_syslog` → catch-all RFC 3164 syslog → OCSF, sector common
+- `generic_syslog` → catch-all RFC 3164 and RFC 5424 syslog → OCSF, sector common
 - `windows_eventlog` → Authentication (3002) / Kernel-Process (1002) / Account Change (3003), sector common
 - `db_audit` → Datastore Activity (6005), sector bank
 - `mcp_agent` → API Activity (6003), sector common (v0.4: MCP/AI-agent tool-call audit logs)
