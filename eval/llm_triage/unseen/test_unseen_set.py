@@ -6,9 +6,13 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import importlib.util
 import io
 import json
+import os
+import py_compile
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -175,9 +179,12 @@ class Runner(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir, True)
         self.results = self.dir / "results"
+        self.extra_code: list | None = []
         self.git = {"git_head": "0" * 40, "git_dirty": False}  # the tree under test is often dirty
         for patch in (mock.patch.object(run_eval, "UNSEEN_RESULTS", self.results),
-                      mock.patch.object(run_eval, "git_state", lambda *a: dict(self.git))):
+                      mock.patch.object(run_eval, "git_state", lambda *a: dict(self.git)),
+                      mock.patch.object(run_eval, "code_not_in_commit", lambda *a: self.extra_code),
+                      mock.patch.object(run_eval, "ignore_bytecode_caches")):
             patch.start()
             self.addCleanup(patch.stop)
         _Fake.calls = 0
@@ -249,6 +256,14 @@ class Runner(unittest.TestCase):
             self.assertIn("clean commit", err)
             self.assertEqual(self.run_it()[0], 0, "the stub may run on any tree")
 
+    def test_code_outside_the_commit_is_refused(self):
+        for extra in (["services/ws5-ai/llm_adapter/__init__.py"], None):
+            self.extra_code = extra
+            code, _out, err = self.run_it("--ollama-url", self.url, "--model", "fake:1b")
+            self.assertEqual((code, _Fake.calls, self.files(), self.started()), (2, 0, [], []))
+            self.assertIn("refused", err)
+            self.assertEqual(self.run_it()[0], 0, "the stub may run on any tree")
+
     def test_a_stopped_run_leaves_a_trace(self):
         real = run_eval.run_backend
 
@@ -298,6 +313,111 @@ class Runner(unittest.TestCase):
         self.assertEqual(res["runs"][0]["metrics"]["n"], 54)
         self.assertEqual(sorted(res), ["date", "hardware", "labelled_set_counts", "labelled_set_sha256", "ollama_blocked",
                                        "provenance", "runs", "schema_version"])
+
+
+class CommittedCodeOnly(unittest.TestCase):
+    """The real command in a small real checkout: nothing outside the commit may replace what runs."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp())
+        cls.addClassCleanup(shutil.rmtree, cls.tmp, True)
+        cls.repo = cls.tmp / "repo"
+        skip = shutil.ignore_patterns("__pycache__", "results")
+        for part in ("services/ws5-ai", "services/shared", "eval/llm_triage"):
+            shutil.copytree(run_eval.ROOT / part, cls.repo / part, ignore=skip)
+        shutil.copy(run_eval.ROOT / ".gitignore", cls.repo / ".gitignore")
+        cls.git("init", "-q")
+        cls.git("add", "-A")
+        cls.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "x")
+        cls.srv = HTTPServer(("127.0.0.1", 0), _Fake)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.addClassCleanup(cls.srv.server_close)
+        cls.addClassCleanup(cls.srv.shutdown)
+        cls.results = cls.repo / "eval/llm_triage/unseen/results"
+        cls.adapter = cls.repo / "services/ws5-ai/llm_adapter.py"
+        cls.other_prompt = cls.adapter.read_text(encoding="utf-8").replace("You are a SIEM", "You are a kind SIEM", 1)
+
+    @classmethod
+    def git(cls, *args):
+        subprocess.run(["git", "-C", str(cls.repo), *args], check=True, capture_output=True)
+
+    def setUp(self):
+        _Fake.calls = 0
+
+    def start(self, model="fake:1b", **env):
+        return subprocess.run([sys.executable, str(self.repo / "eval/llm_triage/run_eval.py"), "--set", "unseen", "--ollama-url",
+                               f"http://127.0.0.1:{self.srv.server_port}", "--model", model],
+                              capture_output=True, text=True, timeout=120, env={**os.environ, **env})
+
+    def add(self, path, text):
+        target = self.repo / path
+        made = next((p for p in reversed(target.parents) if not p.exists()), target)
+        self.addCleanup(lambda: shutil.rmtree(made) if made.is_dir() else made.unlink())
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        return target
+
+    def assert_refused(self, name, **env):
+        self.assertIs(run_eval.git_state(self.repo)["git_dirty"], False, "git_state alone does not see it")
+        done = self.start(**env)
+        self.assertEqual((done.returncode, _Fake.calls, self.results.exists()), (2, 0, False), done.stdout + done.stderr)
+        self.assertIn(name, done.stderr)
+
+    def test_untracked_package_in_place_of_the_adapter(self):
+        self.add("services/ws5-ai/llm_adapter/__init__.py", self.other_prompt)
+        self.assert_refused("llm_adapter/__init__.py")
+
+    def test_ignored_package_in_place_of_the_adapter(self):
+        source = self.tmp / "other.py"
+        source.write_text(self.other_prompt, encoding="utf-8")
+        target = self.add("services/ws5-ai/llm_adapter/__init__.pyc", "")
+        py_compile.compile(str(source), cfile=str(target), doraise=True)
+        self.assertEqual(subprocess.run(["git", "-C", str(self.repo), "status", "--porcelain"], capture_output=True).stdout,
+                         b"", "git status shows nothing at all")
+        self.assert_refused("llm_adapter/__init__.pyc")
+
+    def test_any_other_untracked_file(self):
+        self.add("notes.txt", "x")
+        self.assert_refused("notes.txt")
+
+    def test_change_that_git_was_told_to_overlook(self):
+        original = self.adapter.read_bytes()
+        self.git("update-index", "--assume-unchanged", "services/ws5-ai/llm_adapter.py")
+        try:
+            self.adapter.write_text(self.other_prompt, encoding="utf-8")
+            self.assert_refused("llm_adapter.py")
+        finally:
+            self.adapter.write_bytes(original)
+            self.git("update-index", "--no-assume-unchanged", "services/ws5-ai/llm_adapter.py")
+
+    def test_shared_package_from_another_folder(self):
+        other = self.tmp / "elsewhere"  # `shared` has no __init__.py, so a real package anywhere on the path wins
+        shutil.copytree(self.repo / "services/shared", other / "shared", ignore=shutil.ignore_patterns("__pycache__"))
+        (other / "shared" / "__init__.py").write_text("", encoding="utf-8")
+        self.assert_refused("outside this checkout", PYTHONPATH=str(other))
+
+    def test_which_ignored_files_count(self):
+        for path, counts in (("services/ws5-ai/llm_adapter.pyd", True), ("services/shared/log.pyc", True),
+                             ("services/json/__init__.pyc", True), ("eval/llm_triage/stats/", True),
+                             ("services/ws5-ai/__pycache__/main.cpython-313.pyc", False), ("services/ws5-ai/x.log", False),
+                             ("services/ws7-dashboard/node_modules/gyp/a.py", False), (".venv/lib/a.py", False)):
+            self.assertEqual(run_eval._importable(path), counts, path)
+
+    def test_clean_commit_runs_and_ignores_a_doctored_cache(self):
+        source = self.tmp / "cached.py"
+        source.write_text(self.other_prompt, encoding="utf-8")
+        cache = Path(importlib.util.cache_from_source(str(self.adapter)))
+        self.add(cache.relative_to(self.repo).as_posix(), "")
+        py_compile.compile(str(source), cfile=str(cache), doraise=True,
+                           invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
+        done = self.start()
+        self.assertEqual((done.returncode, _Fake.calls), (0, len(CASES)), done.stdout + done.stderr)
+        self.addCleanup(shutil.rmtree, self.results)
+        res = json.loads(next(self.results.glob("*.json")).read_text(encoding="utf-8"))
+        self.assertEqual(res["prompt_sha256"], run_eval.prompt_sha())
+        again = self.start("other")
+        self.assertEqual(again.returncode, 0, "files in results/ do not block the next model: " + again.stderr)
 
 
 class Reading(unittest.TestCase):

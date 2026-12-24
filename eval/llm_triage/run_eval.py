@@ -31,6 +31,7 @@ import argparse
 import copy
 import datetime
 import hashlib
+import importlib.machinery
 import importlib.util
 import json
 import math
@@ -38,9 +39,11 @@ import os
 import platform
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
-from pathlib import Path
+import uuid
+from pathlib import Path, PurePosixPath
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -297,6 +300,57 @@ def unfinished_starts(results: Path, model: str, digest: str) -> list:
     return [x for x in lines if x["model"] == model or x["model_digest"] == digest]
 
 
+def _importable(path: str) -> bool:
+    """Could Python import this repo path (as `git ls-files` prints it) from one of the folders a run puts on its path?"""
+    for base in ("services", "services/ws5-ai", "eval/llm_triage"):
+        if not path.startswith(base + "/"):
+            continue
+        *folders, name = PurePosixPath(path[len(base) + 1:]).parts
+        if not all(f.isidentifier() for f in folders) or "__pycache__" in folders:
+            continue  # __pycache__ is not read in a scored run, see ignore_bytecode_caches()
+        if path.endswith("/") and name.isidentifier():  # git names a nested repository only by its folder
+            return True
+        if any(name.endswith(x) for x in (*importlib.machinery.all_suffixes(), ".pyd", ".so")):
+            return True
+    return False
+
+
+def code_not_in_commit(root: Path = ROOT):
+    """Paths that could make the code of a run differ from HEAD although `git_state` calls the tree clean.
+
+    Every untracked file outside unseen/results/; every ignored file that Python could import in a run (.gitignore covers
+    `*.pyc` and `*.pyd`, and a package `llm_adapter/` wins over `llm_adapter.py`); and every tracked code file that git was
+    told not to compare (assume-unchanged, skip-worktree). None if git cannot say.
+    """
+    def ls(*args):
+        out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", *args], capture_output=True, timeout=60, check=True).stdout
+        return [x for x in out.decode("utf-8", "surrogateescape").split("\0") if x]
+    try:
+        untracked = ls("--others", "--exclude-standard")
+        ignored = ls("--others", "--ignored", "--exclude-standard")
+        flagged = ls("-v", "--", "services", "eval/llm_triage")
+    except (OSError, subprocess.SubprocessError):
+        return None
+    results = "eval/llm_triage/unseen/results/"
+    return sorted({p for p in untracked if not p.startswith(results) or _importable(p)}
+                  | {p for p in ignored if _importable(p)}
+                  | {x[2:] for x in flagged if x[0] == "S" or x[0].islower()})
+
+
+def ignore_bytecode_caches() -> None:
+    """Compile every module from its source: a file in __pycache__ can hold other code than the source next to it."""
+    sys.dont_write_bytecode = True
+    sys.pycache_prefix = str(Path(tempfile.gettempdir()) / f"no-pycache-{uuid.uuid4().hex}")  # never created
+
+
+def modules_from_elsewhere() -> list:
+    """Loaded modules with a WS-5 or `shared` name that do not come from services/ (another folder on the path won)."""
+    own = {p.stem for p in (SERVICES / "ws5-ai").glob("*.py")} - {"main"} | {"shared", "ws5_ai_main_eval"}
+    return sorted(f"{name} ({m.__file__})" for name, m in list(sys.modules.items())
+                  if name.split(".")[0] in own and getattr(m, "__file__", None)
+                  and SERVICES not in Path(m.__file__).resolve().parents)
+
+
 def read_unseen(run: dict, stub: dict, doc: dict) -> dict:
     """Pass or fail, condition by condition, and the reading aids of unseen/PROTOCOL.md."""
     m, by_id = run["metrics"], {c["case_id"]: c for c in doc["cases"]}
@@ -343,6 +397,17 @@ def main_unseen(a, provenance: dict) -> int:
         if provenance["git_dirty"] is not False:
             return refuse("the code state must be a clean commit (a tracked file is changed, or this is no git checkout); "
                           "commit first, the record of an earlier start included")
+        extra_code = code_not_in_commit()
+        if extra_code is None:
+            return refuse("git cannot list the untracked files, so the code state is unknown")
+        if extra_code:
+            return refuse(f"{len(extra_code)} file(s) are not part of the commit and could change what runs: "
+                          f"{', '.join(extra_code[:5])}{' ...' if len(extra_code) > 5 else ''}. Commit or remove them")
+        ignore_bytecode_caches()
+        prompt = prompt_sha()
+        foreign = modules_from_elsewhere()
+        if foreign:
+            return refuse(f"code was loaded from outside this checkout: {', '.join(foreign)}")
         key = _model_key(model)
         try:
             installed = local_digests(a.ollama_url)
@@ -358,7 +423,7 @@ def main_unseen(a, provenance: dict) -> int:
             if key == b["model"] or digest == b["digest"]:
                 return refuse(f"{model} already had its one scored run, as {b['model']} ({b['file']})")
         start = {"started_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "model": key,
-                 "model_digest": digest, "prompt_sha256": prompt_sha(), "labelled_set_sha256": sha, **provenance}
+                 "model_digest": digest, "prompt_sha256": prompt, "labelled_set_sha256": sha, **provenance}
         extra = {**{k: start[k] for k in ("started_at", "model_digest", "prompt_sha256")},
                  "earlier_unfinished_starts": unfinished_starts(UNSEEN_RESULTS, key, digest)}
         UNSEEN_RESULTS.mkdir(parents=True, exist_ok=True)

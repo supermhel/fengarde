@@ -215,3 +215,6 @@ Also on 2026-12-24, after the freeze and still before any model ran on the set. 
    commit and records the hash of the prompt.
 8. **Every started run is recorded** in `results/STARTED.jsonl` before the first question. A run that broke off may
    still be started again; the result lists the earlier starts.
+9. **"Clean commit" includes files git does not track.** An outside recheck showed that an untracked package could
+   replace the WS-5 adapter while the result still said "clean". The runner now refuses untracked files, ignored
+   files that Python could import, and WS-5 modules loaded from elsewhere.

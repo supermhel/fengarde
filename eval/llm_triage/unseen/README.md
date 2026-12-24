@@ -33,7 +33,9 @@ python eval/llm_triage/run_eval.py --set unseen --ollama-url http://localhost:11
   recognised; do not do that. Commit the result file, pass or fail.
 - **Every start is recorded** in `results/STARTED.jsonl` before the first question, so a run stopped with Ctrl-C
   leaves a trace. It may be started again, and the result then lists the earlier starts. Commit that file too.
-- The runner starts only from a clean commit. The result holds the commit, the hash of the prompt, the hash of the
+- The runner starts a model only from a clean commit: no tracked file changed, **no untracked file** (except in
+  `results/`), and no ignored file that Python could import in place of ours. It does not read `__pycache__`, and
+  it stops if a WS-5 module comes from outside the checkout. It cannot vouch for Python itself. The result holds the commit, the hash of the prompt, the hash of the
   set and the digest of the model.
 - Run the model on the old 54 cases first. That is the first hurdle, it loads the model into memory, and it
   shows whether the machine answers within the time limit (`--timeout`, here 120 seconds unless given).
