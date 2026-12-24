@@ -11,7 +11,7 @@ Adding a parser is the best first contribution to FENGARDE — and needs NO Dock
 The whole loop is: copy services/ws2-normalization/parsers/linux_ssh.py, make 3
 edits, run `python test_contract.py`. See docs/guides/adding-a-parser.md.
 
-21 parsers already ship (see docs/guides/capabilities.md for the full list).
+23 parsers already ship (see docs/guides/capabilities.md for the full list).
 Still genuinely deferred: SNMP, NetFlow, custom JSON, a proxy/web-gateway
 parser, S7/PROFINET (see its Not done table) — check there before filing
 a duplicate for one of these five.

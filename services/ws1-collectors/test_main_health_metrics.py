@@ -26,13 +26,16 @@ Standalone unittest script, zero infra (memory bus), run from the service dir.
 """
 from __future__ import annotations
 
+import json
 import os
 import queue
+import socket
 import sys
 import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 SERVICES = HERE.parent
@@ -65,6 +68,9 @@ class _FakeUDP:
 
     def per_source_metrics(self):
         return {"10.0.0.1": {"produced": 10, "dropped": 2, "shed": 3, "empty": 0}}
+
+    def sender_load_metrics(self):
+        return {"syslog_senders": 1, "syslog_top_sender_share": 1.0, "syslog_senders_throttled": 1}
 
     def seconds_since_last_event(self):
         return 1.5
@@ -256,9 +262,9 @@ class TestListenerHealthCheck(unittest.TestCase):
             srv.server_close()
 
 
-def _run_real_daemon(udp_host, timeout=60.0, tcp_host="127.0.0.1", extra_env=None):
-    """Real ws1 main.py (subprocess, memory bus, loopback): return the /health status and body once it answers."""
-    import json  # noqa: PLC0415
+def _run_real_daemon(udp_host, timeout=60.0, tcp_host="127.0.0.1", extra_env=None, on_up=None):
+    """Real ws1 main.py (subprocess, memory bus, loopback): return the /health status and body once it answers.
+    ``on_up(base_url, log_tail)`` runs before the daemon is stopped."""
     import subprocess  # noqa: PLC0415
     from testkit_daemon import LogTail, stop  # noqa: PLC0415
     # PORT=0: the OS picks the health port, read back from the daemon's "serving" log line (concurrent gate runs);
@@ -284,6 +290,8 @@ def _run_real_daemon(udp_host, timeout=60.0, tcp_host="127.0.0.1", extra_env=Non
             if status is not None:
                 time.sleep(1.0)  # well past the first liveness heartbeat
                 status, body = _http_status(f"http://127.0.0.1:{port}/health", timeout=2)
+                if on_up is not None:
+                    on_up(f"http://127.0.0.1:{port}", tail)
                 break
             time.sleep(0.3)
     finally:
@@ -470,8 +478,58 @@ class TestSyslogMetricsFlattened(unittest.TestCase):
             self.assertIn(f'field="{key}"', text,
                           f"render_prometheus must emit a gauge for flat key {key}")
             self.assertIn("fengarde_extra", text)
+        for key in ("syslog_senders", "syslog_top_sender_share", "syslog_senders_throttled"):
+            self.assertIn(f'field="{key}"', text)
         # The per-source breakdown is a dict leaf -> intentionally NOT a gauge.
-        self.assertNotIn('field="per_source"', text)
+        self.assertNotIn('field="per_source"', runner.render_prometheus(
+            "ws1-collectors", {}, extra=ws1._syslog_metrics(_FakeUDP(), per_source=True)))
+
+
+class TestNoSenderAddressWithoutLogin(unittest.TestCase):
+    """/metrics and /metrics/prom ask for no login, so they carry numbers about the senders and no address."""
+
+    def _real_daemon_metrics(self, **env):
+        """Both metrics bodies of a real main.py that has received a datagram from this host, and its log."""
+        got = {}
+
+        def on_up(base, tail):
+            udp_port = tail.port("syslog UDP listening")
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and not got.get("extra", {}).get("events_produced"):
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                    s.sendto(b"<13>Dec 24 10:00:00 host app: hello", ("127.0.0.1", udp_port))
+                time.sleep(0.2)
+                got["body"] = _http_status(base + "/metrics")[1]
+                got["extra"] = json.loads(got["body"])["extra"]
+            got["prom"] = _http_status(base + "/metrics/prom")[1]
+
+        _, _, out = _run_real_daemon("127.0.0.1", extra_env={"SYSLOG_METRICS_PER_SOURCE": "", **env}, on_up=on_up)
+        self.assertTrue(got.get("extra", {}).get("events_produced"), f"control: one event arrived: {out[-800:]}")
+        return got["extra"], got["body"], got["prom"], out
+
+    def test_default_names_no_sender(self):
+        extra, body, prom, _ = self._real_daemon_metrics()
+        self.assertEqual((extra["syslog_senders"], extra["syslog_top_sender_share"]), (1, 1.0))
+        self.assertNotIn("per_source", extra)
+        self.assertNotIn("127.0.0.1", body + prom)
+
+    def test_setting_adds_the_addresses(self):
+        extra, _, prom, out = self._real_daemon_metrics(SYSLOG_METRICS_PER_SOURCE="1")
+        self.assertIn("127.0.0.1", extra["per_source"])
+        self.assertNotIn("127.0.0.1", prom)
+        self.assertIn("SYSLOG_METRICS_PER_SOURCE is on", out)
+
+    def test_setting_is_off_unless_clearly_on(self):
+        log = mock.Mock()
+        for value, on in ((None, False), ("", False), ("0", False), ("no", False), ("maybe", False),
+                          ("1", True), ("TRUE", True), (" yes ", True), ("on", True)):
+            with self.subTest(value=value), mock.patch.dict(os.environ):
+                os.environ.pop("SYSLOG_METRICS_PER_SOURCE", None)
+                if value is not None:
+                    os.environ["SYSLOG_METRICS_PER_SOURCE"] = value
+                log.reset_mock()
+                self.assertIs(ws1._per_source_metrics_enabled(log), on)
+                self.assertEqual(log.warn.called, on or value == "maybe")
 
 
 if __name__ == "__main__":

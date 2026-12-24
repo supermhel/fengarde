@@ -115,9 +115,9 @@
       "activities": {
         "1": {"fengarde": "Query", "emitted_by": "db_audit select / query and the default"},
         "2": {"fengarde": "Write", "emitted_by": "db_audit insert / write"},
-        "3": {"fengarde": "Update", "emitted_by": "db_audit update"},
-        "4": {"fengarde": "Delete", "emitted_by": "db_audit drop / delete"},
-        "5": {"fengarde": "Privileged Op", "emitted_by": "db_audit create user / grant / revoke / alter"}
+        "3": {"fengarde": "Update", "emitted_by": "db_audit update, and a change of structure (add or rename a column, create a table or index)"},
+        "4": {"fengarde": "Delete", "emitted_by": "db_audit drop / delete, and ALTER TABLE ... DROP COLUMN"},
+        "5": {"fengarde": "Privileged Op", "emitted_by": "db_audit create user / grant / revoke / set role / alter not read as a plain change of structure"}
       }
     }
   },
