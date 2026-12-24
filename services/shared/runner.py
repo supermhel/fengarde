@@ -427,7 +427,7 @@ def _process_message(bus, topic, group, msg, handler, max_redeliveries,
         return "failed"
     do_ack(msg, group)
     if waiting is not None:
-        waiting.got_through()
+        waiting.got_through([msg])
     if metrics is not None:
         metrics.incr(topic, "acked")
     return "acked"
@@ -487,9 +487,9 @@ def _process_batch(bus, topic, group, entries, handler, max_redeliveries,
                                f"for {len(live)} messages")
     except Exception as exc:  # whole batch failed -> nothing acked
         results = [exc] * len(live)
-    got_through = sum(res is None for res in results)
+    got_through = [msg for (msg, _delivered), res in zip(live, results) if res is None]
     if waiting is not None:
-        waiting.batch_took(len(live), time.monotonic() - began, all_through=got_through == len(live))
+        waiting.batch_took(len(live), time.monotonic() - began, all_through=len(got_through) == len(live))
         if got_through:
             waiting.got_through(got_through)
     for (msg, delivered), payload, res in zip(live, payloads, results):
@@ -576,7 +576,7 @@ class _Waiting:
         self.mark: "str | None" = None
         self.clock, self.got_at_mark = 0.0, 0
         self.sweeps, self.got_at_sweep = 0, 0
-        self.helped = False                         # one that had been refused got through later
+        self.first_helped: "str | None" = None      # the oldest that got through at a later try
         self.give_up_to: "str | None" = None
         self.stopped = False                        # nothing can get through
         self.pause = 0.0
@@ -633,6 +633,12 @@ class _Waiting:
         are in Redis as well, so with fewer it would gain nothing. Then it starts
         again for the rest, which so wait between half and all of ``max_wait_s``.
 
+        A dependency that takes only so many messages a minute refuses the others, and
+        valid ones can wait their turn for hours. The oldest are tried first, so those
+        see older ones get through at a later try, while one that is refused for ever is
+        overtaken by younger ones. So only messages older than every one that got
+        through at a later try (``first_helped``) are given up.
+
         With very many waiting messages that time holds only a few sweeps. Three are
         enough when no refused message ever gets through. When some do (the
         dependency refuses at random because it is overloaded), it takes ten.
@@ -647,17 +653,18 @@ class _Waiting:
         self.sweeps += others_got_through       # not those during an outage
         self.got_at_sweep = self.got
         if self.mark is not None:
-            if self.clock < self.max_wait_s / 2 or self.sweeps < (10 if self.helped else 3) \
+            if self.clock < self.max_wait_s / 2 or self.sweeps < (10 if self.first_helped else 3) \
                     or self.got - self.got_at_mark <= self.bus.pending_count(self.topic, self.group):
                 return
-            self.give_up_to = self.mark
+            self.give_up_to = min(self.mark, self.first_helped or self.mark, key=id_order)
         self.mark, self.clock, self.sweeps, self.got_at_mark = self.newest, 0.0, 0, self.got
-        self.helped = False
+        self.first_helped = None
 
-    def got_through(self, count: int = 1) -> None:
+    def got_through(self, msgs: list) -> None:
         self.passed = self.pass_passed = True
-        self.got += count
-        self.helped = self.helped or self.retry
+        self.got += len(msgs)
+        if self.retry:
+            self.first_helped = min([m.id for m in msgs] + [self.first_helped or msgs[0].id], key=id_order)
         now = time.monotonic()
         # The time since the last success counts, but not all of an outage: so half of max_wait_s
         # takes at least ten successes.
