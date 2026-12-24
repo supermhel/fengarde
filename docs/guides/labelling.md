@@ -96,7 +96,8 @@ mapping:
   share or URL, service principals (`cifs/SRV1`), `~name`, profile paths, command
   switches (`/node:`, `-ComputerName`), Windows default computer names
   (`DESKTOP-…`, `LAPTOP-…`, `WIN-…`, `MININT-…`), AWS ARNs and account numbers
-  behind an account label. **By label:** `user=`, `acct=`, `hostname=`, `owner:`,
+  behind an account label. A value in brackets behind a user or host label
+  (`user=<name>`, `owner=(name)`, `acct={name}`) is replaced whole. **By label:** `user=`, `acct=`, `hostname=`, `owner:`,
   `Account Name:`, XML `<Data Name=…>`, JSON inside a string. A label may follow an
   escaped line break or tab (`\n`, `\r`, `\t`, as JSON held in a string writes them).
   A rule can take a label word as a name (`login: user: x` becomes two pseudonyms),
@@ -179,6 +180,15 @@ still match. Some of that the scrub does not replace:
 - a profile name with spaces, two spaces or a parenthesis, where the end of the
   name is unknown (`C:\Users\Ann Marie Smith logged in: …`). This also refuses
   harmless text there (`C:\Users\bob ran x: …`);
+- a second word behind a name label and a pseudonym (`user=Anna Zedmann logged
+  on`, `Display Name: Anna Zedmann`, `DOMAIN\Anna Zedmann`): a capitalised word,
+  and behind `User Name:`, `Display Name:`, `Full Name:` or `Real Name:` also a
+  lower-case one. Words that usually follow a name in a log (`logged`, `from`,
+  `failed`, …) are let through;
+- a value in brackets behind a label;
+- four or more single letters with signs, spaces or line breaks between them, and
+  four or more fields or list items in a row that hold one letter each. `e.g. i.e.`
+  is refused too;
 - a display name in front of an address (`Ann Smith <ann@…>`), a capitalised
   second word after `User Name:` or `Account Name:`, or after a comma behind
   `user=`, an unclosed `user="Ann Smith`;
@@ -211,12 +221,13 @@ the published files before you share them.** Known to pass:
 - **a name under a key that is not on the list** (`vm`, `server`, `device`,
   `node`, `cn`, `subject`, …), a name used as a dictionary key, a value split
   into a list (`argv`, address parts);
-- **the second word of an unquoted name:** `user=Anna Zedmann logged on`,
-  `User: Anna Zedmann`, `Display Name: …`, `Full Name: …`, `owner: …`,
-  `User Name: anna zedmann` (lower case), `ZEDCORP\Anna Zedmann`. After a tab or in
-  quotes, as Windows messages write it, the whole name goes;
-- **a value in brackets behind a label:** `user=<name>` (mail server logs),
-  `owner=(name)`, `acct={name}`;
+- **some second words of an unquoted name:** in lower case behind `user=`,
+  `User:`, `acct=`, `owner:` and the like (`user=anna zedmann logged on`), a name
+  that is also one of the words let through (`Access`, `Server`), a third word
+  behind a host label, or a name with no label and no `DOMAIN\` in front;
+- **a name in pieces in other forms:** fewer than four letters in a row, one letter
+  per record or per event, or a name that no key or label taught, split into parts
+  of two letters and more;
 - **parts the scrub does not take:** `SN=` and `GN=` in an LDAP name, a domain that
   starts with a digit, the domain of a host name given alone
   (`zedbox.zedcorp.test` does not teach `zedcorp`), the CEF names `suser`,

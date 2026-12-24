@@ -352,14 +352,15 @@ _SWITCH_OR_FOLDER = re.compile(r"(?:--?|//?)?[^\W\d_]+/?")
 _SHORT = rf"(?:[^\W\d_](?!{_SIGNS})|\d{{1,3}})(?![^\W_])"
 _ROW = re.compile(rf"(?<![^\W_]){_SHORT}(?:(?:(?!{MARK})[\W_])+{_SHORT}){{3,}}")
 _ONE = re.compile(_SHORT)
-_EDGES = re.compile(r"^[\W_]+|[\W_]+$")
+_CORE = re.compile(r"[^\W_](?:.*[^\W_])?", re.S)   # a value without the signs around it
 
 
 def _spelled(values: Iterable[str]) -> Iterator[str]:
     """Four or more single letters or short numbers, one to a field or line. A value of signs only does not end a row."""
     row: list[str] = []
     for value in [*values, "end of the row"]:
-        core = _EDGES.sub("", value)
+        found = _CORE.search(value)
+        core = found.group() if found else ""
         if _ONE.fullmatch(core):
             row.append(core)
         elif core:
