@@ -119,6 +119,11 @@ signed records. If nobody of yours put an old copy of the store back, treat it a
 documents that the log has lost. A damaged `sent.json` gives a conflict too, because without it nobody can tell; a
 missing one does not, and everything is offered again under the same names.
 
+**If the storage loses objects,** the courier does not notice: it remembers what it sent and does not ask again, so it
+stays `ok`. `--outside` shows it ("cannot be checked"). Stop the courier, empty `seal-outside` and start it: it offers
+everything again under the same names. Keep a copy of the volume first, because the comparison with the last record
+sent starts anew.
+
 **A new installation, or a store that you deleted on purpose, needs a new prefix in the bucket** and an empty
 `seal-outside` volume. Under the old prefix both histories would lie side by side, and `--outside` would report two
 histories for as long as the bucket keeps the old one. `make down` deletes the volume together with the store.
@@ -171,6 +176,36 @@ The time inside a checkpoint is the sealer's own clock, and a courier that was s
 Without the list: "arrival time unknown", and exit 3. A plain sync, without version ids in the paths, is enough only while
 every name has one version. A pause can also mean that the tenant had no new entries.
 
+### An object that does not fit its name
+
+"does not fit its name: KEY/VERSION" names an object whose content does not have the SHA-256 in its name. It was damaged on
+the way, or somebody who can write to the bucket put it there: the courier sends no such object, and a locked version
+does not change.
+
+1. Download that version again and check again. If the message is gone, only the download was damaged.
+2. If it stays, check the rest without it, in a copy. `KEY` is the part up to `.json`, `VERSION` the rest:
+
+   <!-- tools/test_verify_outside.py runs this block, too -->
+   ```sh
+   cp -r "$DIR" "$DIR-rest" && rm -- "$DIR-rest/objects/$KEY/$VERSION"
+   python3 -c 'import json, sys
+   path, key, version = sys.argv[1:]
+   with open(path) as f: d = json.load(f)
+   d["Versions"] = [v for v in d["Versions"] if (v["Key"], v["VersionId"]) != (key, version)]
+   with open(path, "w") as f: json.dump(d, f)' "$DIR-rest/versions.json" "$KEY" "$VERSION"
+   ```
+   ```sh
+   fengarde-verify --trusted-key HEX --outside "$DIR-rest" package.json
+   ```
+   Exit 0 now means: every other version is there, fits its name, and they form one history with the package. Keep the
+   first `DIR` and write down which object you set aside.
+3. Find out who can write to the bucket, and change the courier's credentials.
+
+**Until its lock ends nobody can delete that object without a bypass, so every check of the full download ends with exit
+3.** That is not a contradiction (exit 1): it says that one object could not be compared, and nothing about the others.
+Step 2 is the answer for them. After the lock has ended, the storage's admin can delete that one version by its version id,
+and the full download passes again.
+
 The warning "local, not write-once" stays on every package. WS-10 signs before a copy is outside, so no package can say
 more; only somebody who has looked at the copies can.
 
@@ -184,7 +219,7 @@ more; only somebody who has looked at the copies can.
 - Somebody with the courier's credentials can add objects. Without the signing key they cannot make another history
   pass, but they can spoil the check:
   - An object that the commands above do not download, under a name that ends like the courier's, or one whose content
-    does not fit its name, gives "cannot be checked".
+    does not fit its name, gives "cannot be checked" ("An object that does not fit its name" above says what to do).
   - The previous size and the proof are **not signed**. A signed checkpoint sent again with others can give a false
     "two histories lie outside: the copy of size B follows size P" or "no consistency outside" (exit 1) as long as the
     courier's own copy of it is not there, and it can turn the first into "cannot be checked". The tool cannot tell a
@@ -197,13 +232,13 @@ more; only somebody who has looked at the copies can.
 
 ## The live run
 
-One run on 2026-12-24 against MinIO (`bitnamilegacy/minio:2025.7.23-debian-12-r5`, digest `sha256:6dabb4a2...1467fb20`,
+Two runs on 2026-12-24 against MinIO (`bitnamilegacy/minio:2025.7.23-debian-12-r5`, digest `sha256:6dabb4a2...1467fb20`,
 server build 2025-07-23T15-54-02Z), by hand, not in the gate. The courier's image was built from its Dockerfile and
 started with the hardened profile's files plus the overlay; of the stack only the volume guard, Redis, the key and volume
 helpers and `ws10-sealer` ran. TLS came from a private CA (`ca.pem`), and courier and auditor had only the rights listed
 above. The storage ran on the **same machine**, so the run shows the protocol and the lock, not the distance.
-Since then the name of an object holds the SHA-256 of its content, not that of the store's line, `--outside` checks the
-download against the list and the names, and the lock is asked every minute; the run was not repeated with that.
+The second run repeated the first with the names that hold the SHA-256 of the object, and added the rows marked (2). The
+store with 1000 checkpoints was made by the sealer's code, without its container.
 
 | Tried | Seen |
 |---|---|
@@ -218,6 +253,11 @@ download against the list and the names, and the lock is asked every minute; the
 | Other bytes put under a name of the courier by the storage's admin | a second version, locked too; after the volume was emptied again the courier logged it as an error and put its own object as the newest version |
 | The sealer's store deleted and sealed anew with the same key, with the courier running and with it stopped | `conflict` both times; the old copies stayed |
 | The auditor's commands above, then `--outside`, with packages and a store that `tools/test_verify_outside.py` makes | three packages "also found", exit 0, with arrival times from the list; another history signed with the same key put next to them: "two histories lie outside", exit 1; nothing downloaded: "cannot be checked", exit 3 |
+| (2) The SHA-256 of all 8 versions of the sealer's store, compared with their names | 7 fit; the 8th is the other content that the admin put there |
+| (2) 1000 checkpoints waiting; courier killed (`kill -9`) at 351 objects, storage killed at 703 | 1000 objects with 1 version each; the same after the volume `seal-outside` was emptied and everything was offered again |
+| (2) A damaged object of the same size put under a genuine name | `--outside` names it, exit 3; the rest checked as described above: exit 0. Deleting it: refused while locked. After a delete with a bypass, in place of the end of the lock: the full download passes |
+| (2) One file damaged after the download | named, "cannot be checked", exit 3 |
+| (2) The **storage** lost its data volume; the bucket was made again, empty | "the bucket NO LONGER locks" within a minute, `on` again with the new bucket. The courier did **not** notice that its objects were gone and said `ok`; after `seal-outside` was emptied and it was started again, all 1000 were there |
 | The logs of courier and sealer searched for the three passwords | none |
 
 MinIO answers for a bucket that does not exist as for one without a lock, so the courier then refuses with "no object lock".

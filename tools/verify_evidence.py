@@ -446,13 +446,14 @@ def _objects(root: Path):
 
 
 def _copies(root: Path, tenant: str, sealing: ModuleType, trusted,
-            listed: _Listed | None) -> tuple[list[_Copy], dict[str, dict[str, int]], dict[str, int]]:
+            listed: _Listed | None) -> tuple[list[_Copy], dict[str, dict[str, int]], dict[str, int], list[str]]:
     """(the tenant's signed checkpoints, the names, versions and sizes that are there, what was
-    left out and why)."""
+    left out and why, the files whose content does not fit their name)."""
     tenant_dir = hashlib.sha256(tenant.encode("utf-8")).hexdigest()[:32]
     out: list[_Copy] = []
     there: dict[str, dict[str, int]] = {}
-    left_out = {"unsigned": 0, "unreadable": 0, "damaged": 0}
+    left_out = {"unsigned": 0, "unreadable": 0}
+    damaged: list[str] = []
     for rel, data, known in _objects(root):
         m = _KEY_TAIL.search(rel)
         name = m.group(0).lstrip("/") if m else None
@@ -461,7 +462,7 @@ def _copies(root: Path, tenant: str, sealing: ModuleType, trusted,
         if mine and m is not None and name is not None and known is not None:
             there.setdefault(name, {})[version] = known[0]
             if known[1] != m.group(3):
-                left_out["damaged"] += 1        # whatever it was, it may have been the one that speaks against the package
+                damaged.append(rel)             # whatever it was, it may have been the one that speaks against the package
                 continue
         try:
             if data is None:
@@ -487,7 +488,7 @@ def _copies(root: Path, tenant: str, sealing: ModuleType, trusted,
             # without a version id in the path it could be any of them: the latest claims the least
             arrived = times.get(version) if version else max(times.values(), default=None)
         out.append(_Copy(cp["tree_size"], bytes.fromhex(cp["root_hash"]), body, prev, proof, arrived))
-    return out, there, left_out
+    return out, there, left_out, damaged
 
 
 def _history(copies: list[_Copy], sealing: ModuleType) -> tuple[list[str], list[tuple[int, int]]]:
@@ -571,15 +572,19 @@ def check_outside(pkg: dict, directory: Path, trusted) -> tuple[list[str], list[
     if objects.is_symlink() or not objects.is_dir():
         return [], [f"{CANNOT}: {directory} has no directory {OUTSIDE_OBJECTS}/ with what you downloaded"]
     listed, no_list = _read_list(Path(directory), hashlib.sha256(tenant.encode("utf-8")).hexdigest()[:32])
-    copies, there, left_out = _copies(objects, tenant, sealing, trusted, listed)
+    copies, there, left_out, damaged = _copies(objects, tenant, sealing, trusted, listed)
     lines = []
     if left_out["unsigned"]:
         lines.append(f"{left_out['unsigned']} file(s) name this tenant, but no key you trust signed them: left out")
     if left_out["unreadable"]:
         lines.append(f"{left_out['unreadable']} file(s) lie under this tenant's name and are no checkpoint of it: left out")
-    if left_out["damaged"]:
-        lines.append(f"{CANNOT} completely: the content of {left_out['damaged']} file(s) does not have the SHA-256 in its "
-                     "name: damaged, or not what the courier sent. Left out")
+    if damaged:
+        lines.append(f"{CANNOT} completely: the content of {len(damaged)} file(s) does not have the SHA-256 in its "
+                     "name: damaged, or not what the courier sent. Left out. What to do: services/ws10-courier/INTERFACE.md, "
+                     "An object that does not fit its name")
+        lines += [f"  does not fit its name: {ascii(rel)[1:-1]}" for rel in damaged[:20]]       # a version id is any text
+        if len(damaged) > 20:
+            lines.append(f"  ... and {len(damaged) - 20} more")
     if listed is not None:
         if listed.delete_markers:
             lines.append(f"{listed.delete_markers} delete marker(s) in the bucket's list: somebody deleted there. Locked "

@@ -283,7 +283,8 @@ def test_versions(c: Case) -> None:
         check(len(body) == hidden.stat().st_size, f"{what}: the size stays")
         hidden.write_bytes(body)
         code, text = run(c, pkg, second)
-        check(code == 3 and "the content of 1 file(s) does not have the SHA-256 in its name" in text and "PASS" not in text,
+        check(code == 3 and "the content of 1 file(s) does not have the SHA-256 in its name" in text and "PASS" not in text
+              and f"does not fit its name: {hidden.relative_to(second.dir / 'objects').as_posix()}\n" in text,
               f"damaged ({what}), so it cannot speak, and that is said: {code} {text}")
     # without version ids in the paths (a plain sync) it can be either: the later one claims less
     plain = c.out.copy()
@@ -594,6 +595,22 @@ def test_documented_download(c: Case) -> None:
     bucket.write_list(Versions=genuine)
     code, text = run(c, c.packages[-1], bucket.dir)
     check(code == 0 and FOUND in text, f"and without the made-up names it is complete: {code} {text}")
+    # an object that does not fit its name: named, and the documented way to check the rest without it
+    key, bad = genuine[0]["Key"], b"{}"
+    (bucket.dir / "objects" / key / "bad.1").write_bytes(bad)
+    (bucket.dir / "objects" / key / "bad\x1b[2J").write_bytes(bad)
+    bucket.write_list(Versions=[*genuine, {**genuine[0], "VersionId": "bad.1", "Size": len(bad)}])
+    code, text = run(c, c.packages[-1], bucket.dir)
+    check(code == 3 and f"does not fit its name: {key}/bad.1\n" in text and "\x1b" not in text, f"named: {code} {text!r}")
+    (bucket.dir / "objects" / key / "bad\x1b[2J").unlink()
+    rest = (ROOT / "services" / "ws10-courier" / "INTERFACE.md").read_text(encoding="utf-8").split("runs this block, too", 1)[1]
+    block = "\n".join(ln[3:] for ln in rest.split("```sh\n", 1)[1].split("```", 1)[0].splitlines())
+    r = subprocess.run([sh, "-c", block], env={**env, "DIR": str(bucket.dir), "KEY": key, "VERSION": "bad.1"},
+                       capture_output=True, text=True, timeout=60)
+    check(r.returncode == 0, f"the commands run: {r.returncode} {r.stderr[-500:]}")
+    code, text = run(c, c.packages[-1], Path(f"{bucket.dir}-rest"))
+    check(code == 0 and FOUND in text, f"the rest passes: {code} {text}")
+    check(run(c, c.packages[-1], bucket.dir)[0] == 3, "the full download stays as it was")
 
 
 def test_names_are_the_couriers(c: Case) -> None:
