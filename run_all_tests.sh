@@ -289,6 +289,12 @@ echo
 echo "== ws6 bus supervisor (R3-1): dead consumer restarted with capped back-off, /health down meanwhile, give-up exits =="; LAST_HEADER="== ws6 bus supervisor (R3-1) =="
 $PY services/ws6-inventory/test_bus_supervisor.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws6 bus stall (D4): hung consumer -> /health 503 then exit; quiet and slow are not hangs =="; LAST_HEADER="== ws6 bus stall (D4): hung consumer -> /health 503 then exit; quiet and slow are not hangs =="
+$PY services/ws6-inventory/test_bus_stall.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== ws6 tenant allow-list (C15): unlisted tenants refused on assets.updates =="; LAST_HEADER="== ws6 tenant allow-list (C15): unlisted tenants refused on assets.updates =="
+$PY services/ws6-inventory/test_tenant_allowlist_gate.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== M4.2 RBAC: users/sessions/roles (unit) =="; LAST_HEADER="== M4.2 RBAC: users/sessions/roles (unit) =="
 $PY services/shared/test_rbac.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -807,6 +813,11 @@ echo
 echo "== action-pin gate: every workflow SHA-pinned, incl. workflows with no pull_request trigger =="; LAST_HEADER="== action-pin gate: every workflow SHA-pinned, incl. workflows with no pull_request trigger =="
 $PY tools/test_verify_action_pins.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/verify_action_pins.py --offline || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+
+# == roadmap D13/D14: the nightly rule-health and determinism checks can go red; corpus pins ==
+echo
+echo "== D13/D14: nightly checks can go red (rule health, determinism, corpus pin) =="; LAST_HEADER="== D13/D14: nightly checks can go red =="
+$PY tools/test_nightly_checks.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
 # == Detection quality canary (docs/guides/detection-quality.md): engine-vs-labels ==
 echo
