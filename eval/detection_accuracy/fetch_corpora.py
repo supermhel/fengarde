@@ -252,6 +252,11 @@ def main(argv=None) -> int:
         entry = manifest["corpora"][name]
         dest = HERE / entry["dest"]
         print(f'== {name}  ({entry["license_spdx"]}, pin={entry.get("pin") or "UNPINNED"})')
+        if not entry.get("pin"):
+            # D14: without a pin the numbers would follow whatever upstream HEAD is today.
+            print(f"   [FAIL] {name} has no pin: set a full 40-hex commit id as 'pin' in {a.manifest.name}")
+            rc = 1
+            continue
         st = fetch_corpus(name, entry, dest, dry_run=a.dry_run)
         for line in st.get("plan", []):
             print("   plan:", line)
