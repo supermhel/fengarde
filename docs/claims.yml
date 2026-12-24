@@ -2544,11 +2544,11 @@ claims:
 
 - id: agent-rules-table
   area: detection
-  claim: "The five AI-agent rules fire on what the table lists, among it TRUNCATE, an unconditional DELETE FROM, and paths ending in .pem or .key."
+  claim: "The five AI-agent rules fire on what the table lists, among it TRUNCATE and an unconditional DELETE FROM where SQL or a command is, .pem files, and .key files named by a path."
   source: docs/guides/agent-monitoring.md
   anchor: "Rule | Fires on | Level"
   table_rows: 5
-  quote: "a catastrophic pattern: `rm -rf`, `DROP TABLE`/`DATABASE`, `TRUNCATE`, an unconditional `DELETE FROM`"
+  quote: "`TRUNCATE TABLE`, in SQL or a command also a bare `TRUNCATE` or an unconditional `DELETE FROM`"
   status: PASS
   runs_in: gate
   evidence:
@@ -2559,7 +2559,7 @@ claims:
       cmd: python services/ws2-normalization/parsers/test_mcp_agent.py
     - path: eval/attack/fire_check.py
       cmd: python eval/attack/fire_check.py
-  note: "test_mcp_agent.py sends every listed R1 and R5 pattern through the parser, as the only argument and with others after it, and wants ordinary text near them unflagged. Each rule fires on its own fixture and the levels match the rule files. FAIL until 2026-12-24: TRUNCATE without the word TABLE was never flagged, and a second argument hid DELETE FROM and a .pem or .key path (docs/reports/claim-tables-2026-12-24.md, section 1). It stays a pattern list: a statement worded another way passes, and a value that reads like a statement ('truncate logs') is flagged. R2 is checked by its fixture only; R4 needs an allowlist, which ships empty."
+  note: "test_mcp_agent.py sends every listed R1 and R5 pattern through the parser, alone and with other arguments, and wants ordinary text near them unflagged. Each rule fires on its own fixture and the levels match the rule files. FAIL until 2026-12-24: TRUNCATE without TABLE was never flagged, and a second argument hid DELETE FROM and a .pem or .key path (docs/reports/claim-tables-2026-12-24.md, section 1). A first fix flagged text such as 'delete from list' and issue.key, so the table now says where a bare DELETE, TRUNCATE or .key counts. Missed by design, and named on the page: the same words in an argument that is not named like SQL, a command or a file. R2 is checked by its fixture only; R4 needs an allowlist, which ships empty."
   exit: "A listed pattern stops being flagged, or one is added to the table without a case in the test."
 
 - id: hardened-profile-surfaces
@@ -2847,7 +2847,7 @@ claims:
 
 - id: sealer-verify-time-linux
   area: evidence
-  claim: "CPU time the sealer needs on one shared Linux cloud machine to re-verify its log after a start: 0.03 s at 1,000 leaves, 4.3 to 11.7 s at 100,000 depending on checkpoints and documents, 97.9 s at a million; about the same with the files read from disk."
+  claim: "CPU time the sealer needs on one shared Linux cloud machine to re-verify its log after a start: 0.03 s at 1,000 leaves, 4.3 to 11.7 s at 100,000 depending on checkpoints and documents, 97.9 s at a million. Read from disk instead of the page cache it took about the same, measured at 100,000 leaves only."
   source: docs/guides/sizing.md
   anchor: "Leaves | Per checkpoint | Leaves per document | Verify, CPU time | Full open, CPU time | Verify per million leaves, CPU time"
   table_rows: 6
@@ -2866,7 +2866,7 @@ claims:
     cmd: "python3 services/ws10-sealer/test_tile_store.py --bench-docs N, six times per row, three times with --cold, once with a million leaves"
     output: benchmark/raw/sealer-verify-2026-12-24-cloud.txt
   why_manual: "Times on a shared CI runner say nothing about this machine, and a million leaves take minutes. The gate compares the table with the recorded output."
-  note: "INSUFFICIENT until the evening of 2026-12-24: the first series had no raw output, no million leaves and no cold cache. The second one has them and was slower, so the table shows it and names the first. A gate test compares each range of the table with the raw output. One shared machine, with other load on it; one run at a million leaves. The test signer is used, no network or OpenSearch."
+  note: "INSUFFICIENT until the evening of 2026-12-24: the first series had no raw output, no million leaves and no cold cache. The second one has them and was slower, so the table shows it and names the first. A gate test compares each range of the table with the raw output. One shared machine, with other load on it; one run at a million leaves, and none with a cold cache there. The test signer is used, no network or OpenSearch."
   exit: "A change to the sealer's verify, or a run on server hardware, needs a new recorded run. The table and the raw output differ -> the gate fails."
 
 - id: ops-bucket-age

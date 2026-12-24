@@ -102,7 +102,13 @@ def status_codes() -> None:
         req = (f"{method} {path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\n"
                f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n").encode() + body
         answer = raw(port, req)
-        check(status_of(answer) in (200, 501) or b'"error"' in answer, f"{method} {path}: no error in the body: {answer[-200:]!r}")
+        code, body_text = status_of(answer), answer.partition(b"\r\n\r\n")[2]
+        if code not in (200, 501):
+            got = json.loads(body_text)
+            hint = {404: "not found; POST /v1/ingest", 405: "method not allowed; POST /v1/ingest", 401: "unauthorized"}
+            keys = {"error", "errors"} if code == 422 else {"error"}
+            check(got.keys() == keys and got["error"] == hint.get(code, got["error"]) != "",
+                  f"{method} {path}: {code} with the body {got}")
         return status_of(answer)
     bad_type = "/v1/ingest?source_type=nope"
     text_type = "/v1/ingest?source_type=linux_ssh"

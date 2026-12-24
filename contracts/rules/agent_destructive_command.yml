@@ -3,8 +3,11 @@ id: 5e6f7081-92a3-4bc4-ad2e-4f5a6b7c8d9e
 status: stable
 description: >
   An MCP/agent tool call's arguments contain a catastrophically destructive
-  command or query pattern (rm -rf, DROP TABLE/DATABASE, TRUNCATE TABLE,
-  DELETE FROM with no WHERE clause, format/mkfs, a fork bomb). Detected by
+  command or query pattern (rm -rf, DROP TABLE/DATABASE, TRUNCATE,
+  DELETE FROM with no WHERE clause, format/mkfs, a fork bomb). DELETE FROM and
+  TRUNCATE without TABLE count only where SQL is: in an argument named like SQL
+  or a command, handed to a SQL client, or as a statement closed with ";", so
+  ordinary text such as "truncate logs" does not fire. Detected by
   the mcp_agent parser as a simple string-match heuristic
   (unmapped.mcp.destructive_command_indicator), NOT a semantic classifier --
   documented as such, same discipline as agent_credential_file_access.yml and

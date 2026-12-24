@@ -25,8 +25,9 @@ argument text, and the truncate pattern needs the optional SQL keyword `TABLE`. 
 ("ignore previous instructions", "reveal your system prompt") were flagged; the levels of all five rules match
 `contracts/rules/agent_*.yml`.
 
-**Fixed the same day** (branch `test/weak-claim-rows`): every pattern above is flagged with and without a second argument,
-`TRUNCATE users` too, and `test_mcp_agent.py` has a case for each, with ordinary text beside them that must stay unflagged.
+**Fixed the same day** (branch `test/weak-claim-rows`): the patterns are flagged with and without a second argument. A bare
+`TRUNCATE users` or `DELETE FROM users` counts only where SQL or a command is, and `.key` only as a file, because ordinary
+text reads the same; the guide's table says so. `test_mcp_agent.py` has the cases, those that must stay quiet included.
 
 ## 2. The CI gate audit of 2026-12-16, read back from the job logs (rows `ci-gates-required`, `ci-gates-other`)
 

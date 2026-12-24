@@ -107,8 +107,7 @@ def _tokenize(tool: str) -> list:
 # catching every secret-shaped filename.
 _CREDENTIAL_PATH_PATTERNS = re.compile(
     r"(\.env\b|id_rsa|id_ed25519|\.aws[/\\]credentials|\.ssh[/\\]|"
-    r"secrets?\.(ya?ml|json|txt)|credentials\.(ya?ml|json)|\.pem(?![\w-])|"
-    r"[/\\][\w.-]{0,100}\.key(?![\w=(\[]|\s*[=(\[])|"
+    r"secrets?\.(ya?ml|json|txt)|credentials\.(ya?ml|json)|"
     r"\.kube[/\\]config|\.netrc\b|tokens?\.(ya?ml|json|txt)\b)",
     re.IGNORECASE,
 )
@@ -157,23 +156,126 @@ _DESTRUCTIVE_COMMAND_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 
-# Whether these two are catastrophic depends on where they end: "DELETE FROM users" empties a table, "delete from users
-# where id = 7" does not, and "truncate" is also an ordinary word. So they are searched in each argument value by itself
-# (until 2026-12-24 in all of them joined, where any later argument hid them). A name may be qualified and quoted; the
-# statement ends at ";", at a closing quote (psql -c "...") or at the end of the value, and TRUNCATE must also begin one.
-_SQL_NAME = r"[\w.`\"\[\]]{1,200}"
-_SQL_END = r"(\s+(cascade|restrict|(restart|continue)\s+identity))*\s*(;|--|['\"]|$)"
-_VALUE_END_CREDENTIAL = re.compile(r"\.key\s*$", re.IGNORECASE)
-_VALUE_DESTRUCTIVE = re.compile(
-    r"(\bdelete\s+from\s+(only\s+)?" + _SQL_NAME + r"\s*(;|--|['\"]|$)|"
-    r"(^|[;'\"])\s*truncate\s+(only\s+)?" + _SQL_NAME + _SQL_END + r")",
-    re.IGNORECASE,
-)
+# A bare "DELETE FROM users" or "TRUNCATE users" is catastrophic as SQL and harmless as text ("delete from list",
+# className="truncate block"), so it counts only where SQL is: an argument named like SQL or a command (query only for
+# a database tool), text handed to a SQL client or an execute() call, or a value that is nothing but statements closed
+# with ";". There the statement is read with its comments, string literals and quoted names, so a WHERE counts wherever
+# it stands. `.key` is a property name as often as a file, so it counts only as a path. All of it looks at the argument
+# values, never at their JSON encoding, where a tab before "item.key" reads as "\titem.key".
+_NAME = r"[\w$]{1,128}(?:\s*\.\s*[\w$]{1,128}){0,3}"
+_SQL_DELETE = re.compile(
+    r"(?:begin\s+)?delete\s+from\s+(?:only\s+)?" + _NAME
+    + r"(?:\s+(?:as\s+)?(?!(?:where|returning|limit|order|using)\b)\w+)?"
+    r"(?:\s+(?:returning|limit|order\s+by|using)\b(?!.*\bwhere\b).*)?", re.IGNORECASE | re.DOTALL)
+_SQL_DELETE_PLAIN = re.compile(r"delete\s+from\s+(?:only\s+)?" + _NAME, re.IGNORECASE)
+_SQL_TRUNCATE = re.compile(
+    r"truncate\s+(?:table\s+)?(?:only\s+)?" + _NAME + r"(?:\s*,\s*" + _NAME + r"){0,50}"
+    r"(?:\s+(?:cascade|restrict|(?:restart|continue)\s+identity)){0,2}", re.IGNORECASE)
+_SQL_VERB = re.compile(r"(?:select|insert|update|delete|truncate|drop|create|alter|begin|commit|start|set|use|with)\b",
+                       re.IGNORECASE)
+_SQL_NOISE = re.compile(r"""--[^\n]*|/\*(?:.*?\*/|.*)|'[^']*(?:'|$)|"[^"]*(?:"|$)|`[^`]*(?:`|$)|\[[^\]]*(?:\]|$)""", re.DOTALL)
+_SQL_CLIENT = (r"\b(?:psql|mysql|mariadb|sqlite3?|sqlcmd|sqlplus|snowsql|duckdb|cockroach|clickhouse(?:-client)?|usql|bq)"
+               r"(?:\.exe)?(?![\w.-])")
+_SQL_CLIENT_RE = re.compile(_SQL_CLIENT, re.IGNORECASE)
+_SQL_HANDED_OVER = re.compile(  # what stands right before a quoted statement
+    r"(?:" + _SQL_CLIENT + r"[^\n]*\s(?:-c|-e|-q|--command|--execute|--query)[ =]?|\bexecute\w*\(\s*)$", re.IGNORECASE)
+_HAS_SQL = re.compile(r"\bdelete\b|\btruncate\b", re.IGNORECASE)
+
+_WORD_RE = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
+_SQL_KEYS = {"sql", "statement", "statements", "stmt"}
+_COMMAND_KEYS = {"cmd", "command", "commands", "script", "shell", "bash", "argv"}
+_QUERY_KEYS = {"query", "queries"}
+_REST_KEYS = {"args", "arguments", "params"}
+_FILE_KEYS = {"path", "paths", "file", "files", "filename", "filepath"}
+_SQL_TOOLS = {"sql", "query", "db", "database", "postgres", "postgresql", "psql", "mysql", "mariadb", "sqlite",
+              "bigquery", "snowflake", "clickhouse", "redshift", "duckdb"}
+
+_PEM_FILE = re.compile(r"[\w*/-]\.pem(?![\w-]|\.\w|\s*[=(\[])", re.IGNORECASE)
+_SEGMENTS = r"(?:[\w.@+~$ -]{1,100}\\){0,20}"
+_KEY_PATH = re.compile(  # a/b.key, C:\b.key, \\host\share\b.key, ~\b.key, but not //b.key and not a lone \b.key
+    r"(?:(?<!/)/|(?:\b[a-z]:|~|%\w{1,40}%|(?<![\w.])\.{1,2})\\" + _SEGMENTS + r"|\\\\[\w.-]{1,100}\\" + _SEGMENTS + r")"
+    r"[\w.@%+~-]{1,100}\.key(?![\w=(\[-]|\.\w|\s*[=(\[])", re.IGNORECASE)
+_KEY_FILE = re.compile(r"[^\n]{1,4096}\.key\s*", re.IGNORECASE)
+_KEY_COMMAND = re.compile(  # a file name without a folder, given to a program that reads or copies files
+    r"(?<![\w.-])(?:cat|less|more|head|tail|cp|mv|scp|rsync|tar|zip|base64|xxd|strings|openssl|gpg|curl|nc|type)\s"
+    r"(?:[^\n;|&'\"]{0,200}[\s@=])?[\w%+~-][\w.%+~-]{0,100}\.key(?=\s|$|[;|&'\")])", re.IGNORECASE)
 
 
-def _any_value(pattern: re.Pattern, values: list) -> bool:
-    """Does the pattern match in one of the argument values, or in one decoded reading of it?"""
-    return any(pattern.search(text) for value in values for text in [value, *_decoded_variants(value)])
+def _words(name) -> set:
+    """The words of an argument, tool or server name: "sqlText" and "sql_text" both hold "sql"."""
+    return {w.lower() for w in _WORD_RE.findall(name[:200])} if isinstance(name, str) else set()
+
+
+def _statements(sql: str, cut: bool) -> list:
+    """The statements of ``sql`` without comments, literals reduced to '' and quoted names to one word. ``cut`` says
+    the text goes on beyond what was read: its last statement may still get a WHERE, so it is left out."""
+    def plain(m: re.Match) -> str:
+        first = m[0][0]
+        return " " if m[0][:2] in ("--", "/*") else "''" if first == "'" else "_q"
+    parts = [p.strip() for p in _SQL_NOISE.sub(plain, sql).split(";")]
+    return parts[:-1] if cut else parts
+
+
+def _wipes(sql: str, cut: bool = False) -> bool:
+    return bool(_HAS_SQL.search(sql)) and any(
+        _SQL_DELETE.fullmatch(p) or _SQL_TRUNCATE.fullmatch(p) for p in _statements(sql, cut))
+
+
+def _quoted(text: str) -> list:
+    """(what stands before it on its line, content, closed) of every quoted string of a command line or of code."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        q = text[i]
+        if q == "\\":
+            i += 2
+            continue
+        if q in "'\"":
+            j, buf = i + 1, []
+            while j < n and text[j] != q:
+                if text[j] == "\\" and q == '"' and j + 1 < n:
+                    j += 1
+                buf.append(text[j])
+                j += 1
+            out.append((text[max(0, i - 200):i], "".join(buf), j < n))
+            i = j
+        i += 1
+    return out
+
+
+def _destroys(text: str, words: set, sql_tool: bool, sql_args: bool, cut: bool) -> bool:
+    """Is ``text``, the value of an argument whose name has ``words``, or a statement in it, an unconditional DELETE or a
+    TRUNCATE that something will run as SQL?"""
+    if not _HAS_SQL.search(text):
+        return False
+    command = bool(words & _COMMAND_KEYS)
+    if words & _SQL_KEYS or command or (sql_tool and (not words or words & _QUERY_KEYS)) or (sql_args and words & _REST_KEYS):
+        if _wipes(text, cut):
+            return True
+    client = command and bool(_SQL_CLIENT_RE.search(text))
+    if client and "<<" in text and _wipes(text.split("<<", 1)[1].partition("\n")[2], cut):
+        return True
+    for before, sql, closed in _quoted(text):
+        if _HAS_SQL.search(sql) and (client or _SQL_HANDED_OVER.search(before)) and _wipes(sql, cut and not closed):
+            return True
+    parts = _statements(text, cut)
+    return text.rstrip().endswith(";") and all(_SQL_VERB.match(p) for p in parts if p) and any(
+        _SQL_DELETE_PLAIN.fullmatch(p) or _SQL_TRUNCATE.fullmatch(p) for p in parts)
+
+
+def _value_flags(leaves: list, tool: str, server) -> tuple:
+    """(credential file, destructive SQL) over the argument values, each read by itself and in its decoded forms."""
+    names = _words(tool) | _words(server)
+    sql_tool = bool(names & _SQL_TOOLS) and "search" not in names
+    named = [(_words(key), value, cut) for key, value, cut in leaves if len(value) > 1]
+    sql_args = any(words & _COMMAND_KEYS and _SQL_CLIENT_RE.search(value) for words, value, _ in named)
+    credential = destructive = False
+    for words, value, cut in named:
+        for text in {_fold_chars(t) for t in [value, *_decode_layer(value), *_decode_layer(_fold_chars(value))]}:
+            credential = credential or bool(
+                _PEM_FILE.search(text) or _KEY_PATH.search(text) or (words & _FILE_KEYS and _KEY_FILE.fullmatch(text))
+                or (words & _COMMAND_KEYS and _KEY_COMMAND.search(text)))
+            destructive = destructive or _destroys(text, words, sql_tool, sql_args, cut)
+    return credential, destructive
 
 
 _MAX_ARGS_CHARS = 2000  # arguments are attacker-controlled -- cap, never eval.
@@ -247,6 +349,12 @@ def _b64_decodings(token: str) -> list:
     return out
 
 
+def _fold_chars(text: str) -> str:
+    """``_fold`` without the whitespace step: SQL needs its line ends, because they close a ``--`` comment."""
+    folded = unicodedata.normalize("NFKC", text).translate(_HOMOGLYPH_FOLD)
+    return "".join(ch for ch in folded if unicodedata.category(ch) != "Cf")
+
+
 def _fold(text: str) -> str:
     """NFKC-normalize + homoglyph-fold + format-char strip + whitespace-collapse
     -- the single unit both call sites below apply, so composing it (fold a
@@ -254,9 +362,7 @@ def _fold(text: str) -> str:
     logic. Format characters (Unicode category Cf: zero-width space/joiner,
     soft hyphen, bidi marks) are invisible and NFKC keeps them, so one inside
     a word split the phrase for the regex (2026-10-14 review, measured)."""
-    folded = unicodedata.normalize("NFKC", text).translate(_HOMOGLYPH_FOLD)
-    folded = "".join(ch for ch in folded if unicodedata.category(ch) != "Cf")
-    return _WHITESPACE_RUN_RE.sub(" ", folded)
+    return _WHITESPACE_RUN_RE.sub(" ", _fold_chars(text))
 
 
 def _decode_layer(text: str) -> list:
@@ -273,9 +379,10 @@ def _decode_layer(text: str) -> list:
     return out
 
 
-def _leaf_strings(value, out: list, budget: int) -> int:
-    """Append every string key/value inside a JSON-shaped ``value`` to ``out``,
-    stopping once ``budget`` characters are collected; returns what is left.
+def _leaf_strings(value, out: list, budget: int, name=None) -> int:
+    """Append (name of the argument, string, was it cut off) for every string key/value inside a JSON-shaped ``value``
+    to ``out``, stopping once ``budget`` characters are collected; returns what is left. Each string costs at least
+    one, so that 200,000 empty ones do not cost seconds; the event then says args_truncated.
 
     The JSON serialisation the scan used to see writes a newline or tab INSIDE
     a value as the two characters backslash-n, which the whitespace collapse
@@ -285,15 +392,19 @@ def _leaf_strings(value, out: list, budget: int) -> int:
     if budget <= 0:
         return 0
     if isinstance(value, str):
-        out.append(value[:budget])
-        return budget - len(out[-1])
+        out.append((name, value[:budget], len(value) > budget))
+        return budget - max(1, len(out[-1][1]))
     if isinstance(value, dict):
         for k, v in value.items():
             budget = _leaf_strings(k, out, budget)
-            budget = _leaf_strings(v, out, budget)
+            budget = _leaf_strings(v, out, budget, k)
+            if budget <= 0:
+                break
     elif isinstance(value, (list, tuple)):
         for v in value:
-            budget = _leaf_strings(v, out, budget)
+            budget = _leaf_strings(v, out, budget, name)
+            if budget <= 0:
+                break
     return budget
 
 
@@ -397,20 +508,25 @@ class McpAgentParser(Parser):
         egress_domain = self._egress_domain(str(tool), arguments)
         scan_parts = [_scan_text(args_full[:_MAX_SCAN_CHARS])]
         leaves: list = []
-        if isinstance(arguments, str):
-            leaves.append(arguments[:_MAX_SCAN_CHARS])
-        else:
-            _leaf_strings(arguments, leaves, _MAX_SCAN_CHARS)
-            scan_parts.append(_scan_text("\n".join(leaves)))
+        parsed = arguments
+        if isinstance(arguments, str) and arguments.lstrip()[:1] in ("{", "["):
+            try:  # some gateways log the arguments as JSON text
+                parsed = json.loads(arguments)
+            except (ValueError, RecursionError):
+                pass
+        _leaf_strings(parsed, leaves, _MAX_SCAN_CHARS)
+        if not isinstance(parsed, str):
+            scan_parts.append(_scan_text("\n".join(value for _, value, _ in leaves)))
+        credential_file, destructive_sql = _value_flags(leaves, str(tool), server)
         scan_text = "\n".join(scan_parts)
         unmapped: dict = {"mcp": {
             "session_id": session,
             "server": server,
             "credential_path_access": bool(_CREDENTIAL_PATH_PATTERNS.search(scan_text))
-            or _any_value(_VALUE_END_CREDENTIAL, leaves),
+            or credential_file,
             "injection_indicator": bool(_INJECTION_PATTERNS.search(scan_text)),
             "destructive_command_indicator": bool(_DESTRUCTIVE_COMMAND_PATTERNS.search(scan_text))
-            or _any_value(_VALUE_DESTRUCTIVE, leaves),
+            or destructive_sql,
             "is_egress_call": egress_domain is not None,
             "args_truncated": len(args_full) > _MAX_SCAN_CHARS,
         }}

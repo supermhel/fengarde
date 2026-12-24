@@ -986,6 +986,14 @@ def table_gaps(page: str, security: str) -> list[str]:
     if "last {} days and are re-issued on a start within {} days of".format(*days) \
             not in rows["OpenSearch TLS (HTTP and transport)"][3]:
         gaps.append(f"certificate lifetime: the script says {days}")
+    must_enrol = cos._env(hard, "ws3-indexer").get("FENGARDE_REQUIRE_ADMIN_MFA") == "true"
+    if must_enrol != ("TOTP is required for admins (`FENGARDE_REQUIRE_ADMIN_MFA`)" in rows["Console login (C1)"][3]):
+        gaps.append(f"TOTP: required is {must_enrol} in the files")
+    for surface, name in (("OpenSearch Dashboards", "OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD"),
+                          ("Sender ids on the bus (ADR-012 S2)", "FENGARDE_SENDER_AUTH_KEY")):
+        length = hardened_env.SECRETS[name][0]
+        if f"`{name}`" not in rows[surface][3] or re.findall(r"(\d+) random characters", rows[surface][3]) != [str(length)]:
+            gaps.append(f"{surface}: {name} has {length} characters")
     roles = (ROOT / "infra" / "opensearch" / "hardened-entrypoint.sh").read_text(encoding="utf-8")
     patterns = re.findall(r'"([^"]+)"', re.search(r"index_patterns: \[(.*)\]", roles)[1])  # type: ignore[index]
     if f"read/write on {', '.join(f'`{p}`' for p in patterns)} only" not in rows["OpenSearch security plugin"][3]:
@@ -998,6 +1006,9 @@ def test_table_of_surfaces() -> None:
     security = (ROOT / "SECURITY.md").read_text(encoding="utf-8")
     check(table_gaps(page, security) == [], f"docs/guides/hardened-profile.md: {table_gaps(page, security)}")
     for old, new in (("all nine gated", "all eight gated"), ("last 825 days", "last 365 days"), ("`seal-*` only;", "only;"),
+                     ("TOTP is required for admins", "TOTP is optional for admins"),
+                     ("(48 random characters from", "(32 random characters from"),
+                     ("48 random characters, letter", "64 random characters, letter"),
                      ("| 7 | Triage API", "| 6 | Triage API"), ("Prometheus `127.0.0.1:9090`", "Prometheus"),
                      ("| off | required (`REDIS_PASSWORD`)", "| off | unchanged (`REDIS_PASSWORD`)"),
                      ("| Webhooks | none configured | unchanged", "| Webhooks | none configured | closed")):

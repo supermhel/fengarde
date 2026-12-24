@@ -121,6 +121,9 @@ class Tcp(t.SyslogTCPServer):
         d = kw["dispatcher"]
         print("SEEN", kw["max_frame_bytes"], kw["max_connections"], kw["max_connections_per_peer"], kw["idle_timeout_s"],
               kw["max_events_per_sec"], kw["framing"], kw["host"], kw["port"], kw["spool"], d is None, flush=True)
+        super().__init__(bus, **{**kw, "host": "127.0.0.1", "port": 0})
+        used = self.dispatcher
+        print("USED", used._buckets._rate, used._spool and used._spool.path.name, flush=True)
         os._exit(0)
 t.SyslogTCPServer = main.SyslogTCPServer = Tcp
 class Udp(u.SyslogUDPServer):
@@ -140,8 +143,20 @@ main.main()
         want = ["UDP 2000", f"SEEN 65536 64 16 30 2000 newline 127.0.0.1 5515 None {alone}"]
         check([re.sub(r"\b(30|2000)\.0\b", r"\1", x) for x in seen] == want,
               f"defaults of the TCP listener (alone: {alone}): {seen}, want {want}")
-    guide = (HERE.parents[1] / "docs" / "guides" / "syslog-tcp.md").read_text(encoding="utf-8")
-    for text in ("`SYSLOG_TCP_MAX_FRAME_BYTES` (65536)", "`SYSLOG_TCP_MAX_CONN_PER_PEER` (16)", "default 2000/s per source",
+        # which of the two rate and spool variables count, with all four set
+        with tempfile.TemporaryDirectory() as td:
+            both = {"SYSLOG_MAX_EVENTS_PER_SEC": "111", "SYSLOG_TCP_MAX_EVENTS_PER_SEC": "222",
+                    "SYSLOG_SPOOL_PATH": str(Path(td) / "udp"), "SYSLOG_TCP_SPOOL_PATH": str(Path(td) / "tcp")}
+            out = subprocess.run([sys.executable, "-c", code.replace("ALONE", str(alone))], env={**env, **both}, cwd=HERE,
+                                 timeout=60, capture_output=True, text=True).stdout.splitlines()
+        used = [x for x in out if x.startswith("USED")]
+        check(used == ["USED 222.0 tcp" if alone else "USED 111.0 udp"], f"rate and spool in use (alone: {alone}): {used}")
+    guide = " ".join((HERE.parents[1] / "docs" / "guides" / "syslog-tcp.md").read_text(encoding="utf-8").split())
+    for text in ("one spool (`SYSLOG_SPOOL_PATH`, drained by the UDP loop); `SYSLOG_TCP_SPOOL_PATH` and "
+                 "`SYSLOG_TCP_MAX_EVENTS_PER_SEC` apply only when TCP runs alone.",
+                 "`SYSLOG_MAX_EVENTS_PER_SEC`, or `SYSLOG_TCP_MAX_EVENTS_PER_SEC` when TCP runs alone)",
+                 "(`SYSLOG_SPOOL_PATH`, or `SYSLOG_TCP_SPOOL_PATH` when TCP runs alone); without one, or when it is full, dropped",
+                 "`SYSLOG_TCP_MAX_FRAME_BYTES` (65536)", "`SYSLOG_TCP_MAX_CONN_PER_PEER` (16)", "default 2000/s per source",
                  "| `SYSLOG_TCP_MAX_CONNECTIONS` | `64` |", "| `SYSLOG_TCP_IDLE_TIMEOUT_S` | `30` |"):
         check(text in guide, f"docs/guides/syslog-tcp.md no longer says {text!r}")
 
