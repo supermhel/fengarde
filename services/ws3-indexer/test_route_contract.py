@@ -13,8 +13,12 @@ What the reader does not know is an error, not a gap it passes over:
   - outside the dispatcher, any read of the request path (HANDLER_MODULES), e.g. in `_check_auth`;
   - on the assembled class, a `do_*` method that the reader did not read, however it got there
     (`do_DELETE = do_POST`, a base class, setattr), and a replaced request loop of http.server.
-This covers the ways a route is normally written, not every possible one: code that hides the path from
-a reader of the source (`getattr(self, name)`, a module not in HANDLER_MODULES) is not found.
+This covers the ways a route is normally written, not every possible one. Not found:
+  - code that hides the path from a reader of the source (`getattr(self, name)`, a module not in
+    HANDLER_MODULES);
+  - a path helper that accepts more than its arguments say. The reader takes the arguments of
+    `_id_from_path` and `_alert_id_from_path` at their word, so widening `_id_from_path` to a second
+    prefix would serve, for example, `/cases/{id}` unnoticed.
 
 Then every contract operation is sent to the assembled handler in memory (no socket; connect and
 bind raise). It must be routed bare and under /api/v1, without a crash (500), and `x-rbac-only: true`
