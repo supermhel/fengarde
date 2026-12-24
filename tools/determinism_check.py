@@ -2,8 +2,10 @@
 
 Two separate processes run ``eval/adversarial/adversary_c.py`` with the same seed. They get
 different ``PYTHONHASHSEED`` values, and the second grades the cases in reverse order, so a grade
-that depends on what was graded ahead of it shows up. The two outputs must be equal field for
-field. The LLM mode is stochastic and is not compared.
+that depends on what was graded ahead of it shows up. Compared field for field, per case: the grading
+summary, and the raw data behind it (the fired detections, every alert with its OCSF event, and every
+incident the correlator emitted), with list order. No field is left out. The LLM mode is stochastic and
+is not compared.
 
 This file is under tools/ on purpose: eval/adversarial/*.py is an input of the ratchet fingerprint.
 
@@ -24,11 +26,58 @@ ADVERSARIAL = Path(__file__).resolve().parents[1] / "eval" / "adversarial"
 RUNS = (("1", "forward"), ("2", "reverse"))
 
 
+def _snapshot(value: Any) -> Any:
+    """A JSON copy taken at once, so later mutation of the object cannot change what is compared."""
+    return json.loads(json.dumps(value, default=lambda o: sorted(o, key=repr) if isinstance(o, (set, frozenset))
+                                 else repr(o)))
+
+
+def _capture(adversary: Any) -> None:
+    """Make every graded case carry the raw detections, alerts and incidents it was graded from."""
+    import report
+
+    raw: dict[str, list] = {}
+
+    def spy(owner: Any, name: str, kind: str) -> None:
+        real = getattr(owner, name)
+
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            out = real(*args, **kwargs)
+            raw[kind].append(_snapshot(out))
+            return out
+
+        setattr(owner, name, wrapper)
+
+    spy(report, "_real_detection", "detections")
+    spy(report, "_build_chain_alerts", "alerts")
+    load_ws8 = report._ensure_ws8      # loaded late on purpose (module-name trap in report.py)
+    wrapped: list = []
+
+    def ensure_ws8() -> Any:
+        ws8 = load_ws8()
+        if not wrapped:
+            spy(ws8.Correlator, "ingest_alert", "incidents")
+            wrapped.append(ws8)
+        return ws8
+
+    report._ensure_ws8 = ensure_ws8
+    grade = adversary._grade_composition
+
+    def graded(*args: Any, **kwargs: Any) -> dict:
+        raw.update(detections=[], alerts=[], incidents=[])
+        row = grade(*args, **kwargs)
+        return {**row, "raw": dict(raw)}
+
+    adversary._grade_composition = graded
+
+
 def run_one(order: str, seed: int, out: Path, adversary_dir: Path) -> None:
     """One run of the stub in this process. The cases are listed in the same order both times."""
     sys.path.insert(0, str(adversary_dir))
     import adversary_c
 
+    if hasattr(adversary_c, "_grade_composition"):
+        _capture(adversary_c)
     draw = adversary_c._stub_compositions
     if order == "reverse":
         adversary_c._stub_compositions = lambda *a, **k: draw(*a, **k)[::-1]
@@ -71,7 +120,12 @@ def check(seed: int = 7, adversary_dir: Path = ADVERSARIAL) -> tuple[int, list[s
             if done.returncode != 0 or not out.is_file():
                 raise RuntimeError(f"run {hash_seed} failed (exit {done.returncode}): {done.stderr[-800:]}")
             docs.append(json.loads(out.read_text(encoding="utf-8")))
-    return len(docs[0].get("cases") or []), differences(docs[0], docs[1])
+    cases = docs[0].get("cases") or []
+    if adversary_dir.resolve() == ADVERSARIAL:
+        for kind in ("detections", "alerts", "incidents"):
+            if cases and not any(out for case in cases for out in case.get("raw", {}).get(kind, [])):
+                raise RuntimeError(f"no raw {kind[:-1]} was captured in any case, so none was compared")
+    return len(cases), differences(docs[0], docs[1])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -93,7 +147,7 @@ def main(argv: list[str] | None = None) -> int:
         print("[FAIL] determinism: the runs produced no case, so nothing was compared")
         return 1
     if diffs:
-        for line in diffs:
+        for line in diffs[:100]:
             print(f"[FAIL] determinism: {line}")
         print(f"[FAIL] determinism: {len(diffs)} difference(s) between two runs with seed {args.seed}")
         return 1

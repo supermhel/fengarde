@@ -168,7 +168,9 @@ jobs:
       # ---- WP-0.2-B: rule health ------------------------------------------
       # Every loaded rule is replayed with real parser output through WS-4's
       # Detector.process; any rule_never_fired:<id> turns the job red and is
-      # printed. No repository variable and no running daemon needed. Last, so
+      # printed. No repository variable and no running daemon needed. Runs even
+      # when an earlier step failed. Last, so
       # a dead rule does not stop the artifacts above from being uploaded.
       - name: WP-0.2-B -- rule health (every loaded rule can still fire)
+        if: ${{ !cancelled() }}
         run: python tools/rule_health_check.py

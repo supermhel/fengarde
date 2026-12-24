@@ -73,6 +73,8 @@ jobs:
 
       # Two runs of the seeded stub (no LLM), different hash seeds and grading
       # order, compared field for field. Red here means the harness is not
-      # deterministic; it is not a grade. Last, so the artifact is still uploaded.
+      # deterministic; it is not a grade. Runs even when an earlier step failed.
+      # Last, so the artifact is still uploaded.
       - name: Check Layer C stub determinism
+        if: ${{ !cancelled() }}
         run: python tools/determinism_check.py

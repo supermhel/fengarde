@@ -107,12 +107,19 @@ Neither workflow is a required check: a red run is a finding under the policy ab
 
 - **Rule health** (`nightly-eval.yml`, `tools/rule_health_check.py`): every rule WS-4 loads, default-off rules
   included, is replayed with real parser output through `Detector.process`. A companion rule is replayed without
-  its sibling, which would otherwise suppress it. A rule that never fires turns the job red and is printed as
-  `rule_never_fired:<id>`. It proves a rule can fire on its own fixture shape, not on real attack traffic, and it
-  does not scrape a running daemon's `/metrics/prom`.
+  its sibling, which would otherwise suppress it. A distinct-count rule only gets events in which the parser's own
+  output carries its `distinct_field`. A rule that never fires turns the job red and is printed as
+  `rule_never_fired:<id>`. It does not scrape a running daemon's `/metrics/prom`, and it does not see:
+  - a threshold or window that real traffic never reaches: the replay sends exactly as many events as the rule asks
+    for, packed inside its window;
+  - a fault in event times: the replay rewrites them;
+  - a parser change behind a hand-written or derived fixture (`tools/check_rule_producers.py` has some), or what
+    real attack traffic looks like. The distinct values are made up.
 - **Determinism** (`nightly-adversary.yml`, `tools/determinism_check.py`): the seeded Layer C stub runs twice, with
-  different `PYTHONHASHSEED` values and the second grading in reverse order. Any differing field turns the job red
-  and is named. It covers the four cases of seed 7, not LLM mode, and not every input order.
+  different `PYTHONHASHSEED` values and the second grading in reverse order. Compared are the grades and the raw
+  detections, alerts, events and incidents behind them, with no field left out. Any difference turns the job red
+  and is named. It covers the four cases of seed 7, not LLM mode, not every input order, and not two different
+  days or machines.
 - **Corpus versions**: `eval/detection_accuracy/corpus_manifest.json` pins each third-party corpus to a full commit
   id. `fetch_corpora.py` fails on a missing pin and on a checkout that is not the pinned commit. To move a pin on,
   change it there and publish the new numbers in the same change.

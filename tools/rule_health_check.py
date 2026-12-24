@@ -3,8 +3,11 @@
 Every rule the WS-4 Detector loads (default-off rules opted in) is replayed with real parser output
 through ``Detector.process``, so the ``class_uid`` buckets and companion suppression are exercised too.
 ``eval/attack/fire_check.py`` calls ``Rule.evaluate`` directly and covers only MITRE-tagged rules; its
-fixtures and replay are reused here. The verdict is read from the same ``rule_never_fired:<id>`` series
-the daemon serves on /metrics/prom. No threshold: one rule that never fires is a failure.
+fixtures and replay are reused here. That replay writes the ``distinct_field`` value into the events
+itself, so a distinct-count rule is only given events in which the parser's own output already carries
+the field: a misspelled or no-longer-parsed field leaves it without any. The verdict is read from the
+same ``rule_never_fired:<id>`` series the daemon serves on /metrics/prom. No threshold: one rule that
+never fires is a failure.
 
 It proves a rule can fire on its own fixture shape, not that it fires on real attack traffic.
 
@@ -20,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "eval" / "attack"))
 
 import fire_check  # noqa: E402  (also puts services/ and ws4-detection on sys.path)
+from engine import get_path  # noqa: E402
 from main import Detector  # noqa: E402
 from shared.window import DequeWindowCounter  # noqa: E402
 
@@ -56,8 +60,11 @@ def check(rules_dir: Path | None = None) -> tuple[int, list[str]]:
         if rule.companion_of:
             detector._by_class_uid = {uid: [r for r in bucket if r.id != rule.companion_of]
                                       for uid, bucket in buckets.items()}
+        usable = events
+        if rule.distinct_field:
+            usable = [e for e in events if get_path(e, rule.distinct_field) is not None]
         # Same call as fire_check.main: distinct-count rules get one made-up value per repetition.
-        if fire_check._try_fire(_ThroughDetector(detector, rule), events)[0]:
+        if fire_check._try_fire(_ThroughDetector(detector, rule), usable)[0]:
             detector.record_fire(rule.id)
         detector._by_class_uid = buckets
     prefix = "rule_never_fired:"
