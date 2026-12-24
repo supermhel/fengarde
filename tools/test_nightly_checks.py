@@ -358,7 +358,12 @@ def test_workflows() -> None:
         return yaml.safe_load((ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8"))
 
     for workflow, command in (("nightly-eval.yml", "python tools/rule_health_check.py"),
-                              ("nightly-adversary.yml", "python tools/determinism_check.py")):
+                              ("nightly-adversary.yml", "python tools/determinism_check.py"),
+                              ("nightly-sealer.yml",
+                               "python services/ws10-sealer/test_copy_run.py --part random --runs 600 --seed today"),
+                              ("nightly-sealer.yml", "python services/ws10-sealer/test_copy_run.py --part crashes --every"),
+                              ("nightly-sealer.yml",
+                               "python services/ws10-sealer/test_copy_command.py --only crashes --every")):
         doc = load(workflow)
         check(f"{workflow} runs `{command}` every night and can fail on it",
               not workflow_problems(doc, command), str(workflow_problems(doc, command)))

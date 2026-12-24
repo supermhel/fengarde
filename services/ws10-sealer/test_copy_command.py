@@ -11,9 +11,10 @@
   4. Each command stopped, or failed, at every call, in both places, with kill and
      power cut, also with one drive ahead of the other: a start after it opens
      nothing that lacks what the copy has, and the same command again ends well.
+     The gate tries one way at each call, `--every` (nightly-sealer.yml) all of them.
   5. The options, exit codes, messages and `/health` of `main.py`.
 
-Run: python services/ws10-sealer/test_copy_command.py [--every]
+Run: python services/ws10-sealer/test_copy_command.py [--only NAME] [--every]
 """
 from __future__ import annotations
 
@@ -356,9 +357,10 @@ def crash_everywhere(tmp: Path, name: str, build: Callable[[Path], tuple[Path, P
     n = 0
     for at, (call, path) in enumerate(calls, 1):
         in_copy = str(copy) in path
-        cuts = [(c, half) for c in CUTS for half in ((False, True) if call.startswith("write") else (False,))] if every else [
-            ("power cut", call.startswith("write")), (list(CUTS)[at % len(CUTS)], False)]
-        for how, half in [*cuts, ("an error", False)]:
+        cuts = [(c, half) for c in CUTS for half in ((False, True) if call.startswith("write") else (False,))]
+        if not every:                            # the gate: a power cut at every second call, something else at the others
+            cuts = [("power cut", call.startswith("write"))] if at % 2 else [(list(CUTS)[at // 2 % len(CUTS)], False)]
+        for how, half in [*cuts, *([("an error", False)] if every or at % 2 == 0 else [])]:
             n += 1
             root, copy = case(at * 100 + n)
             who = f"{name}, {how} at call {at} ({call}, the {'copy' if in_copy else 'store'})"

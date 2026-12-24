@@ -15,16 +15,19 @@ crashes (ADR-013 Amendment 4, A2 and A8).
      each batch or tenant, and nothing else waits for it. One that is slow costs a
      batch 2 s, however many tenants it has, and that shows.
   4. `seq` starts again below, at and above that of the copy.
-  5. Random runs against a model that knows only what each place was given
-     (--runs N; the gate runs `RUNS`): a start opens exactly the stores that hold
-     all that the copy names, and a refused one changes nothing.
+  5. Random runs against a model that knows only what each place was given: a start
+     opens exactly the stores that hold all that the copy names, and a refused one
+     changes nothing.
   6. A known limit, pinned: what was acknowledged while the copy was behind has no
      second copy.
 
-`--part crashes|random` runs 1, or 2 to 6 (two processes in the gate). `--every`
-tries every way to stop at every call.
+`--part crashes|failures|random` runs 1, or 2 to 4 and 6, or 5. The gate runs the
+first two, with a thinned 1: one way to stop at every call to the copy, and at every
+second one to the store. `.github/workflows/nightly-sealer.yml` runs 1 with
+`--every`, which tries every way at every call, and 5 with more `--runs N` and
+another `--seed N` each night (`today`: the date in UTC, which it prints).
 
-Run: python services/ws10-sealer/test_copy_run.py [--part crashes|random] [--runs N] [--every]
+Run: python services/ws10-sealer/test_copy_run.py [--part crashes|failures|random] [--every] [--runs N] [--seed N|today]
 """
 from __future__ import annotations
 
@@ -105,17 +108,20 @@ CUTS: dict[str, tuple[tuple[str, str], tuple[str, str]] | None] = {
     "power cut, zeros": (("kept", "zeros"), ("kept", "zeros"))}
 
 
-def cuts_for(at: int, call: str, in_copy: bool, every: bool) -> list[tuple[str, bool]]:
-    """What to do at a call: (how it ends, whether half of the write was done)."""
+def cuts_for(at: int, call: str, in_copy: bool, every: bool, turn: int = 0) -> list[tuple[str, bool]]:
+    """What to do at a call: (how it ends, whether half of the write was done). `turn`
+    is the number of the step, so that the same call of another step gets another."""
     if every:
         return [(c, half) for c in CUTS for half in ((False, True) if call.startswith("write") else (False,))]
-    if not in_copy:                              # `test_tail_crash.py` has these without a copy; here they take turns
-        return [(list(CUTS)[at % len(CUTS)], call.startswith("write"))]
+    if not in_copy:                              # `test_tail_crash.py` has all of these without a copy
+        return [(list(CUTS)[(at // 2 + turn) % len(CUTS)], call.startswith("write"))] if (at + turn) % 2 else []
     if call.startswith("write"):
-        return [("power cut, half on disk", True), ("killed", True), ("power cut, the copy's drive kept everything", False)]
-    if call.startswith("fsync ") and call != "fsync the directory":
-        return [("power cut", False), ("killed", False), ("power cut, zeros", False)]
-    return [("power cut", False), ("power cut, the store's drive kept everything", False), ("killed", False)]
+        ways = [("power cut, half on disk", True), ("killed", True), ("power cut, the copy's drive kept everything", False)]
+    elif call.startswith("fsync ") and call != "fsync the directory":
+        ways = [("power cut", False), ("killed", False), ("power cut, zeros", False)]
+    else:
+        ways = [("power cut", False), ("power cut, the store's drive kept everything", False), ("killed", False)]
+    return [ways[(at + turn) % len(ways)]]
 
 
 def after_a_crash(w: World, who: str, disk: FaultDisk) -> None:
@@ -161,7 +167,7 @@ def one_crash(case: Callable[..., World], started: bool, step: Callable[[World],
 
 def test_crashes(tmp: Path, every: bool) -> None:
     n = Counter[str]()
-    for name, base, step, left in STEPS:
+    for turn, (name, base, step, left) in enumerate(STEPS):
         case = prepare(tmp, name, base, left, copied=True)
         started = step is not crash.restart
         do = step if started else World.start
@@ -169,7 +175,7 @@ def test_crashes(tmp: Path, every: bool) -> None:
         check(any(c for _, c in calls) or left == "" and name == "start", f"{name}: writes to the copy ({calls})")
         n[name] += 1
         for at, (call, in_copy) in enumerate(calls, 1):
-            for cut, half in cuts_for(at, call, in_copy, every):
+            for cut, half in cuts_for(at, call, in_copy, every, turn):
                 where = "the copy" if in_copy else "the store"
                 reached, _ = one_crash(case, started, do, f"{name}, {cut} at call {at} ({call}, {where})", at, half, cut)
                 check(reached, f"{name}: call {at} ({call}) is reached")
@@ -216,7 +222,7 @@ def test_errors(tmp: Path, every: bool) -> None:
         for at, (call, in_copy) in enumerate(calls, 1):
             if not in_copy:
                 continue
-            for more in (set(), {at + 1}, {at + 2}) if every else (set(), {at + 1 + at % 2}):
+            for more in (set(), {at + 1}, {at + 2}) if every else (({at + 1 + at // 2 % 2}, set())[at % 2],):
                 who = f"{name}, an error at call {at} ({call}, the copy){' and one more' if more else ''}"
                 disk = FaultDisk()
                 w = case(disk)
@@ -698,13 +704,11 @@ def state(service: svc.SealerService, names: dict[bytes, str]) -> tuple[tuple[st
     return (tuple(names[h] for h in log.log.leaf_hashes(0, log.size)), tuple(c["tree_size"] for c in log.checkpoints))
 
 
-def test_random(tmp: Path, runs: int, seconds: float) -> None:
-    rng = random.Random(20261224)
+def test_random(tmp: Path, runs: int, seed: int) -> None:
+    print(f"  random: --runs {runs} --seed {seed}")
+    rng = random.Random(seed)
     n = Counter[str]()
-    began = time.perf_counter()
     for run in range(runs):
-        if time.perf_counter() - began > seconds:
-            break
         n["runs"] += 1
         trace: list[str] = []
         root, copy = new_pair(tmp, f"run-{run}")
@@ -821,16 +825,22 @@ def test_behind_limit(tmp: Path) -> None:
 def main() -> int:
     part = sys.argv[sys.argv.index("--part") + 1] if "--part" in sys.argv else ""
     runs = int(sys.argv[sys.argv.index("--runs") + 1]) if "--runs" in sys.argv else RUNS
+    seed = sys.argv[sys.argv.index("--seed") + 1] if "--seed" in sys.argv else "20261224"
+    if seed == "today":
+        seed = time.strftime("%Y%m%d", time.gmtime())
     every = "--every" in sys.argv
     Logger.error = Logger.warn = Logger.info = lambda *a, **kw: None     # type: ignore[method-assign,assignment]
     tests: list[tuple[str, str, Callable[[Path], None]]] = [
         ("crashes", "crashes", lambda p: test_crashes(p, every)), ("crashes", "errors", lambda p: test_errors(p, every)),
-        ("random", "store first", test_store_first), ("random", "trouble", test_trouble), ("random", "exchanged", test_exchanged),
-        ("random", "unmounted", test_unmounted_between), ("random", "link", test_link),
-        ("random", "log lines", test_log_lines),
-        ("random", "thread", test_thread), ("random", "batch limit", test_batch_limit),
-        ("random", "seq again", test_seq_again), ("random", "limit", test_behind_limit),
-        ("random", "random", lambda p: test_random(p, runs, 1e9 if "--runs" in sys.argv else 60))]
+        ("failures", "store first", test_store_first),
+        ("failures", "trouble", test_trouble), ("failures", "exchanged", test_exchanged),
+        ("failures", "unmounted", test_unmounted_between), ("failures", "link", test_link),
+        ("failures", "log lines", test_log_lines),
+        ("failures", "thread", test_thread), ("failures", "batch limit", test_batch_limit),
+        ("failures", "seq again", test_seq_again), ("failures", "limit", test_behind_limit),
+        ("random", "random", lambda p: test_random(p, runs, int(seed)))]
+    if part and part not in {belongs for belongs, _, _ in tests}:
+        raise SystemExit(f"unknown --part {part}")
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else ""
     with temp_store() as tmp:
         for i, (belongs, name, test) in enumerate(tests):
