@@ -200,8 +200,14 @@ def service_rights(s: Service) -> str:
     return " ".join(["+" + c for c in sorted(s.without_key())] + selectors)
 
 
+# Switched off, so nobody can log in as it and a connection without a login may do nothing. It keeps its rights all the
+# same: Redis replays its append-only file as `default`, and drops each transaction that user may not run. Without them
+# every restart would lose the window counters, the sessions and the consumer groups' places (seen live 2026-12-25).
+DEFAULT = "user default off resetpass ~* &* +@all"
+
+
 def render_users() -> str:
-    lines = ["user default off resetpass resetkeys resetchannels -@all", _line(*ADMIN, ALL), _line(*HEALTH, "+ping")]
+    lines = [DEFAULT, _line(*ADMIN, ALL), _line(*HEALTH, "+ping")]
     lines += [_line(s.user, s.secret, service_rights(s)) for s in SERVICES]
     ha = [_line(*REPLICA, REPLICA_RIGHTS), _line(*SENTINEL, SENTINEL_RIGHTS)]
     return HEADER + "\n".join(lines) + "\n# only for infra/docker-compose.ha.yml\n" + "\n".join(

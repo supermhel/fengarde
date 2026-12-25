@@ -3,7 +3,9 @@
 Redis is the message bus between the services. When a Redis password is set, every service logs in as **its own user with
 its own password**, and that user may touch only the streams, key prefixes and commands the service needs. Whoever takes
 over one service can then no longer read every topic or write to every topic. The `default` user, which Redis gives to
-everybody who sends only a password, is switched off.
+everybody who sends only a password, is switched off: nobody can log in as it, and a connection without a login may do
+nothing. (Its rights are still listed in the user file. Redis replays its append-only file as `default` at a restart and
+would drop writes that user may not make.)
 
 This holds in every profile that sets a Redis password: the base files with `REDIS_PASSWORD`, homelab, hardened and HA.
 **Without `REDIS_PASSWORD` (the plain quick start) nothing changes**: Redis runs without a login, on loopback.
@@ -89,7 +91,7 @@ old password, are refused the login, wait and try again; a refused login or a mi
 message, so nothing goes to the dead letters for it. Syslog over UDP that arrives while `ws1-collectors` restarts is lost, as
 at every restart.
 
-**If you update without the first step:** Compose stops with a message that names the missing variable and the command above.
+**If you update without the first step:** Compose stops with a message for each missing variable and the command above.
 It says so before it changes a container, so the old stack keeps running.
 
 ```text

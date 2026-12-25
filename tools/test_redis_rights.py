@@ -320,12 +320,13 @@ def test_generated_files() -> None:
     check(rr.USERS_FILE.read_text(encoding="utf-8") == rr.render_users()
           and rr.SENTINEL_FILE.read_text(encoding="utf-8") == rr.render_sentinel(),
           "infra/*.acl do not match tools/redis_rights.py: run it with --write")
+    check(rr.DEFAULT + "\n" in rr.render_users(), "default must keep its rights while off: see redis_rights.DEFAULT")
     guide = (ROOT / "docs/guides/redis-users.md").read_text(encoding="utf-8")
     check(rr.table() in guide, "docs/guides/redis-users.md: the table is out of date (python tools/redis_rights.py --table)")
     for text in (rr.render_users(), rr.render_sentinel()):
-        check("user default off" in text and "nopass" not in text, "the default user must be off, no user without password")
+        check("user default off resetpass " in text and "nopass" not in text, "default must be off, nobody without password")
         for line in text.splitlines():
-            if line.startswith(("user ", "ha user ")) and " admin " not in line:
+            if line.startswith(("user ", "ha user ")) and not line.startswith(("user admin ", "user default off ")):
                 check("~*" not in line and "+@" not in line and "allkeys" not in line, f"too wide: {line[:60]}")
 
 

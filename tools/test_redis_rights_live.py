@@ -9,7 +9,8 @@
 2. Each user tries each command of the table on each stream and key prefix: refused exactly where the table has no
    right. So do the commands nobody but the operator has (FLUSHALL, CONFIG, ACL, KEYS, DEL on a stream ...).
 3. The real client code (shared/bus.py, window.py, sessions.py, track_state.py) does its work with each user.
-4. What the rights do not stop, on purpose here so that the guide stays true: whoever may write to a stream can also
+4. A restart loses nothing: Redis replays its append-only file with the rights of the user `default`.
+5. What the rights do not stop, on purpose here so that the guide stays true: whoever may write to a stream can also
    empty it with XADD ... MAXLEN, and whoever may read a stream may do so in the name of another group.
 
 With --compose only (2) runs, and there the allowed commands are asked for with ACL DRYRUN, so that nothing is written
@@ -108,7 +109,8 @@ def test_refusals() -> None:
 
 
 @contextlib.contextmanager
-def server(env: dict[str, str]) -> Iterator[int]:
+def server(env: dict[str, str], data: Path | None = None) -> Iterator[int]:
+    """A redis-server with the user file; with ``data`` it keeps an append-only file there, as the compose files do."""
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         r = render(folder, env, "ha")
@@ -116,12 +118,16 @@ def server(env: dict[str, str]) -> Iterator[int]:
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
-        proc = subprocess.Popen(["redis-server", "--port", str(port), "--bind", "127.0.0.1", "--dir", tmp, "--save", "",
+        proc = subprocess.Popen(["redis-server", "--port", str(port), "--bind", "127.0.0.1", "--dir", str(data or tmp), "--save", "",
+                                 "--appendonly", "yes" if data else "no",
                                  "--aclfile", str(folder / "users.acl")], stdout=subprocess.PIPE, text=True)
         try:
             for _ in range(100):
-                with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", port), 0.2):
-                    break
+                with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", port), 0.2) as s:
+                    s.settimeout(5)
+                    s.sendall(b"PING\r\n")
+                    if not s.recv(64).startswith(b"-LOADING"):
+                        break
                 if proc.poll() is not None:
                     raise AssertionError("redis-server refused the user file: " + (proc.stdout.read() if proc.stdout else ""))
                 time.sleep(0.05)
@@ -265,6 +271,50 @@ def exercise_sessions(store) -> None:
     store.count(), store.invalidate_user("u"), store.invalidate(token)
 
 
+def survives_a_restart(env: dict[str, str]) -> None:
+    """Redis replays its append-only file as the user `default` and checks that user's rights for every transaction. If
+    `default` had no rights, a restart would silently drop them: the window counters, the sessions, the groups' places."""
+    import redis
+
+    def contents(port: int) -> dict[str, object]:
+        r = redis.Redis(host="127.0.0.1", port=port, username="admin", password=env["REDIS_PASSWORD"], decode_responses=True)
+        out: dict[str, object] = {}
+        for key in r.scan_iter(count=1000):
+            kind = r.type(key)
+            out[key] = (r.xrange(key), [(g["name"], g["last-delivered-id"], g["pending"]) for g in r.xinfo_groups(key)]
+                        ) if kind == "stream" else r.zrange(key, 0, -1, withscores=True) if kind == "zset" else \
+                r.hgetall(key) if kind == "hash" else sorted(r.smembers(key)) if kind == "set" else r.get(key)
+        return out
+
+    from shared.bus import _RedisBus
+    from shared.window import RedisWindowCounter
+    from track_state import RedisTrackState
+    with tempfile.TemporaryDirectory() as tmp:
+        with server(env, Path(tmp)) as port:
+            def url(user: str) -> str:
+                return f"redis://{user}:{env[dict(rr.USERS)[user]]}@127.0.0.1:{port}/0"
+            now = int(time.time() * 1000)
+            for i in range(20):
+                _RedisBus(url("ws2-normalization")).produce("normalized.events", key="k", payload={"n": i})
+            bus = _RedisBus(url("ws4-detection"))
+            got = list(bus.consume("normalized.events", group="cg-detect", block_ms=1))
+            bus.ack_batch(got[:15], "cg-detect")
+            RedisWindowCounter(redis.Redis.from_url(url("ws4-detection"), decode_responses=True)).hit("a", now, 600000, "m")
+            track = RedisTrackState(redis.Redis.from_url(url("ws8-correlation"), decode_responses=True), ttl_s=600)
+            track.record("k", "a", {"tactic": "TA0001", "time": 1}, 1)
+            track.claim_incident("inc-1"), track.bind_incident_id("k", "inc-1")
+            os.environ["REDIS_URL"] = url("ws3-indexer")
+            from shared.sessions import RedisSessionStore
+            RedisSessionStore(ttl_s=600).create("u", "admin", "default")
+            before = contents(port)
+        with server(env, Path(tmp)) as port:
+            after = contents(port)
+    kinds = {k.split(":")[0] for k in before}
+    check(kinds == {"normalized.events", "ws4", "ws8", "fengarde"}, f"the test wrote only {sorted(kinds)}")
+    check(before == after, "a restart lost or changed: "
+          + ", ".join(sorted(k.split(":")[0] for k in before.keys() | after.keys() if before.get(k) != after.get(k))))
+
+
 def what_stays_open(port: int, env: dict[str, str]) -> None:
     import redis
     print("\nWho can push older entries out of a stream by adding one with a length limit (not stopped by a right):")
@@ -323,6 +373,7 @@ def local(matrix: bool) -> int:
     with server(env) as port:
         real_clients(port, env)
         what_stays_open(port, env)
+    survives_a_restart(env)
     return report()
 
 
