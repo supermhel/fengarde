@@ -457,8 +457,8 @@ def swept_doc_count_reworded_fails():
 def changed_quote_on_other_page_fails():
     # a claim moved out of the README (performance summary, 2026-12-16) stays checked word for word on its page
     t = make_tree()
-    edit(t, "docs/guides/sizing.md", "it held 100 events/s for 12 minutes, in both runs",
-         "it held 900 events/s for 12 minutes, in both runs")
+    edit(t, "docs/guides/sizing.md", "it held 100 events/s for 12 minutes, in all three runs",
+         "it held 900 events/s for 12 minutes, in all three runs")
     code, out = run(claims.main, t, "--check")
     assert code == 1 and "(perf-live): quote no longer in docs/guides/sizing.md" in out, out
 
