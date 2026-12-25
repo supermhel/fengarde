@@ -13,4 +13,4 @@ The FAIL of `2026-12-11-live-checks-demo` was right for the old wording, "within
 
 | PR | On main now | Evidence | Level |
 |---|---|---|---|
-| none yet | With images built and the machine not overloaded: alarm in the console 42-61 s after the start on a quiet Windows laptop (5 of 5), about 21 s on a cloud machine (10 cold starts, one of 38 first starts 51 s). The first start also builds the images; one trial on the busy laptop took 453.7 s | recorded runs 2026-12-24 and 2026-12-25 | PROVEN (recorded runs, images prebuilt) |
+| none yet | With images built and the machine not overloaded: alarm on a console page opened once it exists 42-61 s after the start on a quiet Windows laptop (5 of 5), 20-22 s on a cloud machine (17 of 18; one start 51 s); on a page that was already open 47-68 s and 20-31 s. The first start also builds the images; one trial on the busy laptop took 453.7 s | recorded runs 2026-12-24 and 2026-12-25 | PROVEN (recorded runs, images prebuilt) |

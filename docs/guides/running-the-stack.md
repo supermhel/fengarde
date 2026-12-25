@@ -150,10 +150,14 @@ The `make test-live` list mirrors the Makefile; if it drifts, the Makefile wins.
 From the start of the demo to the alarm row in the console, in a real browser. Measured on commit `d5206c32`, with the
 images built beforehand and fresh volumes, on the two parts of `make demo`: the preflight, then `docker compose up -d`.
 
+The first time is for a console page opened once the alert exists. A page that is already open asks for new alerts every
+10 seconds, so it can show the alarm that much later.
+
 - **Quiet Windows laptop** (Intel i5-8365U, 15.3 GB): 42 to 61 s, 5 of 5 starts (four under 50 s, the first one
-  60.5 s).
-- **Shared cloud machine** (4 vCPU, 15.7 GiB): about 21 s; 10 cold starts took 20.6-21.3 s. One of 38 first starts took
-  51 s, and why is not known. 20 of the 38 read the alert in OpenSearch, not in the console.
+  60.5 s). On a page that was already open: 47 to 68 s.
+- **Shared cloud machine** (4 vCPU, 15.7 GiB): 20 to 22 s in 17 of 18 starts seen in a browser. On a page that was already
+  open: 20 to 31 s; 5 of the 10 cold starts took 29.4 to 30.1 s there. One start took 51 s, and why is not known. In 20
+  further starts only OpenSearch was read: the alert was there after 19 to 20 s.
 - **The same laptop, fully busy** (100 % CPU, 2 GB free): about 7.5 minutes, in one trial. 263 s of it was the preflight
   of that commit, which has since been made faster.
 

@@ -601,11 +601,11 @@ claims:
 
 - id: try-make-demo
   area: demo
-  claim: "`make demo`: the full live stack. With the images built and the machine not overloaded, a real brute-force alert was in the console 42 to 61 seconds after the start of the demo on a quiet Windows laptop and after about 21 seconds on a cloud machine."
-  state: "`make demo`, images built, not overloaded: alert in the console 42 to 61 seconds after the start on a laptop"
+  claim: "`make demo`: the full live stack. With the images built and the machine not overloaded, a real brute-force alert was on a console page opened once it existed 42 to 61 seconds after the start of the demo on a quiet Windows laptop and 20 to 22 seconds after it on a cloud machine; on a page that was already open it took 47 to 68 and 20 to 31 seconds. One of 18 starts on the cloud machine took 51 seconds."
+  state: "`make demo`, images built, not overloaded: alert in the console 42 to 68 seconds after the start on a laptop"
   source: README.md
   readme: "make demo"
-  quote: "With the images built and the machine not overloaded, a real brute-force alert was in the console 42 to 61 seconds after the start of the demo on a quiet Windows laptop and after about 21 seconds on a cloud machine"
+  quote: "With the images built and the machine not overloaded, a real brute-force alert was on a console page opened once it existed 42 to 61 seconds after the start of the demo on a quiet Windows laptop and 20 to 22 seconds after it on a cloud machine; on a page that was already open it took 47 to 68 and 20 to 31 seconds. One of 18 starts on the cloud machine took 51 seconds"
   status: PASS
   runs_in: manual
   evidence:
@@ -616,12 +616,17 @@ claims:
     - path: docs/reports/live-checks-2026-12-11.md
     - path: docs/reports/demo-start-pc-2026-12-25.md
     - path: docs/reports/demo-and-speed-2026-12-24-cloud.md
+    - path: tools/test_claim_guards.py
+      cmd: python tools/test_claim_guards.py
   note: >-
     PASS by the owner's decision of 2026-12-25 ("Exact text, then passed"): the README names the measured times and
-    their conditions, and the row is proven for exactly that sentence. Commit d5206c32, images built beforehand, preflight
-    then `docker compose up -d`: on the owner's quiet Windows laptop the alarm row was in a freshly opened console after
-    60.5, 48.3, 42.1, 44.1 and 47.5 s (docs/reports/demo-start-pc-2026-12-25.md); on a cloud machine after about 21 s in
-    10 cold starts, with one of 38 first starts at 51 s (docs/reports/demo-and-speed-2026-12-24-cloud.md). Outside the
+    their conditions, and the row is proven for exactly that sentence. A review of the same day found that the first
+    wording held only for a page opened after the alert existed; the sentence now says so and gives the times of a page
+    that was already open. Commit d5206c32, images built beforehand, preflight then `docker compose up -d`. Laptop, 5
+    starts: 60.5, 48.3, 42.1, 44.1 and 47.5 s on a page opened then, 67.9, 47.6, 49.7, 51.3 and 47.3 s on an open page
+    (docs/reports/demo-start-pc-2026-12-25.md). Cloud machine, 18 starts seen in a browser: 20.1 to 21.7 s and 19.7 to
+    30.6 s, one start 51.0 and 50.4 s (docs/reports/demo-and-speed-2026-12-24-cloud.md). An open page asks for new alerts
+    every 10 s, so it can be that much later. tools/test_claim_guards.py takes these ranges from the raw files again. Outside the
     sentence: the first start also builds the images (9 minutes on the laptop with base images present; on the cloud
     machine clone, downloads and build took under a minute), and on the busy laptop one trial on 2026-12-24 took 453.7 s. Not measured:
     a fresh clone on the laptop for this commit, a home connection, `make demo` as typed.
@@ -651,7 +656,7 @@ claims:
     The claim is about a person's start of the demo on their own machine, timed until the alarm is in the console. A CI
     runner is a different machine with its own layer cache, so a CI number could not stand for it. Path: repeat the timed
     starts per release (benchmark/raw/pc-2026-12-25-demo/run_series.py).
-  exit: "FAIL again if a recorded start with the images built on a quiet Windows laptop or a cloud machine that is not overloaded shows no alarm in the console or shows it later than 61 s, or if the README states a time without these conditions."
+  exit: "FAIL again if a recorded start with the images built on a quiet Windows laptop or a cloud machine that is not overloaded shows no alarm in the console, or shows it later than its limit and the sentence does not name that start, as it names the one of 51 s; or if the README states a time without these conditions. Limits: 1.5 times the median of the recorded starts of that machine on a page opened once the alert exists, so 71 s on the laptop (median 47.5 s) and 32 s on the cloud machine (21.1 s); 10 s more on a page that was already open, because it asks every 10 s, so 81 s and 42 s. The 1.5 is a choice: the slowest laptop start was 1.27 times the median, 17 of the 18 cloud starts at most 1.03 times, the known slow one 2.4 times."
 
 # --------------------------------------------------- What is real: pipeline/detection
 - id: cap-pipeline
@@ -3178,11 +3183,11 @@ claims:
 
 - id: testing-paths
   area: demo
-  claim: "What each way to try FENGARDE needs, takes and shows; for `make demo`, with the images built and the machine not overloaded, a brute-force alert in the console 42 to 61 seconds after the start of the demo on a quiet Windows laptop and about 21 seconds on a cloud machine."
+  claim: "What each way to try FENGARDE needs, takes and shows; for `make demo`, with the images built and the machine not overloaded, a brute-force alert on a console page opened once it exists 42 to 61 seconds after the start of the demo on a quiet Windows laptop and 20 to 22 seconds after it on a cloud machine, on a page that was already open 47 to 68 and 20 to 31 seconds (one of 18 starts on the cloud machine: 51 seconds)."
   source: docs/guides/testing.md
   anchor: "Path | Needs | Time | What it shows | What it does not show"
   table_rows: 5
-  quote: "with the images built and the machine not overloaded, a brute-force alert in the console 42 to 61 seconds after the start of the demo on a quiet Windows laptop and about 21 seconds on a cloud machine"
+  quote: "with the images built and the machine not overloaded, a brute-force alert on a console page opened once it exists 42 to 61 seconds after the start of the demo on a quiet Windows laptop and 20 to 22 seconds after it on a cloud machine, on a page that was already open 47 to 68 and 20 to 31 seconds (one of 18 starts on the cloud machine: 51 seconds)"
   status: PASS
   runs_in: manual
   evidence:

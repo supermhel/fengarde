@@ -15,6 +15,7 @@ row's claim says, so the public text and the register have to change in the same
   intro-limits        every throughput section of benchmark/loadtest.md is classified as laptop, CI runner or
                       shared cloud machine, none as server hardware
   why-honest          PASS exactly when no row runs outside gate and CI
+  try-make-demo       the demo times in the public sentences are the recorded ones, and so are the limits of its exit
   notdone-kafka       Bus() gives the memory bus or a Redis one for every backend name, also for Kafka names
 
 Zero infra; pyyaml only (already the gate's one dependency).
@@ -22,8 +23,10 @@ Zero infra; pyyaml only (already the gate's one dependency).
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
+import statistics
 import sys
 import types
 from pathlib import Path
@@ -314,6 +317,55 @@ def honest_status_waits_for_the_last_row_outside_ci():
     outside = [r["id"] for r in rows if r["runs_in"] not in ("gate", "live-ci")]
     status = next(r["status"] for r in rows if r["id"] == "why-honest")
     assert (status == "PASS") == (not outside), f"why-honest is {status}, rows outside gate and CI: {outside}"
+
+
+def demo_times() -> dict[str, list[tuple[float, float]]]:
+    """Per machine, for each recorded start: seconds to the alarm row on a page opened then, and on a page left open."""
+    cloud = ROOT / "benchmark/raw/cloud-2026-12-24-d5206c32"
+    pre = {ln.split()[0]: float(re.findall(r"preflight_s=([\d.]+)", ln)[0])
+           for ln in (cloud / "preflight.txt").read_text(encoding="utf-8").splitlines()}
+    times: dict[str, list[tuple[float, float]]] = {"laptop": [], "cloud": []}
+    for name, before in sorted(pre.items()):
+        seen = {e.get("ev"): e["s"] for e in json.loads((cloud / f"{name}.json").read_text(encoding="utf-8"))["console"]}
+        times["cloud"].append((before + seen["opened-alarm-row"], before + seen["left-open-alarm-row"]))
+    raw = (ROOT / "benchmark/raw/pc-2026-12-25-demo/series-20261225T054201.jsonl").read_text(encoding="utf-8")
+    for run in map(json.loads, raw.splitlines()):
+        times["laptop"].append(tuple(run["preflight_s"] + run[f"console_page_{k}_s"] for k in ("opened_on_alert", "left_open")))
+    return times
+
+
+@case
+def demo_times_are_the_recorded_ones():
+    """try-make-demo, testing-paths: the ranges in the public sentences are the smallest and largest recorded start, the
+    limits in the row's exit follow from the recorded median, and a start over its limit is named."""
+    def full(x: float) -> int:  # 60.5 is written as 61
+        return int(round(x, 1) + 0.5)
+    times = demo_times()
+    assert (len(times["laptop"]), len(times["cloud"])) == (5, 18), {k: len(v) for k, v in times.items()}
+    limits, spans, slow = {}, {}, []
+    for machine, runs in times.items():
+        limit = 1.5 * statistics.median(a for a, _ in runs)
+        limits[machine] = (full(limit), full(limit + 10))
+        slow += [(machine, full(a), len(runs)) for a, b in runs if a > limit or b > limit + 10]
+        usual = [r for r in runs if r[0] <= limit and r[1] <= limit + 10]
+        spans[machine] = [(full(min(x)), full(max(x))) for x in zip(*usual)]
+    assert slow == [("cloud", 51, 18)], f"starts over their limit: {slow}"
+    (l0, l1), (c0, c1) = spans["laptop"], spans["cloud"]
+    rows = {r["id"]: r for r in yaml.safe_load((ROOT / "docs/claims.yml").read_text(encoding="utf-8"))["claims"]}
+    for text in (rows["try-make-demo"]["quote"], rows["testing-paths"]["quote"]):
+        for want in (f"{l0[0]} to {l0[1]} seconds", f"{c0[0]} to {c0[1]} seconds", "page opened once it exist",
+                     f"already open {'it took ' if 'it took' in text else ''}{l1[0]} to {l1[1]} and {c1[0]} to {c1[1]} seconds",
+                     "ne of 18 starts on the cloud machine"):
+            assert want in text, f"{want!r} is not in: {text}"
+        assert re.search(r"18 starts on the cloud machine(?: took|:) 51 seconds", text), text
+    banner = (ROOT / "Makefile").read_text(encoding="utf-8")
+    for a, b in (l0, l1, c0, c1):
+        assert f"{a}-{b} s" in banner, f"the make demo banner lacks {a}-{b} s"
+    ending = rows["try-make-demo"]["exit"]
+    (la, lb), (ca, cb) = limits["laptop"], limits["cloud"]
+    assert f"{la} s on the laptop" in ending and f"{ca} s on the cloud machine" in ending and f"so {lb} s and {cb} s" in ending, limits
+    poll = (ROOT / "services/ws7-dashboard/app/src/store.tsx").read_text(encoding="utf-8")
+    assert "POLL_MS = DEMO ? 3_000 : 10_000" in poll, "the console no longer asks every 10 s; the texts say so"
 
 
 KAFKA_NAMES = ("kafka", "KAFKA", "kafka-cluster", "kafka-sasl", "kafka://broker:9092", "kafka3", "apache-kafka",
