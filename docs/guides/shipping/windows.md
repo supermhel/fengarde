@@ -153,14 +153,14 @@ function to_utc(tag, ts, record)
 
   record["System"] = nil
   record["ProviderName"] = attr("Provider", "Name")
-  record["ProviderGuid"] = attr("Provider", "Guid")
+  record["ProviderGuid"] = attr("Provider", "Guid"):upper()
   record["Qualifiers"] = tonumber(attr("EventID", "Qualifiers")) or ""
   record["EventID"] = id
   for _, name in ipairs({ "Version", "Level", "Task", "Opcode", "EventRecordID" }) do record[name] = tonumber(text(name)) or 0 end
   record["Keywords"] = text("Keywords")
   record["TimeCreated"] = second .. "." .. (fraction .. "000"):sub(1, 3) .. "Z"
-  record["ActivityID"] = attr("Correlation", "ActivityID")
-  record["RelatedActivityID"] = attr("Correlation", "RelatedActivityID")
+  record["ActivityID"] = attr("Correlation", "ActivityID"):upper()
+  record["RelatedActivityID"] = attr("Correlation", "RelatedActivityID"):upper()
   record["ProcessID"] = tonumber(attr("Execution", "ProcessID")) or 0
   record["ThreadID"] = tonumber(attr("Execution", "ThreadID")) or 0
   record["Channel"] = text("Channel")

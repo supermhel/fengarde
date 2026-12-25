@@ -227,8 +227,9 @@ $after | Where-Object { -not $_.HasExited } | Stop-Process -Force
 New-Item -ItemType File -Force "$work\stop" | Out-Null
 $server.WaitForExit(30000) | Out-Null
 # Sysmon 1 records the command lines above, one of them with the test account's password.
-$received = [IO.File]::ReadAllText("$Out\ws1-received.ndjson")
-Write-Ascii "$Out\ws1-received.ndjson" ($received.Replace($password, 'removed'))
+foreach ($file in "$Out\ws1-received.ndjson", "$work\same-local.ndjson", "$work\same-xml.ndjson") {
+    Write-Ascii $file ([IO.File]::ReadAllText($file).Replace($password, 'removed'))
+}
 Add-Content "$work\private.txt" $password
 python $receive map "$Out\ws1-received.ndjson" "$Out\aggregate.csv"
 if ($LASTEXITCODE -ne 0) { throw 'mapping failed' }
