@@ -1,4 +1,0 @@
-geoip: the shipped SAMPLE map is in use (RFC1918 and documentation ranges only); public addresses get no src_endpoint.location, so common_impossible_travel cannot fire on real traffic. Set FENGARDE_GEOIP_PATH to a CIDR->country file with your own egress prefixes.
-{"ts": "2026-12-25T07:24:21Z", "level": "warn", "service": "ws2-normalization", "trace_id": "-", "msg": "deadlettered raw.events", "key": "10.9.9.9", "error": "parser returned None"}
-{"ts": "2026-12-25T07:24:21Z", "level": "warn", "service": "ws2-normalization", "trace_id": "-", "msg": "deadlettered raw.events", "key": "10.9.9.9", "error": "parser returned None"}
-[OK] WS-2 contract test PASS
