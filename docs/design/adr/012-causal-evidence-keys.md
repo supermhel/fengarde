@@ -831,7 +831,7 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
    When a start of that PID arrives at or before a held exit, the held exit closes it (oldest first,
    `lineage_exit_held_applied_total`); a held exit naming another image tombstones the PID, as an in-order exit does.
    A held exit is only applied within `EXIT_HOLD_MS` of the host's present: a clock step back forgets the held exits
-   dated past the new present and expiry works on both sides (external review of PR #325, F1: before that, an exit
+   dated past the new present and expiry works on both sides (review of PR #325 by a separate AI session, F1: before that, an exit
    held from the clock left behind, or dated a day ahead, closed the next start of its PID in the new epoch far too
    late, its real exit was then held and expired, and a child long after the real exit linked `lifetime_tracked`).
    Two more rules make the bound hold for every exit, not only held ones: an exit EARLIER than the one a lifetime was

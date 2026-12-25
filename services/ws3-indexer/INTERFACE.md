@@ -6,6 +6,9 @@
   last two are Phase 5 (2026-09-04) — see `contracts/bus-topics.md`, both
   existed on the bus since Phase 2/3 with WS-3 only reaper-trimming the
   stream, no real consumer, until this.
+- `incident.members` (group `cg-index`, 2026-12-24), from WS-8: one record per alert that left an incident's list.
+  Behind the tenant allow-list, stored create-only, not sealed. No route or report reads them yet. A message of another
+  shape goes to the dead letters.
 - `seal.checkpoints` and `seal.receipts` (group `cg-index`, ADR-013 WP-3), from WS-10; see
   "Evidence sealing" below.
 - Contracts: A (events), E (index templates / ILM), B (bus).
@@ -73,6 +76,8 @@ Same list, variables and order as ws10-sealer: `FENGARDE_TENANTS` (comma-separat
   one `terms` search on `_id` per 500 uncached ids on OpenSearch; a failed lookup
   fails every uncached message of that family). New buckets take the
   `entities` / `incident-graphs` index templates (one shard, `dynamic: false`).
+  `incident-members[-{tenant}]-YYYY.MM.DD` holds the `incident.members` records, dated by `incident_day`; the
+  document id is a hash of tenant, incident id and alert id.
   Generated reports (alert and incident) are written
   by the triage API to `reports-YYYY.MM.DD` (`reporting._report_index()`),
   pre-created at startup.

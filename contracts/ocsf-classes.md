@@ -34,8 +34,8 @@ Kernel / Process (1002): `1` Launch, `2` Privilege Use, `3` Service Install (win
 `4` Log Cleared, `5` Process Access, `6` Script (PowerShell 4104/4103/800). Project-local ids, not OCSF's Process Activity ids;
 `3` is shared by two meanings, so a rule on activity 3 must also select a field only one of them sets (as
 win_service_installed_suspicious_path does with `unmapped.service.suspicious_path`).
-Authentication (3002): `1` Logon, `2` Logoff, `3` Auth Ticket, `4` Failure, `99` Other (`activity_name` Lockout: an
-account or login service was locked after too many failures)
+Authentication (3002): `1` Logon, `2` Logoff, `3` Auth Ticket, `4` Failure, `99` Other (not a logon: a rejected OPC UA
+certificate or a refused OPC UA CreateSession, or with `activity_name` Lockout an account or login service locked after too many failures)
 Account Change (3003): `1` Create, `2` Enable, `3` Password Change (reserved: no parser emits it), `4` Delete, `5` Privilege Grant, `6` Directory Object Modified (5136, 2026-10-20)
 Network Activity (4001): `1` Open (a new device on the network), `2` Close (a finished flow), `6` Deny (firewall) / Traffic (Modbus frames), `7` Accept, `99` Other (sensor alerts)
 DNS Activity (4002): `1` Query, `2` Response
@@ -118,7 +118,7 @@ the WS-8 / WS-9 consumers and the fixtures that select on the current ids in the
 
 ## Worked examples
 
-- Failed login → class 3002, activity 4 → `type_uid = 300204`
+- Failed login → class 3002, activity 4 → `type_uid = 300204` (CloudTrail, n8n and OPC UA write activity 1 with `status: Failure`; rules select both)
 - Firewall deny → class 4001, activity 6 → `type_uid = 400106`
 - DB privileged op → class 6005, activity 5 → `type_uid = 600505`
 - VM delete via API → class 6003, activity 4 → `type_uid = 600304`

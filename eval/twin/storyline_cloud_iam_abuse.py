@@ -8,13 +8,12 @@ Registered by ``scenario_registry._discover`` (module name ``storyline_*``, expo
 
 WHAT IT CAN SHOW THAT THE OTHER STORYLINES CANNOT
     * the cloud CONTROL PLANE as an inventory of coverage debt: eight steps on real CloudTrail
-      records and exactly ONE shipped rule that can fire (``common_impossible_travel`` on the
-      foreign console login). Every other step is an honest gap with its ATT&CK technique;
-    * a CROSS-SOURCE blind spot measured, not assumed: ``cloudtrail.py`` maps every ConsoleLogin
-      to activity 1 (a failure shows only in ``status``), while every failed-authentication rule
-      selects activity 4 -- so 9-12 failed console logins from 9-12 addresses are invisible to the
-      credential-stuffing rule that would catch the same shape from an IdP. A fix flips the step to
-      a stale-gap finding (a self-updating tripwire);
+      records and two shipped rules that can fire (``common_password_spray`` on the failed console
+      logins, ``common_impossible_travel`` on the foreign console login). Every other step is an
+      honest gap with its ATT&CK technique;
+    * a CROSS-SOURCE shape: ``cloudtrail.py`` writes a failed ConsoleLogin as activity 1 with
+      ``status: Failure``, which the failed-logon rules select beside activity 4. The failed
+      record has no ARN, the successful ones do; the parser gives both the same user name;
     * IAM persistence split per technique (critic correction): CreateUser T1136.003,
       AttachUserPolicy T1098.003, CreateAccessKey T1098.001 -- one id per step, not one for three.
 
@@ -105,6 +104,8 @@ def _build(seed: int, *, same_country: bool = False):
         ip = f"198.51.100.{pool_base + i}"
         add("console_stuffing", _rec("ConsoleLogin", t + i * 20_000, ip, arn,
                                      eventSource="signin.amazonaws.com",
+                                     userIdentity={"type": "IAMUser", "accountId": "123456789012",
+                                                   "userName": user},   # AWS sends no arn on a failure
                                      responseElements={"ConsoleLogin": "Failure"}), t + i * 20_000, ip)
     notes["console_stuffing"] = f"{n_pool} failed console logins for {user} from {n_pool} addresses"
 

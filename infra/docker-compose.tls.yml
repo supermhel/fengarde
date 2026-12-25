@@ -21,7 +21,9 @@
 # Never `curl -k` with the bearer ingest token: that hands it to anyone who can
 # MITM the connection.
 # Back to plaintext: docker compose -f docker-compose.yml -f docker-compose.tls.yml \
-#       --profile tls down && docker compose up -d --remove-orphans
+#       --profile tls down && docker compose up -d
+# The `down` with both files removes Caddy. No --remove-orphans: it also deletes the containers of any other
+# Compose project on this machine whose folder is called `infra`.
 #
 # Site names are internal (siem.internal / ingest.internal); for a public
 # domain drop `tls internal` in infra/caddy/Caddyfile and use the real name.
