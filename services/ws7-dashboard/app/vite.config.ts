@@ -6,7 +6,7 @@ import react from "@vitejs/plugin-react";
 //
 // `npm run build:demo` (vite build --mode demo) builds the same console for static hosting: every API call is
 // answered by src/demo/adapter.ts from a recording of a lab run (src/demo/fixtures.json). The normal build contains
-// none of it.
+// none of it (tools/check_console_build.py --normal).
 export default defineConfig(({ mode }) => ({
   plugins: [
     react(),

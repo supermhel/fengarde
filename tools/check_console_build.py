@@ -7,10 +7,15 @@ that breaks the build turns red in the gate, in CI job `console` and in the `pag
 
   python tools/check_console_build.py              # build the demo into a scratch folder and check it (gate, fast tier)
   python tools/check_console_build.py --site DIR   # put the whole site together in DIR (new or empty) and check it
+  python tools/check_console_build.py --normal     # build the normal console; red when anything of the demo is in it
 
 Needs Node 22 and npm. Fails when the type check or the build fails, when the built page names a file that is not
-there or one outside its own folder, when the demo no longer says that its data is recorded, or when build output is
-tracked by git again.
+there or one outside its own folder, when the demo no longer says that its data is recorded, when build output is
+tracked by git again, or when a source map is in the build or under docs/. Readable code is a developer's build
+(`make console-readable`), never a published one.
+
+--normal runs `npm run build`, the command of the Docker image, into a scratch folder and looks for the texts that only
+src/demo has: the recorded data, the code that answers from it, the demo bar.
 
 --site also writes console.build-stamp: the git blob id of every build input and of every built file, so a published
 console can be compared with a rebuild from the same commit.
@@ -20,6 +25,7 @@ What it does not show: that the console works in a browser. tools/console_e2e/de
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import shutil
 import subprocess
@@ -118,11 +124,90 @@ def assemble(site: Path) -> None:
     (site / Path(STAMP).name).write_bytes(stamp(site / "console").encode("utf-8"))
 
 
+def demo_texts(app: Path = ROOT / APP) -> dict[str, set[str]]:
+    """Per file of src/demo the texts that no other source file has. Plain characters only, so a build keeps them as
+    they are; long enough that a library does not contain one by chance."""
+    plain = re.compile(r"[A-Za-z0-9 .,:;()/_-]{24,}")
+
+    def strings(value: object) -> set[str]:
+        if isinstance(value, dict):
+            return set().union(*(strings(v) for v in value.values()))
+        if isinstance(value, list):
+            return set().union(*(strings(v) for v in value))
+        return {value} if isinstance(value, str) else set()
+
+    demo = app / "src/demo"
+    files = [p for p in sorted(app.glob("src/**/*")) if p.suffix in (".ts", ".tsx", ".css", ".json")]
+    rest = "\n".join(p.read_text(encoding="utf-8") for p in files if demo not in p.parents)
+    texts = {}
+    for p in (p for p in files if demo in p.parents):
+        text = p.read_text(encoding="utf-8")
+        found = strings(json.loads(text)) if p.suffix == ".json" else set(re.findall(r'"([^"\\\n]*)"', text))
+        texts[p.name] = {t for t in found if plain.fullmatch(t) and t not in rest}
+    return texts
+
+
+def demo_parts(built: Path, app: Path = ROOT / APP) -> list[str]:
+    """The built files that carry something of the demo; empty for a normal build."""
+    texts = demo_texts(app)
+    found = []
+    for p in sorted(p for p in built.rglob("*") if p.suffix in (".js", ".mjs", ".css", ".html", ".json", ".map")):
+        content = p.read_text(encoding="utf-8")
+        sources = [name for name, only in texts.items() if any(t in content for t in only)]
+        if sources:
+            found.append(f"{p.relative_to(built).as_posix()} ({p.stat().st_size:,} bytes) carries src/demo/"
+                         f"{', '.join(sources)}: the normal build must contain none of the demo (src/demo/flag.ts says how)")
+    return found
+
+
+def build_normal(out: Path) -> None:
+    """`npm run build`, as services/ws7-dashboard/Dockerfile runs it, into ``out``."""
+    npm = shutil.which("npm")           # npm.cmd on Windows, which subprocess does not find by the bare name
+    if npm is None:
+        raise FileNotFoundError("npm not found: Node 22 with npm is needed")
+    if not (ROOT / APP / "node_modules").is_dir():
+        subprocess.run([npm, "ci", "--no-audit", "--no-fund"], cwd=ROOT / APP, check=True)
+    subprocess.run([npm, "run", "build", "--", "--outDir", str(out.resolve()), "--emptyOutDir", "--logLevel", "warn"],
+                   cwd=ROOT / APP, check=True)
+
+
+def check_normal() -> int:
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "console"
+        try:
+            build_normal(out)
+            found = demo_parts(out) if (out / "index.html").is_file() else ["the build has no index.html"]
+        except (subprocess.CalledProcessError, OSError) as exc:
+            found = [f"the normal console does not build: {exc}"]
+        size = sum(p.stat().st_size for p in out.rglob("*.js"))
+    for p in found:
+        print(f"[FAIL] console build: {p}")
+    if not found:
+        print(f"[OK] console build: the normal build contains nothing of the demo ({size:,} bytes of script)")
+    return 1 if found else 0
+
+
+def source_maps(folder: Path) -> list[str]:
+    """What only a developer's build has: source map files, and scripts, styles or pages that name or carry one."""
+    found = []
+    for p in sorted(p for p in folder.rglob("*") if p.is_file()):
+        name = p.relative_to(folder).as_posix()
+        if p.suffix == ".map":
+            found.append(f"{name} is a source map, which only `make console-readable` makes: publish the normal build")
+        elif p.suffix in (".js", ".mjs", ".css", ".html") and b"sourceMappingURL=" in p.read_bytes():
+            found.append(f"{name} names or carries a source map: publish the normal build")
+    return found
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--site", type=Path, metavar="DIR", help="put the whole site together in DIR (new or empty)")
+    ap.add_argument("--normal", action="store_true", help="build the normal console; red when it contains the demo")
     args = ap.parse_args(argv)
+    if args.normal:
+        return check_normal()
     found = [f"{p} is build output and must not be committed: `git rm --cached` it" for p in committed()]
+    found += source_maps(ROOT / "docs")
     with tempfile.TemporaryDirectory() as tmp:
         console = args.site / "console" if args.site else Path(tmp) / "console"
         try:
@@ -130,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
                 assemble(args.site)
             else:
                 build(console)
-            found += problems(console)
+            found += problems(console) + source_maps(args.site or console)
         except (subprocess.CalledProcessError, OSError) as exc:
             found.append(f"the demo console does not build: {exc}")
         files = sum(1 for p in console.rglob("*") if p.is_file())
