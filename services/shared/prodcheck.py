@@ -28,6 +28,10 @@ first-failure-only):
      the service's own Redis user, not ``default`` or ``admin``: one password for
      all services is refused.
 
+A service adds obligations of its own through ``prod_or_die(extra=...)``; they
+stand in the same list: ws1 (no developer switch for the HTTP ingest), ws6 (a
+provisioned key) and ws10 (no OpenSearch settings, a safe key file).
+
 First-boot generation (``generate_first_boot_password``) writes a fresh
 strong password to ``FENGARDE_FIRST_BOOT_FILE`` with mode 0600 and a header
 that says rotate-and-delete. This is the WP-3.2 requirement and is an

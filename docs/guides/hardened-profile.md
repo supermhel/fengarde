@@ -365,7 +365,9 @@ runs it that way before starting. On the current files the demo profile lists 12
 
 It reads configuration, not a running stack. It tells you what a fresh install of these files
 exposes, not what is listening right now; a port you published by hand outside these files is not
-in it.
+in it. The files are the repository's own: an override file you add with another `-f` is not read, so
+a port or a variable set there (WS-1's developer switch `FENGARDE_INGEST_DEV_LOOPBACK`, say) is not
+reported.
 
 ## Rotating secrets: `make rotate-hardened`
 
