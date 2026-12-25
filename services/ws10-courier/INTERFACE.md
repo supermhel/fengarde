@@ -98,11 +98,15 @@ what is outside cannot be taken back.
   bytes are there, somebody else wrote them: the courier's object goes in as another version next to them, and an error
   says so. A product without conditional writes is asked first whether the name is there.
 
-It looks every 10 s. After a failure it waits twice as long each time, at most a minute as long as the storage answers the
-question about its lock, else at most an hour. One object that the storage fails on (5xx) holds up only its own tenant: the
-others go on, and only three failures in a row, each for another tenant, count as an outage for that round. **Limit:** within
-that tenant the older checkpoints after the bad one wait; new ones still go. Up to 200 waiting lines of one tenant go in one
-pass, so that a long backlog does not hold up the others.
+It looks every 10 s. After a failure it waits twice as long each time, at most a minute as long as the storage answers
+the question about its lock, else at most an hour. One object that the storage fails on (5xx) holds up only its own
+tenant: the others go on, and only three failures in a row, each for another tenant, count as an outage for that
+round. **Limit:** within that tenant the older checkpoints after the bad one wait; new ones still go. If the bad one
+is the tenant's **newest**, all its older ones that are waiting wait too, until the object goes through or the tenant
+has its next checkpoint.
+
+Of one tenant's backlog at most 200 lines go in one pass, and for at most 30 s; an object that is on its way is finished.
+So a long backlog on a slow storage does not hold up the others for longer than that, for each tenant that has one.
 
 ## States
 

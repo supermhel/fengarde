@@ -1367,6 +1367,44 @@ def test_sending_one_object_fails(tmp: Path) -> None:
     w.close()
 
 
+def test_backlog_on_a_slow_storage(tmp: Path) -> None:
+    """The backlog of one tenant ends after 30 s, not after 200 lines."""
+    w = World(tmp)
+    for _ in range(12):
+        w.seal(leaves=1)
+    w.seal("beta", leaves=1)
+    w.seal("beta", leaves=1)
+    clock = [0.0]
+    b = w.bucket()
+
+    def slow(seconds: float) -> SimpleNamespace:
+        def put(name: str, body: bytes) -> None:
+            clock[0] += seconds
+            b.put(name, body)
+        return SimpleNamespace(put=put)
+
+    c = w.courier(slow(10.0))
+    c.now = lambda: clock[0]
+    first = c.run_once()
+    check(first == {"acme": "behind", "beta": "ok"} and c.more and clock[0] == 60, f"3 of 11, then the other: {first} {clock}")
+    check(w.server.arrived == [w.names()[-1], w.names("beta")[-1], *w.names()[:3], w.names("beta")[0]], "in this order")
+    passes = 1
+    while c.more and passes < 20:
+        c.run_once()
+        passes += 1
+    check(passes == 4 and c.states == {"acme": "ok", "beta": "ok"} and set(w.names()) <= set(w.server.objects), f"the rest: {passes}")
+    # slower than the limit for a single one: still one in each pass
+    shutil.rmtree(w.outside)
+    w.outside.mkdir()
+    w.server.objects.clear()
+    c = w.courier(slow(100.0))
+    c.now = lambda: clock[0]
+    c.run_once()
+    c.run_once()
+    check(sum(n in w.server.objects for n in w.names()) == 3, "the newest, then one a pass")
+    w.close()
+
+
 def test_newest_object_in_the_service(tmp: Path) -> None:
     """/health and /metrics, the setting, and that a check holds up nothing."""
     w = World(tmp)

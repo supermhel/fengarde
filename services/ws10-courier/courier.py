@@ -34,6 +34,7 @@ import errno
 import hashlib
 import json
 import os
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -50,6 +51,7 @@ OK, BEHIND, CONFLICT = "ok", "behind", "conflict"
 SENT = "sent.json"
 CONFLICT_FILES = "conflict-*.json"
 MAX_PER_PASS = 200               # lines of one tenant after its newest one, so that no backlog holds up the others
+MAX_S_PER_PASS = 30.0            # and at most so long for them: a slow storage must not make 200 lines an hour
 GIVE_UP = 3                      # failures of the storage in a row, each for another tenant: it is down
 POLL_S = 10.0
 MAX_WAIT_S = 3600.0
@@ -263,6 +265,8 @@ class Courier:
         self.beat: Callable[[], None] = lambda: None
         self._readers: dict[str, IndexReader] = {}
         self._bad: dict[str, dict[str, Any]] = {}    # tenant -> lines that will never go: {"lines", "why"}
+        self.now: Callable[[], float] = time.monotonic
+        self._until = float("inf")                   # `now` at which the older lines of the present tenant end
         self._down: str | None = None
         self._in_a_row = 0
         self._failed_in: dict[str, int] = {}         # tenant -> the last pass in which the storage failed on it
@@ -416,6 +420,7 @@ class Courier:
 
     # --- sending --------------------------------------------------------------
     def _send_newest(self, t: _Tenant) -> None:
+        self._until = float("inf")
         waiting = t.waiting()
         if t.sendable and waiting and waiting[-1][1] == t.count:
             self._send_range(t, t.count, t.count, 1)
@@ -428,6 +433,7 @@ class Courier:
         for lo, hi in never["lines"]:
             skip = merge(skip, lo, hi)
         budget = MAX_PER_PASS
+        self._until = self.now() + MAX_S_PER_PASS
         for lo, hi in missing(skip, t.count - 1):
             budget = self._send_range(t, lo, hi, budget)
             if budget <= 0:
@@ -438,8 +444,9 @@ class Courier:
 
     def _send_range(self, t: _Tenant, lo: int, hi: int, budget: int) -> int:
         """Send the lines `lo` to `hi`, at most `budget` of them; returns what is
-        left of it, 0 after a failure of the bucket. A line that must not go out is
-        left out and named; the ones after it still go."""
+        left of it, 0 after a failure of the bucket or when the time is up. At least
+        one is tried, so that also the slowest storage gets on. A line that must not
+        go out is left out and named; the ones after it still go."""
         assert t.reader is not None
         prev: dict | BadLine | None = None
         start = max(1, lo - 1)
@@ -460,6 +467,8 @@ class Courier:
                 else:
                     try:
                         budget -= self._send_line(t, number, line, cp, prev)
+                        if self.now() >= self._until:
+                            budget = 0
                     except BadLine as exc:   # the files may be repaired: WS-10 rebuilds nodes.bin
                         t.reason = f"line {number} of checkpoints.jsonl {exc}; it is not sent"
                     except BucketError as exc:
