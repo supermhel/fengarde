@@ -12,18 +12,18 @@ not been measured; assume nothing between the rows.
 
 ## Measured capacity (headline numbers)
 
-The first two rows are the current stack: 60 rules, evidence sealing on, on a **shared cloud
-machine** (4 vCPU, idle inside the guest, physical host unknown), three runs at 100 events/s (`dfacdb69`, `d5206c32`, `a53149d1`) and four at 500 (the
-two older commits), with OpenSearch without its memory lock (`no-memlock.yml`, so not exactly as shipped). The rows below them are older
-builds on the contended laptop, before evidence sealing. Do not compare the two groups.
+All four rows are the current stack: 60 rules, evidence sealing on, on a **shared cloud machine** (4 vCPU, idle inside
+the guest, physical host unknown), with OpenSearch without its memory lock (`no-memlock.yml`, so not exactly as shipped). Measured
+on 2026-12-24 and 25 with synthetic events on commits `dfacdb69`, `711db02d`, `d5206c32` and `a53149d1`; loadtest section 11 says
+which run had which. The older figures of the busy laptop, on a 46-rule build and before evidence sealing, are below the table;
+do not compare the two groups.
 
 | Configuration | Rate (measured) | Evidence |
 |---|---|---|
 | **Current stack**, 3 WS-4 replicas, one WS-2 (cloud machine) | **100 events/s** for 12 min, every backlog back at 0, in all three runs | loadtest §11i, §11g, §11d |
+| **Current stack**, **1 WS-4 replica**, one WS-2 (cloud machine) | **150 events/s** for 12 min, backlog flat (at most 43 messages at a full minute), no loss, in both runs | loadtest §11j |
+| **Current stack**, 3 WS-4 replicas, one WS-2 (cloud machine), **40-second steps, not a soak** | **300 events/s held**, 400 too, in both runs; at 500 and 600 WS-3 fell behind (411 to 457/s stored) | loadtest §11j |
 | **Current stack**, 3 WS-4 replicas, two WS-2 (cloud machine) | **500 events/s not held** for 12 min in any of four runs: WS-3 stored 409 to 467/s and fell behind; no loss. Highest 60-second step held: 400 (one ramp) | loadtest §11g, §11d |
-| 1 WS-4 replica, current engine (bulk ws3 writes, batched alert writes, single-EVALSHA window ops, capped evidence) | **~150 events/s** for 12 min, no loss — but not a flat-lag hold at the edge (event-path lag grew in the second half while the host got busier) | loadtest §5c (108,015 events) |
-| 3 WS-4 replicas (full pipeline) | **100 events/s sustained** for 12 min, no loss, alert backlog flat (one WS-2; the highest laptop soak with three WS-4 replicas where the whole pipeline kept up) | loadtest §4d (72,010 events) |
-| 3 WS-4 replicas (full pipeline) | **300 events/s held in a 40-second ramp step only — not a soak.** Contended host; step-end lag 279 (lag at step start 353). The 400/500/600 steps of the same ramp fell to 190-255 events/s (host CPU was rising during it) | loadtest §5b, `raw/live-ramp-lua-cap-ws4x3-2026-10-29.json` |
 
 Supporting measured points (the contended laptop, use with the caveats):
 
@@ -53,7 +53,8 @@ laptop, by pipeline part:
 
 On the shared cloud machine with today's stack WS-3 is the limit, and evidence sealing is why: in the same
 ramp 400 events/s held with the sealer, 600 without the sealer (WS-10) and 800 with sealing off
-(`WS3_SEAL_LEAVES=0`), one run each (§11). No 12-minute run was made between 100 and 500 events/s.
+(`WS3_SEAL_LEAVES=0`), one run each (§11d). Between 100 and 500 events/s the only 12-minute runs are
+those at 150 with one WS-4 replica (§11j).
 
 The component limiting the full pipeline moved between runs (WS-2 count, Redis,
 host contention; §6b), so "number of WS-4 replicas" alone does not predict

@@ -2843,26 +2843,41 @@ claims:
 
 - id: perf-measured-capacity
   area: performance
-  claim: "Measured on one laptop, 12 minutes without loss: 100 events/s with three WS-4 replicas, and about 150 with one while its lag grew; 300 events/s only in a 40-second step."
+  claim: "Current stack (60 rules, evidence sealing on, synthetic mix) on a shared 4-vCPU cloud machine, idle inside the guest, physical host unknown, OpenSearch without its memory lock: 12 minutes without loss at 100 events/s with three WS-4 replicas (three runs) and at 150 with one (two runs); 300 events/s only in a 40-second step (two runs); 500 for 12 minutes not held."
   source: docs/guides/sizing.md
   anchor: "Configuration | Rate (measured) | Evidence"
-  table_rows: 5
-  quote: "Every capacity number here is a **measured** number"
-  status: INSUFFICIENT
+  table_rows: 4
+  quote: "All four rows are the current stack: 60 rules, evidence sealing on, on a **shared cloud machine**"
+  status: PASS
   runs_in: manual
   evidence:
     - path: benchmark/loadtest.md
-    - path: benchmark/raw/live-soak-lua-cap-r1-2026-10-29.json
-    - path: benchmark/raw/live-soak-alerts-ws4x3-2026-10-28.json
-    - path: benchmark/raw/live-ramp-lua-cap-ws4x3-2026-10-29.json
+    - path: benchmark/raw/cloud-2026-12-25-capacity/soak150-ws4x1-run1.json
+    - path: benchmark/raw/cloud-2026-12-25-capacity/soak150-ws4x1-run2.json
+    - path: benchmark/raw/cloud-2026-12-25-capacity/ramp300-ws4x3-run1.json
+    - path: benchmark/raw/cloud-2026-12-25-capacity/ramp300-ws4x3-run2.json
+    - path: benchmark/raw/cloud-2026-12-25-capacity/capacity.sh
+    - path: benchmark/raw/cloud-2026-12-25-dfacdb69/hold100-ws2x1-ws4x3-sealer.json
+    - path: benchmark/raw/cloud-2026-12-24-d5206c32/hold100-ws2x1-ws4x3-sealer.json
+    - path: benchmark/raw/cloud-2026-12-24-d5206c32/hold500-ws2x2-ws4x3-sealer.json
     - path: tools/fengarde_loadtest_live.py
   recorded:
-    date: "2026-10-29"
-    cmd: "python tools/fengarde_loadtest_live.py --rates 300 400 500 600 --step-s 40 --drain-timeout-s 1500 --out benchmark/raw/live-ramp-lua-cap-ws4x3-2026-10-29"
-    output: benchmark/raw/live-ramp-lua-cap-ws4x3-2026-10-29.json
-  why_manual: "Same as perf-live: the numbers belong to one laptop with the full Docker stack under load. Same path: a CI job on a reserved, idle reference host."
-  note: "The three rows match benchmark/loadtest.md sections 5c, 4d and 5b, which name their raw files. The host was contended, and the table says 'current engine' for runs made on the 46-rule build; the shipped set is now 60 rules, and section 9 found a slowdown at 58 and its fix without a new capacity figure. The recorded run is the last table row; its command is put together from the parameters in the raw file."
-  exit: "Re-measured on an idle host with the current rule set, together with perf-live."
+    date: "2026-12-25"
+    cmd: "python tools/fengarde_loadtest_live.py --redis-port 16379 --os-port 19200 --project fgloadtest --rates --soak-rate 150 --soak-min 12 --out benchmark/raw/cloud-2026-12-25-capacity/soak150-ws4x1-run1"
+    output: benchmark/raw/cloud-2026-12-25-capacity/soak150-ws4x1-run1.json
+  why_manual: "Same as perf-live: the numbers belong to one kind of machine with the full Docker stack under load. Same path: a CI job on a reserved, idle reference host."
+  note: >-
+    Was INSUFFICIENT with the figures of one busy laptop on the 46-rule build, before evidence sealing (loadtest sections
+    4d, 5b, 5c, which stay). Measured again with the same rates and durations: 150 events/s with one WS-4 replica held in both runs
+    with a flat backlog, better than the laptop, where the lag grew; the 300 events/s step held in both runs, 400 as well, 500
+    and 600 did not (section 11j, commit 711db02d). 100 events/s: the three runs of perf-live (sections 11i, 11g, 11d).
+    500 events/s for 12 minutes with two WS-2: not held in four runs (11g, 11d).
+    The recorded command is only the load generator for one of the runs; capacity.sh starts the stack, with ws10-sealer and
+    no-memlock.yml. 60 rules counted in each WS-4 container by starting its Detector once more, except for the morning run of
+    2026-12-24, whose raw file has no rule count. "Idle inside the guest" follows the owner's decision of 2026-12-24 for
+    perf-live; a full minute of samples before each run of 2026-12-25 shows it (96 to 97% CPU idle).
+    Not known: longer runs, other days or machines, server hardware, more than 150 events/s with one replica.
+  exit: "PASS holds only while the figures are measured on the current rule set with evidence sealing on and the table agrees with them, together with perf-live; otherwise -> INSUFFICIENT, also when WS-2, WS-3, WS-4, WS-8 or the bus change in a way that can move them and nothing is measured again. A re-run on a comparable machine in which one of the held rows does not hold -> FAIL."
 
 - id: sealer-verify-time
   area: evidence

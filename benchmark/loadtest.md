@@ -1350,6 +1350,41 @@ average at most 0.56. During the run steal was 0.4% on average and 4.0% at most;
 That makes three runs at 100 events/s, on three versions of the code, within one day; all three held. 500 events/s and the ramp were not
 repeated on this code.
 
+### 11j. One WS-4 replica at 150 events/s, and the 300 events/s step (2026-12-25)
+
+Sections 5b and 5c (busy laptop, 46-rule build, before evidence sealing) once more on the current stack: the same rates and durations,
+60 rules, evidence sealing on, `ws10-sealer` running, WS-2 x1, OpenSearch without its memory lock, fresh volumes for each run, the
+shared 4-vCPU cloud machine of section 11. Commit `711db02d`: `main` `311db01e` plus the claim-table checks, which also changed the
+`mcp_agent` parser in WS-2 and WS-1 (WS-1 is not part of a load run). Script and raw files: `raw/cloud-2026-12-25-capacity/`.
+
+**150 events/s for 12 minutes, one WS-4 replica, two runs: held, with a flat backlog.**
+
+| | Run 1 | Run 2 |
+|---|---|---|
+| Events offered and stored | 108,015 | 108,015 |
+| WS-4 / OpenSearch, per second | 150.0 / 150.0 | 150.0 / 150.0 |
+| Messages waiting at the full minutes | 0 to 40 | 0 to 43 |
+| Empty after the producer stopped | 2 s | 4 s |
+| Sealer memory, start / end | 46 / 115 MB | 46 / 115 MB |
+
+**Ramp 300, 400, 500, 600 events/s, 40 s each, three WS-4 replicas, two runs: 300 and 400 held, 500 and 600 did not.** These are
+steps of 40 seconds, not soaks.
+
+| Offered ev/s | WS-4 read/s, run 1 / 2 | OpenSearch event docs/s, run 1 / 2 | All messages waiting at step end, run 1 / 2 | Held |
+|---|---|---|---|---|
+| 300 | 300 / 300 | 299 / 300 | 30 / 66 | yes |
+| 400 | 400 / 400 | 404 / 399 | 73 / 72 | yes |
+| 500 | 500 / 500 | 457 / 429 | 3,272 / 6,264 | **no** |
+| 600 | 600 / 600 | 411 / 428 | 19,008 / 20,212 | **no** |
+
+WS-2 and WS-4 kept pace in every step; WS-3 is what falls behind, as in 11d. The backlog drained in 16 and 14 s.
+
+In all four runs: no failed item, no dead letter, no restart. 60 rules in every WS-4 container, 2 of them off by default, counted as in
+11g. **Idle before each run:** 29 samples over the minute before the load, with the stack up: 96 to 97% CPU idle, steal at most 0.04% on
+average, load average at most 0.76. During the runs steal was 0.4 to 0.9% on average and 3.8% at most.
+
+Not known: whether one WS-4 replica holds more than 150 events/s, whether 300 holds for longer than 40 seconds, other days or machines.
+
 ## What this does and does not show
 
 * **Measured on a CI runner (section 8).** A GitHub-hosted runner, a shared
