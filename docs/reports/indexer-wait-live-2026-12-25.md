@@ -105,6 +105,11 @@ between 1 and 20.
    unhealthy`, and the reason has to be looked for in the log of `opensearch`. `PROVISION_WAIT_S` has no effect on that time. It is the same on `main`,
    where the compose file has the same condition; it was not run there.
 
+**Added when the guides were corrected** (same day, one run each, `7-guide-checks/opensearch-does-not-start.txt`): an OpenSearch that
+runs but stays unhealthy ended `up -d` with exit 1 after 272 s, as in case d. One that **exits** (Java refused its memory settings)
+ended it after 3 s with `container siem-store exited (1)`. In both, `logs provision` was empty and `provision` and
+`ws3-indexer` were `Created`. The log of `opensearch` named the reason for the exit, and showed no error for the unhealthy one.
+
 ## 5. Upgrade
 
 A `main` stack with data, then `docs/guides/upgrade.md` steps 1 to 4 with this commit in place of the tag.
@@ -125,7 +130,9 @@ A `main` stack with data, then `docs/guides/upgrade.md` steps 1 to 4 with this c
 - After each upgrade `/api/ops/ws1` to `ws5` and `ws8` answered 200.
 - **Seen on the way, not part of this change:** step 2 copied the volumes, but `backup.py --audit-log stage/ws3/audit.jsonl` stopped with
   "does not exist". A stack on which nobody has done an audited action has no audit log yet, and the guide does not say so.
-  The upgrades went on with the copies, without that archive.
+  The upgrades went on with the copies, without that archive. Added when the guide was corrected (`7-guide-checks/backup-audit-log.txt`):
+  without `--audit-log` an archive is made that lists the audit log as not backed up; after one audited action (an alarm's status
+  changed) the same command with `--audit-log` works and the archive holds `ws3/audit.jsonl`.
 
 ## 6. Restarts
 

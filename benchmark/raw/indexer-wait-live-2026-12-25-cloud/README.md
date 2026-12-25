@@ -12,6 +12,7 @@ The numbers behind `docs/reports/indexer-wait-live-2026-12-25.md`. Shared cloud 
 | `4-setup-fails/` | `a` no answer within 20 s, `b` a refusal that stays, `c` a refusal that ends by itself, `d` OpenSearch never healthy; a picture of the console during `a` |
 | `5-upgrade/` | `racy` main as it is, `clean` main with right indices, `blocked` like `clean` with a refused setup; a console page that was open before |
 | `6-restart/restart.txt` | the restarts. For its first three steps `poll.py` printed only when a request began, so "0.0 s" there is no measurement; from `p6-re2` on it is the kept version |
+| `7-guide-checks/` | run while the guides were corrected: OpenSearch that exits or stays unhealthy, and `backup.py` without and with an audit log |
 | `scripts/` | what was run. `cloud.yml`, `cloud-ha.yml`: the machine's overlays |
 
 In the output, `indexer_after_setup: false` after a plain `up -d` in `6-restart/` only means that the setup ran again beside an
