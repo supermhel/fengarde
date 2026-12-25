@@ -125,7 +125,9 @@ tools/console_e2e/out/
 # grader's live output) stays local.
 eval/real/review/
 eval/real/labels.jsonl
-eval/real/words.jsonl
+# with the copies that editors leave (words.jsonl~, words.jsonl.bak, .words.jsonl.swp)
+eval/real/words.jsonl*
+eval/real/.words.jsonl*
 eval/real/out/
 eval/real/*.labels.jsonl
 eval/real/latest.json

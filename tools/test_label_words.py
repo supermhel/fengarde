@@ -118,8 +118,12 @@ def test_what_passes_unread() -> None:
     title = next(iter(sorted(t for t in lw._rule_texts() if " " in t)))
     for what, rec in (("pseudonyms", {"message": "user-0a1b2c3d@host-0a1b2c3d 198.18.4.5 word-0a1b2c3d alert-0123456789ab"}),
                       ("numbers of the schema", {"time": 1760000000123, "score": 88, "src_endpoint": {"port": 50123}}),
-                      ("ids under their keys", {"siem": {"ingest_id": "4f1c2d3e-0a1b-4c2d-8e3f-0a1b2c3d4e5f"},
-                                                "scrub_digest": "0a" * 32}),
+                      ("ids at their places", {"contributing_events": [{"siem": {"ingest_id": "4f1c2d3e-0a1b-4c2d-8e3f-0a1b2c3d4e5f",
+                                                                                   "trace_id": "4f1c2d3e0a1b4c2d8e3f0a1b2c3d4e5f"}}],
+                                               "missing_event_ids": ["4f1c2d3e0a1b4c2d"], "scrub_digest": "0a" * 32}),
+                      ("numbers of an event", {"contributing_events": [{"time": 1760000000123, "class_uid": 3002, "type_uid": 300201,
+                                                                        "dst_endpoint": {"port": 65535}, "siem": {"score": 100},
+                                                                        "actor": {"process": {"pid": 4194304}}}]}),
                       ("a rule of this repository", {"rule_title": title, "level": "high", "verdict": "fp"}),
                       ("a syslog head", {"message": "Dec 24 21:30:04 host-0a1b2c3d user-0a1b2c3d[4021]: failed from port 50123"}),
                       ("dates with a time", {"message": "2026-12-24T21:30:04.123Z 24/Dec/2026:21:30:04 +0100"})):
@@ -127,6 +131,22 @@ def test_what_passes_unread() -> None:
     # only in exactly that form and place
     for rec in ({"message": "2026-12-24"}, {"message": "report 50123"}, {"message": title + " zed"}, {"rule_title": title + " zed"},
                 {"message": "[4021]: x"}, {"score": "zed"}, {"message": "4f1c2d3e0a1b4c2d8e3f"}):
+        check(words_of(rec), f"passed: {rec}")
+    phone, card, name = 301234567, "4111111111111111", b"annazedmann-0001".hex()
+    in_event = [{"contributing_events": [e]} for e in (
+        {"src_endpoint": {"port": 65536}}, {"src_endpoint": {"port": phone}}, {"actor": {"process": {"pid": 4194305}}},
+        {"time": phone}, {"time": 4915112345678}, {"siem": {"score": 101}}, {"siem": {"trace_id": card}},
+        {"siem": {"ingest_id": name}}, {"siem": {"ingest_id": "616e6e617a65646d"}}, {"unmapped": {"port": 50123}},
+        {"unmapped": {"siem": {"ingest_id": "4f1c2d3e0a1b4c2d"}}}, {"siem": {"ingest_id": "4f1c2d3e0a1b4c2d8e"}},
+        {"siem": {"ingest_id": b"\0\0annazedmann\0\0\0".hex()}}, {"siem": {"ingest_id": b"\x81\x02annazedm\x9f\0\1\2\3\4".hex()}})]
+    private: list[dict] = [
+                *in_event, *({"unmapped": {k: phone}} for k in ("port", "pid", "time", "score")), {"unmapped": {"a": {"score": 777}}},
+                {"port": 50123}, {"event_ids_total": phone}, {"trace_id": "4f1c2d3e0a1b4c2d"}, {"missing_event_ids": [card]},
+                {"message": "port 65536"}, {"message": "port=99999"}, {"message": "logon, call Haus[1234567]: now"},
+                {"message": "call host[123456]"},
+                {"message": "sshd[4194305]: x"}, {"message": "sshd[0301234]: x"},
+                {"unmapped": {"verdict": {"rule_title": title + "x"}}}]
+    for rec in private:
         check(words_of(rec), f"passed: {rec}")
 
 
@@ -145,6 +165,48 @@ def test_each_word_gets_its_own_answer() -> None:
     rc, _, err, dst = publish(src, words=words)
     text = (dst / "alerts.jsonl").read_text(encoding="utf-8") if rc == 0 else ""
     check(rc == 0 and "zedfrau" not in text and text.count("word-") == 2 and "zedmann" in text, f"{rc} {err} {text}")
+
+
+def test_a_replacement_answers_for_the_longer_word() -> None:
+    for i, (text, asked, gone) in enumerate((("zedmann, svc-zedmann", 1, "zedmann"), ("zedmann in /srv/zedmann/x", 2, "zedmann"),
+                                             ("zedmann, zedbox-zedmann", 3, "zedmann"), ("only svc-zedmann", 1, "zedmann"))):
+        src = folder(f"longer{i}", {"message": text})
+        words = src.with_name(f"longer{i}.words.jsonl")
+        c = lab.new_word_check(words)
+        n = 0
+        for _ in range(9):
+            if not (found := c.unanswered(lab.read_scrubbed(src))):
+                break
+            check("svc-" + gone not in found or gone in found, f"{text}: {list(found)}")
+            with contextlib.redirect_stdout(io.StringIO()):
+                def ask(_question: str) -> str:
+                    nonlocal n
+                    n += 1
+                    return "r"
+                check(lw.review(c, found, ask), text)
+        rc, out, err, dst = publish(src, words=words)
+        text_out = (dst / "alerts.jsonl").read_text(encoding="utf-8") if rc == 0 else ""
+        check(rc == 0 and gone not in text_out and n <= asked, f"{text}: {rc}, {n} questions, {out} {err} {text_out}")
+    # what the replacement leaves of a longer word is still asked about
+    c = lab.new_word_check(None)
+    c.answers.add("zedmann", "replace")
+    left = c.unanswered([("alerts.jsonl", [{**BASE, "message": "zedbox-zedmann svc-zedmann"}])])
+    check("zedbox" in left and not any("zedmann" in w for w in left), f"{list(left)}")
+
+
+def test_a_word_that_explained_the_next_one() -> None:
+    """After a replacement the records are scanned again: behind "login: none" a name is not seen, behind a pseudonym it is."""
+    src = folder("again", {"message": "login: none Anna"})
+    words = SCRATCH / "again.words.jsonl"
+    a = lw.Answers(words)
+    a.add("Anna", "accept")
+    a.add("login", "accept")
+    rc, out, err, dst = publish(src, words=words)
+    check(rc == 0, f"with the name accepted and nothing replaced it is published: {rc} {out} {err}")
+    shutil.rmtree(dst, ignore_errors=True)
+    a.add("none", "replace")
+    rc, _, err, dst = publish(src, words=words)
+    check(rc == 2 and not dst.exists() and "looks private after a word was replaced" in err and "Anna" not in err, f"{rc} {err}")
 
 
 def test_the_next_run_asks_only_for_new_words() -> None:
@@ -207,6 +269,9 @@ def test_the_answers_are_never_committed() -> None:
     default = lab.build_parser().parse_args(["publish"]).words
     rc = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", "--", str(default)]).returncode
     check(rc == 0, f"{default} is not ignored")
+    for copy in ("words.jsonl~", "words.jsonl.bak", ".words.jsonl.swp", ".words.jsonl.swo", "words.jsonl.orig"):
+        rc = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", "--", str(default.with_name(copy))]).returncode
+        check(rc == 0, f"{copy} is not ignored")
     src = folder("tracked", {"message": "ok"})
     rc, _, err, _ = publish(src, words=ROOT / "tools" / "words.jsonl")
     check(rc == 2 and "refusing to write" in err, f"{rc} {err}")
@@ -240,7 +305,7 @@ def test_only_a_person_at_a_terminal() -> None:
         while seen.count(what) < count and time.monotonic() < until and p.poll() is None:
             seen += p.stdout.read() or b""      # type: ignore[union-attr]
             time.sleep(0.02)
-        time.sleep(0.3)                          # the question follows the word at once; then typing counts
+        time.sleep(lw.QUIET_S + 0.5)             # the question follows after the quiet moment; then typing counts
 
     wait_for(b"[1 of 2]", 1)
     check(not words.exists(), "typed ahead, and it counted")
@@ -258,6 +323,51 @@ def test_only_a_person_at_a_terminal() -> None:
     p.stdout.close()
     assert p.stderr is not None
     p.stderr.close()
+
+
+def test_a_long_paste_that_is_still_arriving() -> None:
+    """80 KB of answers, in pieces, while the questions are asked: none of them counts."""
+    if os.name != "posix":
+        return
+    import pty
+    import threading
+    src = folder("paste", {"message": "zedmann zedfrau zedkind"})
+    words = SCRATCH / "paste.words.jsonl"
+    master, slave = pty.openpty()
+    p = subprocess.Popen([sys.executable, str(ROOT / "tools" / "alert_labeller.py"), "publish", "--review", "--src", str(src),
+                          "--dst", str(SCRATCH / "paste-pub"), "--words", str(words)],
+                         stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    assert p.stdout is not None
+    os.set_blocking(master, False)
+    started = threading.Event()
+
+    def paste() -> None:
+        sent, until = 0, time.monotonic() + 30
+        while (sent < 80_000 or not started.is_set()) and time.monotonic() < until and p.poll() is None:
+            with contextlib.suppress(BlockingIOError):
+                sent += os.write(master, b"a\n" * 200)
+            time.sleep(0.01)
+
+    t = threading.Thread(target=paste)
+    t.start()
+    first = p.stdout.read(1)        # the first question's word is on the screen while the paste goes on
+    time.sleep(1.0)
+    started.set()
+    t.join()
+    time.sleep(lw.QUIET_S + 0.5)
+    check(first and p.poll() is None and not words.exists(), f"a paste answered: {p.poll()} {words.exists()}")
+    os.set_blocking(master, True)
+    with contextlib.suppress(OSError):
+        os.write(master, b"q\n")
+    try:
+        p.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+    check(p.returncode == 3 and not (SCRATCH / "paste-pub").exists(), f"{p.returncode}")
+    os.close(master)
+    os.close(slave)
+    p.stdout.close()
 
 
 def main() -> int:

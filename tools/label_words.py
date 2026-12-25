@@ -10,14 +10,14 @@ a person has answered for each one: keep it, or replace it. There is no answer f
 The answers are kept in a file that is never committed (``eval/real/words.jsonl``), so the
 next run asks only about new words. That file can hold names: keep it private.
 
-Passes unread, only at its own place and only in exactly this form:
-  - a key that the event schema or the review record defines;
-  - a number under a key that the schema defines as a number;
-  - an event id, trace id or digest (a UUID, or 16 and more hex digits) under its own key;
+Passes unread. Each of these is a form, so another value that has it passes too; the guide says which:
+  - a key that the event schema or the review record defines, wherever it stands;
+  - a whole number in its own range at a place of ``_EVENT_NUMBERS`` or ``_RECORD_NUMBERS``;
+  - an event id, trace id or digest at a place of ``_EVENT_IDS`` or ``_RECORD_IDS`` (``_is_id``);
   - the id and title of a rule in ``contracts/rules``, and the fixed values of ``level``,
-    ``verdict``, ``kind`` and ``deck``;
-  - in text: a date with its time, the number behind ``port`` and a process id
-    (``sshd[4321]``).
+    ``verdict``, ``kind`` and ``deck``, at the top of a record;
+  - in text: a date with its time, a port number behind ``port`` and the process id behind the
+    program at the start of a syslog line (``sshd[4321]:``).
 What the list of public words itself lets through is in docs/guides/labelling.md.
 """
 from __future__ import annotations
@@ -30,6 +30,7 @@ import json
 import re
 import secrets
 import sys
+import time
 import unicodedata
 from pathlib import Path
 from typing import Callable, Iterable, Optional
@@ -45,9 +46,24 @@ AROUND = 60         # characters shown before and behind it
 
 _RECORD_KEYS = frozenset("""alert_id rule_id rule_title level score time src_endpoint contributing_events missing_event_ids
     event_ids_omitted event_ids_total unmapped verdict deck kind alerts_digest scrubbed scrub_digest""".split())
-_RECORD_NUMBERS = frozenset(("score", "event_ids_omitted", "event_ids_total", "time"))
-_ID_KEYS = frozenset(("ingest_id", "trace_id", "missing_event_ids", "alerts_digest", "scrub_digest"))
-_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{16,64}")
+_TIME = (946_684_800_000, 4_102_444_799_999)    # 2000 to 2099 in milliseconds
+_PORT = (0, 65_535)
+_PID = (0, 4_194_304)       # the highest one Linux gives; a longer number is asked about
+_MANY = (0, 99_999)
+# Where a number passes unread, and between which values. Not "any key of that name": a phone number fits
+# under a "port" that a source made up.
+_EVENT_NUMBERS = {
+    "time": _TIME, "metadata.logged_time": _TIME, "siem.received_ms": _TIME, "siem.lineage.ts_ms": _TIME,
+    "siem.clock_skew_ms": (-86_400_000, 86_400_000), "class_uid": (1000, 6999), "category_uid": (0, 99),
+    "activity_id": (0, 99), "type_uid": (100_000, 699_999), "severity_id": (0, 99), "device.type_id": (0, 99),
+    "siem.score": (0, 100), "src_endpoint.port": _PORT, "dst_endpoint.port": _PORT, "actor.process.pid": _PID,
+    "actor.process.parent_process.pid": _PID, "siem.lineage.pid": _PID, "siem.lineage.ppid": _PID}
+_RECORD_NUMBERS = {"time": _TIME, "score": (0, 100), "event_ids_omitted": _MANY, "event_ids_total": _MANY,
+                   "src_endpoint.port": _PORT}
+_EVENT_IDS = frozenset(("siem.ingest_id", "siem.trace_id"))
+_RECORD_IDS = frozenset(("missing_event_ids", "alerts_digest", "scrub_digest"))
+_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{16}|[0-9a-f]{32}|[0-9a-f]{64}")
+_LETTERS = re.compile(rb"[A-Za-z]{8}")
 _FIXED = {"level": frozenset(("informational", "low", "medium", "high", "critical")),
           "verdict": frozenset(("tp", "fp", "unknown")),
           "kind": frozenset(("review-export",)), "deck": frozenset(("fengarde-labeller-v1",))}
@@ -57,22 +73,20 @@ _MONTH = "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec"
 _IN_TEXT = re.compile(
     rf"(?<![\w.+/-])(?:(?:19|20)\d\d-(?:0\d|1[0-2])-[0-3]\d[T ]{_CLOCK}(?:[.,]\d{{1,9}})?(?:Z|[ ]?[+-]\d\d:?\d\d)?"
     rf"|[0-3]\d/(?:{_MONTH})/(?:19|20)\d\d:{_CLOCK}(?: [+-]\d{{4}})?|(?:{_MONTH}) [ 0-3]\d {_CLOCK})(?![\w+/-])"
-    rf"|(?<=\bport[ =:])\d{{1,5}}(?![\w.+/-])|(?<=[A-Za-z{MARK}]\[)\d{{1,7}}(?=\](?:[:\s]|$))")
+    rf"|(?<=\bport[ =:])(?P<port>\d{{1,5}})(?![\w.+/-])")
+# "<34>Dec 24 21:30:04 host sshd[4021]:", the date already taken out
+_PROCESS = re.compile(rf"\A((?:<\d{{1,3}}>)?(?:{MARK}\s+)?(?:[^\s\[\]]+\s+)?[A-Za-z{MARK}][\w./{MARK}-]*\[)([1-9]\d{{0,6}})(?=\]:)")
 
 
 @functools.lru_cache(maxsize=1)
-def _schema() -> tuple[frozenset[str], frozenset[str]]:
-    """(every key, the keys that hold a whole number) of the event schema."""
+def _schema_keys() -> frozenset[str]:
+    """Every key of the event schema and of the review record."""
     keys: set[str] = set(_RECORD_KEYS)
-    numbers: set[str] = set(_RECORD_NUMBERS)
 
     def walk(node: object) -> None:
         if isinstance(node, dict):
             props = node.get("properties")
-            for key, value in (props.items() if isinstance(props, dict) else ()):
-                keys.add(key)
-                if isinstance(value, dict) and value.get("type") == "integer":
-                    numbers.add(key)
+            keys.update(props if isinstance(props, dict) else ())
             for value in node.values():
                 walk(value)
         elif isinstance(node, list):
@@ -80,7 +94,7 @@ def _schema() -> tuple[frozenset[str], frozenset[str]]:
                 walk(value)
 
     walk(json.loads((CONTRACTS / "ocsf-event.schema.json").read_text(encoding="utf-8")))
-    return frozenset(keys), frozenset(numbers)
+    return frozenset(keys)
 
 
 @functools.lru_cache(maxsize=1)
@@ -101,7 +115,12 @@ class _Ours(Verifier):
         self._ours = ours
 
     def blank(self, text: str) -> str:
-        return _IN_TEXT.sub(MARK, self._ours.sub(MARK, text.replace(MARK, "\u25a1")))
+        text = _IN_TEXT.sub(_known_number, self._ours.sub(MARK, text.replace(MARK, "\u25a1")))
+        return _PROCESS.sub(lambda m: m[1] + (MARK if int(m[2]) <= _PID[1] else m[2]), text)
+
+
+def _known_number(m: re.Match) -> str:
+    return m[0] if m["port"] and int(m["port"]) > _PORT[1] else MARK
 
 
 # ----------------------------------------------------------------- answers -----
@@ -151,9 +170,32 @@ class UnknownWords(ValueError):
 
 
 # ------------------------------------------------------------------- check -----
+def _place(path: str) -> tuple[bool, str]:
+    """(in an event, the path from there): "$.contributing_events[0].siem.score" is (True, "siem.score")."""
+    m = re.match(r"\$\.contributing_events\[\d+\]\.", path)
+    return (True, path[m.end():]) if m else (False, path[2:])
+
+
+def _is_number_of_ours(value: object, path: str) -> bool:
+    in_event, place = _place(path)
+    between = (_EVENT_NUMBERS if in_event else _RECORD_NUMBERS).get(place)
+    return between is not None and isinstance(value, int) and between[0] <= value <= between[1]
+
+
+def _is_id(text: str, path: str) -> bool:
+    """An id at the place of one. Digits only (a card number) or letters written as hex are none."""
+    in_event, place = _place(path)
+    if re.sub(r"\[\d+\]\Z", "", place) not in (_EVENT_IDS if in_event else _RECORD_IDS) or not _ID.fullmatch(text):
+        return False
+    digits = text.replace("-", "")
+    plain = bytes.fromhex(digits)
+    core = plain.strip(b"\0\xff \r\n\t")
+    return not (digits.isdigit() or _LETTERS.search(plain) or (core and all(32 <= b < 127 for b in core)))
+
+
 def _walk(node: object, visit: Callable[[str, str], str], path: str = "$", key: str = "") -> object:
     """The node with ``visit(text, path)`` in place of every key and value that has to be read."""
-    keys, numbers = _schema()
+    keys = _schema_keys()
     if isinstance(node, dict):
         return {(k if k in keys else visit(k, path + A_KEY)):
                 _walk(v, visit, f"{path}.{k}" if k in keys or re.fullmatch(r"\w{1,40}", k) else f"{path}.?", k)
@@ -163,15 +205,15 @@ def _walk(node: object, visit: Callable[[str, str], str], path: str = "$", key: 
     if node is None or isinstance(node, bool):
         return node
     if isinstance(node, (int, float)):
-        if key in numbers:
+        if _is_number_of_ours(node, path):
             return node
         text = str(node)
         new = visit(text, path)
         return node if new == text else new
     text = str(node)
-    if (key in _ID_KEYS and _ID.fullmatch(text)) or text in _FIXED.get(key, ()):
+    if _is_id(text, path):
         return text
-    if key in ("rule_id", "rule_title") and text in _rule_texts():
+    if path == f"$.{key}" and (text in _FIXED.get(key, ()) or key in ("rule_id", "rule_title") and text in _rule_texts()):
         return text
     return visit(text, path)
 
@@ -240,18 +282,29 @@ class WordCheck:
             at = m.end() if m else at
         return text if out == plain else out
 
+    def _written(self, files: list[tuple[str, list[dict]]]) -> list[tuple[str, list[dict]]]:
+        out = []
+        for name, records in files:
+            new = [_walk(r, lambda text, _path: self.replaced(text)) for r in records]
+            out.append((name, [r for r in new if isinstance(r, dict)]))     # _walk keeps a dict a dict
+        return out
+
     def unanswered(self, files: list[tuple[str, list[dict]]]) -> dict[str, Found]:
-        return self._find(files, self.answers.of)
+        """The words nobody has answered for. "svc-zedmann" is answered once "zedmann" is replaced; what
+        that leaves of it is judged like any other word."""
+        found = self._find(files, self.answers.of)
+        open_ = {w: f for w, f in found.items() if self.replaced(w) == w}
+        if len(open_) < len(found):
+            rest = self._find(self._written(files), [*self.answers.of, *found])
+            open_.update((w, f) for w, f in rest.items() if self.replaced(w) == w)
+        return open_
 
     def apply(self, files: list[tuple[str, list[dict]]]) -> list[tuple[str, list[dict]]]:
         """The records with the words replaced. Raises UnknownWords unless every word that is left was accepted."""
         found = self.unanswered(files)
         if found:
             raise UnknownWords(found, {})
-        out = []
-        for name, records in files:
-            new = [_walk(r, lambda text, _path: self.replaced(text)) for r in records]
-            out.append((name, [r for r in new if isinstance(r, dict)]))     # _walk keeps a dict a dict
+        out = self._written(files)
         left = self._find(out, (w for w, a in self.answers.of.items() if a == ACCEPT))
         if left:
             raise UnknownWords({}, left)
@@ -267,15 +320,32 @@ def render(found: dict[str, Found]) -> list[str]:
     return lines
 
 
+QUIET_S = 0.3       # a paste arrives in pieces; so long without one, and it is over
+
+
 def _forget_typed_ahead() -> None:
-    """Drop what was typed or pasted before the question was on the screen: each word gets its own answer."""
+    """Drop what was typed or pasted before the question was on the screen, and wait until nothing more
+    arrives: each word gets its own answer."""
     try:
+        import select
         import termios
-        termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
     except ImportError:
         import msvcrt
-        while msvcrt.kbhit():           # type: ignore[attr-defined]
-            msvcrt.getwch()             # type: ignore[attr-defined]
+        quiet_from = time.monotonic()
+        while time.monotonic() - quiet_from < QUIET_S:
+            while msvcrt.kbhit():       # type: ignore[attr-defined]
+                msvcrt.getwch()         # type: ignore[attr-defined]
+                quiet_from = time.monotonic()
+            time.sleep(0.01)
+        return
+    fd = sys.stdin.fileno()
+    try:
+        termios.tcflush(fd, termios.TCIFLUSH)
+        while select.select([fd], [], [], QUIET_S)[0]:
+            termios.tcflush(fd, termios.TCIFLUSH)
+            time.sleep(0.01)
+    except termios.error:       # the terminal is gone: the question reads the end of the input
+        pass
 
 
 def ask_at_terminal(question: str) -> str:

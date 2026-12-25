@@ -1481,9 +1481,11 @@ def cmd_publish(args) -> int:
         if args.review:
             if not sys.stdin.isatty():
                 raise ValueError("--review asks a person about one word after the other; it needs a terminal")
-            if not label_words.review(words, words.unanswered(read_scrubbed(args.src))):
-                print(f"stopped: nothing published; the answers so far are in {args.words}", file=sys.stderr)
-                return 3
+            files = read_scrubbed(args.src)
+            while found := words.unanswered(files):     # a replacement can leave a new word of a longer one
+                if not label_words.review(words, found):
+                    print(f"stopped: nothing published; the answers so far are in {args.words}", file=sys.stderr)
+                    return 3
         n = publish_dir(args.src, args.dst, words)
     except label_words.UnknownWords as exc:
         print("PRIVATE: this list can hold names and passwords. Do not share it.")

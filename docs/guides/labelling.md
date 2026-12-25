@@ -240,9 +240,24 @@ A word that cannot be replaced where it stands (in encoded text, one sign in eac
 stops `publish` too. Correct it in the review file and scrub again.
 
 Expect a long list the first time: numbers of three digits and more, product names and the names of log sources are
-unknown words too. Not listed, each only in its own place and only in exactly this form: keys and number fields of the
-event schema, event ids and digests under their own key, ids and titles of the rules in `contracts/rules`, a date with
-its time, the number behind `port`, and a process id (`sshd[4021]`).
+unknown words too. A word that holds a replaced one (`svc-zedmann`) needs no answer of its own; what is left of it does.
+
+Not listed, because the form and the place say what it is:
+
+| Not listed | Where |
+|---|---|
+| keys of the event schema and of the review record | anywhere |
+| numbers within their range: times from 2000 to 2099 in milliseconds, scores to 100, ports to 65535, process ids to 4194304, class and type numbers | only in the schema's own field of an event, or at the top of the record (`time`, `score`, `src_endpoint.port`, the two counts of event ids to 99999) |
+| ids: a UUID, or 16, 32 or 64 hex digits | only under `siem.ingest_id` and `siem.trace_id` of an event, and `missing_event_ids`, `alerts_digest` and `scrub_digest` of the record; not if it has no letter, or is text written as hex |
+| ids and titles of the rules in `contracts/rules`, the fixed values of `level`, `verdict`, `kind` and `deck` | only at the top of the record |
+| a date with its time | in any text |
+| a number to 65535 behind `port` | in any text |
+| a process id to 4194304 (`sshd[4021]:`) | only in front of `]:`, at the start of a text or behind a date and one word |
+
+**A private value that has such a form, at such a place, is not listed either.** For example: a five-digit postal code
+or staff number behind the word `port`; a number of up to seven digits in brackets at the start of a text (`Haus[10115]:`);
+a number of up to nine digits written as the fraction of a second; a 13-digit number under a time field that is also a
+time from 2000 to 2099; a card number with a letter added, or a short name written as hex among other bytes, under an id field.
 
 What the list does not show:
 
