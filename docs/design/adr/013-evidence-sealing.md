@@ -376,7 +376,9 @@ of #335 (2026-12-16); each item states the decision.
 
 1. **Strict keys.** v2 is not "additive with optional fields": a v2 package with an unknown top-level, block,
    seal or checkpoint key fails. An extra field would otherwise be uncovered by any hash. Owner: accepted (a new
-   field needs a schema bump).
+   field needs a schema bump). One exception: `missing_alerts` was added before v2's first release, without a
+   bump (tools built from `main` before it refuse such a package and say "edited after the build"); from the
+   first release with v2 on, a new field needs one.
 2. **The manifest block is last and is not part of `package_id`.** It covers the envelope, the seal section and
    every block's `seal` object by sha256, and is chained like the other blocks. `package_id` is computed over
    the evidence blocks only, so a rebuild with new seal state (a pending leaf that became sealed) keeps the

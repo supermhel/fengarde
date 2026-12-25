@@ -58,6 +58,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
 from collections import Counter
 
 SCHEMA = "fengarde.evidence-package.v1"
@@ -252,9 +253,104 @@ def missing_events_of(blocks) -> dict:
             "alerts_without_evidence": bare, "uncited_by_cap": uncited}
 
 
-def is_complete(missing: dict) -> bool:
-    """Every referenced event is held and every alert cites at least one event."""
-    return not missing.get("count") and not missing.get("alerts_without_evidence")
+def missing_alerts_of(blocks) -> list:
+    """The member alerts the chained INCIDENT block names that no chained ALERT block holds, in the
+    incident's order (roadmap C4). Derived from hashed block content, as :func:`missing_events_of`.
+    The incident block is not sealed, so this is complete only as far as the incident document is."""
+    named: list = []
+    held: set = set()
+    for blk in blocks if isinstance(blocks, list) else []:
+        if not isinstance(blk, dict):
+            continue
+        content = _as_dict(blk.get("content"))
+        if blk.get("type") == "incident" and isinstance(content.get("member_alert_ids"), list):
+            named += [str(i) for i in content["member_alert_ids"]]
+        elif blk.get("type") == "alert":
+            held.add(str(content.get("alert_id")))
+    return [i for i in dict.fromkeys(named) if i not in held]
+
+
+def _whole_ms(value) -> "int | None":
+    """A time as WS-8 stores it (whole milliseconds), or None for what is no finite number."""
+    return int(value) if isinstance(value, (int, float)) and math.isfinite(value) else None
+
+
+#: WS-8's default CORRELATION_HORIZON_SECONDS, which WS-3 does not know.
+_HORIZON_MS = 24 * 3600 * 1000
+
+
+def _incident_and_alerts(blocks) -> "tuple[dict, list[dict]]":
+    content: dict = {}
+    alerts: list[dict] = []
+    for b in blocks or []:
+        if isinstance(b, dict) and isinstance(b.get("content"), dict):
+            if b.get("type") == "incident":
+                content = content or b["content"]
+            elif b.get("type") == "alert":
+                alerts.append(b["content"])
+    return content, alerts
+
+
+def _older_alerts_missing(blocks) -> bool:
+    """Whether WS-8 dropped older alerts without saying so (its horizon leaves `truncated` false): a tactic of
+    the incident has no listed alert, or no listed alert has its `first_seen` and it spans 24 h or more.
+    Below 24 h a first_seen before every alert is normal (an alert raised again with a later time), see
+    :func:`incident_notes`. Not asked while a listed alert is missing from the package: that one may hold
+    both, and it is named as missing. A missing or broken `first_seen` never by itself reads as cut.
+    A guess from what is left: the incident's members_recorded and
+    members_left (roadmap C27) replace this rule."""
+    content, alerts = _incident_and_alerts(blocks)
+    if missing_alerts_of(blocks):
+        return False
+    tactics = content.get("tactics")
+    held = {str(a["mitre"].get("tactic")) for a in alerts if isinstance(a.get("mitre"), dict)}
+    if isinstance(tactics, list) and any(str(t) not in held for t in tactics):
+        return True
+    first, last = _whole_ms(content.get("first_seen")), _whole_ms(content.get("last_seen"))
+    if first is None or any(_whole_ms(a.get("time")) == first for a in alerts):
+        return False
+    return last is None or last - first >= _HORIZON_MS
+
+
+def starts_before_alerts(blocks) -> int:
+    """Seconds (rounded up) by which a short incident (under 24 h) starts before its earliest listed alert;
+    0 when it does not, or when this is already a cut or a missing alert."""
+    content, alerts = _incident_and_alerts(blocks)
+    first, last = _whole_ms(content.get("first_seen")), _whole_ms(content.get("last_seen"))
+    times = [t for t in (_whole_ms(a.get("time")) for a in alerts) if t is not None]
+    if first is None or last is None or last - first >= _HORIZON_MS or not times or missing_alerts_of(blocks):
+        return 0
+    return max(0, -((first - min(times)) // 1000))
+
+
+def incident_notes(blocks) -> list[str]:
+    """What a reader should know that changes no verdict."""
+    early = starts_before_alerts(blocks)
+    return [f"The incident starts {early} s before its earliest listed alert. Usually that alert was raised "
+            "again with a later time; an alert that left the incident cannot be ruled out."] if early else []
+
+
+def cut_of(blocks) -> dict:
+    """What the incident no longer holds, from the chained blocks: whether it reached WS-8's member cap
+    (`truncated`), whether older alerts are missing without it (:func:`_older_alerts_missing`), how many
+    alerts it kept, and how many events WS-4 did not cite because of its per-alert cap. A cut package is not
+    the whole incident, however well it verifies."""
+    content = next((b.get("content") for b in blocks or []
+                    if isinstance(b, dict) and b.get("type") == "incident"), None)
+    content = content if isinstance(content, dict) else {}
+    return {"member_cap_reached": bool(content.get("truncated")),
+            "older_alerts_missing": _older_alerts_missing(blocks),
+            "alerts_kept": len(content.get("member_alert_ids") or []),
+            "uncited_events": missing_events_of(blocks)["uncited_by_cap"]}
+
+
+def is_cut(cut: dict) -> bool:
+    return bool(cut["member_cap_reached"] or cut["older_alerts_missing"] or cut["uncited_events"])
+
+
+def is_complete(missing: dict, missing_alerts=()) -> bool:
+    """Every member alert and referenced event is held and every alert cites at least one event."""
+    return not missing_alerts and not missing.get("count") and not missing.get("alerts_without_evidence")
 
 
 def _build_blocks(incident: dict, alerts: list, events: list, graph) -> tuple[str, list, list]:
@@ -487,11 +583,20 @@ LOCAL_STORE_WARNING = "local, not write-once: detects changes made through OpenS
 BACKFILL_LABEL = "state at backfill time, not arrival"
 
 #: Per-block seal statuses.
-#:   sealed      the stored content is a sealed version, and the newest sealed version
-#:               this package found; proof against the package checkpoint
-#:   superseded  the stored content is a sealed version, but a newer sealed version of
-#:               the same document exists (a rollback to an older version, or a stale
-#:               copy); both proofs are carried. Neither a pass nor tamper.
+#:   sealed      the stored content is a sealed version, proven the newest one as of the
+#:               package checkpoint. WS-3 checked the proofs and the checkpoint's signature
+#:               with its own trusted key
+#:   unverified  as sealed, with the same proofs, and they match the checkpoint, but WS-3
+#:               could not check its signature, or this version is not proven to be the
+#:               newest (`reason`)
+#:   invalid     as sealed or superseded (then with `newest`), with the same proofs, but WS-3
+#:               checked them and they do not hold (`reason`): a proof does not match, or no
+#:               trusted key signed the checkpoint
+#:   superseded  the stored content is a sealed version, but WS-10's signed map names a
+#:               later seal entry of the same document as the newest (a rollback, a stale
+#:               copy, or the order of two seal entries for one event); both proofs are
+#:               carried. Neither a pass nor tamper. With a `reason`
+#:               when WS-3 could not check the checkpoint's signature
 #:   pending     sealed (a receipt names the leaf), but no proof yet: no checkpoint
 #:               covers the leaf, or the builder had no tile store to read proofs from
 #:   unsealed    no receipt for this document (recorded before sealing was enabled, its
@@ -499,7 +604,10 @@ BACKFILL_LABEL = "state at backfill time, not arrival"
 #:   mismatch    the stored content is no version WS-10 sealed or received for this
 #:               document: changed after sealing (v3: WS-10's signed map names another
 #:               version and WS-10 has no record of this one)
-SEAL_STATUSES = ("sealed", "superseded", "pending", "unsealed", "mismatch")
+SEAL_STATUSES = ("sealed", "unverified", "invalid", "superseded", "pending", "unsealed", "mismatch")
+#: What WS-3 could not confirm. Such a block carries what a sealed (or superseded) one
+#: carries, so :func:`verify_seals` checks it as one: the verifier's own key decides, not WS-3's.
+UNCONFIRMED = ("unverified", "invalid")
 SEALED_BLOCK_TYPES = ("alert", "event")
 _V2_BLOCK_TYPES = _BLOCK_TYPES + ("manifest",)
 _V2_TOP_KEYS = ("schema", "package_id", "incident_id", "tenant_id", "built_at_ms", "primary_alert_id",
@@ -510,6 +618,8 @@ _CHECKPOINT_KEYS = ("tenant_id", "kind", "store", "tree_size", "root_hash", "tim
 _CHECKPOINT_KEYS_V3 = _CHECKPOINT_KEYS + ("map_root", "map_size", "map_from")
 _SEAL_KEYS = {
     "sealed": ("status", "doc_type", "doc_id", "doc_sha256", "leaf_index", "inclusion_proof"),
+    "unverified": ("status", "doc_type", "doc_id", "doc_sha256", "leaf_index", "inclusion_proof", "reason"),
+    "invalid": ("status", "doc_type", "doc_id", "doc_sha256", "leaf_index", "inclusion_proof", "reason"),
     "superseded": ("status", "doc_type", "doc_id", "doc_sha256", "leaf_index", "inclusion_proof", "newest"),
     "pending": ("status", "doc_type", "doc_id", "doc_sha256", "leaf_index", "reason"),
     "unsealed": ("status", "reason"),
@@ -521,11 +631,17 @@ _MAP_LOOKUP_KEYS = ["found", "other", "siblings"]
 V2_NOT_NEWEST = "v2 package: its checkpoint does not sign which version is the newest"
 
 
-def _seal_keys(schema, status: str) -> tuple:
+def _seal_keys(schema, seal: dict) -> tuple:
+    status = seal["status"]
     keys = _SEAL_KEYS[status]
-    if schema == SCHEMA_V3 and status in ("sealed", "superseded"):
+    optional = "newest" if status in UNCONFIRMED else "reason" if status == "superseded" else ""
+    if optional and optional in seal:
+        keys = keys + (optional,)
+    if schema == SCHEMA_V3 and status in ("sealed", "superseded", *UNCONFIRMED):
         keys = keys + ("map_lookup",)
     return keys
+
+
 _MAX_PROOF = 64
 _MAX_VERSIONS_LISTED = 20
 
@@ -567,7 +683,7 @@ def _block_seals(blocks) -> list:
 
 
 def _manifest_content(pkg: dict, blocks: list) -> dict:
-    return {
+    content = {
         "schema": SCHEMA_V3 if pkg.get("schema") == SCHEMA_V3 else SCHEMA_V2,
         "incident_id": pkg.get("incident_id"),
         "tenant_id": pkg.get("tenant_id"),
@@ -578,6 +694,9 @@ def _manifest_content(pkg: dict, blocks: list) -> dict:
         "seal_sha256": _sha256_hex(_canonical_json(pkg.get("seal"))),
         "block_seals_sha256": _sha256_hex(_canonical_json(_block_seals(blocks))),
     }
+    if "missing_alerts" in pkg:
+        content["missing_alerts"] = pkg["missing_alerts"]
+    return content
 
 
 def _evidence_blocks(blocks) -> list:
@@ -597,7 +716,8 @@ def build_evidence_package_v2(incident: dict, alerts: list, events: list, graph,
     (tenant_id, kind, store, tree_size, root_hash, time_ms, key_id, signature), or None
     when there is none. A checkpoint that also has map_root, map_size and map_from (a
     v2 checkpoint, ADR-013 Amendment 1) makes the package v3. Nothing is checked here:
-    the builder states, :func:`verify_evidence_package` and :func:`verify_seals` check."""
+    the builder states, :func:`verify_evidence_package` and :func:`verify_seals` check
+    (WS-3 runs the latter in ``evidence_seal.plan``, before it states anything)."""
     incident_id, alerts_sorted, blocks = _build_blocks(incident, alerts, events, graph)
     for blk in blocks:
         if blk["type"] not in SEALED_BLOCK_TYPES:
@@ -627,6 +747,10 @@ def build_evidence_package_v2(incident: dict, alerts: list, events: list, graph,
             "warning": LOCAL_STORE_WARNING if cp is not None and cp.get("store") == "local" else None,
         },
     }
+    # only when there is one, so a whole package stays readable for an older verifier
+    gone = missing_alerts_of(blocks)
+    if gone:
+        pkg["missing_alerts"] = gone
     blocks.append(_make_block("manifest", "manifest", len(blocks), _manifest_content(pkg, blocks),
                               _header_hash(blocks[-1])))
     pkg["package_id"] = f"{package_id_prefix}:{incident_id}:{_package_digest(_evidence_blocks(blocks))}"
@@ -648,7 +772,7 @@ def _is_proof(v) -> bool:
 
 def _verify_v2(pkg: dict) -> list[str]:
     failures: list[str] = []
-    unknown = sorted(str(k) for k in pkg if k not in _V2_TOP_KEYS)
+    unknown = sorted(str(k) for k in pkg if k not in _V2_TOP_KEYS + ("missing_alerts",))
     if unknown:
         failures.append(f"unknown top-level key(s) {unknown}: a v2 package has no unhashed fields")
     for key in _V2_TOP_KEYS:
@@ -692,6 +816,9 @@ def _verify_v2(pkg: dict) -> list[str]:
         failures.append("chain.head_hash must be a 64-char sha256 hex digest")
     _verify_chain(pkg, failures, digest_of=_evidence_blocks)
     _verify_missing_events(pkg, failures)
+    if "missing_alerts" in pkg and pkg["missing_alerts"] != missing_alerts_of(blocks):
+        failures.append("missing_alerts does not match the member alerts the chained incident block names "
+                        "but the package does not hold (edited)")
     if manifests == [len(blocks) - 1] and isinstance(blocks[-1], dict):
         stated = blocks[-1].get("content")
         expected = _manifest_content(pkg, blocks)
@@ -773,7 +900,7 @@ def _verify_seal_shapes(pkg: dict, blocks: list, failures: list[str]) -> None:
             failures.append(f"block {bid!r} seal has no valid status")
             continue
         status = seal["status"]
-        keys = _seal_keys(pkg.get("schema"), status)
+        keys = _seal_keys(pkg.get("schema"), seal)
         if sorted(seal) != sorted(keys):
             failures.append(f"block {bid!r} seal ({status}) must have exactly the keys {list(keys)}")
             continue
@@ -817,7 +944,9 @@ def _verify_seal_shapes(pkg: dict, blocks: list, failures: list[str]) -> None:
             if not isinstance(seal.get("reason"), str):
                 failures.append(f"block {bid!r} seal reason must be text")
             continue
-        # sealed / superseded: proven against the package checkpoint
+        # sealed / unverified / invalid / superseded: proven against the package checkpoint
+        if "reason" in keys and not isinstance(seal.get("reason"), str):
+            failures.append(f"block {bid!r} seal reason must be text")
         if cp is None:
             failures.append(f"block {bid!r} is marked {status} but the package carries no checkpoint "
                             "(missing checkpoint)")
@@ -827,7 +956,7 @@ def _verify_seal_shapes(pkg: dict, blocks: list, failures: list[str]) -> None:
                             f"(tree_size {cp['tree_size']})")
         if not _is_proof(seal.get("inclusion_proof")):
             failures.append(f"block {bid!r} inclusion_proof must be a list of 64-hex hashes")
-        if status == "superseded":
+        if "newest" in keys:
             newest = seal.get("newest")
             if not isinstance(newest, dict) or sorted(newest) != sorted(_NEWEST_KEYS):
                 failures.append(f"block {bid!r} seal newest must have exactly the keys {list(_NEWEST_KEYS)}")
@@ -859,17 +988,22 @@ def verify_seals(pkg: dict, sealing, trusted) -> dict:
     block of a v2 package) is listed in ``not_newest`` (owner answer 3a: with a pinned
     key that fails unless --allow-unsealed).
 
+    A block WS-3 stated ``unverified`` or ``invalid`` is checked, and counted, as a sealed one
+    (as a superseded one when it names a ``newest`` version).
+
     Returns ``{"failures", "counts", "superseded", "pending", "unsealed", "not_newest",
-    "checkpoint", "labels"}``. ``counts`` has one entry per status; ``superseded`` names
-    each such block with its stored and newest hash and leaf index."""
+    "checkpoint", "labels", "signed", "failed_blocks"}``. ``counts`` has one entry per status;
+    ``superseded`` names each such block with its stored and newest hash and leaf index;
+    ``failed_blocks`` maps each block whose own proofs fail to its failure."""
     failures: list[str] = []
+    failed_blocks: dict = {}
     blocks = [b for b in pkg.get("blocks") or [] if isinstance(b, dict) and b.get("type") in SEALED_BLOCK_TYPES]
     counts = {s: 0 for s in SEAL_STATUSES}
     superseded, pending, unsealed, not_newest = [], [], [], []
     for blk in blocks:
         raw_seal = blk.get("seal")
         seal: dict = raw_seal if isinstance(raw_seal, dict) else {}
-        status = seal.get("status")
+        status = _claimed_status(seal)
         if isinstance(status, str) and status in counts:
             counts[status] += 1
         if status == "pending":
@@ -916,25 +1050,28 @@ def verify_seals(pkg: dict, sealing, trusted) -> dict:
             return False
         return sealing.verify_inclusion(leaf_index, cp["tree_size"], leaf, proof, root)
 
+    def failed(bid, problem: str) -> None:
+        failed_blocks[bid] = f"block {bid!r}: {problem}"
+        failures.append(failed_blocks[bid])
+
     for blk in blocks:
         raw_seal = blk.get("seal")
         seal = raw_seal if isinstance(raw_seal, dict) else {}
-        status = seal.get("status")
+        status = _claimed_status(seal)
         if status not in ("sealed", "superseded") or not isinstance(cp, dict):
             continue
         bid = blk.get("block_id")
         if not included(cp.get("tenant_id"), seal.get("doc_type"), seal.get("doc_id"), seal.get("doc_sha256"),
                         seal.get("leaf_index"), seal.get("inclusion_proof")):
-            failures.append(f"block {bid!r}: inclusion proof of leaf {seal.get('leaf_index')} does not match the "
-                            f"checkpoint root (tree_size {cp.get('tree_size')}): the content, its leaf or the "
-                            "proof was changed")
+            failed(bid, f"inclusion proof of leaf {seal.get('leaf_index')} does not match the checkpoint root "
+                        f"(tree_size {cp.get('tree_size')}): the content, its leaf or the proof was changed")
             continue
         newest = seal.get("newest") or {}
         if status == "superseded" and not included(cp.get("tenant_id"), seal.get("doc_type"), seal.get("doc_id"),
                                                    newest.get("doc_sha256"), newest.get("leaf_index"),
                                                    newest.get("inclusion_proof")):
-            failures.append(f"block {bid!r}: inclusion proof of the newer version (leaf "
-                            f"{newest.get('leaf_index')}) does not match the checkpoint root")
+            failed(bid, f"inclusion proof of the newer version (leaf {newest.get('leaf_index')}) does not match "
+                        "the checkpoint root")
             continue
         if pkg.get("schema") != SCHEMA_V3:
             if status == "sealed":
@@ -942,7 +1079,7 @@ def verify_seals(pkg: dict, sealing, trusted) -> dict:
         else:
             problem, unproven = _check_map(sealing, cp, seal, status, newest)
             if problem is not None:
-                failures.append(f"block {bid!r}: {problem}")
+                failed(bid, problem)
                 continue
             if unproven is not None:
                 not_newest.append({"block_id": bid, "reason": unproven})
@@ -952,7 +1089,24 @@ def verify_seals(pkg: dict, sealing, trusted) -> dict:
                                "newest_leaf_index": newest.get("leaf_index")})
     return {"failures": failures, "counts": counts, "superseded": superseded, "pending": pending,
             "unsealed": unsealed, "not_newest": not_newest, "signed": signed,
-            "checkpoint": cp if isinstance(cp, dict) else None, "labels": labels}
+            "checkpoint": cp if isinstance(cp, dict) else None, "labels": labels, "failed_blocks": failed_blocks}
+
+
+def _claimed_status(seal: dict):
+    """The status a block's proofs have to bear out: for one WS-3 could not confirm, `sealed`,
+    or `superseded` when it names a newer version."""
+    status = seal.get("status")
+    if isinstance(status, str) and status in UNCONFIRMED:
+        return "superseded" if "newest" in seal else "sealed"
+    return status
+
+
+def seal_counts(pkg: dict) -> dict[str, int]:
+    """How many alert and event blocks the package states in each seal status. A block without
+    a seal (a v1 package has none) counts as ``unsealed``: nothing in the package proves it."""
+    stated = [_as_dict(b.get("seal")).get("status") for b in pkg.get("blocks") or []
+              if isinstance(b, dict) and b.get("type") in SEALED_BLOCK_TYPES]
+    return dict(Counter(s if isinstance(s, str) and s in SEAL_STATUSES else "unsealed" for s in stated))
 
 
 def _check_map(sealing, cp: dict, seal: dict, status: str, newest: dict) -> tuple[str | None, str | None]:

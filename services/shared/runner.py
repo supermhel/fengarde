@@ -56,6 +56,7 @@ from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 
+from shared import bus_groups
 from shared.bus import id_order
 from shared.deadletter import NOT_FOR_THIS_GROUP, failed_entry, open_requeued
 from shared.dependency import DependencyUnavailable, as_unavailable
@@ -426,7 +427,7 @@ def _process_message(bus, topic, group, msg, handler, max_redeliveries,
         return "failed"
     do_ack(msg, group)
     if waiting is not None:
-        waiting.got_through()
+        waiting.got_through([msg])
     if metrics is not None:
         metrics.incr(topic, "acked")
     return "acked"
@@ -486,9 +487,9 @@ def _process_batch(bus, topic, group, entries, handler, max_redeliveries,
                                f"for {len(live)} messages")
     except Exception as exc:  # whole batch failed -> nothing acked
         results = [exc] * len(live)
-    got_through = sum(res is None for res in results)
+    got_through = [msg for (msg, _delivered), res in zip(live, results) if res is None]
     if waiting is not None:
-        waiting.batch_took(len(live), time.monotonic() - began, all_through=got_through == len(live))
+        waiting.batch_took(len(live), time.monotonic() - began, all_through=len(got_through) == len(live))
         if got_through:
             waiting.got_through(got_through)
     for (msg, delivered), payload, res in zip(live, payloads, results):
@@ -575,7 +576,7 @@ class _Waiting:
         self.mark: "str | None" = None
         self.clock, self.got_at_mark = 0.0, 0
         self.sweeps, self.got_at_sweep = 0, 0
-        self.helped = False                         # one that had been refused got through later
+        self.first_helped: "str | None" = None      # the oldest that got through at a later try
         self.give_up_to: "str | None" = None
         self.stopped = False                        # nothing can get through
         self.pause = 0.0
@@ -632,6 +633,12 @@ class _Waiting:
         are in Redis as well, so with fewer it would gain nothing. Then it starts
         again for the rest, which so wait between half and all of ``max_wait_s``.
 
+        A dependency that takes only so many messages a minute refuses the others, and
+        valid ones can wait their turn for hours. The oldest are tried first, so those
+        see older ones get through at a later try, while one that is refused for ever is
+        overtaken by younger ones. So only messages older than every one that got
+        through at a later try (``first_helped``) are given up.
+
         With very many waiting messages that time holds only a few sweeps. Three are
         enough when no refused message ever gets through. When some do (the
         dependency refuses at random because it is overloaded), it takes ten.
@@ -646,17 +653,18 @@ class _Waiting:
         self.sweeps += others_got_through       # not those during an outage
         self.got_at_sweep = self.got
         if self.mark is not None:
-            if self.clock < self.max_wait_s / 2 or self.sweeps < (10 if self.helped else 3) \
+            if self.clock < self.max_wait_s / 2 or self.sweeps < (10 if self.first_helped else 3) \
                     or self.got - self.got_at_mark <= self.bus.pending_count(self.topic, self.group):
                 return
-            self.give_up_to = self.mark
+            self.give_up_to = min(self.mark, self.first_helped or self.mark, key=id_order)
         self.mark, self.clock, self.sweeps, self.got_at_mark = self.newest, 0.0, 0, self.got
-        self.helped = False
+        self.first_helped = None
 
-    def got_through(self, count: int = 1) -> None:
+    def got_through(self, msgs: list) -> None:
         self.passed = self.pass_passed = True
-        self.got += count
-        self.helped = self.helped or self.retry
+        self.got += len(msgs)
+        if self.retry:
+            self.first_helped = min([m.id for m in msgs] + [self.first_helped or msgs[0].id], key=id_order)
         now = time.monotonic()
         # The time since the last success counts, but not all of an outage: so half of max_wait_s
         # takes at least ten successes.
@@ -1232,7 +1240,8 @@ def start_depth_watchdog(bus, log, shutdown: threading.Event, topics: "list[str]
 
 
 def start_stream_reaper(bus, log, shutdown: threading.Event, topics: "list[str]",
-                        *, interval_s: float = 300.0
+                        *, interval_s: float = 300.0,
+                        also_expected: "dict[str, tuple[str, ...]] | None" = None,
                         ) -> "threading.Thread | None":
     """P0-5 (2026-07-21 audit): periodically call ``bus.trim_acked(topic)`` on
     each of ``topics`` so entries every consumer group has finished with don't
@@ -1243,7 +1252,17 @@ def start_stream_reaper(bus, log, shutdown: threading.Event, topics: "list[str]"
     never dropping an UNCONSUMED event (an audit-completeness violation).
     ``trim_acked`` only ever removes entries every registered consumer group has
     already consumed AND acknowledged (see its docstring for the exact safety
-    proof); a topic no group has ever consumed is left untouched.
+    proof); a topic no group has ever consumed is left untouched, and so is one
+    that a group of the contract has not registered on yet (``shared/bus_groups.py``;
+    ``also_expected`` adds groups per topic that only this installation runs).
+
+    A service that is switched off therefore keeps its topics, and Redis grows. From
+    the second pass in a row on, the loop logs a warning that names the topic and the
+    missing groups (one pass is a normal start). Start the service, or name its group
+    in ``BUS_GROUPS_OFF`` if it is off on purpose. A service that ran before and left
+    its group behind is warned about when messages are waiting and no consumer of the
+    group has asked for any for an hour (``trim_stalled_by``). Groups named as off are
+    logged as a warning at start: what they have not read is deleted.
 
     ``.deadletter`` topics are excluded here -- they're an operator-facing
     inspection queue (``tools/dlq_peek.py``), not a normal processing topic, and
@@ -1255,20 +1274,44 @@ def start_stream_reaper(bus, log, shutdown: threading.Event, topics: "list[str]"
     stream, not just the caller's own). Safe to run redundantly from multiple
     services on overlapping topic lists.
 
-    MemoryBus's ``trim_acked`` is a no-op (see its docstring), so this is a
-    harmless no-op loop under BUS_BACKEND=memory -- callers don't need to
-    special-case it. ``interval_s<=0`` disables."""
+    ``interval_s<=0`` disables."""
     if interval_s <= 0 or not topics:
         return None
     reap_topics = [t for t in topics if not t.endswith(".deadletter")]
     if not reap_topics:
         return None
+    also = also_expected or {}
+    off, unknown = bus_groups.declared_off(), bus_groups.unknown_off()
+    if off:
+        log.warn("stream clean-up ignores these groups: messages they have not read are deleted",
+                 groups=sorted(off), setting=bus_groups.OFF_ENV)
+    if unknown:
+        log.warn("unknown group names in the setting have no effect", setting=bus_groups.OFF_ENV, unknown=unknown)
 
     def _loop():
+        waiting: "set[str]" = set()     # topics an expected group was missing on in the last pass
+        idle: "set[tuple[str, str]]" = set()    # (topic, group) with nobody reading in the last pass
         while not shutdown.is_set():
             for topic in reap_topics:
                 try:
-                    trimmed = bus.trim_acked(topic)
+                    missing = bus.trim_blocked_by(topic, also.get(topic, ()))
+                    if missing:
+                        if topic in waiting:
+                            log.warn("stream is kept and grows: a consumer group has never read it. Start its "
+                                     "service, or name the group in BUS_GROUPS_OFF if it is off on purpose",
+                                     topic=topic, missing=missing)
+                        waiting.add(topic)
+                        continue
+                    waiting.discard(topic)
+                    stalled = {(topic, group) for group in bus.trim_stalled_by(topic)}
+                    for _, group in sorted(stalled):
+                        if (topic, group) in idle:
+                            log.warn("stream is kept and grows: a consumer group has messages waiting and nobody "
+                                     "has read with it for an hour. Start its service, or name the group in "
+                                     "BUS_GROUPS_OFF if it is off on purpose", topic=topic, group=group)
+                    idle.difference_update({p for p in idle if p[0] == topic} - stalled)
+                    idle.update(stalled)
+                    trimmed = bus.trim_acked(topic, also.get(topic, ()))
                     if trimmed:
                         log.info("trimmed acked stream entries",
                                 topic=topic, trimmed=trimmed)

@@ -1,0 +1,15 @@
+
+### 08:15:37Z new data after the restore
+login admin 200
+create user (201, {'username': 'viewer-restored', 'role': 'read_only', 'tenant_id': 'default', 'created_at': 1798100137, 'last_login_at': None, 'mfa_active': False, 'disabled': False})
+asset aa:bb:cc:00:00:04 exit 0 
+burst 203.0.113.34: alerts in OpenSearch 1 after 1.6 s
+login admin 200 | logins: {'before': 200, 'after': 401, 'rolled': 401, 'restored': 200}
+assets 200 [('AA:BB:CC:00:11:01', 'core-switch-01', '10.0.0.1'), ('AA:BB:CC:00:11:02', 'edge-router-02', '10.0.0.2'), ('aa:bb:cc:00:00:01', 'host-before', '10.0.0.31'), ('aa:bb:cc:00:00:04', 'host-restored', '10.0.0.34')]
+console alerts 200 ['198.51.100.23', '203.0.113.31', '203.0.113.32', '203.0.113.33', '203.0.113.34']
+events in OpenSearch per phase {'before': 12, 'after': 12, 'rolled': 12, 'restored': 12}
+health {'ws1': 200, 'ws2': 200, 'ws3': 200, 'ws4': 200, 'ws5': 200, 'ws8': 200}
+
+### 08:15:43Z audit log and the console alert list still answer
+19
+0

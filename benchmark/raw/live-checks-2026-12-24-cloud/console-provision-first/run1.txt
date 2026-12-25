@@ -1,0 +1,10 @@
+run 1 quick t0=2026-12-24T08:17:59.125Z
+up_exit=0 up_s=19809ms
+demo_alert_in_opensearch=22016ms
+events_indexed="count":16
+ws3_trimmed_before_reading=3 ws8_got_demo_alert=1
+indices_without_ism_policy=none
+started opensearch 2026-12-24T08:18:00.41261299Z finished 0001-01-01T00:00:00Z
+started provision 2026-12-24T08:18:16.082363326Z finished 2026-12-24T08:18:18.437447847Z
+started ws3-indexer 2026-12-24T08:18:18.760640159Z finished 0001-01-01T00:00:00Z
+started devkit-feeder 2026-12-24T08:18:09.635529932Z finished 2026-12-24T08:18:10.221390073Z

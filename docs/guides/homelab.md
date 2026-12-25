@@ -52,6 +52,21 @@ docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml s
 docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml down
 ```
 
+**Once, after the first start: give WS-3 the sealing key.** Until then the evidence API says `unverified` where it could
+say `sealed`, because it cannot check who signed the checkpoints. Sealing itself runs without this step. Print the public
+key, put it into `infra/.env`, and recreate the one container:
+
+```sh
+docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml logs ws10-seal-keygen   # copy the value after public_key=
+echo 'WS3_SEAL_TRUSTED_KEYS=<the 64 hex characters>' >> infra/.env
+docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml up -d ws3-indexer
+```
+
+It is a public key, not a secret. Keep a copy away from this host: `fengarde-verify --trusted-key` needs it to check an
+exported package, and a copy someone can change on the same host proves less. Before you ever change the signing key, add
+the new public key to this line first ([hardened-profile.md](hardened-profile.md)). These commands were not run on a live
+stack for this guide.
+
 Avoid `make down` on this install. It runs `down -v` against the **base file only**. Tested on a minimal two-file project
 with the same layout (not on the full stack): that command removes the project's containers and network, but does **not**
 delete volumes the override renamed, so the `<prefix>-*` data survives it. What it would delete are the base file's own
@@ -221,10 +236,17 @@ minute.
 
 **When OpenSearch refuses only some messages** (an index that is read-only, for example), the others are stored, but Redis
 keeps everything that came after the oldest refused one. A single log line with an old date can cause that. So such a message
-goes to the dead letters after 30 to 60 minutes in which others got through, if those were more than are waiting. An hour is
-just below the shortest time in the table; it was about six minutes before. `BUS_REFUSED_MAX_WAIT_HOURS` changes the hour:
-more leaves you more time to unblock the index, and needs more memory. From the dead letters, `tools/dlq_peek.py --requeue` brings the messages
-back once the index takes writes.
+goes to the dead letters after 30 to 60 minutes in which others got through, if those were more than are waiting.
+
+**Plan for about three hours of room, not one.** While OpenSearch catches up after an outage or a busy hour, older messages
+still get through first and a refused one waits longer: 1 to 2.3 hours around a busy hour in our simulations, and up to 3.2
+hours after a two-hour outage (outage included). These are examples, not limits. At 50 events per second the table gives 1.1 to
+2.6 hours, so Redis can be full before such a message is given up; at 5 per second or less there is room. If your row is
+shorter than three hours, unblock the index soon after `/metrics` shows `<topic>.waiting_s` rising, or send fewer events. A
+lower `BUS_REFUSED_MAX_WAIT_HOURS` (default 1) gives up sooner, but does not shorten an outage or the catch-up; a higher one
+leaves you more time to unblock the index and needs more memory. Two cases have no end at all: if more arrives than OpenSearch
+takes for good, the pile itself grows and refused messages may stay in it, and when nothing else gets through, refused
+messages stay. From the dead letters, `tools/dlq_peek.py --requeue` brings the messages back once the index takes writes.
 
 **If Redis is already full when OpenSearch comes back, the indexer cannot go on by itself**: before it may release a message it
 has to write a small sealing record to Redis, which is refused too. **The same holds for the evidence sealer when its second
@@ -262,9 +284,20 @@ Indexes created by an earlier base-stack start can predate the policies; check w
 
 Seen in the walkthrough below: a new `events-common-YYYY.MM.DD` index was managed by `events-common-90d` right away. To
 change it, edit `min_index_age` in the matching JSON file and run
-`docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml run --rm provision`. **Not verified here:**
-editing and re-provisioning; per the OpenSearch ISM docs a changed policy does not move indices that are already managed
-(that needs a `change_policy` call), so expect it to apply to newly created daily indices. Redis is not trimmed by age; it
+`docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml run --rm provision`. This applies to indices
+created **afterwards**. Existing ones keep the old age until you move them with one call per family, for example:
+
+```sh
+curl -X POST 'localhost:9200/_plugins/_ism/change_policy/events-common-*' \
+     -H 'Content-Type: application/json' -d '{"policy_id":"events-common-90d"}'
+```
+
+**Shortening an age this way deletes every index older than the new age**, at one of the next checks (OpenSearch checks every
+5 minutes by default, and a deletion takes several checks). Verified on 2026-12-24 on the base stack with all ages cut to
+5 minutes **and the check interval cut to 1 minute for the test** (`plugins.index_state_management.job_interval`): new
+indices of all ten families were deleted, the older ones only after this call
+(`docs/reports/live-checks-2026-12-24-correlation-cloud.md` section 3). The real ages of 90, 365 and 400 days were not waited
+for. Redis is not trimmed by age; it
 only drops entries every consumer has acknowledged. OpenSearch protects its own disk with the standard allocation watermarks;
 this repo adds no disk guard for it (`docs/guides/ops-lifecycle.md`).
 
@@ -385,7 +418,7 @@ migration, backup and restore on throwaway volumes, `ws3-indexer` starting after
 (minimal project), idle memory of the full stack.
 - **Not run:** any real shipper (Vector, Fluent Bit, Winlogbeat, rsyslog, syslog-ng) against this stack; LAN publication
   (`FENGARDE_*_BIND` was only config-validated, not tested from another machine); octet-counting framing through compose;
-  restore or migration of a large OpenSearch dataset (a small one was, on 2026-12-24); Docker-published ports versus `ufw`/`firewalld`; ISM policy edit and re-provision; the zero-loss spool actually draining after a bus outage (it is switched
+  restore or migration of a large OpenSearch dataset (a small one was, on 2026-12-24); Docker-published ports versus `ufw`/`firewalld`; an ISM policy edit on this profile (it was run on the base stack, see Retention) and the real retention ages; the zero-loss spool actually draining after a bus outage (it is switched
   on and the log shows it enabled, nothing more); `vm.max_map_count` preflight (not runnable on the Windows test host); a
   long-running soak, disk growth, and memory ceilings under real load (limits are idle-measured plus margin).
 - **Unit/synthetic only:** the HTTP and TCP listeners (WP-1.1, WP-1.2) have unit tests and the synthetic runs quoted in their

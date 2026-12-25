@@ -167,6 +167,9 @@
   an unusable `INGEST_HTTP_SPOOL_PATH`, a failed bind, or a stopped listener). With neither set, the HTTP listener is
   refused on purpose, logged at start, and counts as not configured. With `FENGARDE_INGEST_SENDER_TOKENS_FILE` set, a
   listener that does not start makes ws1 exit with status 2 instead.
+- `FENGARDE_PROFILE=prod` arms the start-up gate: ws1 exits with status 1, before any listener opens, without a proper
+  Redis password or with `FENGARDE_INGEST_DEV_LOOPBACK` set (HTTP ingest without a token, loopback only; any non-empty
+  value counts). Outside `prod` the switch works as before.
 
 ## Mocks provided
 - `mocks/sample_syslog.txt`, `mocks/sample_snmp.json`, `mocks/sample_netflow.json`
