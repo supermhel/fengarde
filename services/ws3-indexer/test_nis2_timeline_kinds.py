@@ -73,7 +73,7 @@ TACTIC_EDGE = {"from": "n1", "to": "n2", "kind": "caused_by", "event_id": "ev-2"
 
 
 def test_property_causal_word_iff_causal_link():
-    bases = ["process_tree", "network_flow", "agent_session", "logon_session", "pid_only"]
+    bases = ["process_tree", "network_flow", "agent_session", "logon_session", "pid_only", "same_process"]
     trusts = ["observed", "asserted", "declared", "bogus"]
     orders = ["forward", "concurrent", "conflict", "unordered", "bogus"]
     n = 0
@@ -89,7 +89,22 @@ def test_property_causal_word_iff_causal_link():
                       f"{basis}/{trust}/{order} {lg}: a causal link must be named on its line and in its gloss only: {hits}")
             else:
                 check(not hits, f"{basis}/{trust}/{order} {lg}: draft says causal without a causal link: {hits}")
-    check(n == 5 * 4 * 5 * 2, f"property ran {n} drafts")
+    check(n == 6 * 4 * 5 * 2, f"property ran {n} drafts")
+
+
+def test_same_process_is_named_as_the_same_program():
+    lk = _link("same_process")
+    check(evidence_kind.link_verdict(lk) == {"kind": "key-linked", "declared": False, "reasons": ["sameProgram"]},
+          "same_process is key-linked even observed and forward")
+    want = {"en": ("same program", "does not say that one alert caused the other"),
+            "de": ("gleiches Programm", "nicht, dass ein Alarm den anderen verursacht hat")}
+    for lg, body in _bodies(_pkg([EDGE], [lk])).items():
+        name, gloss = want[lg]
+        line = next(ln for ln in body.splitlines() if "Parent rule ↔ Child rule" in ln)
+        check("key-linked (" + name in line, f"{lg}: the line names the basis, with no arrow: {line}")
+        check(gloss in body and not any(ln.startswith("- key-linked:") for ln in body.splitlines()),
+              f"{lg}: its own gloss, not the key-linked one")
+        check(not CAUSAL_WORD.search(body), f"{lg}: never says causal")
 
 
 def test_named_cases():

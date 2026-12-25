@@ -269,7 +269,8 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   `test_graph_links.py`). Alerts of another tenant never contribute. An empty
   `keys` means the member alerts were not found or hold no matching key; the
   link is served as WS-8 emitted it. A `process_reconstructed` link (ADR-012
-  S13) never has keys: its evidence is `hops` + `grade` from the alerts'
+  S13) never has keys (a `same_process` link names the `self` key both
+  alerts hold): its evidence is `hops` + `grade` from the alerts'
   `lineage`, so an empty `keys` there is by design. A graph without links is served
   unchanged.
 - `GET /incidents/{id}/evidence` (Phase 5; v2 since ADR-013 WP-4, v3 since Amendment 1) — builds,

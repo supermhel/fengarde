@@ -29,6 +29,7 @@ if str(TWIN) not in sys.path:
     sys.path.insert(0, str(TWIN))
 
 import causal_links as cl  # noqa: E402
+import link_order_controls as loc  # noqa: E402
 
 _FAILURES: list = []
 
@@ -584,6 +585,19 @@ def test_declared() -> None:
     _check("(e) the declared predicate is restored", "agent_session" not in probe()["claimable_bases"])
 
 
+def test_same_program() -> None:
+    """``same_process`` links (ADR-012 amendment 2026-12-25) are listed and are in no graded figure."""
+    items, truth, emitted = chain("A", 3, "process_tree")
+    same = link("A", "s0", "s2", "same_process")
+    plain = cl.grade_storyline("A", emitted, truth, items)
+    r = cl.grade_storyline("A", emitted + [same, dict(same), dict(same, order="conflict")], truth, items)
+    _check("same_process: counted once per event pair, every graded figure unchanged",
+           r["same_process_excluded"] == 1 and {**r, "same_process_excluded": 0} == plain, str(r["precision"]))
+    _check("same_process: not in the conflict count or the shift comparison",
+           loc.conflict_links(emitted + [dict(same, order="conflict")]) == loc.conflict_links(emitted)
+           and loc.check_shift(plain, plain, emitted + [same], emitted)["links_identical"])
+
+
 def main() -> int:
     test_metrics()
     test_gradable()
@@ -592,6 +606,7 @@ def main() -> int:
     test_per_basis()
     test_mutations()
     test_declared()
+    test_same_program()
     print()
     if _FAILURES:
         print(f"FAILED: {len(_FAILURES)} check(s)")

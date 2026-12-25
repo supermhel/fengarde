@@ -17,6 +17,7 @@ export type Reason =
   | "tacticLabel"       // its typed kind comes from a MITRE tactic label, not evidence
   | "noAcceptedKey"     // basis outside process_tree / network_flow / agent_session
   | "logonNoBootEpoch"  // logon_session: not claimable until a boot-epoch source exists
+  | "sameProgram"       // same_process: one process raised both alerts, which says no cause
   | "scopeAsserted"     // scope comes only from the log record, sender not authenticated
   | "scopeNotObserved"  // weaker than observed for another reason (e.g. a declared endpoint)
   | "declaredByAgent"   // agent_session: the id is set by the monitored agent itself
@@ -35,6 +36,8 @@ export const BASES = ["process_tree", "network_flow", "agent_session"] as const;
 /** ADR-012 S13: the reconstructed tier's basis. Deliberately NOT in BASES (it is never a key basis). */
 export const RECONSTRUCTED_BASIS = "process_reconstructed";
 export type Basis = (typeof BASES)[number];
+/** ADR-012 amendment 2026-12-25: "the same program". Deliberately NOT in BASES: it never reads causal. */
+export const SAME_PROCESS_BASIS = "same_process";
 const DIRECTED: ReadonlySet<string> = new Set(["process_tree"]);
 /** WS-8 typed edge kinds, all derived from MITRE tactic/technique labels (correlator.py::_typed_kind). */
 export const TACTIC_KINDS: ReadonlySet<string> = new Set(["caused_by", "invoked", "authenticated_as", "wrote_to", "changed"]);
@@ -51,6 +54,14 @@ export function linkVerdict(l: GraphLink): Verdict {
     const reasons: Reason[] = ["reconstructedByFengarde"];
     if (l.grade !== "lifetime_tracked") reasons.push("lifetimeUntracked"); // unknown grades fail closed too
     return { kind: "reconstructed", declared: false, reasons };
+  }
+  if (l.basis === SAME_PROCESS_BASIS) {
+    const reasons: Reason[] = ["sameProgram"];
+    if (l.trust === "declared") reasons.push("scopeNotObserved");
+    else if (l.trust !== "observed") reasons.push("scopeAsserted");
+    if (l.order === "conflict") reasons.push("orderConflict");
+    else if (l.order !== "forward" && l.order !== "concurrent") reasons.push("orderUnknown");
+    return { kind: "key-linked", declared: l.trust === "declared", reasons };
   }
   if (l.basis === "logon_session") return { kind: "entity-linked", declared: false, reasons: ["logonNoBootEpoch"] };
   if (!(BASES as readonly string[]).includes(l.basis)) return { kind: "entity-linked", declared: false, reasons: ["noAcceptedKey"] };

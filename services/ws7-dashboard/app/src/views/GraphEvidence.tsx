@@ -2,7 +2,7 @@
 // Kind, basis, keys, ADR-011 interval, scope trust, order, and a plain "not causal because ..." list.
 import { useEffect, useRef } from "react";
 import type { GraphEdge, GraphLink, GraphNode } from "../data/api";
-import { edgeVerdict, linkVerdict, shortHash, type Kind, type Verdict } from "../lib/evidence";
+import { SAME_PROCESS_BASIS, edgeVerdict, linkVerdict, shortHash, type Kind, type Verdict } from "../lib/evidence";
 import { fmtTime } from "../lib/time";
 import { useConsole } from "../store";
 import { G } from "./graph.i18n";
@@ -10,6 +10,8 @@ import { G } from "./graph.i18n";
 export type Picked = { type: "edge"; index: number } | { type: "link"; index: number };
 
 const shortId = (s: string) => (s.length > 22 ? `${s.slice(0, 21)}…` : s);
+/** A same-program link has no direction, so it gets no arrow. */
+const arrow = (l: GraphLink) => (l.basis === SAME_PROCESS_BASIS ? "↔" : "→");
 
 function KindTag({ kind }: { kind: Kind }) {
   const { lang } = useConsole();
@@ -43,12 +45,12 @@ export function LinksTable({ links, truncated, picked, onPick }: {
               const sel = picked?.type === "link" && picked.index === i;
               return (
                 <tr key={i} className="clk" tabIndex={0} aria-selected={sel}
-                  aria-label={`${g.bases[l.basis] || l.basis}: ${l.from_event_id} → ${l.to_event_id}, ${v.kind}`}
+                  aria-label={`${g.bases[l.basis] || l.basis}: ${l.from_event_id} ${arrow(l)} ${l.to_event_id}, ${v.kind}`}
                   onClick={() => onPick(i)}
                   onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(i); } }}>
                   <td><KindTag kind={v.kind} />{v.declared && <span className="muted"> · {g.declared}</span>}{v.kind === "reconstructed" && <ReconstructedNote l={l} />}</td>
                   <td>{g.bases[l.basis] || l.basis}</td>
-                  <td className="mono" style={{ fontSize: 12 }}>{shortId(l.from_event_id)} → {shortId(l.to_event_id)}</td>
+                  <td className="mono" style={{ fontSize: 12 }}>{shortId(l.from_event_id)} {arrow(l)} {shortId(l.to_event_id)}</td>
                   <td className="mono" style={{ fontSize: 12 }}>{l.order}</td>
                   <td className="mono" style={{ fontSize: 12 }}>{l.trust}</td>
                 </tr>

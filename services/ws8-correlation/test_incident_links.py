@@ -21,7 +21,7 @@ sys.path.insert(0, str(HERE.parent))
 from test_contract import _new_correlator  # noqa: E402
 from test_incident_graph_v2 import _alert  # noqa: E402
 from correlator import (  # noqa: E402
-    LINKS_CAP, Correlator, _causal_link_candidates)
+    LINKS_CAP, Correlator, _causal_link_candidates, _sort_links, causal_path_label)
 
 FAILS: list[str] = []
 
@@ -174,19 +174,67 @@ def test_pid_collision_and_forged_sender_no_link():
     check(g["links"] == [], "pid: parent/parent without a self holder must not link")
 
 
-def test_gap_two_alerts_of_one_process_are_not_linked():
-    """KNOWN GAP (roadmap D9), not a decision: ADR-012 has no rule for two alerts of ONE process. This goes red when
-    ws8 joins them; then turn it round and update INTERFACE.md. On raw records: eval/real/test_process_link_gaps.py."""
+def _pairs(g, basis):
+    return [(lk["from_event_id"], lk["to_event_id"]) for lk in g["links"] if lk["basis"] == basis]
+
+
+def test_same_process_two_alerts():
+    """ADR-012 amendment 2026-12-25: two alerts holding one process key as ``self`` are "the same program"."""
     g = _pair(_new_correlator(), "nia", [K("proc", "8" * 16)], [K("proc", "8" * 16)])
-    check(g["links"] == [], f"GAP CLOSED? self/self (one process, two alerts) has no link today: {g['links']}")
-    # with a child: only the EARLIEST alert of the parent process is joined to it, the later one hangs loose
+    check(g["links"] == [{"from_event_id": "ev-p1", "to_event_id": "ev-p2", "basis": "same_process", "order": "forward",
+                          "from_ts_ms": 1000, "to_ts_ms": 2000, "trust": "observed"}], f"same_process: {g['links']}")
+    g = _pair(_new_correlator(), "nia", [K("proc", "7" * 16, role="parent")], [K("proc", "7" * 16, role="parent")])
+    check(g["links"] == [], f"same_process: two children of one unalerted parent are not one program: {g['links']}")
+
+
+def test_same_process_chain_tree_and_path_labels():
+    def build(order):
+        c = _new_correlator()
+        alerts = {"s1": ("TA0001", [K("proc", "9" * 16)], 1000), "s2": ("TA0006", [K("proc", "9" * 16)], 2000),
+                  "s3": ("TA0004", [K("proc", "9" * 16, trust="asserted")], 3000),
+                  "kid": ("TA0002", [K("proc", "9" * 16, role="parent")], 4000)}
+        for name in order:
+            tactic, keys, t = alerts[name]
+            incs = c.ingest_alert(_a(name, tactic, "oda", keys, t))
+        return c.incident_graph(next(i for i in incs if i["entity_type"] == "actor")["incident_id"])
+
+    g = build(["s1", "s2", "s3", "kid"])
+    check(_pairs(g, "same_process") == [("ev-s1", "ev-s2"), ("ev-s2", "ev-s3")], f"chain, not every pair: {g['links']}")
+    check([lk["trust"] for lk in g["links"] if lk["basis"] == "same_process"] == ["observed", "asserted"],
+          f"the weaker trust of the two: {g['links']}")
+    check(_pairs(g, "process_tree") == [("ev-s1", "ev-kid")], f"the tree link is unchanged: {g['links']}")
+    check(g["links"][-1]["basis"] == "same_process", "same_process sorts after every other basis")
+    check(_enc(g) == _enc(build(["kid", "s3", "s1", "s2"])), "same input, other arrival order, same bytes")
+    label = lambda *p: causal_path_label(g, ["ev-" + x for x in p])["label"]  # noqa: E731
+    check(label("s1", "kid") == "causal", "control: the direct tree link stays causal")
+    check(label("s1", "s2") == "key-linked" and label("s2", "s1") == "key-linked", "alone: never causal, either way")
+    check(label("s2", "s1", "kid") == "key-linked", "a path that needs it to continue is not causal")
+    check(label("s1", "s2", "s3") == "key-linked", "a chain of it is not causal")
+    with_rec = {"links": g["links"] + [{"from_event_id": "ev-kid", "to_event_id": "ev-x", "order": "forward",
+                                        "basis": "process_reconstructed", "trust": "observed"}]}
+    check(causal_path_label(with_rec, ["ev-s2", "ev-s1", "ev-kid", "ev-x"])["label"] == "reconstructed",
+          "a weaker hop still names the path")
+    flow = {"from_event_id": "ev-s1", "to_event_id": "ev-s2", "basis": "network_flow", "order": "forward",
+            "trust": "observed"}
+    check(causal_path_label({"links": g["links"] + [flow]}, ["ev-s1", "ev-s2"])["label"] == "causal",
+          "a hop with a causal key link of its own does not depend on same_process")
+
+
+def test_same_process_no_self_link_cross_incident_and_cap():
     c = _new_correlator()
-    c.ingest_alert(_a("s1", "TA0001", "oda", [K("proc", "9" * 16)], 1000))
-    c.ingest_alert(_a("s2", "TA0006", "oda", [K("proc", "9" * 16)], 2000))
-    incs = c.ingest_alert(_a("kid", "TA0002", "oda", [K("proc", "9" * 16, role="parent")], 3000))
+    c.ingest_alert(_a("r1", "TA0001", "pia", [K("proc", "6" * 16)], 1000, ev="one"))
+    incs = c.ingest_alert(_a("r2", "TA0002", "pia", [K("proc", "6" * 16)], 1000, ev="one"))
     g = c.incident_graph(next(i for i in incs if i["entity_type"] == "actor")["incident_id"])
-    got = [(lk["from_event_id"], lk["to_event_id"]) for lk in g["links"]]
-    check(got == [("ev-s1", "ev-kid")], f"GAP CLOSED? the parent's second alert has no link today: {got}")
+    check(g["links"] == [], f"two rules on one event: no link of an event to itself: {g['links']}")
+    c = _new_correlator()
+    _pair(c, "quin", [K("proc", "5" * 16)], [K("proc", "5" * 16)])
+    g = _pair(c, "rae", [K("proc", "5" * 16)], [K("proc", "5" * 16)], ids=("q1", "q2"))
+    check(g["links"] == [], f"a key held by another incident links nothing: {g['links']}")
+    mk = lambda basis, i: {"basis": basis, "from_event_id": f"a{i:04d}", "to_event_id": "b", "order": "forward",  # noqa: E731
+                           "trust": "observed", "from_ts_ms": 1, "to_ts_ms": 2}
+    cands = [mk("same_process", i) for i in range(5)] + [mk("process_tree", i) for i in range(LINKS_CAP)]
+    kept = _sort_links(cands)[:LINKS_CAP]
+    check({lk["basis"] for lk in kept} == {"process_tree"}, "the cap drops same_process first")
 
 
 def test_asserted_never_labelled_causal():
@@ -277,7 +325,9 @@ def run_all():
     test_null_and_missing_keys_no_link()
     test_logon_emits_no_links()
     test_pid_collision_and_forged_sender_no_link()
-    test_gap_two_alerts_of_one_process_are_not_linked()
+    test_same_process_two_alerts()
+    test_same_process_chain_tree_and_path_labels()
+    test_same_process_no_self_link_cross_incident_and_cap()
     test_asserted_never_labelled_causal()
     test_cross_incident_key_no_link_and_counter()
     test_order_derivation()

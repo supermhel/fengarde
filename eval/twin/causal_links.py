@@ -94,6 +94,14 @@ DECLARED_BASES = frozenset({"agent_session"})
 #: key-linked and NEVER causal. It is graded only by ``reconstructed_links.py``; here an emitted one is neither a
 #: prediction nor a false positive (counted in ``reconstructed_excluded``), so it can never enter a causal metric.
 RECONSTRUCTED_BASES = frozenset({"process_reconstructed"})
+#: ADR-012 amendment 2026-12-25 (owner decision): "the same program raised both alerts". No claim about cause or
+#: direction, so never graded: neither a prediction nor a false positive, counted in ``same_process_excluded``.
+SAME_PROGRAM_BASES = frozenset({"same_process"})
+
+
+def graded_links(links: list) -> list:
+    """``links`` without the same-program links, for the checks that compare or count link lists."""
+    return [lk for lk in links or [] if lk.get("basis") not in SAME_PROGRAM_BASES]
 
 
 def declared_link(basis, trust=None) -> bool:
@@ -234,6 +242,7 @@ def grade_storyline(name: str, emitted: list, truth: list, items: list) -> dict:
 
     predicted: dict = {}     # pair_key -> {"from","to","basis","orders"}
     unmapped = intra = declared = reconstructed = 0
+    same_program: set = set()
     unmapped_by_basis: dict = {}
     seen_event_pairs: set = set()
     for lk in emitted or []:
@@ -243,6 +252,9 @@ def grade_storyline(name: str, emitted: list, truth: list, items: list) -> dict:
             continue
         if basis in RECONSTRUCTED_BASES:
             reconstructed += 1  # its own tier, graded by reconstructed_links.py, never causal (S13)
+            continue
+        if basis in SAME_PROGRAM_BASES:
+            same_program.add((str(fe), str(te)))
             continue
         ident = (str(fe), str(te), basis)
         if ident in seen_event_pairs:
@@ -303,6 +315,7 @@ def grade_storyline(name: str, emitted: list, truth: list, items: list) -> dict:
         "intra_step": intra,
         "declared_excluded": declared,
         "reconstructed_excluded": reconstructed,
+        "same_process_excluded": len(same_program),
         "matched": len(matched),
         "precision": _rate(len(matched), n_pred),
         "recall": _rate(len(matched), len(gradable)),

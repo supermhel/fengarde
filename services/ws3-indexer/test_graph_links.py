@@ -57,6 +57,15 @@ def _link(f, t, basis, order="forward", trust="observed"):
             "from_ts_ms": 1, "to_ts_ms": 2, "trust": trust}
 
 
+def test_same_process_keys_are_self_on_both_sides():
+    a = _alert("a-1", "ev-1", [_k("proc", "self", H1), _k("proc", "parent", H3)])
+    b = _alert("a-2", "ev-2", [_k("proc", "self", H1, "asserted"), _k("proc", "parent", H3)])
+    lk = graph_links.annotate_links(_graph([_link("ev-1", "ev-2", "same_process")]), [a, b])["links"][0]
+    check(lk["keys"] == [{"ns": "proc", "h": H1, "from_role": "self", "to_role": "self",
+                          "from_trust": "observed", "to_trust": "asserted"}],
+          f"same_process names the shared self key only, got {lk['keys']}")
+
+
 def test_process_tree_keys_follow_ws8_roles():
     parent = _alert("a-p", "ev-p", [_k("proc", "self", H1), _k("proc", "parent", H3)])
     child = _alert("a-c", "ev-c", [_k("proc", "parent", H1, "asserted"), _k("proc", "self", H2)])

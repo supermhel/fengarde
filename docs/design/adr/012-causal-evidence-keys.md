@@ -1066,6 +1066,44 @@ any capture. The kit's plan now holds four (takeover, document host, destruction
 attack is not gradable. The plan is 8 runs, 82 process links, each tree with at least 4 parents so that `key_shuffle` still
 collapses (design note, section 4). Planned and simulated only: the Windows capture has not been run.
 
+## Amendment 2026-12-25: links between two alerts of one process (`same_process`)
+
+Owner decision of 2026-12-25, relayed by the coordinating session: show these links, and leave them out of the 90 %
+floors for recordings. Before it, two alerts of one process had no link at all (roadmap D9, gap 1).
+
+**The link.** `links[]` basis `same_process`: two member alerts of one incident hold the same `proc` key with role
+`self`. The alerts of one key are chained in time order (at most n-1 links, never one from each to each). It reads
+"the same program". It never reads "caused by". Trust, `order`, the cross-incident rule and the determinism rules are
+those of the other key links. It is **not** an entry of the key table of section 1: it adds no key, and it is not in
+the producer's basis map.
+
+**Its label, from the rules of section 1.** Condition 1 (an equal key naming one process) holds. A causal claim also
+needs a relation between a cause and an effect, and there is none here: the two alerts are two observations of one
+program, neither made the other, and the only order between them is time, which section 1 calls `time-ordered`, not
+causal. `network_flow` may read causal on a forward order; that is not carried over, because a process makes many
+unrelated actions in its life. So a `same_process` hop is **`key-linked` at most** (the vocabulary's word for
+"condition 1 only"), at any trust or order. By the hop rule (condition 3, "a path is at most as strong as its weakest
+hop") a path that uses it is therefore never `causal`; with a `process_reconstructed` hop it stays `reconstructed`.
+Where the same hop also has another key link, that link carries it: the path does not depend on `same_process`.
+
+**Grading.** The real-capture graders and the synthetic grader share `causal_links.grade_storyline`. It leaves these
+links out of precision, recall and direction, and out of the order controls' conflict and link comparisons, and counts
+them in `same_process_excluded` (`same_process_links` in the storyline gate's output). No floor, threshold or other
+rule of the gate changes. These links are therefore **ungraded**: no figure says how often they are right.
+
+**Controls.** On made-up records (`eval/real/test_process_link_gaps.py`): `key_shuffle` leaves at most a quarter of the
+right pairs; `mirror` keeps the pairs and turns every direction round, so, as on `network_flow`, the direction is the
+time order and is never evidence.
+
+**Older readers.** `links[].basis` is a new value of an existing field; `version` stays 2. A console or report
+template from before this amendment treats an unknown basis as `entity-linked` with "no accepted key" and prints the
+raw name: it claims less than the data, never more. The key annotation gives such a link no keys. A grader from before
+it would count the link as a wrong one, so grade with a grader that knows it.
+
+**Limits.** The key is only as good as section 1's: two clones under one host name that share a `ProcessGuid` can be
+joined as one program (gap 4). A Security 4688 alert holds no key, so it is joined to nothing (gap 3). A child whose
+start raised no alert is still not joined to its alerted parent (gap 2).
+
 ## Open questions
 
 1. Should `links` also appear on the `incidents` payload? Proposed no (that

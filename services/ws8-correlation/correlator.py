@@ -200,6 +200,9 @@ _KEY_TRUST_RANK = {"asserted": 0, "declared": 1, "observed": 2}
 # ns -> link basis. "logon" is deliberately absent: LogonId needs a boot epoch
 # no event carries, so logon keys are stored but emit NO links (ADR-012 s.1).
 _KEY_BASIS = {"proc": "process_tree", "flow": "network_flow", "agent": "agent_session"}
+# ADR-012 amendment 2026-12-25: two alerts holding one process key as ``self`` come from the same program. Not a key
+# basis (never in ``_KEY_BASIS``): it says nothing about cause, has no direction and no path through it is causal.
+SAME_PROCESS_BASIS = "same_process"
 
 
 def _causal_keys_signal(alert: dict) -> list:
@@ -269,8 +272,9 @@ def _causal_link_candidates(side: dict, foreign=frozenset()) -> "tuple[list, int
     """All candidate links for one incident's live members (uncapped,
     unsorted): returns ``(candidates, suppressed_groups)``. Groups members by
     ``(ns, h)``; a directed (process) group links the earliest ``self`` holder
-    to every ``parent``-role holder (n-1 bound); a symmetric group (flow/agent)
-    is a time-ordered chain of at most n-1 links. A group whose key is also
+    to every ``parent``-role holder (n-1 bound), and chains the ``self`` holders
+    among themselves in time order as ``same_process`` (at most n-1 links); a
+    symmetric group (flow/agent) is a time-ordered chain of at most n-1 links. A group whose key is also
     held by an alert of ANOTHER incident (``foreign``) emits nothing and is
     counted."""
     groups: dict = {}
@@ -316,6 +320,11 @@ def _causal_link_candidates(side: dict, foreign=frozenset()) -> "tuple[list, int
             kids = sorted((m for m, r in members.items() if "parent" in r), key=skey)
             if not selves:
                 continue
+            for a, b in zip(selves, selves[1:]):
+                lk = link(SAME_PROCESS_BASIS, a, b, _weaker_trust(member_trust(members[a], ("self",)),
+                                                                  member_trust(members[b], ("self",))))
+                if lk:
+                    out.append(lk)
             anchor = selves[0]
             for kid in kids:
                 if kid == anchor:
@@ -438,8 +447,9 @@ def _reconstructed_link_candidates(side: dict, foreign=frozenset()) -> "tuple[li
 
 
 def _sort_links(cands: list) -> list:
+    # ``same_process`` sorts last, so the cap drops it first and never displaces a link that says more
     return sorted(cands, key=lambda lk: (
-        lk["basis"], lk["from_event_id"], lk["to_event_id"], lk["order"], lk["trust"],
+        lk["basis"] == SAME_PROCESS_BASIS, lk["basis"], lk["from_event_id"], lk["to_event_id"], lk["order"], lk["trust"],
         -1 if lk["from_ts_ms"] is None else lk["from_ts_ms"],
         -1 if lk["to_ts_ms"] is None else lk["to_ts_ms"]))
 
@@ -455,7 +465,7 @@ def _sort_links(cands: list) -> list:
 # ---------------------------------------------------------------------------
 #: ADR-012 "Maximum path length 8 (a design parameter; the ADR does not claim 8 is tuned)".
 CAUSAL_PATH_MAX_HOPS = 8
-_SYMMETRIC_BASES = frozenset({"network_flow", "agent_session"})
+_SYMMETRIC_BASES = frozenset({"network_flow", "agent_session", SAME_PROCESS_BASIS})
 _REVERSED_ORDER = {"forward": "conflict", "conflict": "forward"}
 
 
@@ -476,8 +486,8 @@ def _hop_trust_ok(basis, trust) -> bool:
     labelled "declared by the agent" (owner-ratified amendment 2026-12-01).
     ``asserted``, and ``declared`` on any basis, are never causal. A
     ``process_reconstructed`` hop is never causal at ANY trust (S13: terminal
-    tier)."""
-    return trust == "observed" and basis not in ("agent_session", RECONSTRUCTED_BASIS)
+    tier), nor is a ``same_process`` hop (it says no cause)."""
+    return trust == "observed" and basis not in ("agent_session", RECONSTRUCTED_BASIS, SAME_PROCESS_BASIS)
 
 
 def _hop_link(links, a: str, b: str):
@@ -503,8 +513,9 @@ def _hop_link(links, a: str, b: str):
             continue
         trust = lk.get("trust") if lk.get("trust") in _KEY_TRUST_RANK else "asserted"
         # a producer-key link always beats a reconstructed one on the same hop (key-linked > reconstructed)
-        rank = (basis == RECONSTRUCTED_BASIS, not _hop_order_ok(basis, o), not _hop_trust_ok(basis, trust),
-                -_KEY_TRUST_RANK[trust], i)
+        # ... and ``same_process`` carries a hop only when no other key link does
+        rank = (basis == RECONSTRUCTED_BASIS, basis == SAME_PROCESS_BASIS,
+                not _hop_order_ok(basis, o), not _hop_trust_ok(basis, trust), -_KEY_TRUST_RANK[trust], i)
         if best_rank is None or rank < best_rank:
             best, best_rank = (lk, o), rank
     return best
@@ -524,7 +535,8 @@ def causal_path_label(graph: dict, path) -> dict:
       ``causal``        every hop a key link; every hop's order ``forward`` in path
                         direction, or ``concurrent`` on ``process_tree``; every hop
                         ``observed`` and none on ``agent_session``; and <= 8 hops
-      ``key-linked``    every hop a key link, but some hop fails the order rule
+      ``key-linked``    every hop a key link, but some hop is ``same_process`` (the
+                        same program, never a cause), or fails the order rule
                         (``conflict``, ``unordered``, a tie on a symmetric basis) or
                         the trust rule (``asserted``, ``declared``, or any
                         ``agent_session`` hop: then ``trust`` is ``declared`` and the
@@ -565,6 +577,10 @@ def causal_path_label(graph: dict, path) -> dict:
         return {"label": "reconstructed", "trust": trust, "hops": hops,
                 "reason": f"hop {rec} is a reconstructed process link (rebuilt by FENGARDE from host, process id and "
                           "start time; never causal)"}
+    same = next((i for i, lk, _ in keyed if lk.get("basis") == SAME_PROCESS_BASIS), None)
+    if same is not None:
+        return {"label": "key-linked", "trust": trust, "hops": hops,
+                "reason": f"hop {same} is same_process: the same program raised both alerts, which says no cause"}
     if hops > CAUSAL_PATH_MAX_HOPS:
         return {"label": "key-linked", "trust": trust, "hops": hops,
                 "reason": f"{hops} hops > CAUSAL_PATH_MAX_HOPS {CAUSAL_PATH_MAX_HOPS}"}

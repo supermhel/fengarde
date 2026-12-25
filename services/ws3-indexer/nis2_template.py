@@ -433,6 +433,8 @@ _INCIDENT_LABELS: dict[str, dict[str, Any]] = {
                "reconstructed": ("rekonstruiert: FENGARDE hat Host, Prozess-ID und Startzeit beider Ereignisse "
                                  "abgeglichen; das Quell-Log enthält keine eindeutige Prozess-ID. Das ist eine "
                                  "Rekonstruktion, kein kausaler Nachweis (nicht bewertet)."),
+               "same_process": ("gleiches Programm: beide Alarme stammen vom selben Prozess (gleicher Prozess-"
+                                "Schlüssel). Das heißt nicht, dass ein Alarm den anderen verursacht hat (ADR-012)."),
            },
            "kind_names": {"reconstructed": "rekonstruiert"},
            "grades": {"lifetime_tracked": "Lebensdauer des Elternprozesses verfolgt",
@@ -442,7 +444,8 @@ _INCIDENT_LABELS: dict[str, dict[str, Any]] = {
            "no_link": "keine Verknüpfung im Graphen", "mitre_label": "MITRE-Label",
            "bases": {"process_tree": "Prozessbaum", "network_flow": "Netzwerkfluss", "agent_session": "Agentensitzung",
                      "logon_session": "Anmeldesitzung",
-                     "process_reconstructed": "rekonstruierte Prozessverknüpfung"},
+                     "process_reconstructed": "rekonstruierte Prozessverknüpfung",
+                     "same_process": "gleiches Programm"},
            "scope": "Scope", "order": "Reihenfolge", "declared": "vom Agenten deklariert",
            "evidence_section": "## Beweispaket", "chain": "Hash-Kette", "chain_states": ("intakt", "unterbrochen"),
            "seal": "Versiegelung", "seal_none": "keine Alarme oder Ereignisse im Paket",
@@ -480,6 +483,8 @@ _INCIDENT_LABELS: dict[str, dict[str, Any]] = {
                "reconstructed": ("reconstructed: FENGARDE matched host, process ID and start time between the two "
                                  "events; the source log carries no unique process ID. This is a reconstruction, not "
                                  "causal evidence (ungraded)."),
+               "same_process": ("same program: one process raised both alerts (same process key). This does not say "
+                                "that one alert caused the other (ADR-012)."),
            },
            "kind_names": {"reconstructed": "reconstructed"},
            "grades": {"lifetime_tracked": "parent lifetime tracked",
@@ -487,7 +492,8 @@ _INCIDENT_LABELS: dict[str, dict[str, Any]] = {
            "via_unalerted": lambda n: f"via {n} unalerted process{'' if n == 1 else 'es'}",
            "no_link": "no graph link", "mitre_label": "MITRE label",
            "bases": {"process_tree": "process tree", "network_flow": "network flow", "agent_session": "agent session",
-                     "logon_session": "logon session", "process_reconstructed": "reconstructed process link"},
+                     "logon_session": "logon session", "process_reconstructed": "reconstructed process link",
+                     "same_process": "same program"},
            "scope": "scope", "order": "order", "declared": "declared by the agent",
            "evidence_section": "## Evidence package", "chain": "Hash chain", "chain_states": ("intact", "broken"),
            "seal": "Seal", "seal_none": "no alerts or events in the package",
@@ -538,7 +544,8 @@ def _step_line(s: dict, IL: dict, ph: str) -> str:
         frm = s.get("from_rule") or s.get("from_event_id") or ph
         to = s.get("to_rule") or s.get("to_event_id") or ph
         kind = IL["kind_names"].get(v["kind"], v["kind"])
-        return f"- **{when}** — {kind} ({inner}): {frm} → {to}"
+        arrow = "↔" if s.get("basis") == evidence_kind.SAME_PROCESS_BASIS else "→"  # no direction to show
+        return f"- **{when}** — {kind} ({inner}): {frm} {arrow} {to}"
     return f"- **{when}** — {IL['no_link']}: {s['rule_title'] or ph} ({s['level'] or '?'})"
 
 
@@ -608,8 +615,11 @@ def render_incident_report(pkg: dict, chain_intact: bool, *, lang: str = "de") -
     step_lines = [_step_line(st, IL, ph) for st in steps]
     timeline = "\n".join(step_lines) if step_lines else f"- {ph}"
     # one gloss per kind that actually occurs, in ADR-012's order; never a gloss for a kind the draft does not use
-    present = {st["verdict"]["kind"] for st in steps if st.get("verdict")}
-    glosses = [IL["gloss"][k] for k in ("entity-linked", "reconstructed", "key-linked", "causal") if k in present]
+    # a same_process link has its own gloss: the key-linked one (flow key, open order, ...) does not describe it
+    present = {"same_process" if st.get("basis") == evidence_kind.SAME_PROCESS_BASIS else st["verdict"]["kind"]
+               for st in steps if st.get("verdict")}
+    order = ("entity-linked", "reconstructed", "same_process", "key-linked", "causal")
+    glosses = [IL["gloss"][k] for k in order if k in present]
 
     lines = [
         f"# {L['title']} — Incident",

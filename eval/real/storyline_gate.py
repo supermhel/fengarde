@@ -764,6 +764,8 @@ def grade_set(captures: list, networks: list) -> dict:
         "counted_storylines": {s: n for s, n in pooled["per_storyline_gradable"].items() if not s.startswith(OUTSIDE)},
         "outside": {"wrong_links": sum(r["n_predicted"] for r in results if r["storyline"].startswith(OUTSIDE)),
                     "correct_not_counted": confirmed},
+        # "the same program" links (ADR-012 amendment 2026-12-25): listed, in no figure above or below
+        "same_process_links": sum(r["same_process_excluded"] for r in results),
         "not_gradable_steps": dict(sorted(Counter(
             why for c in cases for m, why in c["marker"].values() if m is None).items())),
         "pooled": {**{k: pooled[k] for k in ("n_gradable", "n_predicted", "matched", "precision", "recall",
@@ -912,6 +914,7 @@ def main(argv: Optional[list] = None) -> int:
           f"{' [' + res['label'] + ']' if res['label'] else ''}")
     print("order controls not testable (not a failure): "
           f"{'; '.join(gate['order_controls_not_testable']) or 'none'}")
+    print(f"same_process links (same program, not graded): {res['same_process_links']}")
     print(order_controls_text(res["order_controls"]))
     return 0
 

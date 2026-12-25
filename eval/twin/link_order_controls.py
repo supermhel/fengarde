@@ -145,12 +145,12 @@ def swap_step_times(alerts: list, items: list, a: str, b: str) -> tuple:
 # ---------------------------------------------------------------------------
 def conflict_links(links: list) -> int:
     """Emitted links whose logged order is reversed (ADR-012 s.1 condition 2: counted, never hidden)."""
-    return sum(1 for lk in links or [] if lk.get("order") == "conflict")
+    return sum(1 for lk in cl.graded_links(links) if lk.get("order") == "conflict")
 
 
 def _link_set(links: list) -> set:
     return {(str(lk.get("from_event_id")), str(lk.get("to_event_id")), lk.get("basis"), lk.get("order"),
-             lk.get("trust")) for lk in links or []}
+             lk.get("trust")) for lk in cl.graded_links(links)}
 
 
 def _kn(grade: dict, m: str) -> tuple:
@@ -233,7 +233,8 @@ def check_shift(baseline: dict, shifted: dict, base_links: list, shift_links: li
     same_links = _link_set(base_links) == _link_set(shift_links)
     same_grades = all(_kn(baseline, m) == _kn(shifted, m) for m in ("precision", "recall", "direction_accuracy"))
     return {"ok": bool(same_links and same_grades and baseline["matched"] > 0), "links_identical": same_links,
-            "grades_identical": same_grades, "links_before": len(base_links), "links_after": len(shift_links)}
+            "grades_identical": same_grades, "links_before": len(cl.graded_links(base_links)),
+            "links_after": len(cl.graded_links(shift_links))}
 
 
 # ---------------------------------------------------------------------------

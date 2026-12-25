@@ -48,6 +48,17 @@ describe("linkVerdict (ADR-012 s.1)", () => {
   });
 });
 
+describe("same-program links (ADR-012 amendment 2026-12-25)", () => {
+  const same = (over: Partial<GraphLink> = {}) => link({ basis: "same_process", ...over });
+  it("is key-linked at most, at any trust or order", () => {
+    expect(linkVerdict(same())).toEqual({ kind: "key-linked", declared: false, reasons: ["sameProgram"] });
+    expect(linkVerdict(same({ trust: "asserted", order: "unordered" })).reasons).toEqual(["sameProgram", "scopeAsserted", "orderUnknown"]);
+  });
+  it("never lifts a path to causal", () => {
+    expect(pathVerdict([{ link: link() }, { link: same() }]).kind).toBe("key-linked");
+  });
+});
+
 describe("edgeVerdict", () => {
   it("keeps every entity edge entity-linked, and flags tactic-derived kinds as labels", () => {
     expect(edgeVerdict(edge())).toEqual({ kind: "entity-linked", declared: false, reasons: ["entityEdge"] });
