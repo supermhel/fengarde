@@ -7,7 +7,7 @@
   dispatcher without a spool; each extra TCP port has its own connection budget); `/metrics` adds `syslog_extra_listeners*` and
   `syslog_declared_events_produced_<type>`. Recipe: `docs/guides/shipping/network-gear.md`. A port declared
   `siemens_netsyslog` sends every line to the Siemens parser first, so SCALANCE sentences on a facility other than
-  local0 are no longer left to the generic path (HTTP still refuses that type).
+  local0 are no longer left to the generic path.
 - **WS-2: declared text-line fallback.** When the parser of a declared text-line type declines a line, WS-2 now
   handles it as an unidentified syslog line (content sniff, then `generic_syslog`) instead of dead-lettering it,
   marks it `unmapped.declared_source_type` and counts it in `declared_text_fallback`. JSON-shaped lines, structured

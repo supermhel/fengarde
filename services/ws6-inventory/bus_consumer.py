@@ -21,12 +21,14 @@ zero-infra -- with no dependency on `shared` at all, unchanged.
 """
 from __future__ import annotations
 
+import json
 import math
 import os
 import sys
 import threading
 import time
 import traceback
+import uuid
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -60,6 +62,22 @@ def build_notification(obs: dict) -> dict:
         "sector": obs.get("sector", ""),
         "seen_at": obs.get("seen_at"),
     }
+
+
+# Any fixed UUID does; changing it would give an observation in flight during the upgrade a second id.
+_NOTIFICATION_NAMESPACE = uuid.UUID("6f1d5f0e-3c1b-5b8e-9a55-0c2f6c1a7e42")
+
+
+def notification_ingest_id(tenant_id: str, notification: dict) -> str:
+    """The ``ingest_id`` of a new-device notification: the same observation always gets the same id.
+
+    A producer to raw.events has to set one (contracts/bus-topics.md), because ws2 makes up a random id for a
+    message without it, on every delivery. The delivery ws2 could not acknowledge before a Redis failover then came
+    back as a second event with a second alert for the one device (measured: docs/reports/ha-recovery-2026-12-24.md).
+    Derived rather than random, so that announcing the observation again (its write was rolled back after the
+    publish) is absorbed the same way. ``seen_at`` is part of it: a later sighting is another observation.
+    """
+    return str(uuid.uuid5(_NOTIFICATION_NAMESPACE, json.dumps([tenant_id, notification], sort_keys=True, default=str)))
 
 
 def _observation_tenant(obs):
@@ -104,7 +122,8 @@ def make_handler(store: InventoryStore, bus: Bus, gate: TenantGate | None = None
                 "raw.events",
                 key=notification["mac"],
                 payload={"source_type": "inventory_diff", "raw": notification,
-                         "meta": {"tenant_id": tenant_id}},
+                         "meta": {"tenant_id": tenant_id,
+                                  "ingest_id": notification_ingest_id(tenant_id, notification)}},
             )
             log.info(
                 "new device detected, published inventory-diff notification",
