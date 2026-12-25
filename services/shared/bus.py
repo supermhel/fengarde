@@ -40,6 +40,17 @@ from shared.log import get_logger
 
 _log = get_logger("shared.bus")
 
+# How full Redis may get before a topic takes no more, as a share of its ``maxmemory``. A message
+# leaves Redis only when the next stage has written its own, so the closer a topic is to the store,
+# the further it may go: a long outage stops the intake first, and the way out always has room.
+# A topic not named here (receipts, incidents, dead letters) may use all of it.
+# docs/design/proposals/2026-12-25-redis-full-recovery.md
+FILL_UP_TO = {"raw.events": 0.92, "normalized.events": 0.94, "scored.events": 0.96, "alerts": 0.96,
+              "seal.leaves": 0.98}
+# Redis is asked again after so many written bytes, or after so long.
+_ROOM_BYTES = 1 << 20
+_ROOM_S = 0.5
+
 
 @dataclass
 class Message:
@@ -506,6 +517,11 @@ class _MemoryBus:
 
 
 class _RedisBus:
+    _share = 0.0            # of maxmemory, when last asked
+    _room_bytes = 0         # to write until Redis is asked again
+    _room_until = 0.0
+    _no_info = False        # this Redis user may not run INFO
+
     def __init__(self, url):
         import redis  # type: ignore
         self.r = redis.Redis.from_url(url, decode_responses=True)
@@ -519,7 +535,41 @@ class _RedisBus:
         self._read_count = int(os.getenv("BUS_XREADGROUP_COUNT", "100"))
 
     def produce(self, topic, key, payload):
-        self.r.xadd(topic, {"key": key or "", "payload": json.dumps(payload)})
+        """Raises Redis' own OutOfMemoryError also when Redis has reached the topic's
+        share (``FILL_UP_TO``), so every caller treats both alike: nothing is written,
+        the caller keeps the message."""
+        body = json.dumps(payload)
+        if topic in FILL_UP_TO:
+            self._check_room(topic, len(body))
+        self.r.xadd(topic, {"key": key or "", "payload": body})
+
+    def _check_room(self, topic, size) -> None:
+        # Threads share these fields without a lock: a lost update asks Redis a little later.
+        now = time.monotonic()
+        self._room_bytes -= size
+        if self._room_bytes < 0 or now >= self._room_until:
+            self._share = self.memory_share()
+            self._room_bytes, self._room_until = _ROOM_BYTES, now + _ROOM_S
+        if self._share >= FILL_UP_TO[topic]:
+            import redis  # cached import
+            raise redis.exceptions.OutOfMemoryError(
+                f"Redis is {self._share:.1%} full and {topic} may fill it to {FILL_UP_TO[topic]:.0%}: "
+                "the rest is kept for the stages behind it")
+
+    def memory_share(self) -> float:
+        """How much of its ``maxmemory`` Redis uses, counted as Redis does before it
+        refuses a write; 0.0 without a limit."""
+        if self._no_info:
+            return 0.0
+        import redis  # cached import; needed for redis.exceptions below
+        try:
+            info = self.r.info("memory")
+        except redis.exceptions.NoPermissionError:
+            self._no_info = True
+            _log.warn("this Redis user may not run INFO: no room is kept free in a full Redis for the way out")
+            return 0.0
+        limit = int(info.get("maxmemory") or 0)
+        return (int(info["used_memory"]) - int(info.get("mem_not_counted_for_evict") or 0)) / limit if limit else 0.0
 
     def _ensure_group(self, topic, group):
         try:

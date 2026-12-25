@@ -1239,6 +1239,21 @@ def start_depth_watchdog(bus, log, shutdown: threading.Event, topics: "list[str]
     return t
 
 
+# While Redis is this full, the clean-up runs every few seconds and not only every ``interval_s``: what
+# is done with has to go before the stages behind it can write (bus.FILL_UP_TO, whose lowest share is higher).
+_PRESSURE_SHARE = 0.85
+_PRESSURE_EVERY_S = 5.0
+
+
+def _reap_under_pressure(bus, topics: "list[str]", also: "dict[str, tuple[str, ...]]") -> int:
+    """Delete what every group has finished with, if Redis is nearly full. The warnings
+    about groups that are missing or idle stay with the regular pass."""
+    share = getattr(bus, "memory_share", None)
+    if share is None or share() < _PRESSURE_SHARE:
+        return 0
+    return sum(bus.trim_acked(topic, also.get(topic, ())) for topic in topics)
+
+
 def start_stream_reaper(bus, log, shutdown: threading.Event, topics: "list[str]",
                         *, interval_s: float = 300.0,
                         also_expected: "dict[str, tuple[str, ...]] | None" = None,
@@ -1274,7 +1289,9 @@ def start_stream_reaper(bus, log, shutdown: threading.Event, topics: "list[str]"
     stream, not just the caller's own). Safe to run redundantly from multiple
     services on overlapping topic lists.
 
-    ``interval_s<=0`` disables."""
+    While Redis is nearly full it also runs in between (``_reap_under_pressure``).
+
+    ``interval_s<=0`` disables both."""
     if interval_s <= 0 or not topics:
         return None
     reap_topics = [t for t in topics if not t.endswith(".deadletter")]
@@ -1291,7 +1308,18 @@ def start_stream_reaper(bus, log, shutdown: threading.Event, topics: "list[str]"
     def _loop():
         waiting: "set[str]" = set()     # topics an expected group was missing on in the last pass
         idle: "set[tuple[str, str]]" = set()    # (topic, group) with nobody reading in the last pass
+        next_pass = time.monotonic()
         while not shutdown.is_set():
+            left = next_pass - time.monotonic()
+            if left > 0:
+                try:
+                    trimmed = _reap_under_pressure(bus, reap_topics, also)
+                    if trimmed:
+                        log.info("Redis is nearly full: trimmed acked stream entries early", trimmed=trimmed)
+                except Exception as exc:
+                    log.warn("stream reaper failed", topic="(early pass)", error=str(exc))
+                shutdown.wait(min(left, _PRESSURE_EVERY_S))
+                continue
             for topic in reap_topics:
                 try:
                     missing = bus.trim_blocked_by(topic, also.get(topic, ()))
@@ -1317,7 +1345,8 @@ def start_stream_reaper(bus, log, shutdown: threading.Event, topics: "list[str]"
                                 topic=topic, trimmed=trimmed)
                 except Exception as exc:
                     log.warn("stream reaper failed", topic=topic, error=str(exc))
-            shutdown.wait(interval_s)
+            next_pass = time.monotonic() + interval_s
+            shutdown.wait(min(interval_s, _PRESSURE_EVERY_S))
 
     t = threading.Thread(target=_loop, name="stream-reaper", daemon=True)
     t.start()

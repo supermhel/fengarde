@@ -11,7 +11,8 @@ without a server. What it copies, from the Redis command documentation:
 * XCLAIM: only entries that are pending; ``IDLE`` sets the idle time,
   ``RETRYCOUNT`` sets the count, ``JUSTID`` does not raise it.
 * a full server (``oom = True``, ``maxmemory`` with ``noeviction``): XADD is
-  refused, reading, claiming and acknowledging still work.
+  refused, reading, claiming and acknowledging still work. ``maxmemory`` makes it
+  full by itself: every entry counts as the size of its fields plus 100 bytes.
 
 It is not a proof about a real server: a test that passes here says that the
 code sends the right commands, not that Redis answers as described.
@@ -75,6 +76,8 @@ class FakeRedis:
         self.streams: dict[str, list[tuple[str, dict]]] = {}
         self.groups: dict[str, dict[str, _Group]] = {}
         self.oom = False
+        self.maxmemory = 0
+        self.used = 0
         self.down = False
         self.calls: list[tuple[str, tuple]] = []
         self._seq = 0
@@ -101,13 +104,29 @@ class FakeRedis:
     # -- streams -----------------------------------------------------------
     def xadd(self, name: str, fields: dict) -> str:
         self._called("xadd", name)
-        if self.oom:
+        if self.oom or (self.maxmemory and self.used > self.maxmemory):
             raise redis.exceptions.OutOfMemoryError(
                 "command not allowed when used memory > 'maxmemory'.")
         self._seq += 1
         entry_id = f"{self.now_ms}-{self._seq}"
-        self.streams.setdefault(name, []).append((entry_id, {k: str(v) for k, v in fields.items()}))
+        entry = (entry_id, {k: str(v) for k, v in fields.items()})
+        self.streams.setdefault(name, []).append(entry)
+        self.used += self._size(entry)
         return entry_id
+
+    @staticmethod
+    def _size(entry: tuple[str, dict]) -> int:
+        return 100 + sum(len(v) for v in entry[1].values())
+
+    def _keep(self, name: str, keep: Callable[[str], bool]) -> int:
+        before = self.streams.get(name, [])
+        self.streams[name] = [e for e in before if keep(e[0])]
+        self.used -= sum(self._size(e) for e in before if not keep(e[0]))
+        return len(before) - len(self.streams[name])
+
+    def info(self, section: str) -> dict:
+        self._called("info", section)
+        return {"used_memory": self.used, "maxmemory": self.maxmemory}
 
     def xlen(self, name: str) -> int:
         self._called("xlen", name)
@@ -133,9 +152,7 @@ class FakeRedis:
 
     def xdel(self, name: str, *ids: str) -> int:
         self._called("xdel", name, ids)
-        before = self.streams.get(name, [])
-        self.streams[name] = [e for e in before if e[0] not in ids]
-        return len(before) - len(self.streams[name])
+        return self._keep(name, lambda i: i not in ids)
 
     def type(self, name: str) -> str:
         return "stream" if name in self.streams else "none"
@@ -145,9 +162,7 @@ class FakeRedis:
 
     def xtrim(self, name: str, minid: str, approximate: bool = False) -> int:
         self._called("xtrim", name, minid)
-        before = self.streams.get(name, [])
-        self.streams[name] = [e for e in before if _parts(e[0]) >= _parts(minid)]
-        return len(before) - len(self.streams[name])
+        return self._keep(name, lambda i: _parts(i) >= _parts(minid))
 
     # -- consumer groups ---------------------------------------------------
     def xgroup_create(self, name: str, groupname: str, id: str = "$", mkstream: bool = False) -> bool:
