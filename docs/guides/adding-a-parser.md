@@ -132,27 +132,32 @@ event; otherwise the line falls back to `generic_syslog`. Any other explicit
 ### Edit 3 — make the contract test exercise it
 
 The WS-2 contract test (`services/ws2-normalization/test_contract.py`) is
-sample-driven. Two small additions:
+sample-driven. Three small additions:
 
 1. Add a raw sample for your source to
    `services/ws2-normalization/mocks/raw_samples.json` (under `"samples"`), shaped like
    the existing entries: `{"source_type": "acme_firewall", "raw": "...", "meta": {...}}`.
 
 2. Add your source to the `expected` map in `test_contract.py` (the `expected = {` dict in `run()`),
-   declaring the `(class_uid, sector)` your parser should produce:
+   declaring the `(category_uid, class_uid, activity_id, sector)` that is right for that sample:
 
    ```python
    expected = {
-       "cisco_asa": (4001, "common"),
-       "active_directory": (3002, "bank"),
-       "vmware_vsphere": (6003, "datacenter"),
-       "linux_ssh": (3002, "common"),
-       "acme_firewall": (4001, "common"),   # <- add yours
+       "cisco_asa": (4, 4001, 6, "common"),          # deny
+       # ... the other sources ...
+       "acme_firewall": (4, 4001, 6, "common"),      # <- add yours
    }
    ```
 
-The test then parses your sample, validates the OCSF output, checks the `type_uid`
-invariant, and confirms the class/sector match — and runs your sample through the full
+3. Add one sample per **kind of record** your parser knows (allow, deny, log on, log off, an action it does not
+   know, ...) to `services/ws2-normalization/mocks/class_samples.json`, each with `expect`: its
+   `[category_uid, class_uid, activity_id]`. Take the ids from
+   [`contracts/ocsf-classes.md`](../../contracts/ocsf-classes.md) and the meaning of the record, **not from your
+   parser's output**: copied from there, a wrong class would prove itself.
+   `python tools/test_ocsf_profile.py` fails when your parser gives an activity that no sample shows.
+
+The test then parses your samples, validates the OCSF output, checks the `type_uid`
+invariant, and confirms category, class, activity and sector match — and runs your sample through the full
 in-memory bus loop alongside the others.
 
 ### Edit 4 — add a rule-producer fixture (do not skip this)

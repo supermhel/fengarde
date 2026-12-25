@@ -4,7 +4,9 @@ For each registered parser:
   * parse its raw sample,
   * assert it validates against Contract A (shared.ocsf.validate == []),
   * assert the derived type_uid invariant holds,
-  * assert the produced sector/class match expectations.
+  * assert category, class, activity and sector match values written down by hand.
+Every kind of record a parser knows has a sample in mocks/class_samples.json with its expected category, class and
+activity (run_class_samples). A parser's known wrong class is marked there, with the reason.
 Also runs the full bus loop and checks normalized.events output.
 """
 from __future__ import annotations
@@ -35,17 +37,40 @@ def check(c, m):
         FAILS.append(m)
 
 
+# class_uid -> category_uid, written down here and not derived: base_event() derives it, so a wrong rule there would
+# otherwise agree with itself.
+_CATEGORY = {1001: 1, 1002: 1, 3002: 3, 3003: 3, 4001: 4, 4002: 4, 4009: 4, 5019: 5, 6003: 6, 6005: 6}
+
+
+def ids(event):
+    """What the event says it is: [category_uid, class_uid, activity_id]."""
+    return [event["category_uid"], event["class_uid"], event["activity_id"]]
+
+
+def class_problem(got, sample):
+    """Why ``got`` is not what mocks/class_samples.json records for this sample, or None."""
+    want, fault = sample["expect"], sample.get("known_fault")
+    if fault is None:
+        return None if got == want else f"{got}, want {want}"
+    if not str(fault.get("why") or "").strip() or fault["emits"] == want:
+        return "known_fault needs a reason and an `emits` that differs from `expect`"
+    if got == want:
+        return f"{got} is right now: delete the known_fault"
+    return None if got == fault["emits"] else f"{got}, want {want} (the known fault gives {fault['emits']})"
+
+
 def run():
     samples = json.loads((HERE / "mocks" / "raw_samples.json").read_text())["samples"]
+    # source_type: (category_uid, class_uid, activity_id, sector) of its record in mocks/raw_samples.json
     expected = {
-        "cisco_asa": (4001, "common"),
-        "active_directory": (3002, "bank"),
-        "vmware_vsphere": (6003, "datacenter"),
-        "linux_ssh": (3002, "common"),
-        "suricata_eve": (4001, "common"),
-        "zeek_json": (4002, "common"),
-        "siemens_netsyslog": (3002, "common"),
-        "ruggedcom_ros": (3002, "common"),
+        "cisco_asa": (4, 4001, 6, "common"),          # deny
+        "active_directory": (3, 3002, 4, "bank"),     # failed logon
+        "vmware_vsphere": (6, 6003, 4, "datacenter"),  # delete
+        "linux_ssh": (3, 3002, 4, "common"),          # failed logon
+        "suricata_eve": (4, 4001, 99, "common"),      # alert
+        "zeek_json": (4, 4002, 1, "common"),          # DNS query
+        "siemens_netsyslog": (3, 3002, 4, "common"),  # failed logon
+        "ruggedcom_ros": (3, 3002, 4, "common"),      # failed logon
     }
 
     check(set(known_sources()) >= set(expected), f"registry missing sources: {known_sources()}")
@@ -62,8 +87,8 @@ def run():
             continue
         errs = validate(event)
         check(errs == [], f"{st}: invalid OCSF -> {errs}")
-        cls, sector = expected[st]
-        check(event["class_uid"] == cls, f"{st}: class_uid {event['class_uid']} != {cls}")
+        *want, sector = expected[st]
+        check(ids(event) == want, f"{st}: category/class/activity {ids(event)} != {want}")
         check(event["siem"]["sector"] == sector, f"{st}: sector {event['siem']['sector']} != {sector}")
         check(event["type_uid"] == event["class_uid"] * 100 + event["activity_id"],
               f"{st}: type_uid invariant violated")
@@ -246,8 +271,8 @@ def run_ruggedcom_ros():
         if ev is None:
             continue
         check(validate(ev) == [], f"ruggedcom_ros: invalid OCSF for {line!r}: {validate(ev)}")
-        check((ev["class_uid"], ev["activity_id"]) == (cls, act),
-              f"ruggedcom_ros: {line!r} -> {ev['class_uid']}/{ev['activity_id']}, want {cls}/{act}")
+        check(ids(ev) == [_CATEGORY[cls], cls, act],
+              f"ruggedcom_ros: {line!r} -> {ids(ev)}, want {_CATEGORY[cls]}/{cls}/{act}")
         check(ev["type_uid"] == cls * 100 + act, f"ruggedcom_ros: type_uid not derived for {line!r}")
         check(ev["actor"]["user"]["name"] == user, f"ruggedcom_ros: actor {ev['actor']} for {line!r}")
         check((ev.get("src_endpoint") or {}).get("ip") == ip, f"ruggedcom_ros: src {ev.get('src_endpoint')} for {line!r}")
@@ -258,15 +283,15 @@ def run_ruggedcom_ros():
         check(not errs and ev is not None and validate(ev) == [], f"ruggedcom_ros: {line!r} rejected: {errs}")
         if ev is None:
             continue
-        check((ev["siem"]["source_type"], ev["class_uid"], ev["activity_id"], ev["unmapped"]["siemens"]["event"])
-              == ("ruggedcom_ros", 3002, act, event), f"ruggedcom_ros: {line!r} -> {ev['unmapped']}")
+        check((ev["siem"]["source_type"], ids(ev), ev["unmapped"]["siemens"]["event"])
+              == ("ruggedcom_ros", [3, 3002, act], event), f"ruggedcom_ros: {line!r} -> {ev['unmapped']}")
         check(ev.get("src_endpoint") == {"mac": "00:0A:DC:12:30:00"} and "actor" not in ev,
               f"ruggedcom_ros: MAC only, no account, for {line!r}: {ev.get('src_endpoint')} {ev.get('actor')}")
     for source, line, cls, act in _SIEMENS_STATE:
         ev, errs = ws2.normalize_one({"source_type": "generic_syslog", "raw": line, "meta": {}})
         check(not errs and ev is not None and validate(ev) == [], f"{source}: {line!r} rejected: {errs}")
         if ev is not None:
-            check((ev["siem"]["source_type"], ev["class_uid"], ev["activity_id"]) == (source, cls, act),
+            check((ev["siem"]["source_type"], ids(ev)) == (source, [_CATEGORY[cls], cls, act]),
                   f"{source}: {line!r} -> {ev['siem']['source_type']} {ev['type_uid']}")
     for line in _ROS_NONE:
         ev = parser.parse({"source_type": "ruggedcom_ros", "raw": line, "meta": {}})
@@ -284,28 +309,61 @@ def run_ruggedcom_ros():
 
 # RFC 5424 headers (parsers/rfc5424.py); the detailed cases are in test_rfc5424.py
 _HDR_5424 = "<38>1 2026-12-23T10:00:00.123456Z web01 "
+# (source_type, [category, class, activity], line). generic_syslog's 1002/1 is a known fault, see mocks/class_samples.json
 _RFC5424_SAMPLES = [
-    ("linux_ssh", 3002, _HDR_5424 + "sshd 2154 - - Failed password for root from 203.0.113.5 port 51000 ssh2"),
-    ("generic_syslog", 1002, _HDR_5424 + "sudo - - - alice : USER=root ; COMMAND=/bin/ls"),
-    ("cef", 3002, _HDR_5424 + "- - - - CEF:0|Acme|FW|1|100|Login failed|5|src=203.0.113.5 suser=bob outcome=failure"),
+    ("linux_ssh", [3, 3002, 4], _HDR_5424 + "sshd 2154 - - Failed password for root from 203.0.113.5 port 51000 ssh2"),
+    ("generic_syslog", [1, 1002, 1], _HDR_5424 + "sudo - - - alice : USER=root ; COMMAND=/bin/ls"),
+    ("cef", [3, 3002, 4], _HDR_5424 + "- - - - CEF:0|Acme|FW|1|100|Login failed|5|src=203.0.113.5 suser=bob outcome=failure"),
 ]
 
 
 def run_rfc5424():
-    for source_type, cls, line in _RFC5424_SAMPLES:
+    for source_type, want, line in _RFC5424_SAMPLES:
         ev = get_parser(source_type).parse({"source_type": source_type, "raw": line, "meta": {}})
         check(ev is not None, f"{source_type}: RFC 5424 line not parsed")
         if ev is None:
             continue
         check(validate(ev) == [], f"{source_type}: invalid OCSF from RFC 5424: {validate(ev)}")
-        check(ev["class_uid"] == cls, f"{source_type}: RFC 5424 class_uid {ev['class_uid']} != {cls}")
-        check(ev["type_uid"] == cls * 100 + ev["activity_id"], f"{source_type}: RFC 5424 type_uid not derived")
+        check(ids(ev) == want, f"{source_type}: RFC 5424 category/class/activity {ids(ev)} != {want}")
+        check(ev["type_uid"] == want[1] * 100 + want[2], f"{source_type}: RFC 5424 type_uid not derived")
+
+
+def run_class_samples():
+    """One sample per kind of record every parser knows, against the expected ids written in mocks/class_samples.json."""
+    samples = json.loads((HERE / "mocks" / "class_samples.json").read_text(encoding="utf-8"))["samples"]
+    missing = set(known_sources()) - {s["source_type"] for s in samples}
+    check(not missing, f"no sample with expected ids in mocks/class_samples.json for {sorted(missing)}")
+    names = [(s["source_type"], s["kind"]) for s in samples]
+    check(len(names) == len(set(names)), "mocks/class_samples.json names a kind of record twice")
+    for s in samples:
+        name = f"{s['source_type']}: {s['kind']}"
+        parser = get_parser(s["source_type"])
+        ev = parser and parser.parse({"source_type": s["source_type"], "raw": copy.deepcopy(s["raw"]),
+                                      "meta": {"received_at": 1750000000000}})
+        check(ev, f"{name}: not parsed")
+        if not ev:
+            continue
+        check(validate(ev) == [], f"{name}: invalid OCSF -> {validate(ev)}")
+        problem = class_problem(ids(ev), s)
+        check(problem is None, f"{name}: category/class/activity {problem}")
+        check(ev["type_uid"] == ev["class_uid"] * 100 + ev["activity_id"], f"{name}: type_uid not derived")
+
+    # the comparison itself: each wrong part is caught, and so is a fault that is gone or has changed
+    right = {"expect": [6, 6003, 99]}
+    fault = {"expect": [6, 6003, 99], "known_fault": {"emits": [6, 6003, 1], "why": "a reason"}}
+    check(class_problem([6, 6003, 99], right) is None and class_problem([6, 6003, 1], fault) is None,
+          "class_problem refuses a right answer")
+    for got, sample in (([3, 6003, 99], right), ([6, 6005, 99], right), ([6, 6003, 1], right),
+                        ([6, 6003, 99], fault), ([6, 6003, 2], fault),
+                        ([6, 6003, 1], {"expect": [6, 6003, 99], "known_fault": {"emits": [6, 6003, 1], "why": " "}})):
+        check(class_problem(got, sample), f"class_problem lets {got} pass for {sample}")
 
 
 def main():
     run()
     run_ruggedcom_ros()
     run_rfc5424()
+    run_class_samples()
     if FAILS:
         print(f"[FAIL] WS-2: {len(FAILS)} problem(s)")
         for f in FAILS:
