@@ -1,0 +1,8 @@
+{
+ "frozen_on": "2026-12-25",
+ "sha256_note": "over the file with LF line ends",
+ "files": {
+  "scored.json": "000585e24eca81cd99d936cc3a89b84a0b47888cdf32b8e2faaae8b3041b42e5",
+  "dev.json": "59b70e350b70633e0cbfb0d7f47ea479d35ec5e6c0f6b63ac1082c506eb13729"
+ }
+}

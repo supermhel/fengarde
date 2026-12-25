@@ -7,7 +7,7 @@ and owner's decision: [`2026-12-ai-request-context.md`](../../../docs/design/pro
 **Question.** Does `qwen2.5:14b` tell attacks from false alarms better when the request also carries what the rule
 counted and which alerts the same account or address raised earlier?
 
-## 1. The stop rule (owner, 2026-12-24; fixed)
+## 1. The stop rule (owner, 2026-12-24; fixed; made stricter in section 9)
 
 One scored run on 60 pairs, every case asked with and without `context`. **Stop if either holds:**
 
@@ -133,6 +133,67 @@ record through today's parsers and rules. After the freeze no case, label, reaso
 - Results are committed whatever they are.
 - **No model sees any of the 60 pairs before that**, not even for a trial. The 112 frozen cases of `unseen/` are not used.
 
+## 9. The stricter rule and what the review found (2026-12-25, before any model saw a pair)
+
+A separate session reviewed the set of commit `d9203e50` without the labels. It agreed with the label of 57 of 60 pairs, rebuilt
+all 160 cases identically and found order, times and ids clean. It also found the faults below. The owner decided, passed on by
+the coordinating session: **"Run, stricter rule"**. No case changes any more; both files are frozen in `MANIFEST.json`.
+
+**Faults that stay in the set**
+
+1. *A giveaway.* Harmless value lists are often evenly numbered. That rule alone gets 54 of 66 cases and 22 of 33 pairs with
+   lists right (the reviewer's version: 53 and 20). [`BASELINES.md`](BASELINES.md) names the 33 pairs. Over all 120 cases, with
+   a coin for the rest, that is about 68 %, more than the 65 % of section 6 for a single value; the limits there did not
+   look for patterns inside a list.
+2. *Reasons that need a join FENGARDE does not make*, such as `v.petrov` = `CORP\v.petrov` or a mail address = a Windows name:
+   w007, w039, w046, w053, w061, w076. *Undecidable or doubtful:* w003, w039, w103, w106. All are scored cases, in six pairs:
+   `common_impossible_travel:mailbox-taken` and `:server-login`, `common_bruteforce_sourceless:after-lsass` and
+   `:service-account-last`, `common_password_spray:already-inside`, `common_bruteforce:default-names`.
+3. *Fewer situations than pairs.* The 60 pairs hold about 45 distinct situations. The development pairs share no person, host or list with
+   the scored ones, but they reuse their recipes (for instance "retry with an old password"). A prompt chosen on them is
+   not chosen on independent cases.
+4. *The rewrite went beyond the earlier alerts.* Compared with `410b2433` it also changed 42 of the 120 scored events, 10 lists of
+   counted values and 29 reasons. The owner knows and accepts it. That includes the lists.
+
+**The rule, fixed now. A gain counts only if both hold:**
+
+- **(a)** on all 60 pairs: the paired one-sided test of section 7 gives p < 0.05, **and** with `context` at least 34 pairs are right;
+- **(b)** on the pairs left when all 33 pairs with lists and the six pairs of point 2 are taken out: the difference has the
+  same direction (more right with `context`) and the same test gives p < 0.05.
+
+**What (b) can see.** 24 pairs are left, 48 cases of 9 rules: 3 pairs each of `agent_tool_call_burst`, `bank_mass_card_read`,
+`common_beaconing`, `common_password_spray_by_source`, `common_rapid_account_lifecycle`, `dc_mass_vm_delete`, `ot_netdevice_failed_logon_burst`, 2 of
+`common_bruteforce`, 1 of `common_bruteforce_sourceless`. Simulated chance that (b) finds a true gain, first if all rules gain alike,
+then if they differ widely:
+
+| True gain and loss, share of cases | Found |
+|---|---|
+| 20 % gained, 5 % lost | 47 % / 30 % |
+| 30 % gained, 5 % lost | 83 % / 54 % |
+| 40 % gained, 5 % lost | 96 % / 69 % |
+| 50 % gained, 5 % lost | 99 % / 79 % |
+
+So (b) finds only a large gain reliably: about 30 % gained against 5 % lost if the rules gain alike, more if not. These rules also have no
+list of values in `context`, only a count and the earlier alerts, whose titles are balanced. **A real gain can fail this
+rule. "No gain shown" is then not "no gain exists".**
+
+**How the prompt is chosen.** Three candidates, P1 to P3 in `prompts.py`, written before any model saw a development pair. P1 is S3
+with one correction: S3 asked what "the event itself" shows, which leaves out `context`. Each candidate gets **one** run on the 20
+development pairs with both inputs (80 answers). The one with the most pairs right, both inputs added, wins; then most
+cases right; then the lower number. No other try, no change of wording. Both inputs count alike, so the choice does not
+favour `context`. The 54 known cases are not used after all.
+
+**Fixed for all runs.** `qwen2.5:14b`, digest `7cdf5a0187d5c58cc5d369b255592f7841d1c4696d45a8c8a9489440385b22f6`, temperature 0, seed 7, one answer per
+question, 400 output tokens, context window 4,096, 300 s. An answer that is not JSON or has no verdict out of `benign`, `suspicious`,
+`malicious` is wrong, as is a timeout; it is never asked again. If the server does not answer at all, nothing is recorded and
+the run goes on with that question. The runner is `run_window.py`, the arithmetic `statistic.py`, both tested on made-up answers.
+
+**Reported whatever comes out:** both parts of the rule, all figures of section 7, each rule, and three sets: all 60 pairs, the 27
+without lists, and the 24 of (b).
+
+The 14 groups of section 7 are `GROUPS` in `statistic.py`. If the rule fails, the open statement of section 4 of the proposal is
+written into the places that speak of AI triage, on this branch, as a proposal.
+
 ## Deviations
 
 1. **2026-12-24, first build: a baseline broke its limit; stopped, not frozen, no model run.** Counting words *and
@@ -168,3 +229,5 @@ record through today's parsers and rules. After the freeze no case, label, reaso
      two-question tree). The counter that broke the limit before gets 59 and 7. Read the low rows with care: in a set
      balanced this exactly, leaving a pair or rule out tips a counter towards the wrong side, so it can fall below a
      coin. The counters trained on the development pairs do not have this effect; they get 65 to 67 cases.
+4. **2026-12-25:** section 9 replaces the condition for a gain in section 1 by a stricter one, takes the 54 known cases out of
+   the prompt work and fixes the number of tries. Written before any model saw a pair.

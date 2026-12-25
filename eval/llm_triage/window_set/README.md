@@ -1,8 +1,7 @@
 # Window set: does more context in `ai.requests` help the model?
 
-**Status, 2026-12-25: draft, not frozen, waiting for an outside review.** The first version was too easy for word
-counting (85 of 120 cases); after the one rewrite the owner allowed, every baseline is within its limit. No model has
-seen a case. Nothing here supports a claim.
+**Status, 2026-12-25: reviewed and frozen.** The review found faults that stay in the set (protocol, section 9); the owner
+answered with a stricter decision rule. Nothing here supports a claim yet.
 
 | File | What it is |
 |---|---|
@@ -12,3 +11,7 @@ seen a case. Nothing here supports a claim.
 | `build_set.py` | builds `scored.json` (60 pairs) and `dev.json` (20 pairs) |
 | `baselines.py`, `BASELINES.md` | how far rules without AI get |
 | `test_window_set.py` | gate test: the files equal what today's code builds, `context` keeps its form |
+| `MANIFEST.json` | sha256 of both sets; no case changes any more |
+| `prompts.py`, `run_window.py` | the three prompt candidates and the runner |
+| `statistic.py` | the decision rule: exact paired test, the 34 pairs, the strict subset |
+| `test_run_window.py` | gate test of runner and statistic on made-up answers |

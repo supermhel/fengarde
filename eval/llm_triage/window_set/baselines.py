@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -142,6 +143,34 @@ def score(cases: list, right: dict) -> tuple:
     return sum(right.values()), sum(all(v) for v in pairs.values())
 
 
+# ------------------------------------------------------------------ the known giveaway
+def evenly_numbered(case: dict) -> bool:
+    """Are the shown values the same text but for one number that goes up or down in equal steps? (the oldest and the
+    newest are looked at apart when values between them are left out)"""
+    rule = case["context"]["rules"][0]
+    values, half = rule["values"], len(rule["values"]) // 2
+    if len({re.sub(r"\d+", "#", v) for v in values}) > 1:
+        return False
+    numbers = [[int(x) for x in re.findall(r"\d+", v)] for v in values]
+    for part in ([numbers[:half], numbers[half:]] if rule["values_not_shown"] else [numbers]):
+        steps = [[y - x for x, y in zip(p, q)] for p, q in zip(part, part[1:])]
+        if any(sum(map(bool, s)) != 1 or s != steps[0] for s in steps):
+            return False
+    return True
+
+
+def giveaway(cases: list) -> dict:
+    """The rule 'evenly numbered list means false alarm, any other list means attack'."""
+    some = [c for c in cases if "values" in c["context"]["rules"][0]]
+    right = {c["case_id"]: evenly_numbered(c) == (c["label"] == FP) for c in some}
+    r, p = score(some, right)
+    ids: dict = {}
+    for c in sorted(some, key=lambda c: c["case_id"]):
+        ids.setdefault(c["pair"], []).append(c["case_id"])
+    return {"cases": len(some), "right": r, "pairs_right": p, "pairs": ids,
+            "solved": {k for k, v in ids.items() if all(right[i] for i in v)}}
+
+
 # ------------------------------------------------------------------ all of it
 def analyse(cases: list, dev: list) -> dict:
     a: dict = {"slips": [], "too_easy": [], "single": {}, "learned": []}
@@ -173,6 +202,7 @@ def analyse(cases: list, dev: list) -> dict:
     if a["arguable"] > LIMIT_ARGUABLE or a["in_context"] < LIMIT_IN_CONTEXT:
         a["slips"].append(f"arguable {a['arguable']}, with evidence in context {a['in_context']}")
     a["cases"], a["pairs"] = len(cases), len(pairs)
+    a["giveaway"] = giveaway(cases)
     a["histories"] = Counter((c["label"], c["history"]) for c in cases)
     return a
 
@@ -208,6 +238,15 @@ def render(a: dict, dev: dict, common: list) -> str:
     out += ["", f"The same tree fitted on all cases with the answers in hand gets {f[0]} cases and {f[1]} pairs.", "",
             "## History", "", "| History | Attacks | False alarms |", "|---|---|---|"]
     out += [f"| {k} | {a['histories'][(TP, k)]} | {a['histories'][(FP, k)]} |" for k in ("none", "same", "other")]
+    g = a["giveaway"]
+    out += ["", "## Known giveaway, found by the outside review", "",
+            "Harmless lists of counted values are often evenly numbered (ports 31001, 31002, ...). The rule \"evenly numbered list =",
+            f"false alarm, any other list = attack\" gets **{g['right']} of {g['cases']} cases and {g['pairs_right']} of {len(g['pairs'])} pairs** with "
+            "lists right. (The reviewer's version",
+            "of the rule got 53 and 20.) The owner accepted the set with this fault and a stricter decision rule instead",
+            "(protocol, section 9). The pairs with lists; `x` marks those the rule solves:", "",
+            "| Pair | Cases | |", "|---|---|---|"]
+    out += [f"| {k} | {' '.join(v)} | {'x' if k in g['solved'] else ''} |" for k, v in sorted(g["pairs"].items())]
     out += ["", f"{a['arguable']} pairs hold an arguable case (at most {LIMIT_ARGUABLE}). In {a['in_context']} pairs part of the reason is in",
             f"`context` (at least {LIMIT_IN_CONTEXT}).", "", "## The 20 development pairs, for comparison", "",
             f"Highest single field: {pct(max(dev['fields'].values()))}. History: "

@@ -67,6 +67,49 @@ The same tree fitted on all cases with the answers in hand gets 76 cases and 23 
 | same | 20 | 20 |
 | other | 20 | 20 |
 
+## Known giveaway, found by the outside review
+
+Harmless lists of counted values are often evenly numbered (ports 31001, 31002, ...). The rule "evenly numbered list =
+false alarm, any other list = attack" gets **54 of 66 cases and 22 of 33 pairs** with lists right. (The reviewer's version
+of the rule got 53 and 20.) The owner accepted the set with this fault and a stricter decision rule instead
+(protocol, section 9). The pairs with lists; `x` marks those the rule solves:
+
+| Pair | Cases | |
+|---|---|---|
+| common_credential_stuffing_sustained:role-mailbox | w079 w118 | x |
+| common_credential_stuffing_sustained:still-going | w021 w107 | x |
+| common_credential_stuffing_sustained:travelling-tablet | w012 w068 | x |
+| common_dns_exfil:inner-names | w059 w114 |  |
+| common_dns_exfil:random-names | w004 w109 |  |
+| common_dns_exfil:reverse-lookups | w043 w104 |  |
+| common_dns_tunnel_by_domain:host-names-in-queries | w019 w085 |  |
+| common_dns_tunnel_by_domain:long-chunks | w005 w115 |  |
+| common_dns_tunnel_by_domain:numbered-chunks | w022 w108 | x |
+| common_impossible_travel:cloud-console | w063 w081 |  |
+| common_impossible_travel:mailbox-taken | w007 w082 |  |
+| common_impossible_travel:server-login | w003 w039 |  |
+| common_lateral_movement:clerk-everywhere | w072 w084 | x |
+| common_lateral_movement:key-servers | w023 w110 | x |
+| common_lateral_movement:management-plane | w031 w083 | x |
+| common_lateral_movement_by_source:after-spray | w064 w101 | x |
+| common_lateral_movement_by_source:copied-passwords | w024 w099 | x |
+| common_lateral_movement_by_source:one-notebook-many-people | w016 w033 |  |
+| common_password_spray:already-inside | w053 w076 | x |
+| common_password_spray:board-member | w025 w117 | x |
+| common_password_spray:payroll | w066 w087 | x |
+| common_port_scan:after-remote-tools | w020 w119 | x |
+| common_port_scan:plant-protocols | w018 w098 | x |
+| common_port_scan:services-of-a-server | w032 w049 | x |
+| common_port_sweep:camera-telnet | w102 w113 | x |
+| common_port_sweep:file-sharing | w044 w069 |  |
+| common_port_sweep:remote-desktop | w026 w055 | x |
+| common_refused_connection_scan:cameras-and-routers | w045 w054 | x |
+| common_refused_connection_scan:databases | w027 w112 | x |
+| common_refused_connection_scan:web-consoles | w006 w105 | x |
+| ot_new_engineering_connection:after-switch-logins | w075 w090 | x |
+| ot_new_engineering_connection:every-quarter-hour | w088 w095 |  |
+| ot_new_engineering_connection:from-the-office | w058 w071 | x |
+
 5 pairs hold an arguable case (at most 15). In 56 pairs part of the reason is in
 `context` (at least 40).
 

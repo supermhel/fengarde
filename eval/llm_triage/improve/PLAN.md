@@ -102,7 +102,7 @@ looks better here than it is.
 
 ## Result
 
-Numbers: [`RESULTS.md`](RESULTS.md). **The best step, S3, gets 29 of 54 right and abstains on 19 (35 %). The bar needs 45
+Numbers: [`RESULTS.md`](RESULTS.md). **The best step, S3, gets 29 of 54 cases right and abstains on 19 (35 %). The bar needs 45
 and under 20 %. By the reading fixed above: not reachable with these changes.**
 
 - **S1 (verdict rules)** cut the abstentions from 49 to 13, so the prompt did cause most of them. The model then called
