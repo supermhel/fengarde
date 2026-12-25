@@ -28,8 +28,10 @@ Please include:
 
 **What to expect:**
 
-- Acknowledgement of your report within a few business days.
-- An initial assessment and, where applicable, a coordinated disclosure timeline.
+- Acknowledgement of your report within 5 business days.
+- A first assessment within 14 days.
+- A fix, or publication of the vulnerability, within 90 days. The date is coordinated with you.
+- All three count from the day your report arrives.
 - Credit in the release notes if you would like it.
 
 ### Where vulnerabilities are published

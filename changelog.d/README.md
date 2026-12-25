@@ -55,6 +55,10 @@ release made only from legacy `[Unreleased]` text isn't supported. On the first 
 legacy text keeps its own `### ...` headings below the fragment sections, even where a title
 repeats; leave it that way, the guard expects it unchanged.
 
+**After the release PR is merged:** the maintainer signs the version tag and pushes it, step by step in
+[docs/guides/signing-a-release.md](../docs/guides/signing-a-release.md). Read the warning there first. A `v*` tag on GitHub
+cannot be moved or deleted, so a wrong one can only be followed by a new version.
+
 ## The CI guard, and its one exception
 
 The `changelog-guard` job fails a PR that edits `CHANGELOG.md`. The exception is a **release

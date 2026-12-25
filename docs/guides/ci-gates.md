@@ -27,6 +27,7 @@ These are the branch-protection contexts. A pull request cannot merge while one 
 | `actionlint`, pin-honesty step | an action SHA whose version comment lies | the scorecard-action comment says v2.4.0 on the v2.6.0 SHA | yes | 153323436065 `which is v2.6.0, but its comment says v2.4.0` |
 | `hardened-boot` | the hardened profile publishing a port on all interfaces | OpenSearch `0.0.0.0:9200:9200` | yes, at the static check | 153315531453 `OPEN published-on-all-interfaces ... opensearch`. The static check stops it before boot, so the live port check is proven only by its fake-stack self-test (`test_hardened_live_check.py`) |
 | `container-smoke` | a scrape target that is down | an eighth Prometheus target, `ws9-resolver:8099  # CANARY`, that nothing serves | yes, for the wrong reason until this audit | 153315531200: the wait step printed `7 of 7 configured` and passed, and only the console panel test failed (8 rows, 7 expected). Fixed below |
+| `dco` (`dco.yml`; required since 2026-12-25) | a commit without its author's sign-off | none planted; two real commits without one, 2026-12-22 | yes | 157246646105 `2/2 commit(s) lack a Signed-off-by trailer` |
 | `console` | a TypeScript error in the alert console | `export const canary: number = "not a number"` | yes | 153313796875 `TS2322` |
 
 ## Other jobs

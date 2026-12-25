@@ -5,8 +5,8 @@ A dated self-review of repository commit `d44b1581`, corrected after an outside 
 assessment by OpenSSF or anyone outside the project, and **no form was submitted**. The project holds the
 level **passing** only.
 
-**Result:** of 55 criteria, **30 are met, 17 not met, 4 need the owner and 4 do not apply**.
-Silver is not reached. Among the open ones, 14 are MUST, 6 SHOULD and 1 SUGGESTED.
+**Result:** of 55 criteria, **30 are met, 17 not met, 3 need the owner and 5 do not apply**.
+Silver is not reached. Among the open ones, 13 are MUST, 6 SHOULD and 1 SUGGESTED.
 A MUST has to be met (or N/A where the form allows it); a SHOULD may be left unmet with a written reason.
 
 **How it was judged.** Criteria from <https://www.bestpractices.dev/en/criteria/1> (read 2026-12-24, short
@@ -26,12 +26,12 @@ below. They change evidence and next steps, not the status of any criterion.
 |---|---|---|---|---|
 | `achieve_passing` | MUST | Met | Project 14443 on bestpractices.dev: level passing, achieved 2026-10-21 (project JSON read 2026-12-24); badge in `README.md`. | - |
 | `contribution_requirements` | MUST | Met | `CONTRIBUTING.md` "Pull request expectations" and "Dependencies". | - |
-| `dco` | SHOULD | Met | `CONTRIBUTING.md` requires `git commit -s`; `.github/workflows/dco.yml` checks each commit on a PR. Whether the check is *required* is a separate point (gap analysis, OSPS-LE-01.01). | - |
+| `dco` | SHOULD | Met | `CONTRIBUTING.md` requires `git commit -s`; `.github/workflows/dco.yml` checks each commit on a PR. It is a required check on `main` (read 2026-12-25; the admin account can still get past it: gap analysis, OSPS-LE-01.01). | - |
 | `governance` | MUST | Met | `GOVERNANCE.md` "Roles" and "Decisions". | - |
 | `code_of_conduct` | MUST | Met | `CODE_OF_CONDUCT.md` at the root. | - |
 | `roles_responsibilities` | MUST | Met | `GOVERNANCE.md` roles table and contributor ladder; `MAINTAINERS.md`; `.github/CODEOWNERS`. | - |
-| `access_continuity` | MUST | Not met | `MAINTAINERS.md`: one maintainer, no reviewer. No document says who could merge and release without that person. | Owner: give a second person the access needed to manage issues, merge and release within a week, and record it in `GOVERNANCE.md`. |
-| `bus_factor` | SHOULD | Not met | `MAINTAINERS.md`: one person. | Owner: a second maintainer (`GOVERNANCE.md` ladder). On the form, a SHOULD may be answered "unmet" with a reason. |
+| `access_continuity` | MUST | Not met | `MAINTAINERS.md`: one maintainer, no reviewer. Stated by the owner on 2026-12-25: there is no second person who could merge and release within a week. | Owner: give a second person the access needed to manage issues, merge and release within a week, and record it in `GOVERNANCE.md`. |
+| `bus_factor` | SHOULD | Not met | `MAINTAINERS.md`: one person, and no second one (stated by the owner on 2026-12-25). | Owner: a second maintainer (`GOVERNANCE.md` ladder). On the form, a SHOULD may be answered "unmet" with a reason. |
 
 ## Documentation
 
@@ -53,8 +53,8 @@ below. They change evidence and next steps, not the status of any criterion.
 |---|---|---|---|---|
 | `maintenance_or_update` | MUST | Met | `docs/guides/upgrade.md` (upgrade, migration, rollback; its own header says what was not tested). | - |
 | `report_tracker` | MUST | Met | GitHub Issues, templates in `.github/ISSUE_TEMPLATE/`. | - |
-| `vulnerability_report_credit` | MUST | Needs owner | `SECURITY.md` offers credit. No security advisory is published (API read 2026-12-24). The repository cannot show whether a private report by email arrived in the last 12 months. | Owner: confirm. No outside report: N/A. Otherwise name the reporter (unless they declined) in `CHANGELOG.md`. |
-| `vulnerability_response_process` | MUST | Met | `SECURITY.md` "Reporting a vulnerability": private channel, what to include, acknowledgement, assessment and disclosure, credit. The timeframes are not concrete (OSPS-VM-01.01), which this criterion does not ask for. | - |
+| `vulnerability_report_credit` | MUST | N/A | Stated by the owner on 2026-12-25: nobody outside the project reported a security problem in the last 12 months, by email or any other way. The repository cannot show that. It fits what can be read: no security advisory is published (API read 2026-12-24). `SECURITY.md` offers credit. | - |
+| `vulnerability_response_process` | MUST | Met | `SECURITY.md` "Reporting a vulnerability": private channel, what to include, acknowledgement within 5 business days, first assessment within 14 days, a fix or publication within 90 days (concrete since 2026-12-25), credit. | - |
 | `coding_standards` | MUST | Not met | `CONTRIBUTING.md` says "match the existing style" and names no style guide for Python or TypeScript. | Add a "Coding style" section to `CONTRIBUTING.md` naming the guide per language (for Python: PEP 8 with the exceptions in `pyproject.toml`) and requiring it. |
 | `coding_standards_enforced` | MUST | Not met | CI runs `ruff` (rule sets E and F) on `services/` and `tools/`, not on `eval/`. The console has a type check but no style checker; `black` is configured and not enforced. | After naming the style: add `eval/` to `ruff` and add one linter for the console to CI. |
 | `build_standard_variables` | MUST | N/A | No native binaries are built (Python, TypeScript). | - |
@@ -88,7 +88,7 @@ below. They change evidence and next steps, not the status of any criterion.
 | `crypto_certificate_verification` | MUST | Met | No switch that turns verification off was found in the service code; `storage/opensearch.py` uses `ssl.create_default_context`. Node-to-node hostname checking inside the OpenSearch cluster is off (`infra/opensearch/opensearch.hardened.yml`); that is not the product's client. | - |
 | `crypto_verification_private` | MUST | Met | Same: the standard library verifies the certificate during the handshake, before headers are sent. | - |
 | `signed_releases` | MUST | Met | `release.yml` signs keyless with cosign; `SECURITY.md` "Verifying release artifacts"; `verify-release.yml`. No private signing key exists. Releases before v0.11.3 cannot be verified this way. | - |
-| `version_tags_signed` | SUGGESTED | Not met | The tags v0.1.0 to v0.13.0 are annotated and carry no signature. | Owner: sign the next tag (`git tag -s`) and document how to verify it. |
+| `version_tags_signed` | SUGGESTED | Not met, planned for the next release | The tags v0.1.0 to v0.13.0 are annotated and carry no signature. The owner said on 2026-12-25 that they will sign the next release tag with their own key. | Owner: follow [signing-a-release.md](../guides/signing-a-release.md) at the next release. Then read this row again. |
 | `input_validation` | MUST | Not met | Single inputs are checked (rule validation, OCSF schema, triage status values, size caps). `docs/security/external-interfaces.md` lists the interfaces and their authentication, not the allowlist each input is checked against. | Add that check and its test for every untrusted input to the interface index; close the gaps it shows. |
 | `hardening` | SHOULD | Met | Console security headers (`services/ws7-dashboard/templates/default.conf.template`); hardened profile; ten of the eleven service images run as `USER app`. The console image (`services/ws7-dashboard/Dockerfile`, nginx) sets no `USER`. | - |
 | `assurance_case` | MUST | Not met | `docs/security/threat-assessment.md` has assets, attackers and risks, `docs/security/actors-and-actions.md` the trust zones. Nothing argues that secure design principles were applied and common implementation weaknesses countered. | Add those two arguments, in `docs/security/assurance-case.md` linking the existing documents. |
@@ -101,11 +101,8 @@ None of these is counted as met.
 
 | Criterion | Question for the owner |
 |---|---|
-| `vulnerability_report_credit` | Has anyone outside the project reported a security problem to you in the last 12 months, by email or any other way? If yes, did they want to be named? |
 | `implement_secure_design` | The demo install has no login. Do you accept that and want it justified in writing, or should login be on by default? |
 | `crypto_weaknesses` | One-time login codes use SHA-1, as authenticator apps expect. Should that be justified on the form, or changed to SHA-256? |
 | `build_preserve_debug` | The console is built minified. How should the form question about keeping debug information be answered? |
-| `access_continuity`, `bus_factor` | Is there a second person who could close issues, merge and release within a week if you could not? |
 | `documentation_roadmap` | What do you plan, and not plan, for the next 12 months, and may it be published? |
-| `version_tags_signed` | Will you sign the next release tag with your own key? |
 

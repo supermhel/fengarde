@@ -10,6 +10,11 @@ Changes to this file go through a pull request.
 |---|---|---|
 | [@supermhel](https://github.com/supermhel) | everything: code, rules, releases, security reports, roadmap | project start |
 
+Two-factor sign-in is on for this account, the only one with write access (stated by the owner on 2026-12-25, not
+checked by us: GitHub does not show it to others).
+
+**There is no second person** who could merge or release while this one is away (stated by the owner on 2026-12-25).
+
 ## Reviewers
 
 None yet. A reviewer's approval counts as the required review in their areas (GOVERNANCE.md, ladder

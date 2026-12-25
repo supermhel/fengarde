@@ -12,6 +12,9 @@ rights. Written for the project as it is: **one maintainer**, no company, no pai
 | **Contributor** | anyone with a merged pull request | Open issues and pull requests, review others' pull requests (non-binding). |
 | **User / evaluator** | anyone | Run FENGARDE and report results ([TESTING.md](docs/guides/testing.md)), check claims ([REPRODUCE.md](docs/guides/reproduce.md)). |
 
+If the maintainer is away, merges, releases and security fixes wait. There is no second person who could do them within
+a week (stated by the owner on 2026-12-25).
+
 ## Contributor ladder
 
 Each step has written criteria so nobody has to guess what is expected. Steps are granted by the
@@ -78,6 +81,9 @@ person qualified to review. So, stated plainly:
   usually an AI review run in a separate session, with its findings posted to or linked from the pull
   request). That review is recorded, but it is **not** the qualified second reviewer this policy is
   waiting for, and the project does not present it as one.
+- **Release tags are fixed.** A tag ruleset covers `v*`: nobody, the owner included, can move or delete such a tag
+  while the ruleset is active (read 2026-12-25). `main` itself has classic branch protection, not a ruleset, and its rules do not bind the admin
+  account. That is what makes the bypass above possible.
 - No force-push to `main`, no squashing away someone else's DCO sign-off, no merge with a red required check.
 
 **When this ends:** as soon as one person reaches step 3, their approval is required as normal and the

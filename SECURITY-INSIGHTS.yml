@@ -7,8 +7,8 @@
 # Bump header.last-updated/last-reviewed whenever a sourced fact changes.
 header:
   schema-version: 2.2.0
-  last-updated: "2026-12-24"
-  last-reviewed: "2026-12-24"
+  last-updated: "2026-12-25"
+  last-reviewed: "2026-12-25"
   url: https://raw.githubusercontent.com/supermhel/fengarde/main/SECURITY-INSIGHTS.yml
 
 project:
@@ -44,8 +44,9 @@ project:
     comment: |
       Reporting process per SECURITY.md. Private reports are accepted via
       GitHub's Security -> "Report a vulnerability" (private disclosure);
-      acknowledgement within a few business days, coordinated disclosure
-      timeline for confirmed vulnerabilities. No bug bounty is offered.
+      acknowledgement within 5 business days, first assessment within 14 days,
+      a fix or publication within 90 days, coordinated with the reporter. No bug
+      bounty is offered.
 
 repository:
   url: https://github.com/supermhel/fengarde
