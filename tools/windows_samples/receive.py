@@ -3,16 +3,20 @@
     python receive.py serve <out.ndjson> <stopfile>   # ws1's HTTP ingest on 192.0.2.10:8554, every raw.events payload to a file
     python receive.py post <file.ndjson> <shipper>    # send shipper output lines to that listener (Winlogbeat has no HTTP output)
     python receive.py map <payloads.ndjson> <out.csv> # the real adapters and parsers: how many of each EventID become events
+    python receive.py samples <payloads.ndjson> <dir> # one scrubbed Sysmon record per EventID, to samples.json and as notices
 
 Standard library and this repository only. `map` stops after the parser: OCSF validation and enrichment need PyYAML and
 run where the samples are tested (tools/test_shipping_recipes.py).
 """
 from __future__ import annotations
 
+import base64
 import collections
 import csv
+import gzip
 import json
 import os
+import re
 import sys
 import time
 import urllib.request
@@ -85,5 +89,55 @@ def map_payloads(payloads: str, out: str) -> None:
             writer.writerow([*key, count])
 
 
+SYSMON = "Microsoft-Windows-Sysmon/Operational"
+SAMPLE_GUID = "5e2f1a7c"  # Sysmon starts every process and logon GUID with four bytes of the machine's own GUID
+
+
+def scrub(record: dict, computer: str, user: str) -> dict:
+    """The record without the runner's name, its administrator account, machine SID and the machine part of Sysmon's GUIDs."""
+    data = record.get("EventData") or {}
+    swaps = [(re.escape(computer), "WIN-RUNNER01"), (re.escape(user), "sampleadmin"), (r"RUNNER~1", "SAMPLE~1"),
+             (r"S-1-5-21-\d+-\d+-\d+", "S-1-5-21-1000000000-2000000000-3000000000")]
+    for key in ("ProcessGuid", "SourceProcessGUID", "ParentProcessGuid", "LogonGuid"):
+        machine = str(data.get(key) or "").strip("{}")[:8]
+        if re.fullmatch(r"[0-9A-Fa-f]{8}", machine) and machine.strip("0"):
+            swaps.append((machine + "-", SAMPLE_GUID + "-"))
+
+    def walk(value):
+        if isinstance(value, dict):
+            return {k: walk(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [walk(v) for v in value]
+        if isinstance(value, str):
+            for pattern, new in swaps:
+                value = re.sub(pattern, lambda _m, new=new: new, value, flags=re.I)
+        return value
+    return walk(record)
+
+
+def samples(payloads: str, folder: str) -> None:
+    """The first Sysmon record of each EventID (for 1 the service created by the run), scrubbed, with the run's counts.
+
+    They also go out as notices, gzip and base64 in pieces: those stay readable when the artifact is gone.
+    """
+    found: dict = {}
+    with open(payloads, encoding="utf-8") as handle:
+        for line in handle:
+            raw = json.loads(line).get("raw") or {}
+            if raw.get("Channel") != SYSMON:
+                continue
+            eid, command = str(raw.get("EventID")), str((raw.get("EventData") or {}).get("CommandLine"))
+            if eid not in found or (eid == "1" and "create fgsample" in command):
+                found[eid] = scrub(raw, os.environ["COMPUTERNAME"], os.environ["USERNAME"])
+    text = json.dumps({"info": json.loads(Path(folder, "info.json").read_text(encoding="utf-8")),
+                       "aggregate": Path(folder, "aggregate.csv").read_text(encoding="utf-8"),
+                       "sysmon": {k: found[k] for k in ("1", "3", "5", "11") if k in found}, "sysmon_eids": sorted(found)})
+    Path(folder, "samples.json").write_text(text, encoding="utf-8")
+    packed = base64.b64encode(gzip.compress(text.encode("utf-8"), 9)).decode()
+    parts = [packed[i:i + 3900] for i in range(0, len(packed), 3900)]  # GitHub keeps 10 notices a step, 4,096 characters each
+    for n, part in enumerate(parts, 1):
+        print(f"::notice title=samples.json.gz {n} of {len(parts)}::{part}")
+
+
 if __name__ == "__main__":
-    {"serve": serve, "post": post, "map": map_payloads}[sys.argv[1]](*sys.argv[2:])
+    {"serve": serve, "post": post, "map": map_payloads, "samples": samples}[sys.argv[1]](*sys.argv[2:])

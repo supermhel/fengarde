@@ -1,5 +1,6 @@
 # Runs on a GitHub-hosted Windows machine only (.github/workflows/windows-samples.yml). It creates a local user, changes the
-# audit policy, the time zone and the clock of that throw-away machine. Never run it on a machine you keep.
+# audit policy, the optional features, the time zone and the clock of that throw-away machine. Never run it on a machine you
+# keep.
 param([Parameter(Mandatory)][string]$Tools, [Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'refusing: not a GitHub-hosted runner' }
@@ -11,7 +12,7 @@ function Write-Ascii($path, $text) { [IO.File]::WriteAllText($path, $text, (New-
 function Get-Utc { [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }
 
 $info = [ordered]@{ os = [Environment]::OSVersion.VersionString; time_zone = (Get-TimeZone).Id; started = Get-Utc
-                    sysmon_channel = [bool](Get-WinEvent -ListLog 'Microsoft-Windows-Sysmon/Operational' -ErrorAction SilentlyContinue) }
+                    sysmon_channel = $false; sysmon_feature = 'absent'; sysmon_note = '' }
 
 $fb = (Get-ChildItem "$Tools\fluentbit" -Recurse -Filter fluent-bit.exe | Select-Object -First 1).FullName
 $wlb = (Get-ChildItem "$Tools\winlogbeat" -Recurse -Filter winlogbeat.exe | Select-Object -First 1).FullName
@@ -31,6 +32,32 @@ auditpol /set /subcategory:"Logon" /success:enable /failure:enable | Out-Null
 auditpol /set /subcategory:"Process Creation" /success:enable | Out-Null
 auditpol /set /subcategory:"User Account Management" /success:enable /failure:enable | Out-Null
 auditpol /set /subcategory:"Security System Extension" /success:enable | Out-Null
+
+# Sysmon, only if this Windows brings it as an optional feature. -LimitAccess keeps DISM from fetching it from Windows Update:
+# nothing is downloaded. Without it the run goes on and says so.
+try {
+    $feature = Get-WindowsOptionalFeature -Online -FeatureName Sysmon -ErrorAction SilentlyContinue
+    if ($feature) {
+        $info.sysmon_feature = "$($feature.State)"
+        if ("$($feature.State)" -ne 'Enabled') {
+            $enabled = Enable-WindowsOptionalFeature -Online -FeatureName Sysmon -All -NoRestart -LimitAccess
+            $info.sysmon_feature = "enabled by this run, restart needed: $($enabled.RestartNeeded)"
+        }
+        # The default configuration leaves out network connections (3) and file creation (11).
+        Write-Ascii "$work\sysmon.xml" ('<Sysmon schemaversion="4.50"><EventFiltering><NetworkConnect onmatch="exclude" />' +
+                                        '<FileCreate onmatch="exclude" /></EventFiltering></Sysmon>')
+        $sysmon = "$env:WINDIR\System32\Sysmon.exe"
+        $ErrorActionPreference = 'Continue'
+        $said = (& $sysmon -accepteula -i "$work\sysmon.xml" 2>&1 | Out-String)
+        $info.sysmon_note = "exit $LASTEXITCODE; $($said.Trim())"
+        $ErrorActionPreference = 'Stop'
+        Start-Sleep 5
+    }
+} catch {
+    $ErrorActionPreference = 'Stop'
+    $info.sysmon_note = "$_"
+}
+$info.sysmon_channel = [bool](Get-WinEvent -ListLog 'Microsoft-Windows-Sysmon/Operational' -ErrorAction SilentlyContinue)
 
 # 1) Fluent Bit: the committed config as it is (Security, System, Sysmon) and a copy that reads Application only.
 $config = "$repo\docs\guides\shipping\configs\fluent-bit-windows.conf"
@@ -64,6 +91,7 @@ Set-Service Spooler -StartupType Manual
 Start-Service Spooler; Start-Sleep 2; Stop-Service Spooler -Force; Start-Sleep 2; Start-Service Spooler
 eventcreate /L APPLICATION /T INFORMATION /ID 100 /SO fengarde-sample /D "fengarde sample application entry" | Out-Null
 sc.exe delete fgsample | Out-Null
+Set-Content "$env:WINDIR\Temp\fengarde-sample.txt" 'fengarde sample file'  # Sysmon 11
 $ErrorActionPreference = 'Stop'
 Remove-LocalUser fgtest
 Start-Sleep 20
@@ -166,9 +194,14 @@ Copy-Item "$work\dst-*.ndjson" $Out
 
 New-Item -ItemType File -Force "$work\stop" | Out-Null
 $server.WaitForExit(30000) | Out-Null
+# Sysmon 1 records the command lines above, one of them with the test account's password.
+$received = [IO.File]::ReadAllText("$Out\ws1-received.ndjson")
+Write-Ascii "$Out\ws1-received.ndjson" ($received.Replace($password, 'removed'))
 python $receive map "$Out\ws1-received.ndjson" "$Out\aggregate.csv"
 if ($LASTEXITCODE -ne 0) { throw 'mapping failed' }
 $info.finished = Get-Utc
 Write-Ascii "$Out\info.json" ($info | ConvertTo-Json)
+python $receive samples "$Out\ws1-received.ndjson" "$Out"
+if ($LASTEXITCODE -ne 0) { throw 'picking the samples failed' }
 Get-Content "$Out\info.json", "$Out\aggregate.csv", "$Out\windows-own-counts.csv", "$Out\dst-true-utc.csv", "$Out\dst-clock-steps.csv"
 exit 0

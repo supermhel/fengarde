@@ -1,6 +1,6 @@
 # Real Windows records for docs/claims.yml (shipping-windows-channels, shipping-windows-dst, input-adapters-table): runs the
-# shippers on a throw-away GitHub-hosted Windows machine and uploads what they emit. Run by hand; also on a push to the
-# branch that introduced it. No secrets; the only downloads are the two shippers below, pinned by version and SHA-256.
+# shippers on a throw-away GitHub-hosted Windows machine and uploads what they emit. Never on main or a pull request: run by
+# hand, and on a push to the branch that introduced it if this file or tools/windows_samples/ changed. No secrets; the only downloads are the two shippers below, pinned by version and SHA-256.
 # The result files are scrubbed by hand before anything from them is committed.
 #
 # Action pins verified by tools/verify_action_pins.py (runs in ci.yml).
@@ -10,6 +10,7 @@ on:
   workflow_dispatch:
   push:
     branches: [test/windows-samples]
+    paths: ['.github/workflows/windows-samples.yml', 'tools/windows_samples/**']
 
 permissions:
   contents: read
