@@ -774,8 +774,8 @@ claims:
 
 - id: cap-ws8
   area: correlation
-  claim: "WS-8 promotes an incident once an entity shows two or more distinct MITRE tactics; deterministic incident_id."
-  state: "WS-8 promotes an incident once an entity shows two or more distinct MITRE tactics; deterministic incident_id"
+  claim: "WS-8 promotes an incident once an entity shows two or more distinct MITRE tactics; deterministic incident_id. Alerts that leave an incident's list are recorded (incident.members), not yet in reports."
+  state: "WS-8 promotes an incident once an entity shows two or more distinct MITRE tactics; deterministic incident_id. Alerts that leave its list are recorded (incident.members), not yet in reports"
   source: docs/guides/capabilities.md
   anchor: "Cross-alert correlation (WS-8)"
   quote: "| **Cross-alert correlation** (WS-8) | ✅ Works |"
@@ -784,7 +784,13 @@ claims:
   evidence:
     - path: services/ws8-correlation/test_contract.py
       cmd: python services/ws8-correlation/test_contract.py
-  exit: "WS-8 contract test fails."
+    - path: services/ws8-correlation/test_member_records.py
+      cmd: python services/ws8-correlation/test_member_records.py
+    - path: services/ws3-indexer/test_incident_members.py
+      cmd: python services/ws3-indexer/test_incident_members.py
+    - path: docs/reports/incident-members-live-2026-12-25.md
+  note: "The records were added in pull request 416 (services/ws8-correlation/INTERFACE.md): one per alert and entity track that goes past the 200 newest or past 24 hours, stored by ws3 for 365 days. members_recorded on the incident says whether each alert that left is certain to have one."
+  exit: "WS-8 contract test fails, or an alert leaves an incident's list without a record while members_recorded is true."
 
 - id: cap-causal-graph
   area: causal-keys
@@ -3080,10 +3086,10 @@ claims:
 
 - id: ops-ism-policies
   area: pipeline-core
-  claim: "The shipped policies delete events after 90 days (banking 400), alerts, incidents, reports, entities and incident graphs after 365, and sealing records after 400."
+  claim: "The shipped policies delete events after 90 days (banking 400), alerts, incidents and their member records, reports, entities and incident graphs after 365, and sealing records after 400."
   source: docs/guides/sizing.md
   anchor: "Index pattern | Policy file | Lifecycle"
-  table_rows: 9
+  table_rows: 10
   quote: "All policies are **age-based**"
   status: PASS
   runs_in: gate
@@ -3092,12 +3098,12 @@ claims:
       cmd: python tools/test_ism_coverage.py
     - path: contracts/opensearch-mappings
     - path: docs/reports/live-checks-2026-12-08.md
-  note: "The test pins the delete age of all nine policies and that provision.sh installs them. Since 2026-12-24 it also compares every row of this table with the policy file it names: the index patterns, the warm step (7 and 30 days, force_merge, read_only) and the delete age. Patterns swapped between two policy files stayed green before. The receipts-per-document figures in the last table row are arithmetic and an estimate, not part of this claim. Deleting by age: see ops-bucket-age."
+  note: "The test pins the delete age of all ten policies and that provision.sh installs them. Since 2026-12-24 it also compares every row of this table with the policy file it names: the index patterns, the warm step (7 and 30 days, force_merge, read_only) and the delete age. Patterns swapped between two policy files stayed green before. The receipts-per-document figures in the last table row are arithmetic and an estimate, not part of this claim. Deleting by age: see ops-bucket-age."
   exit: "The test fails, or a policy file and the table disagree."
 
 - id: homelab-retention
   area: pipeline-core
-  claim: "On a homelab install events are deleted after 90 days (banking 400), alerts, incidents, reports, entities and incident graphs after 365, and sealing records after 400."
+  claim: "On a homelab install events are deleted after 90 days (banking 400), alerts, incidents and their member records, reports, entities and incident graphs after 365, and sealing records after 400."
   source: docs/guides/homelab.md
   anchor: "Index pattern | Policy | Deleted after"
   table_rows: 6

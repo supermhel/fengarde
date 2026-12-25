@@ -272,7 +272,7 @@ automatically by index-name pattern:
 | `events-common-*` (everything this install sends lands here) | `events-common-90d` | 90 days |
 | `events-dc-*` | `events-90d` | 90 days |
 | `events-bank-*` | `events-400d-pci` | 400 days |
-| `alerts-*`, `incidents-*`, `reports-*` | `*-365d` | 365 days |
+| `alerts-*`, `incidents-*`, `incident-members-*`, `reports-*` | `*-365d` | 365 days |
 | `entities-*.*.*`, `incident-graphs-*.*.*` | `*-365d` | 365 days (records still updated are moved first, see [sizing.md](sizing.md)) |
 | `seal-checkpoints-*`, `seal-receipts-*` (evidence sealing) | `seal-400d` | 400 days |
 
