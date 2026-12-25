@@ -22,10 +22,12 @@ fixtures come from a clean lab VM. The script refuses to capture without
 ## Status (honest)
 
 The kit was redesigned on 2026-12-15 so that a capture yields **gradable** links
-(see "Why the kit is shaped this way"). The redesigned kit **has not been run** in a
-sandbox or on a VM yet. CI checks it on simulated captures only
-(`test_capture_kit.py`, below): it proves the plan is gradable, not that Windows
-records it as planned.
+(see "Why the kit is shaped this way"). The redesigned kit ran three times in Windows
+Sandbox on 2026-12-25: the first run was incomplete, the second and the third (without
+exit records) complete
+([report](../../docs/reports/windows-recording-2026-12-25.md)). It has not run on a
+VM or a second machine. CI checks it on simulated captures only
+(`test_capture_kit.py`, below).
 
 ## Why the kit is shaped this way
 
@@ -135,8 +137,8 @@ splits a capture by its `FBLAB-S<n>` markers and runs the causal gate per attack
 it can add a network capture as the second basis. For that gate only the first
 complete capture of each basis counts, and nothing is pooled with it: hand the tool
 every attempt, the failed ones too. Captures made
-before 2026-12-23 do not count (owner decision 2026-12-23). No network capture exists yet
-(`docs/design/proposals/2026-12-real-network-capture.md`).
+before 2026-12-23 do not count (owner decision 2026-12-23). The network capture was made
+on 2026-12-24 ([report](../../docs/reports/network-recording-2026-12.md)).
 
 Optional parameters (default 0 = the plan's value): `-WarmupSeconds`,
 `-Storylines`, `-ChurnUnits`, `-ChurnMaxSeconds`. A warm-up below 65 s is refused.

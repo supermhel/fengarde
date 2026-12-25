@@ -171,6 +171,11 @@ function Get-SwapPlan() {
     args = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File $holder"; parents = $parents; script = (($lines -join "`r`n") + "`r`n") }
 }
 
+# Returns when the clock has reached $atMs. One Start-Sleep is not enough: Windows may end it up to a timer tick early.
+function Wait-Clock($clock, [long]$atMs) {
+  while (($left = $atMs - $clock.ElapsedMilliseconds) -gt 0) { Start-Sleep -Milliseconds ([int]$left) }
+}
+
 # Churn unit i: depth from depth_cycle; image copies chosen round robin ($cursor is a hashtable, changed in place).
 function Get-ChurnUnit([int]$i, [int]$copies, $cycle, [hashtable]$cursor) {
   $depth = [int]$cycle[$i % $cycle.Count]
@@ -284,9 +289,9 @@ try {
   $psi.UseShellExecute = $false
   for ($i = 0; $i -lt $ChurnUnits -and $clock.Elapsed.TotalSeconds -lt $ChurnMaxSeconds; $i++) {
     $u = Get-ChurnUnit $i $copies $cycle $cursor
-    $wait = 0
-    foreach ($img in $u.images) { if ($last.ContainsKey($img)) { $wait = [Math]::Max($wait, $gap - ($clock.ElapsedMilliseconds - $last[$img])) } }
-    if ($wait -gt 0) { Start-Sleep -Milliseconds ([int]$wait + 1) }
+    $ready = 0
+    foreach ($img in $u.images) { if ($last.ContainsKey($img)) { $ready = [Math]::Max($ready, $last[$img] + $gap) } }
+    Wait-Clock $clock $ready
     $now = $clock.ElapsedMilliseconds
     foreach ($img in $u.images) { if ($last.ContainsKey($img)) { $minGap = [Math]::Min($minGap, $now - $last[$img]) }; $last[$img] = $now }
     $psi.FileName = $u.exe; $psi.Arguments = $u.args
