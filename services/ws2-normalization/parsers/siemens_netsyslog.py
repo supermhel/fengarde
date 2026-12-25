@@ -70,7 +70,8 @@ Routing. ``source_type=siemens_netsyslog`` is taken as given. On the ``generic_s
 listener stamps on every line) WS-2 hands a line to this parser only when the parser fully parses it (see
 ``parsers/__init__.py``); a plain SCALANCE sentence ("<iface>: User <u> ...") is claimed there only if, in addition,
 its PRI facility is local0 (when the line carries a PRI) and its interface word is one of ``SCALANCE_PREFIXES``
-(``claimable_from_generic``). Anything else stays a generic event.
+(``claimable_from_generic``). A RUGGEDCOM line is claimed there only if it names no program or one of
+``RUGGEDCOM_PROGRAMS``, on a documented facility. Anything else stays a generic event.
 
 Framing: RFC 3164, RFC 5424 (one or more structured-data elements, or ``-``) and header-less lines.
 
@@ -117,6 +118,8 @@ _PROG_TAG = re.compile(r"[A-Za-z][\w.-]{0,31}\[\d{1,10}\]:\s*")
 
 _IPTOK = r"[0-9A-Fa-f:.]{2,45}"
 _ACCT_TOK = r"\S{1,128}?"
+# the account of a failed logon is whatever was typed, blanks included; the fixed text behind it ends the sentence
+_TYPED = r".{0,128}?"
 _PREFIX = r"(?P<prefix>[A-Za-z][A-Za-z0-9_-]{0,15}):\s+"
 
 # ---- SCALANCE: "<prefix>: <sentence>." ------------------------------------------------------------
@@ -132,7 +135,7 @@ _SCALANCE = [
      re.compile(r"User (?P<user>" + _ACCT_TOK + r") has logged in from (?P<ip>" + _IPTOK + r")\.?"),
      _AUTH, 1, "Success", SEV_INFO),
     ("logon_failed_network",
-     re.compile(r"User (?P<user>" + _ACCT_TOK + r") failed to log in from (?P<ip>" + _IPTOK + r")\.?"),
+     re.compile(r"User (?P<user>" + _TYPED + r") failed to log in from (?P<ip>" + _IPTOK + r")\.?"),
      _AUTH, 4, "Failure", SEV_HIGH),
     ("logoff_network",
      re.compile(r"User (?P<user>" + _ACCT_TOK + r") (?:has )?logged out from (?P<ip>" + _IPTOK + r")\.?"),
@@ -141,7 +144,7 @@ _SCALANCE = [
      re.compile(r"User (?P<user>" + _ACCT_TOK + r") logged in\.?"),
      _AUTH, 1, "Success", SEV_INFO),
     ("logon_failed_local",
-     re.compile(r"User (?P<user>" + _ACCT_TOK + r") failed to log in\.?"),
+     re.compile(r"User (?P<user>" + _TYPED + r") failed to log in\.?"),
      _AUTH, 4, "Failure", SEV_HIGH),
     ("logoff_local",
      re.compile(r"User (?P<user>" + _ACCT_TOK + r") logged out\.?"),
@@ -183,6 +186,11 @@ _FIREWALL = re.compile(
     r"(?:\s+(?P<proto>[A-Za-z][A-Za-z0-9]{0,15})(?::(?P<sport>\d{1,5})->(?P<dport>\d{1,5}))?)?\s*")
 
 # ---- RUGGEDCOM ----------------------------------------------------------------------------------
+# The programs in this repository's RX1400 lines (synthetic: no device was tried) and the documented facilities
+# daemon, auth and authpriv. "username" is no program: the session record starts with "username:". Another program
+# or facility needs source_type=siemens_netsyslog.
+RUGGEDCOM_PROGRAMS = frozenset({"confd", "rmfmgr", "username"})
+_RC_FACILITIES = (3, 4, 10)
 # The account is the only client-chosen value in these lines. Every field after it is quote-free and the
 # match is anchored at the end, so a forged ", user ipaddr='...'" typed into the account stays in the account
 # (the lazy group grows until the REAL trailing fields match).
@@ -229,9 +237,10 @@ class SiemensNetSyslogParser(Parser):
 
     def _build(self, hit: dict, facility: Optional[int], host: Optional[str], meta: dict) -> Optional[dict]:
         cls, activity_id = hit["class_uid"], hit["activity_id"]
-        user, target = hit.get("user"), hit.get("target")
-        if cls in (_AUTH, _ACCT) and not user:
-            return None  # an account event with no account is not one of these templates
+        user, target = (hit.get("user") or "").strip(), hit.get("target")
+        if cls in (_AUTH, _ACCT) and not user and activity_id != 4:
+            return None  # an account event with no account is not one of these templates; a failed logon may have
+            #              been tried with a blank name
         src_ip = valid_ip(hit["ip"]) if hit.get("ip") else None
 
         event = self.base_event(
@@ -293,7 +302,8 @@ class SiemensNetSyslogParser(Parser):
         if host:
             dev_ip = valid_ip(host)
             event["dst_endpoint"] = {"ip": dev_ip} if dev_ip else {"hostname": host}
-        event["actor"] = {"user": {"name": user}}
+        if user:
+            event["actor"] = {"user": {"name": user}}
         if cls == _ACCT:
             # the changed account, exposed like windows_eventlog's Account Change events: OCSF's actor slot
             # already holds the acting user ("changed own password" changes the actor's own account)
@@ -301,15 +311,30 @@ class SiemensNetSyslogParser(Parser):
         return event
 
 
-def claimable_from_generic(event: dict) -> bool:
+def record_start(line: str) -> int:
+    """Index in ``line`` where the device's own record starts (behind header, host and program tag)."""
+    end = len(line.rstrip())
+    return next((end - len(body) for _, body in _frame(line)[1] if _classify(body) is not None), end)
+
+
+def claimable_from_generic(event: dict, writer: Optional[str] = None) -> bool:
     """May a line that arrived as ``generic_syslog`` be handed to this parser, given the event it parsed to?
 
     The firewall record and the RUGGEDCOM lines have shapes no other source writes (that is what the registry sniffs
-    for), so a full parse is enough. A plain SCALANCE sentence is short and generic-looking, so it is claimed only
+    for). A plain SCALANCE sentence is short and generic-looking, so it is claimed only
     if the line's PRI facility (when it has one) is local0 AND its interface word is a documented one.
+
+    ``writer`` is the program that the line names (``origin.first_program``); a message of any other program is that
+    program's text. The documented SCALANCE templates name none (their first word is the interface). A RUGGEDCOM line
+    names none or one of ``RUGGEDCOM_PROGRAMS``, and its PRI facility, when it has one, is a documented one.
     """
     siemens = (event.get("unmapped") or {}).get("siemens") or {}
-    if siemens.get("family") != "scalance" or str(siemens.get("event", "")).startswith("firewall_"):
+    if siemens.get("family") == "ruggedcom":
+        return (writer is None or writer in RUGGEDCOM_PROGRAMS) \
+            and siemens.get("facility", _RC_FACILITIES[0]) in _RC_FACILITIES
+    if siemens.get("family") == "scalance" and writer is not None and writer not in SCALANCE_PREFIXES:
+        return False
+    if str(siemens.get("event", "")).startswith("firewall_"):
         return True
     facility = siemens.get("facility")
     if facility is not None and facility != _LOCAL0:
