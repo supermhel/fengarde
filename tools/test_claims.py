@@ -327,6 +327,31 @@ def measured_row_with_an_unusable_raw_file_fails():
 
 
 @case
+def live_row_is_held_to_the_count_of_its_raw_file():
+    raw = check_counts.ROOT / next(r for r in claims.load(ROOT) if r["id"] == "perf-live")["recorded"]["output"]
+    assert check_counts.raw_rule_counts(raw) == {60}, raw
+    where = "docs/claims.yml, row 'perf-live': "
+
+    def live(rows) -> dict:
+        return next(r for r in rows if r["id"] == "perf-live")
+    # a typed count, a container that loaded another number, and a new rule without a new run
+    t = make_tree()
+    edit_register(t, lambda rows: live(rows).update(claim=live(rows)["claim"].replace("60 rules", "61 rules")))
+    code, out = run(check_counts.main, t)
+    assert code == 1 and f"{where}its claim names [61] rules" in out, out
+    for content, want in (('{"context": {"start": {"ws4": [{"rules_loaded": 60}, {"rules_loaded": 59}]}}}', "[59, 60]"),
+                          ('{"context": {"start": {"ws4": []}}}', "[]")):
+        t = make_tree()
+        (t / raw.relative_to(check_counts.ROOT)).write_text(content, encoding="utf-8")
+        code, out = run(check_counts.main, t)
+        assert code == 1 and f"{where}its raw file" in out and f"must hold one rule count, found {want}" in out, out
+    t = make_tree()
+    _add_rule(t)
+    code, out = run(check_counts.main, t)
+    assert code == 1 and f"{where}PASS with a run on 60 rules, the repo has 61" in out, out
+
+
+@case
 def measured_row_that_is_gone_fails():
     t = make_tree()
     edit_register(t, lambda rows: rows.remove(_measured(rows)))
@@ -432,7 +457,8 @@ def swept_doc_count_reworded_fails():
 def changed_quote_on_other_page_fails():
     # a claim moved out of the README (performance summary, 2026-12-16) stays checked word for word on its page
     t = make_tree()
-    edit(t, "docs/guides/sizing.md", "This is a laptop-scale result, not SIEM-scale.", "This is a SIEM-scale result.")
+    edit(t, "docs/guides/sizing.md", "it held 100 events/s for 12 minutes, in both runs",
+         "it held 900 events/s for 12 minutes, in both runs")
     code, out = run(claims.main, t, "--check")
     assert code == 1 and "(perf-live): quote no longer in docs/guides/sizing.md" in out, out
 

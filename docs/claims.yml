@@ -541,6 +541,7 @@ claims:
     - path: Makefile
     - path: docs/reports/live-checks-2026-12-08.md
     - path: docs/reports/live-checks-2026-12-11.md
+    - path: docs/reports/demo-and-speed-2026-12-24-cloud.md
   note: >-
     Measured 2026-12-02 on main 44254c39 (live-verification-2026-12-02.md section 1),
     fresh volumes, images already built (build 101 s with a warm cache): 78.4 s and
@@ -1697,14 +1698,20 @@ claims:
 
 - id: perf-live
   area: performance
-  claim: "Live stack (Docker Compose, 60 rules, evidence sealing on, one WS-2, three WS-4 replicas, synthetic mix) holds 100 events/s for 12 minutes, one run, on one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown, OpenSearch without its memory lock (no-memlock.yml, so not exactly as shipped). 500 events/s did not hold with sealing on (467 stored per second). Not SIEM-scale."
+  claim: "Live stack (Docker Compose, 60 rules, evidence sealing on, one WS-2, three WS-4 replicas, synthetic mix) held 100 events/s for 12 minutes in both of two runs (commits d5206c32 and a53149d1), on shared 4-vCPU cloud machines, idle inside the guest, physical host unknown, OpenSearch without its memory lock (no-memlock.yml, so not exactly as shipped). 500 events/s did not hold with sealing on (409 to 467 stored per second in four runs). Not SIEM-scale."
   source: docs/guides/sizing.md
   anchor: "Performance: live stack"
-  quote: "This is a laptop-scale result, not SIEM-scale."
+  quote: "with 60 rules, evidence sealing on and three WS-4 replicas it held 100 events/s for 12 minutes, in both runs"
   status: PASS
   runs_in: manual
   evidence:
     - path: benchmark/loadtest.md
+    - path: docs/reports/demo-and-speed-2026-12-24-cloud.md
+    - path: benchmark/raw/cloud-2026-12-24-d5206c32/hold100-ws2x1-ws4x3-sealer.json
+    - path: benchmark/raw/cloud-2026-12-24-d5206c32/hold500-ws2x2-ws4x3-sealer.json
+    - path: benchmark/raw/cloud-2026-12-24-d5206c32/hold500-repeat.json
+    - path: benchmark/raw/cloud-2026-12-24-d5206c32/hold500-control-a53149d1.json
+    - path: benchmark/raw/cloud-2026-12-24-d5206c32/hold.sh
     - path: docs/reports/live-checks-2026-12-24-cloud.md
     - path: benchmark/raw/cloud-2026-12-24/live-hold100-ws2x1-ws4x3-sealer.json
     - path: benchmark/raw/cloud-2026-12-24/live-hold500-ws2x2-ws4x3-sealer.json
@@ -1712,24 +1719,31 @@ claims:
     - path: benchmark/raw/cloud-2026-12-24/no-memlock.yml
     - path: tools/fengarde_loadtest_live.py
   note: >-
-    Measured 2026-12-24 on the code of a53149d1 (benchmark/loadtest.md section 11d), one run each.
-    100 events/s: 72,010 events offered and stored, every backlog back at 0, nothing lost.
-    500 events/s (WS-2 x2, WS-4 x3): WS-3 stored 467 a second and its backlog grew; nothing was lost.
+    Measured 2026-12-24, evening, on commit d5206c32 (benchmark/loadtest.md section 11g); the earlier run, that
+    morning on a53149d1, is section 11d.
+    100 events/s, one run on each commit: 72,010 events offered and stored each time, every backlog back at 0,
+    nothing lost. 500 events/s (WS-2 x2, WS-4 x3), two runs on each commit: WS-3 stored 409 and 439 a second on
+    d5206c32, 430 and 467 on a53149d1, and its backlog grew; nothing was lost.
+    60 rules: counted by starting WS-4's own Detector once more inside each of the three running WS-4 containers of
+    the d5206c32 run (60 loaded in each, 2 of them off by default), not reported by the working process.
+    The recorded command is only the load generator. The stack was started before it by hold.sh, with
+    ws10-sealer added to the harness's service list and with no-memlock.yml.
     Owner decision 2026-12-24: a shared cloud machine idle inside the guest counts for this row if the text
     says so, the rule of perf-zero-infra.
     Before that date the row was INSUFFICIENT: its figures came from one contended laptop, before the
     58-rule set and before evidence sealing, and its 500 events/s soak covered the event path only.
     Those runs stay in loadtest sections 2-7.
-    Not known: run-to-run spread, server hardware, an idle physical host, runs longer than 12 minutes,
-    the highest rate that holds for 12 minutes between 100 and 500 events/s.
+    Run-to-run spread: none seen at 100 events/s in two runs, 409 to 467 a second at 500 in four, all on one day.
+    Not known: the spread over more runs or days, the speed of main after d5206c32, server hardware,
+    an idle physical host, runs longer than 12 minutes, the highest rate that holds for 12 minutes between 100 and 500 events/s.
   recorded:
     date: "2026-12-24"
-    cmd: "python tools/fengarde_loadtest_live.py --rates --soak-rate 100 --soak-min 12 --out benchmark/raw/cloud-2026-12-24/live-hold100-ws2x1-ws4x3-sealer"
-    output: benchmark/raw/cloud-2026-12-24/live-hold100-ws2x1-ws4x3-sealer.json
+    cmd: "python tools/fengarde_loadtest_live.py --rates --soak-rate 100 --soak-min 12 --out benchmark/raw/cloud-2026-12-24-d5206c32/hold100-ws2x1-ws4x3-sealer"
+    output: benchmark/raw/cloud-2026-12-24-d5206c32/hold100-ws2x1-ws4x3-sealer.json
   why_manual: >-
     It needs the full Docker stack with the sealer and WS-4 x3 under load for 12 minutes, and the claim is
-    one recorded run on one machine. The gate runs without Docker. The recorded command ran with
-    ws10-sealer added to the harness's service list and with no-memlock.yml (loadtest section 11). The
+    recorded runs on shared machines. The gate runs without Docker. The recorded command ran with
+    ws10-sealer added to the harness's service list and with no-memlock.yml (hold.sh; loadtest section 11g). The
     Capacity envelope workflow runs the same harness on a GitHub runner, another machine (row
     perf-ci-envelope). Path: a CI job on a reserved, idle reference host that runs the soak and fails below
     a stated bound.
