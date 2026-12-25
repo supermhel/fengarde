@@ -38,7 +38,8 @@ services:
       - -c
       - |
         if [ -n "$$REDIS_PASSWORD" ]; then
-          exec redis-server --appendonly yes --maxmemory 768mb --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD";
+          sh /redis-users.sh /redis-users.acl /tmp/redis-users.acl &&
+          exec redis-server --appendonly yes --maxmemory 768mb --maxmemory-policy noeviction --aclfile /tmp/redis-users.acl;
         else
           exec redis-server --appendonly yes --maxmemory 768mb --maxmemory-policy noeviction;
         fi

@@ -202,6 +202,9 @@ def test_default_rotation() -> None:
             check(stack.os[user] == new[k], f"OpenSearch user {user} must hold the env file's new value")
         check(new[rh.GRAFANA] != env[rh.GRAFANA] and stack.gf == new[rh.GRAFANA], "Grafana changed and matches")
         check(new["REDIS_PASSWORD"] != env["REDIS_PASSWORD"], "Redis password rotated by default")
+        for k in rh.redis_rights.USER_SECRETS:
+            check(new[k] != env[k] and len(new[k]) >= 32, f"{k} rotated by default")
+        check(len({new[k] for _user, k in rh.redis_rights.USERS}) == len(rh.redis_rights.USERS), "one password per Redis user")
         for k in ("FENGARDE_API_KEY", "FENGARDE_INGEST_TOKEN", "FENGARDE_API_KEY_PEPPER", "FENGARDE_ADMIN_PASSWORD",
                   "FENGARDE_SENDER_AUTH_KEY"):
             check(new[k] == env[k], f"{k} must not change by default")

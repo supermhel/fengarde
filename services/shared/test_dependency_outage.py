@@ -525,6 +525,7 @@ def test_redis_failures_inside_a_handler():
     e = redis.exceptions
     everything = {e.ConnectionError("Error 111 connecting to 10.0.0.5:6379"): True, e.OutOfMemoryError("OOM"): True,
                   e.BusyLoadingError("loading"): True, e.ReadOnlyError("replica"): True,
+                  e.NoPermissionError("this user has no permissions to run the 'xadd' command"): True,
                   e.ResponseError("MISCONF Redis is configured to save"): True, e.TimeoutError("t"): False}
     for exc, want in everything.items():
         got = as_unavailable(exc)
@@ -546,6 +547,39 @@ def test_redis_failures_inside_a_handler():
     rig.sim.at(HOUR, lambda: setattr(rig.server, "oom", False))
     rig.go(forward, HOUR + 120)
     check(handler.done == list(range(20)) and not rig.dead, f"{len(handler.done)} of 20, dead {len(rig.dead)}")
+
+
+def test_a_missing_redis_right_loses_nothing():
+    """The service's own Redis user lacks a right (tools/redis_rights.py): nothing is given up on or acknowledged."""
+    if redis is None:
+        return
+    refusal = redis.exceptions.NoPermissionError("this user has no permissions to access one of the keys")
+
+    def refuse(*_a, **_k):
+        raise refusal
+    # an unreadable entry whose way into the dead letters is refused stays pending
+    rig = Rig("redis")
+    rig.server.xadd(TOPIC, {"not": "a message"})
+    real = rig.bus.r.xadd
+    rig.bus.r.xadd = refuse
+    try:
+        list(rig.bus.consume(TOPIC, group=GROUP))
+        check(False, "the refusal was swallowed")
+    except redis.exceptions.NoPermissionError:
+        pass
+    rig.bus.r.xadd = real
+    check(rig.bus.pending_count(TOPIC, GROUP) == 1, "the unreadable entry was acknowledged without a copy")
+    # the backlog, the clean-up and its two questions do not turn a refusal into "nothing there"
+    for name, call in (("xinfo_groups", rig.bus.lag), ("xinfo_groups", rig.bus.trim_acked),
+                       ("xinfo_groups", rig.bus.trim_blocked_by), ("xinfo_groups", lambda t: rig.bus.trim_stalled_by(t))):
+        real = getattr(rig.bus.r, name)
+        setattr(rig.bus.r, name, refuse)
+        try:
+            call(TOPIC)
+            check(False, "a refused XINFO reads as an empty stream")
+        except redis.exceptions.NoPermissionError:
+            pass
+        setattr(rig.bus.r, name, real)
 
 
 def test_claimed_but_never_handed_out():

@@ -8,7 +8,7 @@ service does not take it. For that a handler raises :class:`DependencyUnavailabl
 message waits on the bus. There are two kinds:
 
 **Nothing can get through** (``everything=True``: nobody listens, wrong password,
-Redis gone or full). The runner stops the topic and tries the oldest message
+missing right, Redis gone or full). The runner stops the topic and tries the oldest message
 again after 1, 2, 4 ... 30 seconds, until one gets through. However long it
 takes, nothing is dead-lettered for it.
 
@@ -60,7 +60,8 @@ def as_unavailable(exc: BaseException) -> DependencyUnavailable | None:
     errors = sys.modules.get("redis.exceptions")     # not imported: the failure is not from Redis
     if errors is None or not isinstance(exc, errors.RedisError):
         return None
-    down = (errors.ConnectionError, errors.OutOfMemoryError, errors.ReadOnlyError)
+    # NoPermissionError: the service's own Redis user lacks a right (tools/redis_rights.py), whatever the message was.
+    down = (errors.ConnectionError, errors.OutOfMemoryError, errors.ReadOnlyError, errors.NoPermissionError)
     if isinstance(exc, down) or str(exc).startswith(_REDIS_REFUSES_WRITES):
         return DependencyUnavailable(f"Redis: {type(exc).__name__}", everything=True)
     if isinstance(exc, errors.TimeoutError):

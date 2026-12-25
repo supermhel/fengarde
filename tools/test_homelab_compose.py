@@ -64,7 +64,7 @@ check(to_mib(xmx) * 2 <= limit, f"default heap {xmx} is more than half of the {l
 redis_cmd = hs["redis"]["command"][2]
 base_cmd = bs["redis"]["command"]
 base_flags = set(re.findall(r"--[a-z-]+", base_cmd))
-check({"--appendonly", "--requirepass"} <= base_flags, "base redis command changed: update the homelab override and this test")
+check({"--appendonly", "--aclfile"} <= base_flags, "base redis command changed: update the homelab override and this test")
 branches = [b for b in re.findall(r"exec redis-server[^;]*;", redis_cmd)]
 check(len(branches) == 2, f"expected two redis-server branches (auth / no auth), got {len(branches)}")
 for b in branches:
@@ -72,9 +72,10 @@ for b in branches:
     mm = re.search(r"--maxmemory (\d+)([a-z]+)", b)
     check(mm is not None and to_mib(mm.group(1) + mm.group(2)[0]) < to_mib(hs["redis"]["mem_limit"]),
           f"redis --maxmemory missing or not below mem_limit: {b}")
-    for flag in base_flags - {"--requirepass"}:
+    for flag in base_flags - {"--aclfile"}:
         check(flag in b, f"redis override dropped base flag {flag}")
-check(sum("--requirepass" in b for b in branches) == 1, "exactly the auth branch must carry --requirepass")
+check(sum("--aclfile" in b for b in branches) == 1, "exactly the auth branch must carry --aclfile")
+check("sh /redis-users.sh /redis-users.acl /tmp/redis-users.acl &&" in redis_cmd, "the auth branch must build the Redis users first")
 
 # 3. ISM policies attach at index creation: ws3-indexer (the only index creator) waits for the one-shot provision.
 check(hs["ws3-indexer"]["depends_on"]["provision"]["condition"] == "service_completed_successfully",

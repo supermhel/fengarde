@@ -5,6 +5,7 @@
     python tools/hardened_env.py --revoke-sender <id>
     python tools/hardened_env.py --rotate-sender <id>    # a second token; the old one keeps working
     python tools/hardened_env.py --finish-sender <id>    # drop the old token once the shipper switched
+    python tools/hardened_env.py --redis-users <file>    # one Redis password per user, for any env file
 
 Every value comes from `secrets` (the OS random source). The file is owner-only from the moment
 it exists (POSIX: created with mode 600; Windows: created with a protected access list that grants
@@ -13,6 +14,12 @@ that same handle, and never overwritten: delete it yourself to start over, and r
 change passwords already stored by OpenSearch, Grafana or the RBAC database on existing volumes
 (docs/guides/hardened-profile.md, "Known limits"). infra/hardened.env is git-ignored. Nothing is printed
 except the path.
+
+--redis-users works on any env file: infra/.env (which Compose reads by itself for the base, homelab and HA files)
+or an infra/hardened.env from before 2026-12-25. It creates the file if there is none, adds the Redis passwords that are
+missing (one per user of tools/redis_rights.py), gives each user that shares one its own, and leaves every other line
+as it is. The first time, REDIS_PASSWORD is replaced too: until then every service had it, and from then on it is the
+operator's own (user "admin"). Run again, it changes nothing. docs/guides/redis-users.md has the order of the steps.
 
 Per-sender ingest tokens (ADR-012 amendment S2, roadmap S3b h) live in the same file, in
 FENGARDE_INGEST_SENDER_TOKENS as `<id>=<token>` pairs separated by commas. --add-sender and
@@ -46,6 +53,9 @@ import time
 from pathlib import Path
 from typing import Iterator, NamedTuple, Protocol
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import redis_rights  # noqa: E402
+
 ALPHABET = string.ascii_letters + string.digits + "-_"
 # A value must not look like a command-line option (see the module docstring).
 FIRST = string.ascii_letters + string.digits
@@ -62,7 +72,9 @@ MAX_TOKENS_PER_SENDER = 4
 
 # name -> (length, needs all four character classes, comment)
 SECRETS = {
-    "REDIS_PASSWORD": (32, False, "bus AUTH (prod gate: 16+)"),
+    "REDIS_PASSWORD": (32, False, "Redis: the operator's user `admin`; no service has it"),
+    **{name: (32, False, f"Redis: only for the user `{user}` (prod gate: 16+)")
+       for user, name in redis_rights.USERS if name != "REDIS_PASSWORD"},
     "FENGARDE_API_KEY": (40, False, "machine key for the WS-3 and WS-6 APIs (prod gate: 24+)"),
     "FENGARDE_API_KEY_PEPPER": (48, False, "HMAC pepper for stored WS-6 keys (SECURITY.md section 10)"),
     "FENGARDE_ADMIN_PASSWORD": (24, True, "first console admin, used only while the RBAC store is empty (prod gate: 12+)"),
@@ -304,20 +316,9 @@ def _edit_senders(path: Path, sid: str, add: str | None, revoke: str | None, rot
         lines[idx[0]] = new_line
     else:
         lines += ["", "# Per-sender HTTP ingest tokens (tools/hardened_env.py --add-sender / --revoke-sender)", new_line]
-    tmp = path.with_name(path.name + ".new")
-    try:
-        problem = write_owner_only(tmp, "\n".join(lines) + "\n")
-    except FileExistsError:
-        return no(1, f"{tmp} exists (an interrupted run?); nothing changed. Delete it and run again")
-    except Exception as exc:  # noqa: BLE001 - any failure: nothing changed, never a traceback
-        problem = f"{type(exc).__name__}: {exc}"
+    problem = replace_owner_only(path, "\n".join(lines) + "\n")
     if problem:
-        return no(1, f"{path} not changed: {problem}")
-    try:
-        os.replace(tmp, path)
-    except OSError as exc:
-        _discard_path(tmp)
-        return no(1, f"{path} not changed: {type(exc).__name__}: {exc}")
+        return no(1, problem)
     done = "added" if add else "revoked" if revoke else "rotated" if rotate else "finished the rotation of"
     where = (f"its token is in {path} ({SENDERS_VAR}, after '{add}=')" if add
              else f"its new token is in {path} ({SENDERS_VAR}, the last '{rotate}=' pair); the old one keeps "
@@ -326,6 +327,87 @@ def _edit_senders(path: Path, sid: str, add: str | None, revoke: str | None, rot
              if finish else "its token no longer authenticates once ws1 restarts")
     return SenderChange(0, f"{done} sender {sid}; {where}. Apply: make up-hardened (re-renders the sender-tokens "
                            "file and restarts ws1-collectors)", True)
+
+
+def _env_value(line: str) -> tuple[str, str] | None:
+    """(name, value) of an env-file line as Compose reads it, or None."""
+    m = re.fullmatch(r"\s*(?:export\s+)?([A-Za-z_]\w*)\s*=(.*)", line)
+    if not m:
+        return None
+    value = m.group(2).strip()
+    if len(value) > 1 and value[0] == value[-1] and value[0] in "'\"":
+        value = value[1:-1]
+    return m.group(1), value
+
+
+def redis_users(path: Path) -> tuple[int, str]:
+    """Give every Redis user its own password in the env file at `path` (see the module docstring). Returns
+    (exit code, message); the message names variables, never a value."""
+    try:
+        with env_lock(path):
+            return _redis_users(path)
+    except EnvLocked as exc:
+        return 1, f"{exc}; nothing changed"
+    except (OSError, UnicodeDecodeError) as exc:
+        return 1, f"cannot change {path}: {type(exc).__name__}; nothing changed"
+
+
+def _redis_users(path: Path) -> tuple[int, str]:
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    names = [name for _user, name in redis_rights.USERS]
+    where: dict[str, int] = {}
+    have: dict[str, str] = {}
+    for i, line in enumerate(lines):
+        pair = _env_value(line)
+        if pair and pair[0] in names:
+            if pair[0] in where:
+                return 1, f"{path} sets {pair[0]} more than once; fix it by hand first. Nothing changed"
+            where[pair[0]], have[pair[0]] = i, pair[1]
+    own = [n for n in names if n != "REDIS_PASSWORD"]
+    first = not any(have.get(n) for n in own)
+    new = [n for n in names if not have.get(n) or (n != "REDIS_PASSWORD" and list(have.values()).count(have[n]) > 1)]
+    if first and "REDIS_PASSWORD" not in new:
+        new.insert(0, "REDIS_PASSWORD")
+    if not new:
+        return 0, f"every Redis user has its own password in {path}; nothing changed"
+    added = []
+    for name in new:
+        line = f"{name}={make_secret(*SECRETS[name][:2])}"
+        if name in where:
+            lines[where[name]] = line
+        else:
+            added.append(line)
+    if added:
+        lines += ["", "# Redis passwords, one per user (tools/hardened_env.py --redis-users, docs/guides/redis-users.md)",
+                  *added]
+    problem = replace_owner_only(path, "\n".join(lines).lstrip("\n") + "\n")
+    if problem:
+        return 1, problem
+    note = ""
+    if os.environ.get("REDIS_PASSWORD"):
+        note = (". Your shell sets REDIS_PASSWORD, and that wins over the file: unset it (and take it out of your "
+                "shell profile) before you start the stack")
+    return 0, (f"set {len(new)} Redis password(s) in {path}: {', '.join(new)}{note}. Next: docs/guides/redis-users.md, "
+               "\"Update an existing installation\"")
+
+
+def replace_owner_only(path: Path, text: str) -> str | None:
+    """Replace `path` atomically with a new owner-only file. Returns None, or why nothing changed."""
+    tmp = path.with_name(path.name + ".new")
+    try:
+        problem = write_owner_only(tmp, text)
+    except FileExistsError:
+        return f"{tmp} exists (an interrupted run?); nothing changed. Delete it and run again"
+    except Exception as exc:  # noqa: BLE001 - any failure: nothing changed, never a traceback
+        problem = f"{type(exc).__name__}: {exc}"
+    if problem:
+        return f"{path} not changed: {problem}"
+    try:
+        os.replace(tmp, path)
+    except OSError as exc:
+        _discard_path(tmp)
+        return f"{path} not changed: {type(exc).__name__}: {exc}"
+    return None
 
 
 def _discard_path(path: Path) -> None:
@@ -564,9 +646,14 @@ def main(argv: list[str] | None = None) -> int:
     what.add_argument("--revoke-sender", metavar="ID", help="remove a sender's token")
     what.add_argument("--rotate-sender", metavar="ID", help="add a second token for a sender (the old one stays)")
     what.add_argument("--finish-sender", metavar="ID", help="keep only a sender's newest token")
+    what.add_argument("--redis-users", type=Path, metavar="FILE", help="give every Redis user its own password in FILE")
     ap.add_argument("--env-file", type=Path, default=Path("infra/hardened.env"),
                     help="env file for the sender options (default: infra/hardened.env)")
     args = ap.parse_args(argv)
+    if args.redis_users is not None:
+        rc, msg = redis_users(args.redis_users)
+        print(f"hardened_env: {msg}", file=sys.stderr if rc else sys.stdout)
+        return rc
     if args.write is None:
         rc, msg = change_senders(args.env_file, add=args.add_sender, revoke=args.revoke_sender,
                                  rotate=args.rotate_sender, finish=args.finish_sender)

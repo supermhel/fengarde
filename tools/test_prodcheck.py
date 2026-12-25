@@ -55,7 +55,7 @@ def cleared():
     is NOT included — callers set it explicitly, so overrides never collide."""
     return dict(FENGARDE_API_KEY=None, FENGARDE_RBAC_DB=None,
                 FENGARDE_ADMIN_PASSWORD=None, FENGARDE_FIRST_BOOT_FILE=None,
-                FENGARDE_REQUIRE_AUTH=None, REDIS_PASSWORD=None,
+                FENGARDE_REQUIRE_AUTH=None, REDIS_PASSWORD=None, REDIS_USERNAME=None,
                 BUS_BACKEND="memory")
 
 
@@ -170,8 +170,9 @@ def test_bus_backend_case_insensitive():
         with env(**{**base, "BUS_BACKEND": v, "REDIS_PASSWORD": None, "REDIS_URL": None}):
             check(any("REDIS_PASSWORD" in p for p in pc.prod_problems()),
                   f"BUS_BACKEND={v!r} without REDIS_PASSWORD must be refused")
-        url = "redis://:" + "x" * 16 + "@redis:6379/0"
-        with env(**{**base, "BUS_BACKEND": v, "REDIS_PASSWORD": "x" * 16, "REDIS_URL": url}):
+        url = "redis://ws5-ai:" + "x" * 16 + "@redis:6379/0"
+        login = {"REDIS_USERNAME": "ws5-ai", "REDIS_PASSWORD": "x" * 16, "REDIS_URL": url}
+        with env(**{**base, "BUS_BACKEND": v, **login}):
             check(pc.prod_problems() == [], f"BUS_BACKEND={v!r} with a password is fine: {pc.prod_problems()}")
     with env(**{**base, "BUS_BACKEND": "memory", "REDIS_PASSWORD": None}):
         check(pc.prod_problems() == [], "memory bus needs no REDIS_PASSWORD")
@@ -411,20 +412,32 @@ def test_secret_strength_minimums():
     with env(**{**good, "FENGARDE_API_KEY": ok_key, "BUS_BACKEND": "redis-sentinel", "REDIS_PASSWORD": "short"}):
         check(any(f"{pc.REDIS_PASSWORD_MIN}-character minimum" in p for p in pc.prod_problems()),
               "a short REDIS_PASSWORD must be refused")
-    with env(**{**good, "FENGARDE_API_KEY": ok_key, "BUS_BACKEND": "redis-sentinel", "REDIS_PASSWORD": pw}):
+    with env(**{**good, "FENGARDE_API_KEY": ok_key, "BUS_BACKEND": "redis-sentinel", "REDIS_PASSWORD": pw,
+                "REDIS_USERNAME": "ws5-ai"}):
         check(pc.prod_problems() == [], "sentinel + long enough REDIS_PASSWORD passes")
     # plain redis bus: connects with REDIS_URL, so the URL must carry the SAME password
-    plain = {**good, "FENGARDE_API_KEY": ok_key, "BUS_BACKEND": "redis", "REDIS_PASSWORD": pw}
+    plain = {**good, "FENGARDE_API_KEY": ok_key, "BUS_BACKEND": "redis", "REDIS_PASSWORD": pw, "REDIS_USERNAME": "ws5-ai"}
     with env(**{**plain, "REDIS_URL": "redis://redis:6379/0"}):
         check(any("REDIS_URL carries no password" in p for p in pc.prod_problems()),
               "plain redis bus with a password-less REDIS_URL must be refused")
-    with env(**{**plain, "REDIS_URL": "redis://:" + "q" * 16 + "@redis:6379/0"}):
+    with env(**{**plain, "REDIS_URL": "redis://ws5-ai:" + "q" * 16 + "@redis:6379/0"}):
         out = run_or_die()
         check("does not match" in out, f"a mismatching URL password must be refused: {out!r}")
         check(("q" * 16) not in out and pw not in out, "neither password may appear in the message")
-    with env(**{**plain, "REDIS_URL": "redis://:" + pw + "@redis:6379/0"}):
-        check(pc.prod_problems() == [], f"matching URL password passes: {pc.prod_problems()}")
-    with env(**{**plain, "REDIS_URL": "redis://:pa%73s@redis:6379/0", "REDIS_PASSWORD": "pass" + "z" * 12}):
+    with env(**{**plain, "REDIS_URL": f"redis://ws5-ai:{pw}@redis:6379/0"}):
+        check(pc.prod_problems() == [], f"matching URL login passes: {pc.prod_problems()}")
+    # one password for all services: no user of the service's own, or the operator's
+    for user in (None, "", "default", "admin"):
+        for backend in ("redis", "redis-sentinel"):
+            url = f"redis://{user or ''}:{pw}@redis:6379/0"
+            with env(**{**plain, "BUS_BACKEND": backend, "REDIS_USERNAME": user, "REDIS_URL": url}):
+                problems = pc.prod_problems()
+                check(len(problems) == 1 and "one password for all services is refused" in problems[0],
+                      f"{backend} with the user {user!r} must be refused once: {problems}")
+    for url in (f"redis://:{pw}@redis:6379/0", f"redis://admin:{pw}@redis:6379/0"):
+        with env(**{**plain, "REDIS_URL": url}):
+            check(any("user does not match" in p for p in pc.prod_problems()), "the URL's user must be the service's own")
+    with env(**{**plain, "REDIS_URL": "redis://ws5-ai:pa%73s@redis:6379/0", "REDIS_PASSWORD": "pass" + "z" * 12}):
         check(any("does not match" in p for p in pc.prod_problems()), "percent-decoded comparison, mismatch caught")
 
 

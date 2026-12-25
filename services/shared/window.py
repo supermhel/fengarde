@@ -526,6 +526,7 @@ def redis_client_for_backend(backend: str):
     """
     import os
     import redis  # type: ignore
+    from shared.redis_login import redis_login, sentinel_login
     if backend == "redis-sentinel":
         from redis.sentinel import Sentinel  # type: ignore
         hosts = []
@@ -539,11 +540,10 @@ def redis_client_for_backend(backend: str):
             raise RuntimeError(
                 "BUS_BACKEND=redis-sentinel requested but REDIS_SENTINEL_HOSTS "
                 "is unset/empty; refusing to fall back to an in-process window")
-        password = os.getenv("REDIS_PASSWORD", "") or None
-        sentinel = Sentinel(hosts, password=password, socket_timeout=1,
+        sentinel = Sentinel(hosts, **sentinel_login(), socket_timeout=1,
                             decode_responses=True)
         return sentinel.master_for(os.getenv("REDIS_SENTINEL_MASTER", "mymaster"),
-                                   redis_class=redis.Redis, password=password,
+                                   redis_class=redis.Redis, **redis_login(),
                                    decode_responses=True)
     if backend == "redis":
         return redis.Redis.from_url(

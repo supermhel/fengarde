@@ -28,23 +28,41 @@ services:
     ports: ["127.0.0.1:6379:6379"]
     # v0.4 Track S3: REDIS_PASSWORD is opt-in. Unset (default) = no auth, same
     # as before. Set it to require AUTH on the bus (:6379 is the spine --
-    # anyone reaching it can inject/consume every topic).
+    # anyone reaching it can inject/consume every topic). It is then the operator's
+    # password (user "admin"); every service logs in as its own user, with its own password
+    # and only the rights in redis-users.acl. Compose refuses to start with one missing.
     environment:
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+      - REDIS_HEALTH_PASSWORD=${REDIS_PASSWORD:+${REDIS_HEALTH_PASSWORD:?this Redis user has no password, run python tools/hardened_env.py --redis-users FILE with your env file as FILE (docs/guides/redis-users.md)}}
+      - REDIS_WS1_PASSWORD=${REDIS_PASSWORD:+${REDIS_WS1_PASSWORD:?this Redis user has no password, run python tools/hardened_env.py --redis-users FILE with your env file as FILE (docs/guides/redis-users.md)}}
+      - REDIS_WS2_PASSWORD=${REDIS_PASSWORD:+${REDIS_WS2_PASSWORD:?this Redis user has no password, run python tools/hardened_env.py --redis-users FILE with your env file as FILE (docs/guides/redis-users.md)}}
+      - REDIS_WS3_PASSWORD=${REDIS_PASSWORD:+${REDIS_WS3_PASSWORD:?this Redis user has no password, run python tools/hardened_env.py --redis-users FILE with your env file as FILE (docs/guides/redis-users.md)}}
+      - REDIS_WS4_PASSWORD=${REDIS_PASSWORD:+${REDIS_WS4_PASSWORD:?this Redis user has no password, run python tools/hardened_env.py --redis-users FILE with your env file as FILE (docs/guides/redis-users.md)}}
+      - REDIS_WS5_PASSWORD=${REDIS_PASSWORD:+${REDIS_WS5_PASSWORD:?this Redis user has no password, run python tools/hardened_env.py --redis-users FILE with your env file as FILE (docs/guides/redis-users.md)}}
+      - REDIS_WS6_PASSWORD=${REDIS_PASSWORD:+${REDIS_WS6_PASSWORD:?this Redis user has no password, run python tools/hardened_env.py --redis-users FILE with your env file as FILE (docs/guides/redis-users.md)}}
+      - REDIS_WS8_PASSWORD=${REDIS_PASSWORD:+${REDIS_WS8_PASSWORD:?this Redis user has no password, run python tools/hardened_env.py --redis-users FILE with your env file as FILE (docs/guides/redis-users.md)}}
+      - REDIS_WS9_PASSWORD=${REDIS_PASSWORD:+${REDIS_WS9_PASSWORD:?this Redis user has no password, run python tools/hardened_env.py --redis-users FILE with your env file as FILE (docs/guides/redis-users.md)}}
+      - REDIS_WS10_PASSWORD=${REDIS_PASSWORD:+${REDIS_WS10_PASSWORD:?this Redis user has no password, run python tools/hardened_env.py --redis-users FILE with your env file as FILE (docs/guides/redis-users.md)}}
+      - REDIS_FEEDER_PASSWORD=${REDIS_PASSWORD:+${REDIS_FEEDER_PASSWORD:?this Redis user has no password, run python tools/hardened_env.py --redis-users FILE with your env file as FILE (docs/guides/redis-users.md)}}
+      - REDIS_SHIPPER_PASSWORD=${REDIS_PASSWORD:+${REDIS_SHIPPER_PASSWORD:?this Redis user has no password, run python tools/hardened_env.py --redis-users FILE with your env file as FILE (docs/guides/redis-users.md)}}
     command: >
       sh -c '
       if [ -n "$$REDIS_PASSWORD" ]; then
-        exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD";
+        sh /redis-users.sh /redis-users.acl /tmp/redis-users.acl &&
+        exec redis-server --appendonly yes --aclfile /tmp/redis-users.acl;
       else
         exec redis-server --appendonly yes;
       fi'
-    volumes: ["redis-data:/data"]
+    volumes:
+      - redis-data:/data
+      - ./redis-users.sh:/redis-users.sh:ro
+      - ./redis-users.acl:/redis-users.acl:ro
     healthcheck:
       # R3-#21: no more silent unauth fallback. With REDIS_PASSWORD set the
       # ONLY healthy answer is a successful AUTH ping; falling back to a bare
       # `redis-cli ping` made a wrong/rotated password report healthy while the
       # bus rejected everyone. Auth off => plain ping is correct.
-      test: ["CMD-SHELL", "if [ -n \"$$REDIS_PASSWORD\" ]; then redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG || exit 1; else redis-cli ping | grep -q PONG || exit 1; fi"]
+      test: ["CMD-SHELL", "if [ -n \"$$REDIS_PASSWORD\" ]; then REDISCLI_AUTH=\"$$REDIS_HEALTH_PASSWORD\" redis-cli --user health ping | grep -q PONG || exit 1; else redis-cli ping | grep -q PONG || exit 1; fi"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -141,8 +159,9 @@ services:
       - BUS_BACKEND=redis
       # WP-3.2: FENGARDE_PROFILE=prod arms the startup gate (empty = demo, no-op).
       - FENGARDE_PROFILE=${FENGARDE_PROFILE:-}
-      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
-      - REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0
+      - REDIS_USERNAME=${REDIS_PASSWORD:+ws1-collectors}
+      - REDIS_PASSWORD=${REDIS_PASSWORD:+${REDIS_WS1_PASSWORD:-}}
+      - REDIS_URL=redis://${REDIS_PASSWORD:+ws1-collectors}:${REDIS_PASSWORD:+${REDIS_WS1_PASSWORD:-}}@redis:6379/0
       # WP-1.1: bearer token REQUIRED for POST /v1/ingest -- ws1 refuses to
       # start the listener without it (loopback-only dev: set
       # FENGARDE_INGEST_DEV_LOOPBACK=1 instead of a token).
@@ -204,7 +223,7 @@ services:
     build: { context: .., dockerfile: services/ws2-normalization/Dockerfile }
     restart: unless-stopped
     # FENGARDE_SENDER_AUTH_KEY: the key ws1 signs meta.sender_auth with (ADR-012 S2); without it ws2 copies no sender id.
-    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_PASSWORD=${REDIS_PASSWORD:-}", "REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0", "FENGARDE_SENDER_AUTH_KEY=${FENGARDE_SENDER_AUTH_KEY:-}"]
+    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_USERNAME=${REDIS_PASSWORD:+ws2-normalization}", "REDIS_PASSWORD=${REDIS_PASSWORD:+${REDIS_WS2_PASSWORD:-}}", "REDIS_URL=redis://${REDIS_PASSWORD:+ws2-normalization}:${REDIS_PASSWORD:+${REDIS_WS2_PASSWORD:-}}@redis:6379/0", "FENGARDE_SENDER_AUTH_KEY=${FENGARDE_SENDER_AUTH_KEY:-}"]
     depends_on: { redis: { condition: service_healthy } }
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8002/health', timeout=3)"]
@@ -220,8 +239,9 @@ services:
       - BUS_BACKEND=redis
       # WP-3.2: FENGARDE_PROFILE=prod arms the startup gate (empty = demo, no-op).
       - FENGARDE_PROFILE=${FENGARDE_PROFILE:-}
-      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
-      - REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0
+      - REDIS_USERNAME=${REDIS_PASSWORD:+ws3-indexer}
+      - REDIS_PASSWORD=${REDIS_PASSWORD:+${REDIS_WS3_PASSWORD:-}}
+      - REDIS_URL=redis://${REDIS_PASSWORD:+ws3-indexer}:${REDIS_PASSWORD:+${REDIS_WS3_PASSWORD:-}}@redis:6379/0
       - STORAGE_BACKEND=opensearch
       # Tenant allow-list, same variables and order as ws10-sealer (below); ws4-detection gets them too.
       # Enforced here only when a list is configured (services/ws3-indexer/INTERFACE.md).
@@ -309,7 +329,7 @@ services:
     # reserves lineage host slots for collector tokens, so another sender's burst cannot push them out (ws4 INTERFACE.md).
     build: { context: .., dockerfile: services/ws4-detection/Dockerfile }
     restart: unless-stopped
-    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_PASSWORD=${REDIS_PASSWORD:-}", "REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0", "FENGARDE_OPT_IN_RULES=${FENGARDE_OPT_IN_RULES:-}", "RULES_RELOAD_INTERVAL_S=${RULES_RELOAD_INTERVAL_S:-5}", "FENGARDE_WINDOW_TIME_SOURCE=${FENGARDE_WINDOW_TIME_SOURCE:-clamp}", "FENGARDE_WINDOW_MAX_SKEW_SECONDS=${FENGARDE_WINDOW_MAX_SKEW_SECONDS:-600}", "FENGARDE_LINEAGE_RESERVED_HOSTS=${FENGARDE_LINEAGE_RESERVED_HOSTS:-}", "FENGARDE_TENANTS=${FENGARDE_TENANTS:-}", "FENGARDE_TENANTS_FILE=${FENGARDE_TENANTS_FILE:-}", "FENGARDE_TENANT_DEADLETTER_MAX=${FENGARDE_TENANT_DEADLETTER_MAX:-}"]
+    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_USERNAME=${REDIS_PASSWORD:+ws4-detection}", "REDIS_PASSWORD=${REDIS_PASSWORD:+${REDIS_WS4_PASSWORD:-}}", "REDIS_URL=redis://${REDIS_PASSWORD:+ws4-detection}:${REDIS_PASSWORD:+${REDIS_WS4_PASSWORD:-}}@redis:6379/0", "FENGARDE_OPT_IN_RULES=${FENGARDE_OPT_IN_RULES:-}", "RULES_RELOAD_INTERVAL_S=${RULES_RELOAD_INTERVAL_S:-5}", "FENGARDE_WINDOW_TIME_SOURCE=${FENGARDE_WINDOW_TIME_SOURCE:-clamp}", "FENGARDE_WINDOW_MAX_SKEW_SECONDS=${FENGARDE_WINDOW_MAX_SKEW_SECONDS:-600}", "FENGARDE_LINEAGE_RESERVED_HOSTS=${FENGARDE_LINEAGE_RESERVED_HOSTS:-}", "FENGARDE_TENANTS=${FENGARDE_TENANTS:-}", "FENGARDE_TENANTS_FILE=${FENGARDE_TENANTS_FILE:-}", "FENGARDE_TENANT_DEADLETTER_MAX=${FENGARDE_TENANT_DEADLETTER_MAX:-}"]
     # Per-tenant disabled_rules, written by ws3-indexer's admin rule toggle; the
     # rule-reload watcher (RULES_RELOAD_INTERVAL_S, default 5s here) re-reads it
     # so a console toggle takes effect without restarting WS-4.
@@ -326,7 +346,7 @@ services:
   ws5-ai:
     build: { context: .., dockerfile: services/ws5-ai/Dockerfile }
     restart: unless-stopped
-    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_PASSWORD=${REDIS_PASSWORD:-}", "REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0"]
+    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_USERNAME=${REDIS_PASSWORD:+ws5-ai}", "REDIS_PASSWORD=${REDIS_PASSWORD:+${REDIS_WS5_PASSWORD:-}}", "REDIS_URL=redis://${REDIS_PASSWORD:+ws5-ai}:${REDIS_PASSWORD:+${REDIS_WS5_PASSWORD:-}}@redis:6379/0"]
     depends_on: { redis: { condition: service_healthy } }
     # set OLLAMA_URL to enable the local LLM; otherwise StubLLM. On CPU-only hosts also set OLLAMA_TIMEOUT_SECONDS
     # (default 8): a real prompt can take 8-9 s even on a 0.5B model and would otherwise fall back to the stub.
@@ -340,7 +360,7 @@ services:
   ws8-correlation:
     build: { context: .., dockerfile: services/ws8-correlation/Dockerfile }
     restart: unless-stopped
-    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_PASSWORD=${REDIS_PASSWORD:-}", "REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0"]
+    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_USERNAME=${REDIS_PASSWORD:+ws8-correlation}", "REDIS_PASSWORD=${REDIS_PASSWORD:+${REDIS_WS8_PASSWORD:-}}", "REDIS_URL=redis://${REDIS_PASSWORD:+ws8-correlation}:${REDIS_PASSWORD:+${REDIS_WS8_PASSWORD:-}}@redis:6379/0"]
     depends_on: { redis: { condition: service_healthy } }
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8008/health', timeout=3)"]
@@ -362,7 +382,7 @@ services:
   ws9-resolver:
     build: { context: .., dockerfile: services/ws9-resolver/Dockerfile }
     restart: unless-stopped
-    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_PASSWORD=${REDIS_PASSWORD:-}", "REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0"]
+    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_USERNAME=${REDIS_PASSWORD:+ws9-resolver}", "REDIS_PASSWORD=${REDIS_PASSWORD:+${REDIS_WS9_PASSWORD:-}}", "REDIS_URL=redis://${REDIS_PASSWORD:+ws9-resolver}:${REDIS_PASSWORD:+${REDIS_WS9_PASSWORD:-}}@redis:6379/0"]
     depends_on: { redis: { condition: service_healthy } }
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8009/health', timeout=3)"]
@@ -406,7 +426,7 @@ services:
     # stale (metric tenant_list_stale), on a restart while the file is missing or unusable. Logs open fast; nothing is
     # signed for a log until its background full verify passes, and every log is re-checked every
     # SEAL_REVERIFY_S seconds (default one day).
-    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_PASSWORD=${REDIS_PASSWORD:-}", "REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0", "SEAL_STORE_DIR=/var/lib/fengarde/seal", "SEAL_KEY_FILE=/run/fengarde/seal-key/signing-key.pem", "TENANT_ID=${TENANT_ID:-default}", "FENGARDE_TENANTS=${FENGARDE_TENANTS:-}", "FENGARDE_TENANTS_FILE=${FENGARDE_TENANTS_FILE:-}", "SEAL_REVERIFY_S=${SEAL_REVERIFY_S:-86400}"]
+    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_USERNAME=${REDIS_PASSWORD:+ws10-sealer}", "REDIS_PASSWORD=${REDIS_PASSWORD:+${REDIS_WS10_PASSWORD:-}}", "REDIS_URL=redis://${REDIS_PASSWORD:+ws10-sealer}:${REDIS_PASSWORD:+${REDIS_WS10_PASSWORD:-}}@redis:6379/0", "SEAL_STORE_DIR=/var/lib/fengarde/seal", "SEAL_KEY_FILE=/run/fengarde/seal-key/signing-key.pem", "TENANT_ID=${TENANT_ID:-default}", "FENGARDE_TENANTS=${FENGARDE_TENANTS:-}", "FENGARDE_TENANTS_FILE=${FENGARDE_TENANTS_FILE:-}", "SEAL_REVERIFY_S=${SEAL_REVERIFY_S:-86400}"]
     # One file stays open per tenant log (tail.sig), and an allow-list may name 10,000 tenants (INTERFACE.md, Capacity).
     ulimits:
       nofile: { soft: 16384, hard: 16384 }
@@ -452,8 +472,9 @@ services:
       # workstream's BUS_BACKEND=redis line above.
       - BUS_BACKEND=redis
       - FENGARDE_PROFILE=${FENGARDE_PROFILE:-}
-      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
-      - REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0
+      - REDIS_USERNAME=${REDIS_PASSWORD:+ws6-inventory}
+      - REDIS_PASSWORD=${REDIS_PASSWORD:+${REDIS_WS6_PASSWORD:-}}
+      - REDIS_URL=redis://${REDIS_PASSWORD:+ws6-inventory}:${REDIS_PASSWORD:+${REDIS_WS6_PASSWORD:-}}@redis:6379/0
       # M7 Track Y: per-tenant baseline window. Devices first seen inside this
       # window after a tenant appears are treated as pre-existing inventory
       # (populate, don't alert), so standing the service up against an existing
@@ -527,8 +548,9 @@ services:
     build: { context: .., dockerfile: services/devkit-feeder/Dockerfile }
     restart: "no"
     environment:
-      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
-      - REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0
+      - REDIS_USERNAME=${REDIS_PASSWORD:+devkit-feeder}
+      - REDIS_PASSWORD=${REDIS_PASSWORD:+${REDIS_FEEDER_PASSWORD:-}}
+      - REDIS_URL=redis://${REDIS_PASSWORD:+devkit-feeder}:${REDIS_PASSWORD:+${REDIS_FEEDER_PASSWORD:-}}@redis:6379/0
       - FEEDER_BASE_S=${FEEDER_BASE_S:-}
     depends_on:
       redis: { condition: service_healthy }

@@ -134,7 +134,7 @@ def test_hardened() -> None:
     opened = [s for s, x in f.items() if x.status == "OPEN"]
     check(not opened, f"hardened profile must have no OPEN surface, got {opened}")
     for s in ("opensearch-security", "dashboards-security", "console-login", "triage-api-auth", "prod-gate",
-              "redis-auth", "inventory-api-auth", "api-key-pepper", "tls-edge", "syslog-udp",
+              "redis-auth", "redis-users", "inventory-api-auth", "api-key-pepper", "tls-edge", "syslog-udp",
               "grafana-default-credential", "published-on-all-interfaces", "session-cookie-secure", "console-mfa",
               "dashboards-cookie-password", "dashboards-password-option", "volumes-from-demo"):
         check(f[s].status == "CLOSED", f"hardened {s} should be CLOSED, got {f[s].status}: {f[s].detail}")
@@ -488,6 +488,13 @@ def test_mutations() -> None:
     cases = {
         "redis on all interfaces": (lambda c: c["services"]["redis"].__setitem__("ports", ["6379:6379"]),
                                     "published-on-all-interfaces"),
+        "ws4 logs in as the operator": (lambda c: env_of(c, "ws4-detection").__setitem__("REDIS_USERNAME", "admin"),
+                                        "redis-users"),
+        "ws4 has no user of its own": (lambda c: env_of(c, "ws4-detection").__setitem__("REDIS_USERNAME", ""), "redis-users"),
+        "ws4 has ws5's Redis password": (lambda c: env_of(c, "ws4-detection").__setitem__(
+            "REDIS_PASSWORD", env_of(c, "ws5-ai")["REDIS_PASSWORD"]), "redis-users"),
+        "two Redis users share a password": (lambda c: env_of(c, "redis").__setitem__(
+            "REDIS_FEEDER_PASSWORD", env_of(c, "redis")["REDIS_HEALTH_PASSWORD"]), "redis-users"),
         "OpenSearch security off": (lambda c: env_of(c, "opensearch").__setitem__("DISABLE_SECURITY_PLUGIN", "true"),
                                     "opensearch-security"),
         "Dashboards security off": (lambda c: env_of(c, "dashboards").__setitem__(

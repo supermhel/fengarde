@@ -5,7 +5,7 @@
 # file only takes effect when the `ha` profile is explicitly requested.
 #
 # MSSP-hosted-central tier startup:
-#   export REDIS_PASSWORD=$(openssl rand -hex 16)
+#   python tools/hardened_env.py --redis-users infra/.env   # once: one Redis password per user, read by compose
 #   make ha-up
 #
 # One HA project per host: the bus, sentinel, store, dashboards and provision containers have fixed
@@ -84,17 +84,36 @@ services:
         # asynchronous, so a write acked in the last moment before the kill can
         # still be missing on the promoted replica. None was in 25 measured kills
         # (docs/reports/ha-recovery-2026-12-24.md).
-        exec sh /redis-node-entrypoint.sh redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD" --masterauth "$$REDIS_PASSWORD" --min-replicas-to-write 1 --min-replicas-max-lag 10;
+        sh /redis-users.sh /redis-users.acl /tmp/redis-users.acl ha &&
+        exec sh /redis-node-entrypoint.sh redis-server --appendonly yes --aclfile /tmp/redis-users.acl --min-replicas-to-write 1 --min-replicas-max-lag 10;
       else
         echo "REDIS_PASSWORD must be set for HA" >&2; exit 1;
       fi'
-    environment:
+    # One password per Redis user (redis-users.acl). The base file already refuses to start when one of the ones
+    # without a message here is missing; redis-users.sh refuses missing and shared ones again in the container.
+    environment: &redis-users
       - REDIS_PASSWORD=${REDIS_PASSWORD:?Set REDIS_PASSWORD before starting HA Redis}
+      - REDIS_HEALTH_PASSWORD=${REDIS_HEALTH_PASSWORD:-}
+      - REDIS_REPLICA_PASSWORD=${REDIS_REPLICA_PASSWORD:?this Redis user has no password, run python tools/hardened_env.py --redis-users FILE with your env file as FILE (docs/guides/redis-users.md)}
+      - REDIS_SENTINEL_PASSWORD=${REDIS_SENTINEL_PASSWORD:?this Redis user has no password, run python tools/hardened_env.py --redis-users FILE with your env file as FILE (docs/guides/redis-users.md)}
+      - REDIS_WS1_PASSWORD=${REDIS_WS1_PASSWORD:-}
+      - REDIS_WS2_PASSWORD=${REDIS_WS2_PASSWORD:-}
+      - REDIS_WS3_PASSWORD=${REDIS_WS3_PASSWORD:-}
+      - REDIS_WS4_PASSWORD=${REDIS_WS4_PASSWORD:-}
+      - REDIS_WS5_PASSWORD=${REDIS_WS5_PASSWORD:-}
+      - REDIS_WS6_PASSWORD=${REDIS_WS6_PASSWORD:-}
+      - REDIS_WS8_PASSWORD=${REDIS_WS8_PASSWORD:-}
+      - REDIS_WS9_PASSWORD=${REDIS_WS9_PASSWORD:-}
+      - REDIS_WS10_PASSWORD=${REDIS_WS10_PASSWORD:-}
+      - REDIS_FEEDER_PASSWORD=${REDIS_FEEDER_PASSWORD:-}
+      - REDIS_SHIPPER_PASSWORD=${REDIS_SHIPPER_PASSWORD:-}
     volumes:
       - ./redis-node-entrypoint.sh:/redis-node-entrypoint.sh:ro
+      - ./redis-users.sh:/redis-users.sh:ro
+      - ./redis-users.acl:/redis-users.acl:ro
       - redis-data-ha-1:/data
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_HEALTH_PASSWORD\" redis-cli --user health ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -129,18 +148,20 @@ services:
         # FIX 23 must survive promotion: a replica ignores min-replicas-* while it
         # is a replica and enforces it the moment Sentinel promotes it, so every
         # data node carries the same flags (tools/check_ha_min_replicas.py gates it).
-        exec sh /redis-node-entrypoint.sh redis-server --appendonly yes --replicaof ${REDIS_PRIMARY_IP:-172.28.0.11} 6379 --masterauth "$$REDIS_PASSWORD" --requirepass "$$REDIS_PASSWORD" --min-replicas-to-write 1 --min-replicas-max-lag 10;
+        sh /redis-users.sh /redis-users.acl /tmp/redis-users.acl ha &&
+        exec sh /redis-node-entrypoint.sh redis-server --appendonly yes --replicaof ${REDIS_PRIMARY_IP:-172.28.0.11} 6379 --aclfile /tmp/redis-users.acl --min-replicas-to-write 1 --min-replicas-max-lag 10;
       else
         echo "REDIS_PASSWORD must be set for HA" >&2; exit 1;
       fi'
-    environment:
-      - REDIS_PASSWORD=${REDIS_PASSWORD:?Set REDIS_PASSWORD before starting HA Redis}
+    environment: *redis-users
     volumes:
       - ./redis-node-entrypoint.sh:/redis-node-entrypoint.sh:ro
+      - ./redis-users.sh:/redis-users.sh:ro
+      - ./redis-users.acl:/redis-users.acl:ro
       - redis-data-ha-2:/data
     depends_on: {redis-1: {condition: service_healthy}}
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_HEALTH_PASSWORD\" redis-cli --user health ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -159,18 +180,20 @@ services:
         # FIX 23 must survive promotion: a replica ignores min-replicas-* while it
         # is a replica and enforces it the moment Sentinel promotes it, so every
         # data node carries the same flags (tools/check_ha_min_replicas.py gates it).
-        exec sh /redis-node-entrypoint.sh redis-server --appendonly yes --replicaof ${REDIS_PRIMARY_IP:-172.28.0.11} 6379 --masterauth "$$REDIS_PASSWORD" --requirepass "$$REDIS_PASSWORD" --min-replicas-to-write 1 --min-replicas-max-lag 10;
+        sh /redis-users.sh /redis-users.acl /tmp/redis-users.acl ha &&
+        exec sh /redis-node-entrypoint.sh redis-server --appendonly yes --replicaof ${REDIS_PRIMARY_IP:-172.28.0.11} 6379 --aclfile /tmp/redis-users.acl --min-replicas-to-write 1 --min-replicas-max-lag 10;
       else
         echo "REDIS_PASSWORD must be set for HA" >&2; exit 1;
       fi'
-    environment:
-      - REDIS_PASSWORD=${REDIS_PASSWORD:?Set REDIS_PASSWORD before starting HA Redis}
+    environment: *redis-users
     volumes:
       - ./redis-node-entrypoint.sh:/redis-node-entrypoint.sh:ro
+      - ./redis-users.sh:/redis-users.sh:ro
+      - ./redis-users.acl:/redis-users.acl:ro
       - redis-data-ha-3:/data
     depends_on: {redis-1: {condition: service_healthy}}
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_HEALTH_PASSWORD\" redis-cli --user health ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -184,8 +207,20 @@ services:
     profiles: [ha]
     restart: unless-stopped
     command: ["sh", "/redis-sentinel-entrypoint.sh"]
-    environment:
+    environment: &sentinel-users
       - REDIS_PASSWORD=${REDIS_PASSWORD:?Set REDIS_PASSWORD before starting HA Redis}
+      - REDIS_HEALTH_PASSWORD=${REDIS_HEALTH_PASSWORD:-}
+      - REDIS_SENTINEL_PASSWORD=${REDIS_SENTINEL_PASSWORD:-}
+      - REDIS_WS1_PASSWORD=${REDIS_WS1_PASSWORD:-}
+      - REDIS_WS2_PASSWORD=${REDIS_WS2_PASSWORD:-}
+      - REDIS_WS3_PASSWORD=${REDIS_WS3_PASSWORD:-}
+      - REDIS_WS4_PASSWORD=${REDIS_WS4_PASSWORD:-}
+      - REDIS_WS5_PASSWORD=${REDIS_WS5_PASSWORD:-}
+      - REDIS_WS6_PASSWORD=${REDIS_WS6_PASSWORD:-}
+      - REDIS_WS8_PASSWORD=${REDIS_WS8_PASSWORD:-}
+      - REDIS_WS9_PASSWORD=${REDIS_WS9_PASSWORD:-}
+      - REDIS_WS10_PASSWORD=${REDIS_WS10_PASSWORD:-}
+      - REDIS_SHIPPER_PASSWORD=${REDIS_SHIPPER_PASSWORD:-}
       # Must match redis-1's pinned ipv4_address above. Declared here so the
       # compose file stays the single source of truth for the address; the
       # entrypoint carries the same value only as a fallback default. A
@@ -194,6 +229,8 @@ services:
       - REDIS_SENTINEL_PRIMARY_HOST=${REDIS_PRIMARY_IP:-172.28.0.11}
     volumes:
       - ./redis-sentinel-entrypoint.sh:/redis-sentinel-entrypoint.sh:ro
+      - ./redis-users.sh:/redis-users.sh:ro
+      - ./redis-sentinel-users.acl:/redis-sentinel-users.acl:ro
       - redis-sentinel-ha-1:/data
     depends_on:
       redis-1: {condition: service_healthy}
@@ -206,7 +243,7 @@ services:
     healthcheck:
       # R3-#22 (completed 2026-10-20): auth-aware ping AND a real check that this Sentinel can name the monitored master
       # (`sentinel get-master-addr-by-name`), so a Sentinel that answers PING but lost its master is not 'healthy'.
-      test: ["CMD-SHELL", "M=$${REDIS_SENTINEL_MASTER:-mymaster}; A=; if [ -n \"$$REDIS_PASSWORD\" ]; then A=\"-a $$REDIS_PASSWORD --no-auth-warning\"; fi; redis-cli -p 26379 $$A ping | grep -q PONG || exit 1; redis-cli -p 26379 $$A sentinel get-master-addr-by-name $$M | head -1 | grep -qE '^[0-9.]+$$' || exit 1"]
+      test: ["CMD-SHELL", "export REDISCLI_AUTH=\"$$REDIS_HEALTH_PASSWORD\"; R='redis-cli -p 26379 --user health'; $$R ping | grep -q PONG || exit 1; $$R sentinel get-master-addr-by-name $${REDIS_SENTINEL_MASTER:-mymaster} | head -1 | grep -qE '^[0-9.]+$$' || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -217,16 +254,11 @@ services:
     profiles: [ha]
     restart: unless-stopped
     command: ["sh", "/redis-sentinel-entrypoint.sh"]
-    environment:
-      - REDIS_PASSWORD=${REDIS_PASSWORD:?Set REDIS_PASSWORD before starting HA Redis}
-      # Must match redis-1's pinned ipv4_address above. Declared here so the
-      # compose file stays the single source of truth for the address; the
-      # entrypoint carries the same value only as a fallback default. A
-      # hostname still works (the entrypoint resolves it once at startup) but
-      # an IP is what keeps Sentinel off the resolver entirely.
-      - REDIS_SENTINEL_PRIMARY_HOST=${REDIS_PRIMARY_IP:-172.28.0.11}
+    environment: *sentinel-users
     volumes:
       - ./redis-sentinel-entrypoint.sh:/redis-sentinel-entrypoint.sh:ro
+      - ./redis-users.sh:/redis-users.sh:ro
+      - ./redis-sentinel-users.acl:/redis-sentinel-users.acl:ro
       - redis-sentinel-ha-2:/data
     depends_on:
       redis-sentinel-1: {condition: service_healthy}
@@ -235,7 +267,7 @@ services:
         ipv4_address: 172.28.0.22
     ports: ["127.0.0.1:26380:26379"]
     healthcheck:
-      test: ["CMD-SHELL", "M=$${REDIS_SENTINEL_MASTER:-mymaster}; A=; if [ -n \"$$REDIS_PASSWORD\" ]; then A=\"-a $$REDIS_PASSWORD --no-auth-warning\"; fi; redis-cli -p 26379 $$A ping | grep -q PONG || exit 1; redis-cli -p 26379 $$A sentinel get-master-addr-by-name $$M | head -1 | grep -qE '^[0-9.]+$$' || exit 1"]
+      test: ["CMD-SHELL", "export REDISCLI_AUTH=\"$$REDIS_HEALTH_PASSWORD\"; R='redis-cli -p 26379 --user health'; $$R ping | grep -q PONG || exit 1; $$R sentinel get-master-addr-by-name $${REDIS_SENTINEL_MASTER:-mymaster} | head -1 | grep -qE '^[0-9.]+$$' || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -246,16 +278,11 @@ services:
     profiles: [ha]
     restart: unless-stopped
     command: ["sh", "/redis-sentinel-entrypoint.sh"]
-    environment:
-      - REDIS_PASSWORD=${REDIS_PASSWORD:?Set REDIS_PASSWORD before starting HA Redis}
-      # Must match redis-1's pinned ipv4_address above. Declared here so the
-      # compose file stays the single source of truth for the address; the
-      # entrypoint carries the same value only as a fallback default. A
-      # hostname still works (the entrypoint resolves it once at startup) but
-      # an IP is what keeps Sentinel off the resolver entirely.
-      - REDIS_SENTINEL_PRIMARY_HOST=${REDIS_PRIMARY_IP:-172.28.0.11}
+    environment: *sentinel-users
     volumes:
       - ./redis-sentinel-entrypoint.sh:/redis-sentinel-entrypoint.sh:ro
+      - ./redis-users.sh:/redis-users.sh:ro
+      - ./redis-sentinel-users.acl:/redis-sentinel-users.acl:ro
       - redis-sentinel-ha-3:/data
     depends_on:
       redis-sentinel-1: {condition: service_healthy}
@@ -264,7 +291,7 @@ services:
         ipv4_address: 172.28.0.23
     ports: ["127.0.0.1:26381:26379"]
     healthcheck:
-      test: ["CMD-SHELL", "M=$${REDIS_SENTINEL_MASTER:-mymaster}; A=; if [ -n \"$$REDIS_PASSWORD\" ]; then A=\"-a $$REDIS_PASSWORD --no-auth-warning\"; fi; redis-cli -p 26379 $$A ping | grep -q PONG || exit 1; redis-cli -p 26379 $$A sentinel get-master-addr-by-name $$M | head -1 | grep -qE '^[0-9.]+$$' || exit 1"]
+      test: ["CMD-SHELL", "export REDISCLI_AUTH=\"$$REDIS_HEALTH_PASSWORD\"; R='redis-cli -p 26379 --user health'; $$R ping | grep -q PONG || exit 1; $$R sentinel get-master-addr-by-name $${REDIS_SENTINEL_MASTER:-mymaster} | head -1 | grep -qE '^[0-9.]+$$' || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -446,7 +473,6 @@ services:
       - BUS_BACKEND=redis-sentinel
       - REDIS_SENTINEL_HOSTS=redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379
       - REDIS_SENTINEL_MASTER=mymaster
-      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
     # !override replaces the base file's whole depends_on map (Compose spec
     # merge semantics) -- ws1-spool-init must be re-listed here or the HA
     # profile silently loses the wait-for-chown ordering the base file's own
@@ -463,7 +489,6 @@ services:
       - BUS_BACKEND=redis-sentinel
       - REDIS_SENTINEL_HOSTS=redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379
       - REDIS_SENTINEL_MASTER=mymaster
-      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
     depends_on: !override
       redis-1: {condition: service_healthy}
       redis-sentinel-1: {condition: service_healthy}
@@ -474,7 +499,6 @@ services:
       - BUS_BACKEND=redis-sentinel
       - REDIS_SENTINEL_HOSTS=redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379
       - REDIS_SENTINEL_MASTER=mymaster
-      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
       # FIX H6 wiring (2026-08-06): OpenSearchStore accepts a comma-separated
       # node list (storage/opensearch.py) and rotates to the next node on a
       # connection-level failure. Pointing this at ALL THREE nodes is what
@@ -502,7 +526,6 @@ services:
       - BUS_BACKEND=redis-sentinel
       - REDIS_SENTINEL_HOSTS=redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379
       - REDIS_SENTINEL_MASTER=mymaster
-      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
     depends_on: !override
       redis-1: {condition: service_healthy}
       redis-sentinel-1: {condition: service_healthy}
@@ -513,7 +536,6 @@ services:
       - BUS_BACKEND=redis-sentinel
       - REDIS_SENTINEL_HOSTS=redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379
       - REDIS_SENTINEL_MASTER=mymaster
-      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
     depends_on: !override
       redis-1: {condition: service_healthy}
       redis-sentinel-1: {condition: service_healthy}
@@ -532,7 +554,6 @@ services:
       - BUS_BACKEND=redis-sentinel
       - REDIS_SENTINEL_HOSTS=redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379
       - REDIS_SENTINEL_MASTER=mymaster
-      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
     depends_on: !override
       redis-1: {condition: service_healthy}
       redis-sentinel-1: {condition: service_healthy}
@@ -583,7 +604,6 @@ services:
       - BUS_BACKEND=redis-sentinel
       - REDIS_SENTINEL_HOSTS=redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379
       - REDIS_SENTINEL_MASTER=mymaster
-      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
     depends_on: !override
       redis-1: {condition: service_healthy}
       redis-sentinel-1: {condition: service_healthy}
@@ -598,7 +618,6 @@ services:
       - BUS_BACKEND=redis-sentinel
       - REDIS_SENTINEL_HOSTS=redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379
       - REDIS_SENTINEL_MASTER=mymaster
-      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
     depends_on: !override
       redis-1: {condition: service_healthy}
       redis-sentinel-1: {condition: service_healthy}
@@ -610,7 +629,6 @@ services:
       - BUS_BACKEND=redis-sentinel
       - REDIS_SENTINEL_HOSTS=redis-sentinel-1:26379,redis-sentinel-2:26379,redis-sentinel-3:26379
       - REDIS_SENTINEL_MASTER=mymaster
-      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
     depends_on: !override
       redis-1: {condition: service_healthy}
       redis-sentinel-1: {condition: service_healthy}

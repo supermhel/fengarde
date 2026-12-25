@@ -11,7 +11,9 @@
 # So the node now runs from a config file on its /data volume, and `--replicaof <host> <port>` on the command line
 # only counts on the first start, when that file does not exist yet. Of an existing file only the `replicaof` line is
 # kept; every other setting, the password included, comes from the compose file at each start, so changing one there
-# still works. To forget the role, remove the volumes (`make ha-down`) or this file.
+# still works. REDIS_REPLICA_PASSWORD, if set, is what this node logs in to its master with, as the user "replica"; it
+# goes into the file and not on the command line, where every process of the container could read it. To forget the
+# role, remove the volumes (`make ha-down`) or this file.
 set -eu
 umask 077   # CONFIG REWRITE also writes the password into the file
 CONF="${REDIS_NODE_CONF:-/data/redis-node.conf}"
@@ -41,5 +43,8 @@ else
 fi
 # Through a temporary file: a crash while writing must not leave an empty file, which would mean "master".
 printf '%s\n' "$role" > "$CONF.tmp"
+if [ -n "${REDIS_REPLICA_PASSWORD:-}" ]; then
+  printf 'masteruser replica\nmasterauth %s\n' "$REDIS_REPLICA_PASSWORD" >> "$CONF.tmp"
+fi
 mv "$CONF.tmp" "$CONF"
 exec redis-server "$CONF" "$@"

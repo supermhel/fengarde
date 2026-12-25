@@ -879,6 +879,7 @@ def main():
     if _backend in ("redis", "redis-sentinel"):
         try:
             import redis  # type: ignore
+            from shared.redis_login import redis_login, sentinel_login  # noqa: E402
             from shared.window import RedisWindowCounter  # noqa: E402
             if _backend == "redis-sentinel":
                 from redis.sentinel import Sentinel  # type: ignore
@@ -891,11 +892,10 @@ def main():
                     sentinel_hosts.append((host.strip(),
                                            int(port.strip()) if port.strip() else 26379))
                 master_name = os.getenv("REDIS_SENTINEL_MASTER", "mymaster")
-                password = os.getenv("REDIS_PASSWORD", "") or None
-                sentinel = Sentinel(sentinel_hosts, password=password,
+                sentinel = Sentinel(sentinel_hosts, **sentinel_login(),
                                     socket_timeout=1, decode_responses=True)
                 client = sentinel.master_for(master_name, redis_class=redis.Redis,
-                                             password=password,
+                                             **redis_login(),
                                              decode_responses=True)
             else:
                 client = redis.Redis.from_url(

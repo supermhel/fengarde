@@ -24,7 +24,9 @@ first-failure-only):
   5. Redis-backed bus -> ``REDIS_PASSWORD`` set and >= 16 chars; on the plain
      ``redis`` bus the connection uses ``REDIS_URL`` (not ``REDIS_PASSWORD``),
      so the URL must carry the SAME password, else the bus would run
-     unauthenticated or fail while the gate said "fine".
+     unauthenticated or fail while the gate said "fine". ``REDIS_USERNAME`` must be
+     the service's own Redis user, not ``default`` or ``admin``: one password for
+     all services is refused.
 
 First-boot generation (``generate_first_boot_password``) writes a fresh
 strong password to ``FENGARDE_FIRST_BOOT_FILE`` with mode 0600 and a header
@@ -130,17 +132,26 @@ def _redis_problems() -> list[str]:
         problems.append("REDIS_PASSWORD is not set (Redis bus with no auth)")
     elif len(pw) < REDIS_PASSWORD_MIN:
         problems.append(f"REDIS_PASSWORD is shorter than the {REDIS_PASSWORD_MIN}-character minimum")
+    user = os.getenv("REDIS_USERNAME", "")
+    if user in ("", "default", "admin"):
+        # One shared password lets a taken-over service read and write every topic. Whether two users share a value is
+        # checked where all of them are known: infra/redis-users.sh and tools/check_open_surfaces.py.
+        problems.append("REDIS_USERNAME is not this service's own Redis user (one password for all services is refused; "
+                        "docs/guides/redis-users.md)")
     if backend == "redis":
         # bus.py _RedisBus connects with REDIS_URL only; REDIS_PASSWORD is read by the sentinel bus.
         try:
-            url_pw = unquote(urlsplit(os.getenv("REDIS_URL", "")).password or "")
+            url = urlsplit(os.getenv("REDIS_URL", ""))
+            url_pw, url_user = unquote(url.password or ""), unquote(url.username or "")
         except ValueError:
-            url_pw = ""
+            url_pw = url_user = ""
         if not url_pw:
             problems.append("REDIS_URL carries no password (the plain redis bus authenticates "
-                            "with the URL: redis://:<password>@host:6379/0)")
+                            "with the URL: redis://<user>:<password>@host:6379/0)")
         elif pw and not hmac.compare_digest(url_pw.encode(), pw.encode()):
             problems.append("REDIS_URL's password does not match REDIS_PASSWORD")
+        if url_pw and url_user != user:
+            problems.append("REDIS_URL's user does not match REDIS_USERNAME")
     return problems
 
 

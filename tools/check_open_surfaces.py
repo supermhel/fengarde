@@ -41,6 +41,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hardened_env  # noqa: E402  (the per-sender token rules, shared with the renderer)
+import redis_rights  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 INFRA = ROOT / "infra"
@@ -154,7 +155,7 @@ _Loader.add_constructor("!reset", _tag_constructor("reset"))
 
 
 def interpolate(text: str, env: dict[str, str]) -> str:
-    """Compose-style interpolation: $$ -> $, ${VAR}, ${VAR:-d}, ${VAR-d}, ${VAR:?e}, ${VAR?e}, nested defaults."""
+    """Compose-style interpolation: $$ -> $, ${VAR}, ${VAR:-d}, ${VAR-d}, ${VAR:?e}, ${VAR?e}, ${VAR:+a}, ${VAR+a}, nested."""
     out: list[str] = []
     i = 0
     while i < len(text):
@@ -192,7 +193,7 @@ def interpolate(text: str, env: dict[str, str]) -> str:
 
 
 def _expand(body: str, env: dict[str, str]) -> str:
-    m = re.match(r"([A-Za-z_][A-Za-z0-9_]*)(?:(:?)([-?])(.*))?$", body, flags=re.S)
+    m = re.match(r"([A-Za-z_][A-Za-z0-9_]*)(?:(:?)([-?+])(.*))?$", body, flags=re.S)
     if not m:
         raise RenderError(f"bad variable expression ${{{body}}}")
     name, colon, op, rest = m.groups()
@@ -202,6 +203,8 @@ def _expand(body: str, env: dict[str, str]) -> str:
         return value or ""
     if op == "-":
         return interpolate(rest, env) if missing else value  # type: ignore[return-value]
+    if op == "+":
+        return "" if missing else interpolate(rest, env)  # type: ignore[return-value]
     if missing:
         raise RenderError(f"required variable {name} is missing: {interpolate(rest, env) or 'no message'}")
     return value  # type: ignore[return-value]
@@ -370,6 +373,23 @@ def _where(p: dict) -> str:
 
 def _env(cfg: dict, service: str) -> dict[str, str]:
     return _env_map((cfg["services"].get(service) or {}).get("environment"))
+
+
+def _shared_redis_logins(cfg: dict) -> list[str]:
+    """Services that log in to Redis without a user of their own or with a password someone else has too, and Redis
+    users that share a password. Names only, never a value."""
+    logins = {s: _env(cfg, s) for s in cfg["services"] if s != "redis" and _env(cfg, s).get("REDIS_URL")}
+    broker = _env(cfg, "redis")
+    owner: dict[str, set[str]] = {}
+    for user, name in redis_rights.USERS:
+        if broker.get(name):
+            owner.setdefault(broker[name], set()).add(user)
+    bad = {u for users in owner.values() if len(users) > 1 for u in users}
+    for service, env in logins.items():
+        user, password = env.get("REDIS_USERNAME", ""), env.get("REDIS_PASSWORD", "")
+        if user != service or owner.get(password) != {user}:
+            bad.add(service)
+    return sorted(bad)
 
 
 def _mounts(svc: dict) -> list[dict]:
@@ -686,6 +706,12 @@ def evaluate(cfg: dict) -> list[Finding]:
     if "redis" in svcs:
         if _env(cfg, "redis").get("REDIS_PASSWORD"):
             add("CLOSED", "redis-auth", "2", "Redis requires AUTH")
+            shared = _shared_redis_logins(cfg)
+            if shared:
+                add("OPEN", "redis-users", "2", f"no own Redis user or a shared Redis password: {', '.join(shared)}. "
+                    "Whoever takes over one of them can act as the others (tools/hardened_env.py --redis-users)")
+            else:
+                add("CLOSED", "redis-users", "2", "each service logs in to Redis as its own user, with its own password")
         else:
             add("OPEN", "redis-auth", "2", "Redis without a password: anyone reaching :6379 reads and injects bus topics")
     if "ws6-inventory" in svcs:

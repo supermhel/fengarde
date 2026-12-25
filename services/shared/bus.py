@@ -37,6 +37,7 @@ from typing import Iterator, Optional
 
 from shared.bus_groups import all_off, declared_off, missing_groups
 from shared.log import get_logger
+from shared.redis_login import sentinel_login
 
 _log = get_logger("shared.bus")
 
@@ -550,6 +551,7 @@ class _RedisBus:
         try:
             return Message(topic, fields.get("key"), json.loads(fields["payload"]), eid, delivered_at)
         except (KeyError, ValueError, TypeError):
+            import redis
             try:
                 self.r.xadd(f"{topic}.deadletter", {
                     "key": fields.get("key") or "",
@@ -558,6 +560,8 @@ class _RedisBus:
                         "parse_error": True, "raw": fields.get("payload"),
                     }),
                 })
+            except redis.exceptions.NoPermissionError:
+                raise   # this service's Redis user lacks a right: the entry stays pending until it has it
             except Exception as exc:
                 # Gap-hunt #55 (2026-08-26): a failed DLQ write must NOT skip
                 # the xack. Before, the xadd and xack shared one try block, so
@@ -845,6 +849,8 @@ class _RedisBus:
         import redis  # cached import; needed for redis.exceptions below
         try:
             groups = self.r.xinfo_groups(topic)
+        except redis.exceptions.NoPermissionError:
+            raise  # a missing right must not read as a missing stream
         except redis.exceptions.ResponseError:
             # Stream doesn't exist yet (never produced to) -> no backlog.
             return 0
@@ -861,6 +867,8 @@ class _RedisBus:
             undelivered = native_lag if isinstance(native_lag, int) else 0
             try:
                 summary = self.r.xpending(topic, name)
+            except redis.exceptions.NoPermissionError:
+                raise
             except Exception:
                 # One group's per-group detail read failed mid-loop -- treat
                 # that group's pending as 0 rather than losing every other
@@ -883,6 +891,8 @@ class _RedisBus:
             return []
         try:
             groups = self.r.xinfo_groups(topic)
+        except redis.exceptions.NoPermissionError:
+            raise  # a missing right must not read as a missing stream
         except redis.exceptions.ResponseError:
             return []  # the stream went away in between
         return missing_groups(topic, [g["name"] for g in groups], also_expected)
@@ -907,6 +917,8 @@ class _RedisBus:
                 if all(c["idle"] >= idle_ms for c in self.r.xinfo_consumers(topic, g["name"])):
                     stalled.append(g["name"])
             return stalled
+        except redis.exceptions.NoPermissionError:
+            raise  # a missing right must not read as a missing stream
         except redis.exceptions.ResponseError:
             return []  # the stream or a group went away in between
 
@@ -963,6 +975,8 @@ class _RedisBus:
         import redis  # cached import; needed for redis.exceptions below
         try:
             groups = self.r.xinfo_groups(topic)
+        except redis.exceptions.NoPermissionError:
+            raise  # a missing right must not read as a missing stream
         except redis.exceptions.ResponseError:
             return 0  # stream doesn't exist yet -> nothing to trim
         if missing_groups(topic, [g.get("name") for g in groups if isinstance(g, dict)], also_expected):
@@ -988,6 +1002,8 @@ class _RedisBus:
             try:
                 # XPENDING <key> <group> (summary form): (count, min_id, max_id, consumers)
                 summary = self.r.xpending(topic, name)
+            except redis.exceptions.NoPermissionError:
+                raise
             except Exception:
                 return 0  # can't prove safety for this group -> don't trim at all
             count = summary.get("pending") if isinstance(summary, dict) else summary[0]
@@ -1019,6 +1035,8 @@ class _RedisBus:
             # rather than Redis's "~" approximate variant retaining an unknown
             # few extra entries near the boundary (harmless, but untestable).
             return int(self.r.xtrim(topic, minid=safe_boundary, approximate=False))
+        except redis.exceptions.NoPermissionError:
+            raise  # a missing right must not read as a missing stream
         except redis.exceptions.ResponseError:
             # Stream vanished between the safety computation and the trim
             # (deleted/concurrent reaper) -> nothing left to trim, not an
@@ -1026,7 +1044,7 @@ class _RedisBus:
             return 0
 
 
-def _sentinel_master_url(password: str, host: str, port: int) -> str:
+def _sentinel_master_url(password: str, host: str, port: int, username: str = "") -> str:
     """Build the ``redis://`` URL for a Sentinel-discovered master,
     URL-encoding the password (R3-#63, 2026-08-27). A password containing
     reserved URL characters (``@``, ``:``, ``/``, ``#``, ...) was previously
@@ -1034,7 +1052,8 @@ def _sentinel_master_url(password: str, host: str, port: int) -> str:
     misparsed it (an ``@`` in the password truncated the userinfo at the
     wrong point; a ``:`` shifted the port). ``quote(..., safe='')``
     round-trips cleanly through ``from_url``."""
-    return f"redis://:{urllib.parse.quote(password or '', safe='')}@{host}:{port}/0"
+    user = urllib.parse.quote(username, safe='')
+    return f"redis://{user}:{urllib.parse.quote(password or '', safe='')}@{host}:{port}/0"
 
 
 class _RedisSentinelBus:
@@ -1047,10 +1066,12 @@ class _RedisSentinelBus:
     this class -- BUS_BACKEND stays "redis" unless HA is explicitly opted
     into via BUS_BACKEND=redis-sentinel.
     """
+    _username = ""      # REDIS_USERNAME: the service's own Redis user
 
     def __init__(self, url: str) -> None:
         self._url = url
         self._password = os.getenv("REDIS_PASSWORD", "")
+        self._username = os.getenv("REDIS_USERNAME", "")
         sentinel_hosts = []
         for part in os.getenv("REDIS_SENTINEL_HOSTS", "").split(","):
             part = part.strip()
@@ -1074,7 +1095,7 @@ class _RedisSentinelBus:
                 "BUS_BACKEND=redis instead.")
         from redis.sentinel import Sentinel  # type: ignore
         self._sentinel = Sentinel(
-            sentinel_hosts, password=self._password or None,
+            sentinel_hosts, **sentinel_login(),
             socket_timeout=1, decode_responses=True,
         )
         # Probe master discovery NOW (gap-hunt #51): a Sentinel that can't
@@ -1083,7 +1104,7 @@ class _RedisSentinelBus:
         # recovering by silently pinning to REDIS_URL -- is the same silent
         # degradation. discover_master raising here crashes startup.
         host, port = self._sentinel.discover_master(self._master_name)
-        new_url = _sentinel_master_url(self._password, host, port)
+        new_url = _sentinel_master_url(self._password, host, port, self._username)
         self._url = new_url
         self._bus = _RedisBus(new_url)
 
@@ -1096,7 +1117,7 @@ class _RedisSentinelBus:
             return False
         try:
             host, port = self._sentinel.discover_master(self._master_name)
-            new_url = _sentinel_master_url(self._password, host, port)
+            new_url = _sentinel_master_url(self._password, host, port, self._username)
             if new_url != self._url:
                 self._url = new_url
                 self._bus = _RedisBus(new_url)
