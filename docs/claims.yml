@@ -1801,7 +1801,8 @@ claims:
     58-rule set and before evidence sealing, and its 500 events/s soak covered the event path only.
     Those runs stay in loadtest sections 2-7.
     Run-to-run spread: none seen at 100 events/s in three runs, 409 to 467 a second at 500 in four, all within one day.
-    Not known: the spread over more runs or days, 500 events/s on main after d5206c32, server hardware,
+    Not known: the spread over more runs or days, 500 events/s on main after d5206c32, any speed after pull request 410 (WS-2's
+    log parsers changed on main after these runs), server hardware,
     an idle physical host, runs longer than 12 minutes, the highest rate that holds for 12 minutes between 100 and 500 events/s.
   recorded:
     date: "2026-12-25"
@@ -2876,7 +2877,8 @@ claims:
     no-memlock.yml. 60 rules counted in each WS-4 container by starting its Detector once more, except for the morning run of
     2026-12-24, whose raw file has no rule count. "Idle inside the guest" follows the owner's decision of 2026-12-24 for
     perf-live; a full minute of samples before each run of 2026-12-25 shows it (96 to 97% CPU idle).
-    Not known: longer runs, other days or machines, server hardware, more than 150 events/s with one replica.
+    Not known: any speed after pull request 410 (WS-2's log parsers changed on main after these runs), longer runs, other
+    days or machines, server hardware, more than 150 events/s with one replica.
   exit: "PASS holds only while the figures are measured on the current rule set with evidence sealing on and the table agrees with them, together with perf-live; otherwise -> INSUFFICIENT, also when WS-2, WS-3, WS-4, WS-8 or the bus change in a way that can move them and nothing is measured again. A re-run on a comparable machine in which one of the held rows does not hold -> FAIL."
 
 - id: sealer-verify-time

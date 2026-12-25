@@ -1348,7 +1348,7 @@ end, empty 2 s after the producer stopped. No failed item, no dead letter, no re
 average at most 0.56. During the run steal was 0.4% on average and 4.0% at most; lowest free memory 13,664 MB.
 
 That makes three runs at 100 events/s, on three versions of the code, within one day; all three held. 500 events/s and the ramp were not
-repeated on this code.
+repeated on this code. `main` has since changed WS-2's log parsers (pull request 410); nothing was measured on that.
 
 ### 11j. One WS-4 replica at 150 events/s, and the 300 events/s step (2026-12-25)
 
@@ -1383,7 +1383,7 @@ In all four runs: no failed item, no dead letter, no restart. 60 rules in every 
 11g. **Idle before each run:** 29 samples over the minute before the load, with the stack up: 96 to 97% CPU idle, steal at most 0.04% on
 average, load average at most 0.76. During the runs steal was 0.4 to 0.9% on average and 3.8% at most.
 
-Not known: whether one WS-4 replica holds more than 150 events/s, whether 300 holds for longer than 40 seconds, other days or machines.
+Not known: the speed after pull request 410, which changed WS-2's log parsers on `main` after these runs; whether one WS-4 replica holds more than 150 events/s, whether 300 holds for longer than 40 seconds, other days or machines.
 
 ## What this does and does not show
 
