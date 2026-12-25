@@ -65,10 +65,20 @@ def make_handler(bus, correlator: Correlator):
         import socket
         from shared.log import get_logger
         log = get_logger("ws8-correlation")
+    # Called before a member leaves its track; a failed produce raises, so the alert stays
+    # unacknowledged and the member stays where it is (correlator.py, `record_leaving`).
+    correlator.on_leave = lambda record: bus.produce("incident.members", key=record["incident_id"], payload=record)
+
     def handle_alert(payload: dict) -> None:
         if trace:
             log.info("handled alert", alert_id=payload.get("alert_id"), replica=socket.gethostname())
         for incident in correlator.ingest_alert(payload):
+            publish(incident)
+
+    def publish(incident: dict) -> None:
+        # Every alert sends its incident at once, whatever other replicas do: steady alerts must not
+        # hold it back. Only a repeat may be left to another replica (`superseded` says why).
+        while True:
             bus.produce("incidents", key=incident["incident_id"], payload=incident)
             # WP-2-C / ADR-009: emit the incident's relationship graph on its
             # own topic so consumers (WS-9, WS-3) can actually see it. The
@@ -79,6 +89,12 @@ def make_handler(bus, correlator: Correlator):
             if graph is not None:
                 bus.produce("incident.graph",
                             key=incident["incident_id"], payload=graph)
+            if not correlator.superseded(incident["incident_id"]):
+                return
+            again = correlator.rebuild(incident["incident_id"])
+            if again is None or correlator.superseded(incident["incident_id"]):
+                return
+            incident = again
     return handle_alert
 
 

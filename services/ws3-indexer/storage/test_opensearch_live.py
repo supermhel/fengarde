@@ -173,7 +173,8 @@ def _test_ism_policies_install_and_attach(store: OpenSearchStore):
     # (reports-* previously had no ISM policy at all). WS-8 (2026-08-18)
     # added incidents-365d -- 5 -> 6. S7b added incident-graphs-365d and entities-365d -- 6 -> 8.
     # ADR-013 WP-3 added seal-400d (seal-checkpoints-*, seal-receipts-*) -- 8 -> 9.
-    check(len(policies) == 9, f"expected 9 ism-*.json policy files, found {len(policies)}")
+    # incident-members-365d (2026-12-24) -- 9 -> 10.
+    check(len(policies) == 10, f"expected 10 ism-*.json policy files, found {len(policies)}")
     for path in policies:
         name = path.stem.removeprefix("ism-")
         _put_ism_policy(store, name, _load_json(path))
