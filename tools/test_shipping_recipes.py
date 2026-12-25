@@ -267,7 +267,8 @@ def check_windows_channels(page: str, rows: list[dict[str, str]]) -> list[str]:
     """Drift errors between windows.md's channel table, the counts of the runner runs and today's code.
 
     Per counted EventID: the parser it reaches today, and whether that parser maps it in that channel, are what the run saw.
-    Per channel: the table names every parser Fluent Bit's records reached, and every EventID a cell names as mapped is mapped.
+    Per channel: the table names every parser Fluent Bit's records reached, and what the cell says about EventIDs is true
+    (check_channel_cell).
     """
     from parsers import active_directory, sysmon, windows_eventlog  # noqa: PLC0415
     maps = {m.__name__.rsplit(".", 1)[-1]: m._EVENT_MAP for m in (active_directory, sysmon, windows_eventlog)}
@@ -294,13 +295,40 @@ def check_windows_channels(page: str, rows: list[dict[str, str]]) -> list[str]:
     for channel, parsers in reached.items():
         errs += [f"windows.md, {channel}: the cell does not name {p}" for p in sorted(parsers)
                  if f"`{p}`" not in cells.get(channel, "")]
-    for channel, want in {"Microsoft-Windows-Sysmon/Operational": {"1", "3", "5", "11"}, "System": {"7045", "104"},
-                          "Security": {"4624", "4688", "4720", "4625", "4768", "4771"}}.items():
-        for eid in want:
-            if not re.search(rf"\b{eid}\b", cells.get(channel, "")):
-                errs.append(f"windows.md, {channel}: the cell does not name EventID {eid}")
-            if not any(int(eid) in maps[p] for p in maps if f"`{p}`" in cells.get(channel, "")):
-                errs.append(f"windows.md, {channel}: EventID {eid} is not mapped by a parser the cell names")
+    for channel, cell in cells.items():
+        errs += check_channel_cell(channel, cell, maps)
+    return errs
+
+
+def check_channel_cell(channel: str, cell: str, maps: dict[str, dict]) -> list[str]:
+    """Errors in one cell of the channel table. Every number in it is read: an EventID, which the parser named last before it
+    must map in this channel, or after "->" the class that EventID becomes. Where the cell gives a full list (Sysmon, System,
+    and what only active_directory maps), the list is the one in the code."""
+    from adapters import fluentbit_winevtlog  # noqa: PLC0415
+    from parsers import windows_eventlog  # noqa: PLC0415
+    errs: list[str] = []
+    named: dict[str, set[int]] = {}
+    parser = ""
+    text = re.sub(r"\[[^\]]*\]\([^)]*\)", "", cell)  # a link's text and target hold dates, not EventIDs
+    for name, eid_, cls in re.findall(r"`(\w+)`|\b(\d+)\b(?:\s*->\s*(\d+))?", text):
+        if name:
+            parser = name
+            continue
+        eid, where = int(eid_), f"windows.md, {channel}: EventID {eid_}"
+        named.setdefault(parser, set()).add(eid)
+        if eid not in maps.get(parser, {}) or (
+                parser == "windows_eventlog" and windows_eventlog._out_of_scope(eid, {"Channel": channel})):
+            errs.append(f"{where} is not mapped by {parser or 'a named parser'} in this channel")
+        elif cls and (parser != "windows_eventlog" or maps[parser][eid][0] != int(cls)):
+            errs.append(f"{where} does not become class {cls}")
+    full = {
+        "Microsoft-Windows-Sysmon/Operational": ("sysmon", set(fluentbit_winevtlog._SYSMON_EVENTIDS)),
+        "System": ("windows_eventlog", {e for e, (channels, _) in windows_eventlog._SCOPED.items() if "system" in channels}),
+        "Security": ("active_directory", set(fluentbit_winevtlog.AD_ONLY_EVENTIDS))}
+    if channel in full:
+        parser, want = full[channel]
+        if named.get(parser, set()) != want:
+            errs.append(f"windows.md, {channel}: lists {sorted(named.get(parser, set()))} for {parser}, the code {sorted(want)}")
     return errs
 
 
@@ -308,6 +336,15 @@ def check_windows_channels(page: str, rows: list[dict[str, str]]) -> list[str]:
 #: after a change here, let .github/workflows/windows-samples.yml run again and commit its results before changing these.
 RAN_ON_WINDOWS = {"fluent-bit-windows.conf": "8b3a9a2a193403ec18f4f9c9dde120e17c0347d572315e1944713a14717cb196",
                   "windows_utc.lua": "74b3e23a8b0c3f603f37f4e4810cf34bf24b356fa071679b859f137c8670ece0"}
+#: The counts and stamps as they came from the runs (SHA-256, LF line ends): nothing else would notice a changed count.
+MEASURED = {
+    "windows-dst-2026-12-25.csv": "56ed6cf095e29b4d159560d86f44a8b9797816f5a3111f59a42ece273e30683e",
+    "windows-runner-2026-12-25-aggregate.csv": "2a3832f1de07db47bdd9235f970b29bcab4d21717becfffad5a54cbcc205ca81",
+    "windows-runner-sysmon-2026-12-25-aggregate.csv": "b5355891abf11f296dc478d6e064099cd31428c9cc7a156d0122618a178ff094",
+    "windows-runner-utc-2026-12-25-aggregate.csv": "438db7f3c128030c674fa6b23403be9f29243715913588cca7873abd3456bcdb",
+    "windows-utc-clock-counts-2026-12-25.csv": "4081d434d1754af121fb71f06e255229a045cd16078aaa25a7f2d84a102aef7b",
+    "windows-utc-clock-stamps-2026-12-25.csv": "d517e4f351fd3c5e77e92687279a492507bd1179a0ef5f2da0470f8e9d35a14d",
+}
 UTC_COUNTS = "windows-utc-clock-counts-2026-12-25.csv"
 
 
@@ -653,6 +690,16 @@ def main() -> int:
     counted = [r for f in RUNS for r in csv.DictReader((HERE / "verification" / f).read_text(encoding="utf-8").splitlines())]
     for e in check_windows_channels(win_page, counted):
         check(False, e)
+    for f, digest in MEASURED.items():
+        body = (HERE / "verification" / f).read_text(encoding="utf-8")
+        check(hashlib.sha256(body.encode("utf-8")).hexdigest() == digest, f"verification/{f}: not the file the run produced")
+    check(MEASURED.keys() == {p.name for p in (HERE / "verification").glob("windows-*.csv")}, "a windows-*.csv has no digest")
+    for a, b in (("(7045 service installed", "(7036 service state, 7045 service installed"), ("(7045 service", "(10, 7045 service"),
+                 ("EventIDs 1, 3, 5, 11", "EventIDs 1, 3, 5, 10, 11"), ("EventIDs 1, 3, 5, 11", "EventIDs 1, 3, 5"),
+                 ("4624 -> 3002", "4624 -> 3001"), ("4688 -> 1002", "4689 -> 3002"), ("4720 -> 3003", "4738 -> 3003"),
+                 ("4768, 4771)", "4768, 4771, 4776)"), ("4768, 4771)", "4771)"), (", 104 log cleared", "")):
+        check(a in win_page and bool(check_windows_channels(win_page.replace(a, b), counted)),
+              f"self-test: channel table with {b!r} for {a!r} not detected")
     check(check_windows_channels(win_page.replace("7045", "7046"), counted)
           and check_windows_channels(win_page.replace("| `sysmon` (adapter", "| `windows_eventlog` (adapter"), counted)
           and check_windows_channels(win_page, [dict(counted[0], result="event")] + counted[1:]),
