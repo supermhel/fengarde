@@ -10,8 +10,10 @@ and reading: `benchmark/loadtest.md` section 11h. Values are MiB from `/proc/sel
 | `py313-window-1000.txt` | `800000 --window 1000` |
 | `py312-collect.txt`, `py313-collect.txt` | `600000 --collect`; `800000 --collect` |
 | `py312-20-leaves-per-s.txt` | `600000 --rate 20` |
+| `limit-256m-<rate>-leaves-per-s.txt` | `1000000 --rate <rate> --split` in the `ws10-sealer` image built from `dfacdb69`, `docker run --memory 256m --memory-swap 256m`; exit 137 = killed by the kernel |
 | `what.txt` | `20000 --what`: what only the garbage collector can free after one checkpoint |
 
 Up to four of these ran at the same time, so the seconds are not a speed measurement. The `peak` line (KiB) is the process maximum
-between samples; it probably includes pages of `map.bin`, which is mapped during a checkpoint. That was not checked. Some files
+between samples; it includes pages of `map.bin`, which is mapped during a checkpoint. `limit-256m-20-leaves-per-s.txt` shows the split: of a highest
+total of 240 MiB, 162 were mapped file pages. Some files
 come from earlier states of the script and lack the counter of full passes or the `peak` line.

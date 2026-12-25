@@ -1280,8 +1280,13 @@ machine, same tool, mix, services and replicas: WS-4 x3, evidence sealing on, `w
   only the load generator. The stack it ran against was started before it by `raw/cloud-2026-12-24-d5206c32/hold.sh`, which adds
   `ws10-sealer` to the service list of section 2 and `raw/cloud-2026-12-24/no-memlock.yml` to the Compose files, so OpenSearch
   ran without its memory lock (`mlockall: false` in the raw files).
+* **How idle the machine was.** Before each evening run the script waited for a one-minute load average below 0.6 (0.52 to 0.59 at
+  the start). Its host samples begin only about 4 seconds before the load, two samples of 2 seconds per run, with 85 to 96% CPU
+  idle. That is all the evidence there is for "idle inside the guest" in these runs; section 11i has a full idle minute.
+* **What the morning's raw files (11d) lack.** They carry neither the commit nor the rule count. Both are known only from the notes
+  taken then: the code of `a53149d1` and its 60 rule files.
 * `main` has moved on since `d5206c32`: among others the shared bus runner, WS-2 parsers and WS-3's evidence package changed.
-  Nothing was measured on that newer code.
+  Section 11i repeats the 100 events/s hold on the newer code; 500 events/s was not run on it.
 
 ### 11h. What holds the sealer's memory
 
@@ -1294,23 +1299,56 @@ of those behind, however many megabytes of records hang on them. The duplicate c
 (`service.py:106`, trimmed in `_remember`), about 20 MB per tenant.
 
 Measured without Docker, by feeding leaves to the real `SealerService` in one process (`raw/sealer-memory-2026-12-25/mem.py`, one
-tenant, two leaves per document, 860 leaves/s of simulated time unless stated, one run each, not on an idle machine;
-sampled, so a peak between two samples is not seen):
+tenant, two leaves per document, 860 leaves/s of simulated time unless stated, one run each, not on an idle machine).
+The values are read after a checkpoint. **During** a checkpoint the process is larger, because the per-document index `map.bin` is mapped
+into memory; the peak column is the highest total the kernel recorded:
 
-| Variant | Python | Leaves | Process memory |
-|---|---|---|---|
-| as shipped | 3.12, the image's version | 3,000,000 | 324 MB at 300,000 leaves, 1,438 MB at 1,200,000, 383 MB after a full pass, 1,405 MB at 2,400,000, 332 MB after the next |
-| as shipped | 3.13 | 4,000,000 | rises evenly to 1,384 MB at 3,000,000, 298 MB after a full pass |
-| duplicate window of 1,000 instead of 100,000 | 3.13 | 800,000 | still rises, to 308 MB (339 MB as shipped) |
-| a full pass forced after each checkpoint | 3.12 | 600,000 | 72 to 90 MB from 180,000 leaves on (670 MB without it) |
-| 20 leaves/s (about 10 events/s) | 3.12 | 600,000 | 83 to 86 MB from 300,000 leaves on |
+| Variant | Python | Leaves | Process memory after a checkpoint | Peak |
+|---|---|---|---|---|
+| as shipped | 3.12, the image's version | 3,000,000 | 324 MB at 300,000 leaves, 1,438 MB at 1,200,000, 383 MB after a full pass, 1,405 MB at 2,400,000, 332 MB after the next | 3,442 MB |
+| as shipped | 3.13 | 4,000,000 | rises evenly to 1,384 MB at 3,000,000, 298 MB after a full pass | not recorded |
+| duplicate window of 1,000 instead of 100,000 | 3.13 | 800,000 | still rises, to 308 MB (339 MB as shipped) | not recorded |
+| a full pass forced after each checkpoint | 3.12 | 600,000 | 72 to 90 MB from 180,000 leaves on (670 MB without it) | 445 MB |
+| 20 leaves/s (about 10 events/s) | 3.12 | 600,000 | 83 to 86 MB from 300,000 leaves on | 460 MB |
+
+What the peak consists of was checked in a further run (`--split`, 20 leaves/s, 1,000,000 leaves): highest total 240 MB, of which 162 MB
+were mapped file pages and 77 MB the process's own (anonymous) memory. The kernel can take mapped file pages back when memory is
+short; anonymous memory it cannot, as there is no swap. The anonymous part is therefore what counts against a limit.
+
+**Under the 256 MB limit of the home profile** (`infra/docker-compose.homelab.yml`), the same test in the shipped image with
+`docker run --memory 256m`, one run each:
+
+| Rate | Result |
+|---|---|
+| 20 leaves/s (about 10 events/s) | not killed in 1,000,000 leaves, about 14 hours of simulated time; anonymous memory at most 81 MB |
+| 222 leaves/s (about 100 events/s) | **killed by the kernel** between 200,000 and 300,000 leaves, 15 to 23 minutes of simulated time |
+| 980 leaves/s (about 500 events/s) | **killed by the kernel** between 200,000 and 300,000 leaves, 3 to 5 minutes of simulated time |
+
+The live service grew more slowly than this test, so these times are not its times.
 
 **Does it level off?** Not at a steady value: it is a saw-tooth. It falls back when a full pass runs, so it is not a leak that
-grows for ever, but no setting or design limit caps the peak, which was above 1.4 GB here. In the live runs of 11g it was still
+grows for ever, but no setting or design limit caps the peak: 1.4 GB after a
+checkpoint and 3.4 GB in total during one, in this test. In the live runs of 11g it was still
 rising after 12 minutes (346 MB at most), more slowly per leaf than in this test, so where the peak lies in the running
-service is not known. A memory limit below the peak would get the sealer killed before the pass comes; the home profile
-(`infra/docker-compose.homelab.yml`) sets 256 MB, which held in this test at about 10 events/s, and which the
-500 events/s runs would have passed. Nothing was changed in the code.
+service is not known. A memory limit below the peak gets the sealer killed before the pass comes. Nothing was changed in the
+code.
+
+### 11i. 100 events/s once more, on `main` with the changed bus (2026-12-25)
+
+The hold of 11g on commit `dfacdb69`, whose services are those of `main` `311db01e`. That includes three changes to
+the shared bus code (`fc1ede3a`, `f794b820`, `4f7e1752`) that neither `d5206c32` nor `a53149d1` has. WS-2 x1, WS-4 x3, evidence sealing
+on, `ws10-sealer` running, OpenSearch without its memory lock, fresh volumes, same kind of machine. Script, raw file and samples:
+`raw/cloud-2026-12-25-dfacdb69/`.
+
+**Held.** 72,010 events offered and stored, 100.0 a second at every stage, at most 29 messages waiting at each full minute and 0 at the
+end, empty 2 s after the producer stopped. No failed item, no dead letter, no restart. 60 rules in each of the three WS-4 containers,
+2 of them off by default, counted as in 11g. Sealer memory 46 to 92 MB.
+
+**Idle before the run:** 29 samples over the minute before the load, with the stack up: 96% CPU idle on average, 0.01% steal, load
+average at most 0.56. During the run steal was 0.4% on average and 4.0% at most; lowest free memory 13,664 MB.
+
+That makes three runs at 100 events/s, on three versions of the code, within one day; all three held. 500 events/s and the ramp were not
+repeated on this code.
 
 ## What this does and does not show
 

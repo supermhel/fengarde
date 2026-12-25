@@ -237,8 +237,8 @@ services:
       - BUS_GROUPS_OFF=${BUS_GROUPS_OFF:-}
       # ADR-013 WP-3: publish a seal.leaves message per stored event/alert for ws10-sealer
       # (1 = on, the default here and in the homelab overlay; 0 = off). ws10 keeps its tree on
-      # disk, so its memory stays flat; its disk and its time to vouch after a start grow with the
-      # log (services/ws10-sealer/INTERFACE.md, Capacity).
+      # disk; its disk and its time to vouch after a start grow with the log, and its memory grows
+      # under load between full garbage collections (services/ws10-sealer/INTERFACE.md, Capacity).
       - WS3_SEAL_LEAVES=${WS3_SEAL_LEAVES:-1}
       # Default-off rules (siem.default_enabled: false) are opted in with this variable on BOTH
       # ws4-detection (which evaluates them) and ws3-indexer (whose /rules view reports them);
