@@ -41,7 +41,7 @@ provenance:
     common_ids_high_severity_alert: 4b7889ef66883195f31ad9d383b3e98e9f30e285dea71dacf7ffabe8259ed350
     common_large_outbound_flow: fc46c10886f4fa397206860642bcbeae9f3a8f67c3d4da3973f76ffc5ab386fe
     common_lateral_movement: 2f010d5cf5adb6de7df93f6a30da3ed32029626dccc912f118af9813d0d4c8ae
-    common_password_spray: 9b1f297f217c73473a5b5a66f7ea19cd52d2ab0912057391970f01e302b2d582
+    common_password_spray: f10d93553fb61ab4ee17e5ac8eb9e0bbbed1aba38ea68c669f854ef0ec0e2b87
     common_priv_grant: 3d7b783edf6df5e578f154446316404f07d0bcc5837ac9180d00481198f8c14d
 expected_sequence:
 - c2_checkin

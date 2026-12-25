@@ -25,7 +25,7 @@ provenance:
   basis: "rule description/detection/siem blocks and parser docstrings only"
   rules_read: 
     common_impossible_travel: "78864cbe016a52317b8a4d00ce78ac1d8d83d90f5fb9d4c975f13f86e6b97bbb"
-    common_password_spray: "9b1f297f217c73473a5b5a66f7ea19cd52d2ab0912057391970f01e302b2d582"
+    common_password_spray: "f10d93553fb61ab4ee17e5ac8eb9e0bbbed1aba38ea68c669f854ef0ec0e2b87"
     common_bruteforce_by_account: "b6490f0cad4505be402ac2ef0091b34715450f3b523e3198d883980bd7699955"
     cloud_root_console_login: "3bf3fe9bb9b8f44e872d210d8cbd627bae0d8d9b1dba51cbe4c072edd76baaec"
     dc_mass_vm_delete: "38a2fca1e662c6e63775da687c95780852ce7f5d280a160009e166756ba0dd51"
