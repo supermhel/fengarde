@@ -2601,11 +2601,11 @@ claims:
 
 - id: prod-gate-entrypoints
   area: hardened-access
-  claim: "Under FENGARDE_PROFILE=prod the listed service entrypoints refuse to start without their credentials. The ws1 HTTP ingest is not part of that gate: without a token it refuses to start, except on a loopback address with the dev switch FENGARDE_INGEST_DEV_LOOPBACK set, which prod does not close. ws7 has no gate."
+  claim: "Under FENGARDE_PROFILE=prod the listed service entrypoints refuse to start without their credentials, and ws1 refuses to start while the developer switch FENGARDE_INGEST_DEV_LOOPBACK holds any value, a token next to it or not. A missing ingest token alone does not stop ws1: it starts and its HTTP ingest listener stays closed. ws7 has no gate."
   source: docs/guides/secure-defaults.md
   anchor: "Service | Gate | Why"
-  table_rows: 6
-  quote: "| ws1, ws2, ws4, ws5, ws8, ws9 `main` | Redis-bus password only |"
+  table_rows: 7
+  quote: "| ws1 `main` | Redis-bus password, and `FENGARDE_INGEST_DEV_LOOPBACK` not set |"
   status: PASS
   runs_in: gate
   evidence:
@@ -2618,8 +2618,8 @@ claims:
     - path: services/ws10-sealer/test_poison_restart.py
       cmd: python services/ws10-sealer/test_poison_restart.py
     - path: docs/reports/claim-tables-2026-12-24.md
-  note: "test_prodcheck.py starts each entrypoint under prod and expects the refusal; for the ws1 HTTP ingest it starts ws1 without a token: with nothing set, and with the switch on all interfaces, the listener refuses; with the switch on loopback, at 1 and at 0, it accepts an event with status 200 (report section 5). The shipped compose files do not pass the switch. The ws10 key-file and OpenSearch checks are tested as functions, its Redis password as a start. Until 2026-12-24 the page and this row said the HTTP ingest refuses without a token in every profile, which was not true; ws10 was missing from the table. Path to the stronger claim: the prod gate refuses the dev switch (a task of its own)."
-  exit: "One of the tests fails or a listed entrypoint loses its gate -> FAIL. The prod gate refuses the dev switch -> the exception leaves the table, this claim and the test."
+  note: "test_prodcheck.py starts each entrypoint under prod and expects the refusal. For ws1 it starts the real daemon with the switch at 1, true, 0, false, a misspelling and a space, and next to a token: exit 1, and no listener opens before it. Without the switch ws1 starts, and the HTTP ingest answers 401 without the token and 200 with it; with neither, no listener opens. Outside prod the switch still opens the ingest on a loopback address. The ws10 key-file and OpenSearch checks are tested as functions, its Redis password as a start. Report section 5 shows the state before pull request 413 (2026-12-24), when prod did not refuse the switch."
+  exit: "One of the tests fails, a listed entrypoint loses its gate, or prod starts with the developer switch set -> FAIL."
 
 - id: ingest-http-status-codes
   area: parsers
@@ -2958,10 +2958,10 @@ claims:
 
 - id: ops-ism-policies
   area: pipeline-core
-  claim: "The shipped policies delete events after 90 days (banking 400), alerts, incidents, reports, entities and incident graphs after 365, and sealing records after 400."
+  claim: "The shipped policies delete events after 90 days (banking 400), alerts, incidents, records of alerts that left an incident, reports, entities and incident graphs after 365, and sealing records after 400."
   source: docs/guides/sizing.md
   anchor: "Index pattern | Policy file | Lifecycle"
-  table_rows: 9
+  table_rows: 10
   quote: "All policies are **age-based**"
   status: PASS
   runs_in: gate
@@ -2970,12 +2970,12 @@ claims:
       cmd: python tools/test_ism_coverage.py
     - path: contracts/opensearch-mappings
     - path: docs/reports/live-checks-2026-12-08.md
-  note: "The test pins the delete age of all nine policies and that provision.sh installs them. Since 2026-12-24 it also compares every row of this table with the policy file it names: the index patterns, the warm step (7 and 30 days, force_merge, read_only) and the delete age. Patterns swapped between two policy files stayed green before. The receipts-per-document figures in the last table row are arithmetic and an estimate, not part of this claim. Deleting by age: see ops-bucket-age."
+  note: "The test pins the delete age of all ten policies and that provision.sh installs them. Since 2026-12-24 it also compares every row of this table with the policy file it names: the index patterns, the warm step (7 and 30 days, force_merge, read_only) and the delete age. Patterns swapped between two policy files stayed green before. The receipts-per-document figures in the last table row are arithmetic and an estimate, not part of this claim. Deleting by age: see ops-bucket-age."
   exit: "The test fails, or a policy file and the table disagree."
 
 - id: homelab-retention
   area: pipeline-core
-  claim: "On a homelab install events are deleted after 90 days (banking 400), alerts, incidents, reports, entities and incident graphs after 365, and sealing records after 400."
+  claim: "On a homelab install events are deleted after 90 days (banking 400), alerts, incidents, records of alerts that left an incident, reports, entities and incident graphs after 365, and sealing records after 400."
   source: docs/guides/homelab.md
   anchor: "Index pattern | Policy | Deleted after"
   table_rows: 6
