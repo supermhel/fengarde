@@ -81,9 +81,10 @@ services:
     mem_limit: 768m
     environment:
       # ADR-013 WP-3: sealing is ON here by default, as in the base file. ws10-sealer keeps its
-      # tree and checkpoints on disk (the tile store), so its memory stays flat within the 256m
-      # limit however long it runs: about 20 MiB per tenant for the dedupe window. What grows is
-      # disk (about 550 to 900 bytes per leaf; an event's normalized and scored copies are two leaves) and
+      # tree and checkpoints on disk (the tile store) and about 20 MiB per tenant in memory for the
+      # dedupe window. Its memory still grows between Python's full garbage collections: within the
+      # 256m limit at about 10 events/s, killed at about 100 (benchmark/loadtest.md section 11h).
+      # What also grows is disk (about 550 to 900 bytes per leaf; an event's normalized and scored copies are two leaves) and
       # the time to vouch after a start (a background full verify, about 240 s of CPU per million
       # leaves at 100,000 leaves, more for a larger log; leaves are taken meanwhile, checkpoints
       # signed after). Turn it off with

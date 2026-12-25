@@ -13,13 +13,13 @@ not been measured; assume nothing between the rows.
 ## Measured capacity (headline numbers)
 
 The first two rows are the current stack: 60 rules, evidence sealing on, on a **shared cloud
-machine** (4 vCPU, idle inside the guest, physical host unknown), two runs at 100 events/s and four at 500,
-measured on `d5206c32` and `a53149d1`, with OpenSearch without its memory lock (`no-memlock.yml`, so not exactly as shipped). The rows below them are older
+machine** (4 vCPU, idle inside the guest, physical host unknown), three runs at 100 events/s (`dfacdb69`, `d5206c32`, `a53149d1`) and four at 500 (the
+two older commits), with OpenSearch without its memory lock (`no-memlock.yml`, so not exactly as shipped). The rows below them are older
 builds on the contended laptop, before evidence sealing. Do not compare the two groups.
 
 | Configuration | Rate (measured) | Evidence |
 |---|---|---|
-| **Current stack**, 3 WS-4 replicas, one WS-2 (cloud machine) | **100 events/s** for 12 min, every backlog back at 0, in both runs | loadtest §11g, §11d |
+| **Current stack**, 3 WS-4 replicas, one WS-2 (cloud machine) | **100 events/s** for 12 min, every backlog back at 0, in all three runs | loadtest §11i, §11g, §11d |
 | **Current stack**, 3 WS-4 replicas, two WS-2 (cloud machine) | **500 events/s not held** for 12 min in any of four runs: WS-3 stored 409 to 467/s and fell behind; no loss. Highest 60-second step held: 400 (one ramp) | loadtest §11g, §11d |
 | 1 WS-4 replica, current engine (bulk ws3 writes, batched alert writes, single-EVALSHA window ops, capped evidence) | **~150 events/s** for 12 min, no loss — but not a flat-lag hold at the edge (event-path lag grew in the second half while the host got busier) | loadtest §5c (108,015 events) |
 | 3 WS-4 replicas (full pipeline) | **100 events/s sustained** for 12 min, no loss, alert backlog flat (one WS-2; the highest laptop soak with three WS-4 replicas where the whole pipeline kept up) | loadtest §4d (72,010 events) |
@@ -158,7 +158,7 @@ python tools/fengarde_loadtest_live.py --rates 25 50 75 100 150 200 --step-s 60 
 
 | Live stack (Redis streams + OpenSearch) | Held for 12 min | Falls behind | Limiting stage |
 |---|---|---|---|
-| **Current stack, 2026-12-24: 60 rules, evidence sealing on, shared 4-vCPU cloud machine, WS-4 x3** | **100 events/s, every backlog back at 0** (WS-2 x1, two runs) | 500 events/s (WS-2 x2, 12 min, four runs): 409 to 467/s stored; highest 60 s step held: 400 | `ws3-indexer`, because of evidence sealing |
+| **Current stack, 2026-12-24 and 25: 60 rules, evidence sealing on, shared 4-vCPU cloud machine, WS-4 x3** | **100 events/s, every backlog back at 0** (WS-2 x1, three runs) | 500 events/s (WS-2 x2, 12 min, four runs): 409 to 467/s stored; highest 60 s step held: 400 | `ws3-indexer`, because of evidence sealing |
 | Laptop, 2026-10-28 and later, before sealing. Original: ws3 writes one document per HTTP request | 20 events/s | ~25 events/s | `ws3-indexer` (~50 docs/s per OpenSearch single PUT vs ~4,700 via `_bulk`) |
 | + ws3 bulk writes, 1 WS-4 replica | 60 events/s (alert backlog drifted up) | ~100 events/s | WS-4 consume path: Redis window-counter round trips (~78% of its per-event time) |
 | + batched alert writes, **3 WS-4 replicas** | **100 events/s, alert backlog flat** | not found; 200 events/s kept pace, 300-400 inconclusive (neighbour load) | not reached |
@@ -182,10 +182,10 @@ backlog flat. A shared virtual machine, so these are runner numbers, not a serve
 **This is a laptop-scale result, not SIEM-scale.** That holds for the laptop rows and for the cloud
 machine alike: on the order of 100 events/s, not thousands.
 
-- **Current stack, shared 4-vCPU cloud machine** (first row; loadtest sections 11g and 11d): with 60 rules, evidence
-  sealing on and three WS-4 replicas it held 100 events/s for 12 minutes, in both runs (`d5206c32` and
-  `a53149d1`). The machine was idle inside
-  the guest; the physical host is unknown. 500 events/s for 12 minutes did not hold there with sealing on:
+- **Current stack, shared 4-vCPU cloud machine** (first row; loadtest sections 11i, 11g and 11d): with 60 rules, evidence
+  sealing on and three WS-4 replicas it held 100 events/s for 12 minutes, in all three runs (`dfacdb69`,
+  which has the services of `main` on 2026-12-25, `d5206c32` and `a53149d1`). The machine was idle inside
+  the guest; the physical host is unknown. 500 events/s for 12 minutes, with two WS-2, did not hold there with sealing on:
   WS-3 stored 409 to 467 events a second in four runs and fell behind; nothing was lost. OpenSearch ran without its memory lock,
   which that machine does not allow.
 - **Older builds, one laptop shared with other Docker projects**, 512 MB OpenSearch heap (sections 2-7a), before
@@ -248,7 +248,7 @@ curl -X POST 'localhost:9200/_plugins/_ism/add/<index>' \
 `<policy>` is the file name without `ism-` and `.json`, for example `reports-365d`.
 
 **Sealing (ADR-013 WP-3).** Three costs, two of them growing with event volume.
-- **Sealer memory: grows under load, then falls back; not flat.** In the 12-minute runs on the cloud machine the process of `ws10-sealer` grew from 46 to 96 MB at 100 events/s and from 46 to 268-346 MB at 500, and was still rising at the end (loadtest section 11g). What is bounded is what it keeps on purpose: about 20 MiB per active tenant for its dedupe window (`SEAL_DEDUPE_WINDOW`) and a few KiB per tenant beside it, however many leaves the log has (`test_tile_store.py` measures that); the tree and checkpoints are on disk. The rest is data of finished checkpoints that Python frees only in a full garbage collection. In a test without Docker it rose to more than 1.4 GB before that happened, more than once; at about 10 events/s it stayed at 86 MB (loadtest section 11h). The peak in the running service is not known, so do not set a tight memory limit at high rates. Only tenants on the allow-list get a log (`services/ws10-sealer/INTERFACE.md`).
+- **Sealer memory: grows under load, then falls back; not flat.** In the 12-minute runs on the cloud machine the process of `ws10-sealer` grew from 46 to 96 MB at 100 events/s and from 46 to 268-346 MB at 500, and was still rising at the end (loadtest section 11g). What is bounded is what it keeps on purpose: about 20 MiB per active tenant for its dedupe window (`SEAL_DEDUPE_WINDOW`) and a few KiB per tenant beside it, however many leaves the log has (`test_tile_store.py` measures that); the tree and checkpoints are on disk. The rest is data of finished checkpoints that Python frees only in a full garbage collection. In a test without Docker it rose to 1.4 GB between checkpoints before that happened, more than once, with a peak of 3.4 GB during a checkpoint, when the per-document index is mapped as well. At about 10 events/s it stayed at 86 MB between checkpoints, with a peak of 460 MB; most of such a peak is mapped file pages, which the kernel can take back. With a limit of 256 MB, as in the homelab profile, that test survived at about 10 events/s and was killed at about 100 (after 15 to 23 minutes of simulated time) and at about 500 (3 to 5 minutes) (loadtest section 11h). The peak in the running service is not known, so do not set a tight memory limit at high rates. Only tenants on the allow-list get a log (`services/ws10-sealer/INTERFACE.md`).
 - **Sealer disk: grows.** With about 2 leaves per event plus one per alert write, a leaf took 544 bytes on the `seal-log` volume at 100,000 leaves (two leaves per document, 1,200 per checkpoint: what the 60 s policy cuts at 10 events/s), and 894 when every leaf was a new document (1,000 per checkpoint). `leaves.bin` and `nodes.bin` are 64 of those bytes; the rest is mostly the per-document index (`map.bin`, `inputs.log`), and `map.bin` grows faster than the log. At 10 events/s that is about 1 GB a day or more, at 100 events/s about 9 to 15 GB a day or more **[estimate]**. Nothing is pruned.
 - **Sealer time to vouch: grows, and it is long.** The sealer takes leaves right after it starts, but signs no checkpoint until a background verify has re-read every leaf and recomputed the per-document map. Measured on one Windows development laptop (CPU seconds, 2026-12-24, `python services/ws10-sealer/test_tile_store.py --bench-docs N`; two runs unless stated):
 
