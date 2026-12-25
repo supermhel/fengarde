@@ -1,7 +1,7 @@
 # Proposal: a campaign view over WS-8 incidents
 
-**Status:** read-side function shipped; persisting / emitting / indexing it is **awaiting an owner decision**.
-**Date:** 2026-10-01 · **Touches:** `services/ws8-correlation/campaigns.py` (new, pure), the evaluation harness. **Does not touch:** promotion logic, incident ids, the `incidents` / `incident.graph` topics, any index mapping.
+**Status:** **decided by the owner on 2026-12-25: option 1, "show, don't store".** Built: `GET /incidents/{id}` returns the related incidents, worked out on the read, and the console lists them. Options 2 (persist `campaign_id`) and 3 (a `campaigns` topic) are not taken.
+**Date:** 2026-10-01 · **Touches:** `services/shared/campaigns.py` (new, pure; until 2026-12-25 in `services/ws8-correlation/`), the evaluation harness. **Does not touch:** promotion logic, incident ids, the `incidents` / `incident.graph` topics, any index mapping.
 
 ## The problem, measured
 
@@ -25,7 +25,15 @@ Measured on the three storylines (seed 7):
 
 Benign decoys on disjoint entities stay out of the campaign (contamination 0.0 on both decoy-bearing storylines).
 
-## Decision needed from the owner
+## What was built for option 1 (2026-12-25)
+
+- **One function, two users.** `link_campaigns` moved to `services/shared`, so WS-3 can use it without importing WS-8. A second copy kept in step by a test was the alternative; one copy cannot drift, and both service images already hold `services/shared`.
+- **Only on the single incident**, not on the list: every row would need its own searches, and links worked out from one page would look complete without being it.
+- **No `campaign_id` in the answer.** It moves when an incident joins (see *Campaign id stability*), and a list that a limit cut would give another id than the full one. Each related incident is named by its own id, with the shared alerts and, in a chain, the incident between.
+- **WS-3 does not load all incidents.** It searches for the opened incident's alerts, then for those of the incidents it found. Limits, how the answer says that one cut the list, and measured times: `services/ws3-indexer/INTERFACE.md`.
+- **Known gap:** an alert that WS-8 dropped from an incident's list cannot link it any more. At the member cap the answer says so (`member_list_cut`); past the correlation horizon the stored incident does not show it, so the answer cannot either.
+
+## Decision needed from the owner (answered: option 1)
 
 Nothing above changes what WS-8 emits. To make the campaign visible to an analyst it has to be *carried* somewhere, and each option is a contract change:
 

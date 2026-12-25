@@ -67,6 +67,17 @@ export interface Incident {
 }
 
 export interface GraphNode { entity_id: string; entity_type: string; entity_value: string; label?: string }
+/** Why a list of related incidents may be incomplete (services/ws3-indexer/related_incidents.py). */
+export type RelatedCut = "max_incidents" | "max_searches" | "member_list_cut";
+export interface RelatedIncident extends Omit<Incident, "member_alert_ids" | "tenant_id" | "truncated"> {
+  link: "direct" | "chain";
+  via_incident_id?: string;
+  shared_alert_ids: string[];
+  shared_alert_count: number;
+}
+/** GET /incidents/{id}: the stored incident plus the fields WS-3 works out on the read. */
+export interface IncidentDetail extends Incident { related_incidents: RelatedIncident[]; related_incidents_cut: RelatedCut[] }
+
 /** incident.graph v2 edge (services/ws8-correlation/INTERFACE.md): an ENTITY edge, with the ADR-011 evidence interval. */
 export interface GraphEdge {
   from: string; to: string; kind: string; ts_ms?: number | null; event_id?: string;
@@ -181,6 +192,7 @@ export const api = {
   events: async (gte: number, scope?: string) => unwrap(await call<Hits<OcsfEvent>>(`/api/events?gte=${gte}${scopeQuery(scope)}`)),
   aiTriage: async (scope?: string) => unwrap(await call<Hits<Alert>>(`/api/ai-triage${scopeQuery(scope, "?")}`)),
   incidents: () => call<{ incidents: Incident[]; count: number }>(`/api/incidents${tq("?")}`),
+  incident: (id: string) => call<IncidentDetail>(`/api/incidents/${encodeURIComponent(id)}${tq("?")}`),
   incidentGraph: (id: string) => call<IncidentGraph>(`/api/incidents/${encodeURIComponent(id)}/graph${tq("?")}`),
   incidentEvidence: (id: string) => call<EvidencePackage>(`/api/incidents/${encodeURIComponent(id)}/evidence${tq("?")}`),
   rules: () => call<{ rules: Rule[]; count: number }>(`/api/rules${tq("?")}`),

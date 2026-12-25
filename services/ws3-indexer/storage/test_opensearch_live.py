@@ -16,6 +16,7 @@ Run: OPENSEARCH_URL=http://localhost:9200 python services/ws3-indexer/storage/te
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 import time
@@ -26,6 +27,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))  # for `storage`
+sys.path.insert(0, str(HERE.parent.parent))  # for `shared`
 
 from storage.opensearch import OpenSearchStore  # noqa: E402
 
@@ -231,6 +233,41 @@ def _test_ism_incidents_policy_attach(store: OpenSearchStore):
             store._request("DELETE", f"/{idx}")
         except Exception:
             pass
+
+
+def _test_related_incidents(store: OpenSearchStore):
+    """GET /incidents/{id} (2026-12-25): the search behind it, on the real incidents mapping. The same alert id
+    in two tenants, a chain over two day buckets, and a tenant that has no index at all."""
+    import related_incidents
+    tag = uuid.uuid4().hex[:8]
+    ours, theirs = f"live{tag}", f"other{tag}"
+    mapping = json.loads((HERE.parents[2] / "contracts" / "opensearch-mappings" / "incidents.json").read_text(encoding="utf-8"))
+    template = {"index_patterns": [f"incidents-*{tag}-*"], "priority": 900,
+                "template": mapping["template"]}
+    store._request("PUT", f"/_index_template/incidents-live-{tag}", template)
+
+    def doc(tenant, name, members):
+        return {"incident_id": f"{tenant}:ip:{name}:1", "tenant_id": tenant, "entity_type": "ip", "entity_value": name,
+                "first_seen": 1750000000000, "last_seen": 1750000000000, "member_alert_ids": members,
+                "member_count": len(members), "truncated": False}
+
+    first = doc(ours, "a", ["same", "x"])
+    docs = [(f"incidents-{ours}-2026.01.01", first), (f"incidents-{ours}-2026.01.01", doc(ours, "b", ["same", "y"])),
+            (f"incidents-{ours}-2026.01.02", doc(ours, "c", ["y"])), (f"incidents-{ours}-2026.01.02", doc(ours, "lone", ["z"])),
+            (f"incidents-{theirs}-2026.01.01", doc(theirs, "secret", ["same", "x", "y"]))]
+    try:
+        for index, d in docs:
+            store.index(index, d["incident_id"], d)
+        store._request("POST", f"/incidents-*{tag}-*/_refresh")
+        got = related_incidents.related(store, first)
+        check([(r["entity_value"], r["link"]) for r in got["related_incidents"]] == [("b", "direct"), ("c", "chain")]
+              and got["related_incidents_cut"] == [], f"related incidents on a real cluster: {got}")
+        check("secret" not in json.dumps(got) and theirs not in json.dumps(got), "no trace of the other tenant")
+        check(store.find_incidents_by_alerts(f"none{tag}", ["same"], exclude=[], limit=5) == [], "an unknown tenant: none")
+    finally:
+        for index in sorted({i for i, _ in docs}):
+            store._request("DELETE", f"/{index}")
+        store._request("DELETE", f"/_index_template/incidents-live-{tag}")
 
 
 def _policy_of(store: OpenSearchStore, index: str):
@@ -443,6 +480,7 @@ def main() -> None:
     _test_ism_policies_install_and_attach(store)
     _test_ism_incidents_policy_attach(store)
     _test_ism_record_buckets_attach(store)
+    _test_related_incidents(store)
     _test_one_record_across_buckets(store)
     _test_bulk_index_round_trips(store)
 

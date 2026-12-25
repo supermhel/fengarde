@@ -230,6 +230,18 @@ class MemoryStore(StorageAdapter):
                     return index, doc
             return None
 
+    def find_incidents_by_alerts(self, tenant_id: str, alert_ids: list[str], *,
+                                 exclude: list[str], limit: int) -> list[dict]:
+        wanted, skip = set(alert_ids), set(exclude)
+        with self._lock:
+            docs = [d for index, bucket in self._indices.items() if index.startswith("incidents-")
+                    for d in bucket.values()
+                    if d.get("tenant_id") == tenant_id and d.get("incident_id") not in skip
+                    and not wanted.isdisjoint(d.get("member_alert_ids") or ())]
+        docs.sort(key=lambda d: str(d.get("incident_id")))
+        docs.sort(key=lambda d: d.get("last_seen") or 0, reverse=True)
+        return docs[:limit]
+
     # -- v0.4 Track R: cross-index lookup by report_id -----------------------
     def find_report(self, alert_id: str) -> dict | None:
         """Locate a report doc (report_id == f"{alert_id}:report") across all

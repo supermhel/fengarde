@@ -42,6 +42,9 @@ See contracts/triage-api.yaml for the full OpenAPI 3.1 spec.
                                                -> newest-first (by last_seen)
                                                   correlated-incident list
                                                   (WS-8, 2026-08-18)
+  GET  /incidents/{id}                        -> one incident plus its related
+                                                  incidents, worked out on read
+                                                  (2026-12-25, nothing stored)
   GET  /events    ?family=&tenant_id=&limit=  -> newest-first event list
   GET  /rules                                 -> rule summaries (read-only;
                                                   never exposes a rule's raw
@@ -110,7 +113,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NoReturn
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 _HERE = Path(__file__).resolve().parent
 for _p in (str(_HERE), str(_HERE.parent)):
@@ -134,6 +137,7 @@ import evidence_package  # noqa: E402
 import evidence_seal  # noqa: E402
 from router import DEFAULT_TENANT, route_with_tenant  # noqa: E402
 import graph_links  # noqa: E402
+import related_incidents  # noqa: E402
 import inventory_write  # noqa: E402
 import admin_api  # noqa: E402
 
@@ -307,6 +311,7 @@ ROUTE_INVENTORY: list[tuple[str, str, bool]] = [
     ("GET", "/alerts/{alert_id}/report", False),
     ("GET", "/alerts/{alert_id}/triage", False),
     ("GET", "/entities/{entity_id}", False),
+    ("GET", "/incidents/{incident_id}", False),
     ("GET", "/incidents/{incident_id}/graph", False),
     ("GET", "/incidents/{incident_id}/evidence", False),
     ("POST", "/incidents/{incident_id}/report", False),
@@ -516,6 +521,30 @@ def route_get_entity(self, entity_id: str):
     if not self._tenant_gate(session, doc, "entity not found"):
         return
     return self._send(200, doc)
+
+
+def route_get_incident(self, incident_id: str):
+    """GET /incidents/{id} -- the stored incident plus the incidents related to
+    it, worked out on this read (owner decision 2026-12-25: nothing stored).
+    The list route does not carry them: every row would need its own searches,
+    and a list worked out from one page would look complete without being it."""
+    incident_id = unquote(incident_id)  # a client may send the id's ":" as %3A
+    if not incident_id:
+        raise _BadRequest("incident_id required")
+    session = self._require_role("read_only")
+    if session is None:
+        return
+    found = self.deps.store.find_incident(incident_id)
+    if found is None:
+        return self._send(404, {"error": "incident not found"})
+    _, incident = found
+    if not self._tenant_gate(session, incident, "incident not found"):
+        return
+    try:
+        extra = related_incidents.related(self.deps.store, incident)
+    except NotImplementedError:
+        return self._send(501, {"error": "storage adapter cannot look up related incidents"})
+    return self._send(200, {**incident, **extra})
 
 
 def route_get_incident_graph(self, incident_id: str):
@@ -1515,6 +1544,9 @@ class Handler(BaseHTTPRequestHandler):
         evidence_incident_id = self._id_from_path(path, "incidents", "evidence")
         if evidence_incident_id is not None:
             return route_get_incident_evidence(self, evidence_incident_id)
+        incident_id = self._id_from_path(path, "incidents")
+        if incident_id is not None:
+            return route_get_incident(self, incident_id)
         entity_id = self._id_from_path(path, "entities")
         if entity_id is not None:
             return route_get_entity(self, entity_id)

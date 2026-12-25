@@ -109,6 +109,7 @@ await page.goto(URL + "#/incidents"); await sleep(1200);
 ok("ai-ot: two incidents (ip 7 members, actor 5)", (await page.$$("table.data tbody tr.clk")).length === 2 && (await page.textContent("table.data")).includes("10.20.0.50") && (await page.textContent("table.data")).includes("ot-engineer"));
 await page.locator("table.data tbody tr.clk", { hasText: "10.20.0.50" }).first().click(); await sleep(900);
 ok("ai-ot: incident detail shows the entity graph", !!(await page.$(".graph")));
+ok("ai-ot: the actor's incident is listed as linked by a shared alert", /ot-engineer[\s\S]*linked by a shared alert/.test(await page.textContent(".related")));
 await page.locator("button.btn", { hasText: /build/i }).first().click(); await sleep(1500);
 ok("ai-ot: evidence package builds, hash chain intact", (await page.textContent("main")).includes("Hash chain intact"));
 await page.locator("select[aria-label='Incident report']").selectOption("en"); await page.locator("button.btn", { hasText: /^Report$/ }).click(); await sleep(1200);

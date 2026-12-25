@@ -79,6 +79,7 @@ EXPECTED_ROUTES: list[tuple[str, str, bool]] = [
 # nothing, and growing it on every real feature would defeat its own point.
 ROUTES_ADDED_SINCE_REFACTOR: list[tuple[str, str, bool]] = [
     ("GET", "/entities/{entity_id}", False),
+    ("GET", "/incidents/{incident_id}", False),  # 2026-12-25: with its related incidents
     ("GET", "/incidents/{incident_id}/graph", False),
     ("GET", "/incidents/{incident_id}/evidence", False),
     ("POST", "/incidents/{incident_id}/report", False),

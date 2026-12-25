@@ -8,7 +8,7 @@ docs/design/proposals/2026-10-02-ws8-edge-time.md)
     This module gives that story a named, testable home: it sorts the alerts the
     incident ALREADY contains. It makes no cross-alert inference, adds no edge,
     and changes no promotion, id, topic or mapping (same read-side posture as
-    campaigns.py).
+    services/shared/campaigns.py).
 
 WHAT IT DOES NOT CLAIM
     Time order is necessary for causation and nowhere near sufficient. Two

@@ -846,6 +846,28 @@ class OpenSearchStore(StorageAdapter):
             return None
         return index, source
 
+    def find_incidents_by_alerts(self, tenant_id: str, alert_ids: list[str], *,
+                                 exclude: list[str], limit: int) -> list[dict]:
+        """One search over ``incidents-*`` on two mapped keyword fields. Partial
+        results are refused: a shard that does not answer must not look like
+        "no related incident"."""
+        body = {"size": max(1, int(limit)), "track_total_hits": False,
+                "_source": ["incident_id", "tenant_id", "entity_type", "entity_value", "first_seen", "last_seen",
+                            "tactics", "severity", "member_count", "member_alert_ids", "truncated"],
+                "query": {"bool": {"filter": [{"term": {"tenant_id": tenant_id}},
+                                              {"terms": {"member_alert_ids": list(alert_ids)}}],
+                                   "must_not": [{"terms": {"incident_id": list(exclude)}}]}},
+                "sort": [{"last_seen": {"order": "desc", "unmapped_type": "long"}},
+                         {"incident_id": {"order": "asc", "unmapped_type": "keyword"}}]}
+        try:
+            result = self._request("POST", "/incidents-*/_search?allow_partial_search_results=false", body)
+        except urllib.error.HTTPError as exc:
+            if _read_error_is_index_missing(exc):
+                return []
+            _log_rw_warn("opensearch search related incidents failed (HTTP %s): %s", exc.code, exc.reason)
+            raise
+        return [h["_source"] for h in result.get("hits", {}).get("hits", []) if isinstance(h.get("_source"), dict)]
+
     # -- v0.4 Track R: cross-index lookup by report_id -----------------------
     def find_report(self, alert_id: str) -> dict | None:
         """Locate a report doc (report_id == f"{alert_id}:report") across all

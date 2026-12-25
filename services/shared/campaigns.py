@@ -1,5 +1,12 @@
 """WS-8 campaign view: group incidents that share direct alert evidence.
 
+WHERE IT LIVES (2026-12-25)
+    In ``services/shared``, because WS-3 uses it to answer "which incidents are
+    related to this one" when somebody opens an incident
+    (``services/ws3-indexer/related_incidents.py``), and no service may import
+    another. It was ``services/ws8-correlation/campaigns.py`` before; the linking
+    rule did not change with the move.
+
 WHY THIS EXISTS (2026-10-01)
     WS-8 promotes one incident per ENTITY TRACK (actor / ip / device) and, by
     ratified design (ADR-009/010), never merges tracks: no compound key, no
@@ -90,7 +97,8 @@ CAMPAIGN ID (a persistable handle -- read this before storing one)
 NOT DONE HERE, deliberately: persisting a campaign id on the incident, emitting
 it on the bus, or indexing it. Each is a contract change (the `incidents` index
 is `dynamic: false`) that belongs to the owner -- see
-docs/design/proposals/2026-10-01-ws8-campaign-view.md.
+docs/design/proposals/2026-10-01-ws8-campaign-view.md. The owner decided on
+2026-12-25 to show related incidents on read and to store nothing.
 
 STDLIB ONLY. Pure and deterministic: order of the input does not change the
 result; the campaign id is derived from its smallest member incident id.
@@ -153,7 +161,7 @@ def _digest(inc: dict) -> str:
     return hashlib.sha256(blob.encode("utf-8", "replace")).hexdigest()
 
 
-def _prefer(a: dict, b: dict) -> dict:
+def prefer_version(a: dict, b: dict) -> dict:
     """Of two versions of one incident_id keep the larger ``member_alert_ids`` set, then the greater
     payload digest. A total order on content, so the winner does not depend on which came first."""
     ka = (len(set(_members(a))), _digest(a))
@@ -196,7 +204,7 @@ def link_campaigns(incidents: Iterable[dict], previous: Optional[Iterable] = Non
         key = (0, tenant, "") if tenant else (1, "", iid)
         slot = groups.setdefault(key, {})
         if iid in slot:
-            slot[iid] = _prefer(slot[iid], inc)
+            slot[iid] = prefer_version(slot[iid], inc)
             dups[(key, iid)] = dups.get((key, iid), 0) + 1
         else:
             slot[iid] = inc

@@ -90,6 +90,19 @@ function incidents() {
     .map((i) => ({ ...i, first_seen: shift(i.first_seen), last_seen: shift(i.last_seen) }));
   return { ...FX.incidents, incidents: list, count: list.length };
 }
+/** What WS-3 answers on GET /incidents/{id}, worked out here from the recording. The recorded incidents share their
+ *  alerts directly, so this does not follow chains the way services/ws3-indexer/related_incidents.py does. */
+function incidentDetail(id: string) {
+  const all = incidents().incidents as any[];
+  const own = all.find((i) => i.incident_id === id);
+  const related_incidents = all.filter((i) => i !== own && i.tenant_id === own.tenant_id).map((i) => {
+    const shared = (i.member_alert_ids as string[]).filter((a) => own.member_alert_ids.includes(a)).sort();
+    const { incident_id, entity_type, entity_value, first_seen, last_seen, tactics, severity, member_count } = i;
+    return { incident_id, entity_type, entity_value, first_seen, last_seen, tactics, severity, member_count,
+      link: "direct", shared_alert_ids: shared.slice(0, 20), shared_alert_count: shared.length };
+  }).filter((r) => r.shared_alert_count > 0).sort((a, b) => b.last_seen - a.last_seen);
+  return { ...own, related_incidents, related_incidents_cut: own.truncated ? ["member_list_cut"] : [] };
+}
 const incVisible = (id: string) => (FX.incidents.incidents as any[]).some((i) => i.incident_id === id && visible(i.last_seen, "incident"));
 
 function rules() {
@@ -156,6 +169,8 @@ export async function demoCall(path: string, init: RequestInit = {}): Promise<R>
     const rep = FX.incidentReport[`${id}|${q.get("lang") || "en"}`];
     return rep ? ok(rep) : fail(404, "no report");
   }
+  m = p.match(/^\/api\/incidents\/([^/]+)$/);
+  if (m) { const id = decodeURIComponent(m[1]); return incVisible(id) ? ok(incidentDetail(id)) : fail(404, "incident not found"); }
   m = p.match(/^\/api\/entities\/(.+)$/);
   if (m) { const e = FX.entity[decodeURIComponent(m[1])]; return e ? ok(e) : fail(404, "no such entity"); }
 

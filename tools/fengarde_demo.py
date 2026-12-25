@@ -111,7 +111,7 @@ def run_chain(skip: frozenset[str] | set[str] = frozenset(), tamper: bool = Fals
         ws5 = _service("ws5-ai", fresh=("classifier", "llm_adapter"))
         res["ws5"] = ws5.run(bus, ws5.AiWorker())
     if "correlate" not in skip:
-        ws8 = _service("ws8-correlation", fresh=("correlator", "timeline", "campaigns", "track_state"))
+        ws8 = _service("ws8-correlation", fresh=("correlator", "timeline", "track_state"))
         handler = ws8.make_handler(bus, ws8.make_correlator())
         seen = 0
         for msg in bus.consume("alerts", group="cg-correlate"):

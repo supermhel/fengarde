@@ -183,7 +183,7 @@ echo "== ws8 NEW-hunt regression: flat prometheus skip keys + skew-future/NaN ti
 $PY services/ws8-correlation/test_correlator_new_hunt.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ws8 campaign view: shared-alert linking, tenant isolation, no entity-only merge =="; LAST_HEADER="== ws8 campaign view =="
-$PY services/ws8-correlation/test_campaigns.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY services/shared/test_campaigns.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ws8 window backend: redis-sentinel/redis select the Redis-backed counter (ws8:corr), memory the deque, state survives re-instantiation =="; LAST_HEADER="== ws8 window backend =="
 $PY services/ws8-correlation/test_window_backend.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -200,6 +200,8 @@ $PY services/ws8-correlation/test_it_ot_chain.py || { fail=1; FAILED="${FAILED} 
 echo
 echo "== ws3 WS-8 wiring: incident routing (day-stable across growth), storage list_incidents, OpenSearch wire format =="; LAST_HEADER="== ws3 WS-8 wiring: incident routing (day-stable across growth), storage list_incidents, OpenSearch wire format =="
 $PY services/ws3-indexer/test_ws8_incidents_routing.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws3 related incidents: linked by a shared alert only, one tenant, limits said, nothing written, 10,000 incidents =="; LAST_HEADER="== ws3 related incidents =="
+$PY services/ws3-indexer/test_related_incidents.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
 echo
 echo "== ws3 v0.3 (C1): triage API (persistence, tolerant defaults, malformed input) =="; LAST_HEADER="== ws3 v0.3 (C1): triage API (persistence, tolerant defaults, malformed input) =="

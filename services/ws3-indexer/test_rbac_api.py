@@ -197,7 +197,7 @@ def test_tenant_isolation_cross_tenant_404():
 _ID_ROUTES = [
     ("GET", "/alerts/{}/triage", None), ("POST", "/alerts/{}/triage", {"status": "closed"}),
     ("GET", "/alerts/{}/report", None), ("POST", "/alerts/{}/report", None),
-    ("GET", "/entities/{}", None), ("GET", "/incidents/{}/graph", None),
+    ("GET", "/entities/{}", None), ("GET", "/incidents/{}", None), ("GET", "/incidents/{}/graph", None),
     ("GET", "/incidents/{}/evidence", None), ("POST", "/incidents/{}/report", None),
     ("PATCH", "/users/{}", {"disabled": True}), ("PUT", "/rules/{}/enabled", {"enabled": False}),
 ]
@@ -271,7 +271,7 @@ def test_foreign_id_is_answered_like_an_absent_one():
         reader = login("acme_readonly", "pw-acme-2")
         # controls: what the comparison calls foreign exists, and the caller does see its own
         for path in ("/alerts/{}/triage", "/alerts/{}/report", "/alerts/{}-gone/report", "/entities/{}",
-                     "/incidents/{}/graph", "/incidents/{}/evidence"):
+                     "/incidents/{}", "/incidents/{}/graph", "/incidents/{}/evidence"):
             status = ask(admin, "GET", path.format("foreign"), None)[0][0]
             check(status == 200, f"control: admin GET {path.format('foreign')} must be 200, got {status}")
             if "-gone" not in path:

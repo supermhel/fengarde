@@ -1136,12 +1136,12 @@ _CAMPAIGNS_MOD_NAME = "ws8_campaigns_mod"
 
 
 def _ensure_campaigns():
-    """Load WS-8's read-side campaign linker (stdlib-only; unique module name,
+    """Load the shared read-side campaign linker (stdlib-only; unique module name,
     same discipline as the correlator)."""
     mod = sys.modules.get(_CAMPAIGNS_MOD_NAME)
     if mod is not None:
         return mod
-    path = APPROOT_SERVICES / "ws8-correlation" / "campaigns.py"
+    path = APPROOT_SERVICES / "shared" / "campaigns.py"
     spec = importlib.util.spec_from_file_location(_CAMPAIGNS_MOD_NAME, path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot locate {path}")

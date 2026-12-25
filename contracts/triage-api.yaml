@@ -360,6 +360,22 @@ paths:
         "200": { description: the entity document }
         "401": { description: unauthorized }
         "404": { description: "not found, or not visible to the caller's tenant" }
+  /api/v1/incidents/{incident_id}:
+    get:
+      summary: One incident, with the incidents that share an alert with it, worked out on each call
+      description: >
+        The stored incident plus two computed fields. Nothing is stored and no
+        severity changes. Related means: at least one member alert in common,
+        directly or over a chain of such incidents. It says nothing about
+        cause. Only incidents of the same tenant are searched. The list route
+        does not carry these fields. Limits and timing:
+        services/ws3-indexer/INTERFACE.md.
+      parameters: [ { name: incident_id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { content: { application/json: { schema: { $ref: "#/components/schemas/IncidentDetail" } } } }
+        "401": { description: unauthorized }
+        "404": { description: "not found, or not visible to the caller's tenant" }
+        "501": { description: "the storage adapter cannot look up related incidents" }
   /api/v1/incidents/{incident_id}/graph:
     get:
       summary: Entity graph of one incident as WS-8 emitted it, with the key names behind each link added on read
@@ -505,6 +521,37 @@ paths:
         "502": { description: "WS-6 is unreachable, refused WS-3's key or answered with an error" }
 components:
   schemas:
+    IncidentDetail:
+      type: object
+      description: The stored incident (services/ws8-correlation/INTERFACE.md) with these computed fields added.
+      required: [incident_id, related_incidents, related_incidents_cut]
+      properties:
+        incident_id: { type: string }
+        related_incidents:
+          type: array
+          maxItems: 100
+          description: Nearest first, then newest.
+          items:
+            type: object
+            required: [incident_id, link, shared_alert_ids, shared_alert_count]
+            properties:
+              incident_id: { type: string }
+              entity_type: { type: string }
+              entity_value: { type: string }
+              first_seen: { type: integer }
+              last_seen: { type: integer }
+              tactics: { type: array, items: { type: string } }
+              severity: { type: integer, description: "That incident's own stored severity." }
+              member_count: { type: integer }
+              link: { type: string, enum: [direct, chain],
+                description: "direct: shares an alert with the opened incident. chain: shares one with via_incident_id." }
+              via_incident_id: { type: string, description: "Only for link=chain." }
+              shared_alert_ids: { type: array, maxItems: 20, items: { type: string } }
+              shared_alert_count: { type: integer, description: "The full number, also when fewer ids are listed." }
+        related_incidents_cut:
+          type: array
+          description: "Why the list may be incomplete. Empty: no limit cut anything."
+          items: { type: string, enum: [max_incidents, max_searches, member_list_cut] }
     User:
       type: object
       properties:

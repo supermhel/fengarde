@@ -33,7 +33,9 @@
   which one is on screen; a failed/unavailable fetch just keeps the snapshot,
   never blanks the panel).
 - `/api/incidents` → WS-3's `GET /incidents` (WS-8 correlation) — the "Incidents"
-  nav view's list. `/api/incidents/{id}/graph` and `/api/incidents/{id}/evidence`
+  nav view's list. `/api/incidents/{id}` (2026-12-25) gives the "Related incidents" list of the detail panel, each
+  "linked by a shared alert" (`app/src/views/RelatedIncidents.tsx`, DE/EN), and opens a related incident that is
+  not on the listed page. `/api/incidents/{id}/graph` and `/api/incidents/{id}/evidence`
   (Phase 5, 2026-09-04, separate nginx `location /api/incidents/` block —
   prefix match, does not disturb the exact-match list route above) feed the
   incident detail panel's entity-graph SVG (rendered client-side, no chart

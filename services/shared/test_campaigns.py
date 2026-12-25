@@ -1,7 +1,7 @@
 """WS-8 campaign view: shared-ALERT linking, and -- as important -- what it must
 NOT link.
 
-Run: python services/ws8-correlation/test_campaigns.py
+Run: python services/shared/test_campaigns.py
 """
 from __future__ import annotations
 

@@ -123,6 +123,16 @@ class StorageAdapter(abc.ABC):
         lookup ``list_incidents`` doesn't provide.
         """
 
+    def find_incidents_by_alerts(self, tenant_id: str, alert_ids: list[str], *,
+                                 exclude: list[str], limit: int) -> list[dict]:
+        """Newest-first incident documents of exactly ``tenant_id`` that hold at
+        least one of ``alert_ids`` in ``member_alert_ids``, without the incident
+        ids in ``exclude``. Read by ``related_incidents.py``. The tenant is part
+        of the query, never a filter on the result: with it on the result,
+        another tenant's incidents would use up ``limit``. Not abstract, so an
+        older adapter still loads; the route then answers 501."""
+        raise NotImplementedError
+
     @abc.abstractmethod
     def find_report(self, alert_id: str) -> dict | None:
         """Locate a report doc (``report_id == f"{alert_id}:report"``) across

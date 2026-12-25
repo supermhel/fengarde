@@ -259,6 +259,9 @@ table.data { width: 100%; border-collapse: collapse; font-size: 14px; }
 .seg button { border: 0; background: var(--panel-2); padding: 4px 10px; font-size: 12.5px; cursor: pointer; }
 .seg button[aria-pressed="true"] { background: var(--brand); color: var(--brand-ink); }
 pre.raw { background: var(--panel-2); border: 1px solid var(--rule); border-radius: 6px; padding: 10px; font: 12px/1.55 var(--mono); max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.related ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.related li { padding: 6px 0; border-top: 1px solid var(--rule); overflow-wrap: anywhere; }
+.related li .note { margin-top: 2px; }
 .note { font-size: 12.5px; color: var(--mute); margin: 6px 0 0; }
 .ok-text { color: var(--nominal); font-weight: 600; }
 .report { white-space: pre-wrap; font-size: 13px; line-height: 1.55; background: var(--panel-2); border: 1px solid var(--rule); border-radius: 6px; padding: 12px; max-height: 420px; overflow: auto; }

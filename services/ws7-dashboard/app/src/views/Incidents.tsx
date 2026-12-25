@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
-import { api, type EvidencePackage, type Incident, type IncidentGraph, type Result } from "../data/api";
+import { api, type EvidencePackage, type Incident, type IncidentDetail, type IncidentGraph, type Result } from "../data/api";
 import { Graph } from "../hmi/hmi";
 import { EvidenceDetail, LinksTable, type Picked } from "./GraphEvidence";
 import { EvidenceSeal } from "./EvidenceSeal";
+import { RelatedIncidents } from "./RelatedIncidents";
+import { R } from "./incidents.i18n";
 import { isCut } from "../lib/seal";
 import { G } from "./graph.i18n";
 import { downloadText } from "../lib/download";
@@ -13,7 +15,17 @@ export function Incidents({ selected, go }: { selected?: string; go: (hash: stri
   const { t, lang, data } = useConsole();
   const res = data.incidents;
   const list = res?.ok ? [...res.data.incidents].sort((a, b) => b.last_seen - a.last_seen) : [];
-  const current = list.find((i) => i.incident_id === selected);
+  const listed = list.find((i) => i.incident_id === selected);
+  // A related incident can be older than the listed page: open it from its own route then.
+  const [single, setSingle] = useState<Incident | null>(null);
+  const missing = !!selected && !!res?.ok && !listed;
+  useEffect(() => {
+    if (!missing || !selected) return;
+    let live = true;
+    api.incident(selected).then((r) => { if (live) setSingle(r.ok ? r.data : null); });
+    return () => { live = false; };
+  }, [missing, selected]);
+  const current = listed ?? (single?.incident_id === selected ? single : undefined);
 
   return (
     <>
@@ -54,6 +66,7 @@ export function Incidents({ selected, go }: { selected?: string; go: (hash: stri
 
 function IncidentFaceplate({ inc }: { inc: Incident }) {
   const { t, lang } = useConsole();
+  const [detail, setDetail] = useState<Result<IncidentDetail> | null>(null);
   const [graph, setGraph] = useState<Result<IncidentGraph> | null>(null);
   const [evidence, setEvidence] = useState<Result<EvidencePackage> | null | "loading">(null);
   const [entity, setEntity] = useState<{ id: string; r: Result<Record<string, unknown>> | null } | null>(null);
@@ -75,6 +88,7 @@ function IncidentFaceplate({ inc }: { inc: Incident }) {
   // Keyed by incident id: the 10 s data refresh re-renders the list but never remounts this
   // faceplate, so a built evidence package stays on screen while the analyst reads it.
   useEffect(() => { api.incidentGraph(inc.incident_id).then(setGraph); }, [inc.incident_id]);
+  useEffect(() => { api.incident(inc.incident_id).then(setDetail); }, [inc.incident_id]);
 
   return (
     <aside className="faceplate" aria-label={t.incidents}>
@@ -88,7 +102,10 @@ function IncidentFaceplate({ inc }: { inc: Incident }) {
         <dt>ID</dt><dd className="mono">{inc.incident_id}</dd>
       </dl>
 
-      <h2>{t.graph}</h2>
+      <h2>{R[lang].title}</h2>
+      <RelatedIncidents res={detail} lang={lang} />
+
+      <h2 style={{ marginTop: 16 }}>{t.graph}</h2>
       {graph === null ? <p className="note">…</p>
         : !graph.ok ? <p className="note">{graph.status === 404 ? t.noGraph : `${t.unreachable}: ${graph.reason}`}</p>
         : <>

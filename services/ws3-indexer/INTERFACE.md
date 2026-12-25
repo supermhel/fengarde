@@ -259,6 +259,23 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   targets; `/api/ops/*` and `/api/prom/*` use the admin one.
 - `GET /entities/{id}` (Phase 5, 2026-09-04) — a WS-9-resolved entity's
   current canonical state (`entity.updates` topic, indexed).
+- `GET /incidents/{id}` (2026-12-25) — the stored incident plus the incidents related to it, worked out on
+  this read (`related_incidents.py`); nothing is written. Related: they share a member alert (`link: direct`), or
+  one follows from the other over a chain of shared alerts (`link: chain`, `via_incident_id`). A shared address or
+  user alone is not enough. The rule is `shared/campaigns.py::link_campaigns`.
+  - **Tenant:** part of every search, so an incident of another tenant appears neither with an id nor in a count,
+    also when both hold the same alert id. An incident without a tenant has none.
+  - **Limits:** 100 related incidents (nearest first, then newest) and 20 searches. `related_incidents_cut` says
+    which limit cut the list (`max_incidents`, `max_searches`), and `member_list_cut` when WS-8 had cut the alert list
+    of an incident (`truncated`). Not visible there: an alert that left an incident's list because it is older than
+    the correlation horizon.
+  - **Cost:** it follows the number of related incidents, because only incidents that hold a known alert are read.
+    Measured on one OpenSearch 2.13 node (1 GB heap, 4 CPUs) with 10,000 incidents of one tenant, 200 alerts each,
+    in 365 day indices, over HTTP, median of 30: 124 ms with none related, 218 ms with 2, 113 ms when cut at 100,
+    1.0 s for a chain that uses all 20 searches. The slowest shape, 100 related incidents with 199 different alerts
+    each, took 1.8 s (called without HTTP, median of 11).
+  - The list route does not carry the fields: every row would need its own searches, and a list worked out from one
+    page would look complete without being it.
 - `GET /incidents/{id}/graph` (Phase 5) — the typed entity graph WS-8 emitted
   for this incident (`incident.graph` v2, indexed). When the graph carries
   ADR-012 `links`, the RESPONSE (never the stored doc, never the bus payload)

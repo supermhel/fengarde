@@ -297,7 +297,7 @@ server {
         proxy_read_timeout 5s;
     }
 
-    # Phase 5 (2026-09-04): per-incident sub-paths -- GET /incidents/{id}/graph,
+    # Phase 5 (2026-09-04): per-incident sub-paths -- GET /incidents/{id} (2026-12-25), GET /incidents/{id}/graph,
     # GET /incidents/{id}/evidence (triage_api.py's route_get_incident_graph/
     # route_get_incident_evidence). Deliberately a SEPARATE block from the
     # exact-match `/api/incidents` list route above, same shape as

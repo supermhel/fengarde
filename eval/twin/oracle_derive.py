@@ -44,7 +44,7 @@ WHAT IT CHECKS (findings; FAIL unless waived with a dated reason)
     F13 level_mismatch        hand level differs from the rule YAML level.
     F14 membership_unattainable_under_track_model  no single canonical entity appears at EVERY step
                               that raises an alert, so no single entity track (tracks never merge:
-                              services/ws8-correlation/INTERFACE.md:217, campaigns.py header) can
+                              services/ws8-correlation/INTERFACE.md:217, shared/campaigns.py header) can
                               carry the whole chain while the oracle demands incident_count >= 1.
     (F11, "rule siem.sector must match the event sector", was DROPPED: no event carries a sector
     value and the engine never filters on it, so there is nothing to compare.)

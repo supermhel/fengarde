@@ -230,6 +230,12 @@ callable byte-for-byte for the byte-compat test only. The bus wiring
 `incident.graph` topic (unchanged — it emits whatever the accessor
 returns); the `incidents` emission itself is byte-for-byte unchanged.
 
+### Related incidents (`services/shared/campaigns.py`, owner decision 2026-12-25)
+
+An attack that moves between user, address and device gives several incidents, because tracks never merge.
+`link_campaigns` groups incidents that share a member alert. WS-8 neither calls it nor emits anything for it: WS-3 uses it
+when somebody opens an incident (`GET /incidents/{id}`, `services/ws3-indexer/INTERFACE.md`).
+
 ### Read-side timeline (`timeline.py`, owner decision WS-8 option B, 2026-10-14)
 
 `build_timeline(incident, alerts)` orders an incident's OWN member alerts by
@@ -237,7 +243,7 @@ time, groups simultaneous alerts into one step (a tie is never ordered by an
 arbitrary key), lists alerts without a usable time under `untimed` instead of
 sorting them to the start, and drops (and counts) alerts of another tenant.
 Pure and deterministic, computed on read: no promotion, id, topic or mapping
-changes, no cross-alert inference -- the same posture as `campaigns.py`.
+changes, no cross-alert inference -- the same posture as `services/shared/campaigns.py`.
 Graded by `eval/twin/test_timeline_order.py` (timeline_order_ok on every
 storyline, with a mirrored-clock negative control). Time order is necessary
 for causation, not sufficient; the graph's `directional_discrimination` is
