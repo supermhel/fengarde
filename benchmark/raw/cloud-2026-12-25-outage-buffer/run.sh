@@ -3,6 +3,8 @@
 # writes (UNTIL=refused) or ws1 loses lines (UNTIL=lost), OpenSearch started again, catch-up, every line counted.
 #   run.sh <label> <events per second> <mean message characters> <port offset>
 # REMEDY=hold: ws2 and ws4 stay stopped until the indexer has caught up, 900 MB, a clean-up every 5 s.
+# REMEDY=none (with UNTIL=lost): nobody helps, as in the runs of docs/reports/redis-full-recovery-2026-12-25-cloud.md.
+# OUT_DIR: where the output goes, instead of next to this file.
 # REMEDY=reap5 (with UNTIL=lost): besides the higher limit, a clean-up every 5 s during the catch-up.
 # EXTRA_OVERLAY: a further compose file for the machine at hand. PYTHON: a Python with the redis package.
 set -u
@@ -11,7 +13,7 @@ HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../../.." && pwd); PY=${PY
 export COMPOSE_PROJECT_NAME="ob-$LABEL" FENGARDE_HOMELAB_VOL_PREFIX="ob-$LABEL"
 export OB_REDIS_PORT=$((20000 + OFF)) OB_OS_PORT=$((21000 + OFF)) OB_SYSLOG_PORT=$((22000 + OFF))
 DC="docker compose -f $ROOT/infra/docker-compose.yml -f $ROOT/infra/docker-compose.homelab.yml -f $HERE/overlay-side-by-side.yml ${EXTRA_OVERLAY:+-f $EXTRA_OVERLAY} -f $HERE/overlay-cloud.yml"
-OUT="$HERE/$LABEL.jsonl"; TXT="$HERE/$LABEL.txt"; : > "$OUT"; : > "$TXT"
+OUT="${OUT_DIR:-$HERE}/$LABEL.jsonl"; TXT="${OUT_DIR:-$HERE}/$LABEL.txt"; : > "$OUT"; : > "$TXT"
 say() { echo "$(date -u +%H:%M:%S) $*" | tee -a "$TXT"; }
 tool() { "$PY" "$HERE/outage_buffer.py" "$@" --project "$COMPOSE_PROJECT_NAME" --redis-port "$OB_REDIS_PORT" --os-port "$OB_OS_PORT" --syslog-port "$OB_SYSLOG_PORT" --run "$LABEL" --out "$OUT"; }
 redis() { $DC exec -T redis redis-cli "$@"; }
@@ -37,7 +39,7 @@ if [ "${REMEDY:-}" = hold ]; then
   $DC -f "$HERE/overlay-reap-5s.yml" up -d --no-deps ws3-indexer >> "$TXT.up" 2>&1; say "ws3-indexer started again with STREAM_REAP_INTERVAL_S=5: exit $?"
   tool watch --label catchup_held --only cg-index --sample-s 10 --max-s 5400
   $DC start ws2-normalization ws4-detection >> "$TXT.up" 2>&1; say "nothing waits for the indexer: ws2-normalization and ws4-detection started again"
-elif [ "${UNTIL:-refused}" = lost ]; then
+elif [ "${UNTIL:-refused}" = lost ] && [ "${REMEDY:-}" != none ]; then
   tool watch --label catchup_768mb --sample-s 10 --max-s 300
   say "after 5 minutes at 768 MB: maxmemory 900mb: $(redis config set maxmemory 900mb)"
   if [ "${REMEDY:-}" = reap5 ]; then

@@ -16,9 +16,11 @@ import random
 import re
 import socket
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
+from pathlib import Path
 
 import redis
 
@@ -133,7 +135,7 @@ def fill(a) -> None:
                 next_full = now + a.sample_s
             s = p.light()
             w = s.get("ws1", {})
-            if down["t"] and first_refusal is None and s["oom_errors"] > (base or 0):
+            if down["t"] and first_refusal is None and (s["oom_errors"] > (base or 0) or w.get("events_spooled")):
                 first_refusal = time.monotonic()
                 note("first_refusal", sent_since_down=state["sent"] - down["sent"], **p.full())
             if first_loss is None and (w.get("events_lost") or 0) + (w.get("events_dropped") or 0) > 0:
@@ -179,16 +181,23 @@ def verify(a) -> None:
         with urllib.request.urlopen(req, timeout=120) as f:
             return json.load(f)
 
-    call("/events-*/_refresh")
-    pat, seen, docs = re.compile(rf"run={re.escape(a.run)} seq=(\d+)"), {}, 0
-    page = call("/events-*/_search?scroll=5m", {"size": 5000, "_source": ["message"], "sort": ["_doc"]})
-    while page["hits"]["hits"]:
-        for h in page["hits"]["hits"]:
-            m = pat.search(h["_source"].get("message", ""))
-            if m:
-                docs += 1
-                seen[int(m[1])] = seen.get(int(m[1]), 0) + 1
-        page = call("/_search/scroll", {"scroll": "5m", "scroll_id": page["_scroll_id"]})
+    def everything(index: str, fields):
+        call(f"/{index}/_refresh")
+        page = call(f"/{index}/_search?scroll=5m", {"size": 5000, "_source": fields, "sort": ["_doc"]})
+        while page["hits"]["hits"]:
+            yield from (h["_source"] for h in page["hits"]["hits"])
+            page = call("/_search/scroll", {"scroll": "5m", "scroll_id": page["_scroll_id"]})
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "services"))
+    from shared import sealing
+    receipts = {bytes.fromhex(r["sha256"]) for r in everything("seal-receipts-*", ["sha256"])}
+    pat, seen, docs, unsealed = re.compile(rf"run={re.escape(a.run)} seq=(\d+)"), {}, 0, 0
+    for doc in everything("events-*", True):
+        m = pat.search(doc.get("message", ""))
+        if m:
+            docs += 1
+            seen[int(m[1])] = seen.get(int(m[1]), 0) + 1
+            unsealed += bytes.fromhex(sealing.doc_sha256({k: v for k, v in doc.items() if k != "triage"})) not in receipts
     want = range(a.first_seq, a.first_seq + a.sent)
     missing = [i for i in want if i not in seen]
     spans, lo = [], None
@@ -198,7 +207,7 @@ def verify(a) -> None:
             spans.append([lo, x])
             lo = None
     print(json.dumps({"run": a.run, "sent": a.sent, "documents": docs, "distinct_lines_stored": len(seen),
-                      "stored_twice": docs - len(seen), "missing": len(missing), "missing_ranges": len(spans),
+                      "stored_twice": docs - len(seen), "stored_without_receipt": unsealed, "missing": len(missing), "missing_ranges": len(spans),
                       "first_ranges": spans[:5]}))
 
 
