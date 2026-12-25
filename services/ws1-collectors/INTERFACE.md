@@ -106,7 +106,8 @@
     rest share one overflow bucket, counted in `http_sender_label_overflow`) → 429,
     malformed records counted in `skipped` (never abort the batch; also a record
     that cannot be serialised for the digest or the bus), bus down →
-    spool (202) or 503 without a spool. Idempotent redelivery via the
+    spool (202, or 200 when a part reached the bus) or 503 without a spool; the
+    counts in the answer add up to `received`. Idempotent redelivery via the
     `X-Fengarde-Idempotency-Key` header (deterministic `ingest_id`; it also
     hashes the sender under a per-sender token). Full
     contract detail and response precedence: `docs/guides/ingest-http.md`.

@@ -38,6 +38,8 @@ Authorization: Bearer <FENGARDE_INGEST_TOKEN>
   A failed produce marks the bus down for 3 s: the rest of the batch and following
   batches in that window go straight to the spool (no per-event client timeout, so
   a large batch still answers `202` promptly); the drain thread probes recovery.
+  If the bus fails in the middle of a batch, the answer is `200`: `accepted` counts the records already on the bus,
+  `spooled` those that follow later. **Neither needs a resend.**
   A `http-json-spool-drain` thread replays the spool into the bus every 5 s
   once it accepts events again. Replay is **at-least-once**: a hard crash can
   re-send up to 500 already-delivered events (same `ingest_id`, so WS-3 stores
@@ -131,9 +133,11 @@ that was partly accepted (429/503) before the upgrade and resent after it is
 indexed twice for its accepted part, so let shippers drain or finish in-flight
 retries before upgrading ws1.
 
-**Retrying a 429 or 503 without the key duplicates events.** Those responses can come back after part of the batch was
-already accepted (the body says how many, and carries a `note` when it applies). A shipper that resends the whole batch
-must send `X-Fengarde-Idempotency-Key`, or the accepted records are ingested twice.
+**Send the key from the first try on.** A 429 or 503 can come back after part of the batch was already taken (`accepted`
+plus `spooled`; a `note` says so). If the first try had the key, resend the whole batch unchanged with the same key: nothing is
+stored twice. **If it had none, every resend of the whole batch stores the taken records again, also one that now sends a
+key:** six records, of which three were taken, became nine (`test_http_batch_answer.py`). The answer does not say which
+records were taken.
 
 ## Behaviour notes
 
@@ -197,8 +201,8 @@ must send `X-Fengarde-Idempotency-Key`, or the accepted records are ingested twi
 
 | Status | When | Body |
 |---|---|---|
-| 200 | processed; body carries counts | `{accepted, skipped, errors}` |
-| 202 | bus down, all records spooled | + `spooled`, `note` |
+| 200 | processed; what the bus did not take any more is spooled | the counts below, + `note` if records are spooled |
+| 202 | bus down, nothing reached the bus, records are spooled. Look at `rate_limited` too: those are not taken | the counts, + `note` |
 | 400 | unknown source_type/format, conflicting query+header, bad body | `error` |
 | 422 | text-line source_type and a record with no usable line: none, a journald/Docker object the adapters cannot rewrite, an embedded line feed in `message`/`raw`/`line`, or over 64 KiB (nothing of the request is produced) | `error`, `errors` (the first 20 records, with the reason) |
 | 401 | missing/wrong bearer token | `error` |
@@ -206,13 +210,28 @@ must send `X-Fengarde-Idempotency-Key`, or the accepted records are ingested twi
 | 404 | wrong path | `error` |
 | 405 | non-POST method | `error` |
 | 413 | body over `INGEST_HTTP_MAX_BODY_BYTES` | `error` |
-| 429 | per-source rate limit shed records | + `rate_limited` |
-| 503 | bus down, no spool (records dropped) or server busy | `error` |
+| 429 | per-source rate limit shed records | the counts, + `note` if a part was taken |
+| 503 | bus down and no spool or a full one (records dropped) | the counts, `error`, + `note` if a part was taken |
+| 503 | server busy, nothing was read | `error` |
+
+**The counts** are in every 200, 202 and 429 and in the 503 for dropped records, also when they are 0:
+`received` = `accepted` + `spooled` + `skipped` + `dropped` + `rate_limited`.
+
+| Field | Meaning | Resend? |
+|---|---|---|
+| `received` | records in the body; blank NDJSON lines do not count | |
+| `accepted` | on the bus | no |
+| `spooled` | written to ws1's disk, delivered when the bus is back | no |
+| `skipped` | malformed; `errors` has the first 20 reasons | not as they are |
+| `dropped` | not taken: bus down and no room in a spool | yes |
+| `rate_limited` | not taken: over the rate limit | yes, later |
+
+`received`, `dropped` and, on a 200, `spooled` and `rate_limited` are new (2026-12-25); status codes and the older fields are as before.
 
 ## Verified against the compose stack
 
 The output below was produced by running the real container stack
-(redis + ws1-collectors), not a unit test. The bearer token in the curls is
+(redis + ws1-collectors), not a unit test, in November 2026, before the answer had all the counts above. The bearer token in the curls is
 shown as `<FENGARDE_INGEST_TOKEN>` — the literal value used for the run is
 redacted from the repo (gitleaks gate).
 

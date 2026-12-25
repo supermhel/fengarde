@@ -105,7 +105,10 @@ batch):
   * bus down + no spool                -> 503, dropped records counted
 
 Response status precedence: 503 (any dropped) > 202 (all spooled) > 429
-(any rate-limited) > 200.  The body always carries the per-request counts.
+(any rate-limited) > 200.  The body always carries the per-request counts:
+``accepted`` (on the bus), ``spooled`` (delivered later), ``skipped``,
+``dropped`` and ``rate_limited`` add up to ``received``.  A batch that is
+partly on the bus and partly spooled answers 200.
 
 The HTTP surface is authenticated (``Authorization`` bearer token), so the
 lane-coverage assertion #5 (tools/check_lane_coverage.py) is satisfied by
@@ -1006,6 +1009,25 @@ class _HttpIngestServer(ThreadingHTTPServer):
             self._slots.release()
 
 
+def _batch_note(counts: dict, has_key: bool) -> str:
+    """What the sender of a batch must know beyond the counts; empty when everything is on the bus or nothing was taken."""
+    taken, missing = counts["accepted"] + counts["spooled"], counts["dropped"] + counts["rate_limited"]
+    notes = []
+    if counts["spooled"]:
+        notes.append("accepted for later delivery (bus down)" if not counts["accepted"] else
+                     f"{counts['spooled']} records accepted for later delivery (bus down)")
+        if not missing:
+            notes.append("do not resend")
+    if taken and missing:
+        # A key added only now gives every record another ingest_id than the first try did, so it cannot prevent the
+        # duplicates; only the key of the first try can.
+        notes.append(f"partial accept: {taken} of {counts['received']} records were taken; " + (
+            "resend the whole batch unchanged with the same key, the taken ones are then not stored twice" if has_key else
+            "a resend of the whole batch stores them again, also with a key now; send X-Fengarde-Idempotency-Key from the "
+            "first try on, then a resend with the same key stores nothing twice"))
+    return "; ".join(notes)
+
+
 class _IngestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"    # close per request: no keep-alive ambiguity
     server_version = "FENGARDE-ingest/1.0"
@@ -1153,14 +1175,17 @@ class _IngestHandler(BaseHTTPRequestHandler):
         payload = {
             "source_type": source_type,
             "format": format_name,
+            # The five counts after it add up to `received` (blank NDJSON lines are not records).
+            "received": len(records) + len(parse_errors),
             "accepted": counts["accepted"],
+            "spooled": counts["spooled"],
             "skipped": counts["skipped"],
+            "dropped": counts["dropped"],
+            "rate_limited": counts["rate_limited"],
             "errors": counts["errors"][:20],
         }
-
-        if counts["accepted"] > 0 and idem_key is None and (counts["dropped"] or counts["rate_limited"]):
-            payload["note"] = ("partial accept: resend the batch with X-Fengarde-Idempotency-Key to avoid "
-                               "duplicating the accepted records")
+        if note := _batch_note(payload, idem_key is not None):
+            payload["note"] = note
         # Status precedence: 503 (dropped) > 202 (all spooled) > 429 > 200.
         if counts["dropped"] > 0:
             c.bump("requests_failed")
@@ -1170,13 +1195,11 @@ class _IngestHandler(BaseHTTPRequestHandler):
             return
         if counts["spooled"] > 0 and counts["accepted"] == 0:
             c.bump("requests_accepted")
-            self._send_json(202, {**payload, "spooled": counts["spooled"],
-                                  "note": "accepted for later delivery (bus down)"})
+            self._send_json(202, payload)
             return
         if counts["rate_limited"] > 0:
             c.bump("requests_limited")
-            self._send_json(429, {**payload,
-                                  "rate_limited": counts["rate_limited"]})
+            self._send_json(429, payload)
             return
         c.bump("requests_ok")
         self._send_json(200, payload)
