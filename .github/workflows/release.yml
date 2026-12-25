@@ -159,7 +159,7 @@ jobs:
           echo "digests=$b64" >> "$GITHUB_OUTPUT"
 
       - name: Attach artifacts to the GitHub Release
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5  # v3.0.6
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3  # v3.1.0
         with:
           # Explicit, not inferred from github.ref_name: on workflow_dispatch
           # that's the branch the run was launched from, not the release tag.
