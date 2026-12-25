@@ -87,34 +87,59 @@ def case(fn):
 # ------------------------------------------------------------- real repo + headings
 @case
 def real_repo_meets_every_cap():
-    # Since M2 the real SSOT.md meets every cap, so --check passes with no cap report at all.
+    # The real SSOT.md meets every cap, with the caps enforced.
+    assert ssot.CAPS_ENFORCED is True
+    assert ssot.cap_problems(ssot.cap_findings((ROOT / "SSOT.md").read_text(encoding="utf-8"))) == []
     out = passes(ROOT, "--check")
     assert "[REPORT]" not in out, out
 
 
-@case
-def over_cap_ssot_passes_with_report_until_m4():
-    # While CAPS_ENFORCED is False, an SSOT.md over the 30 KB cap still passes; the caps are only reported.
-    assert ssot.CAPS_ENFORCED is False
-    t = make_tree()
-    ssot_md = t / "SSOT.md"
-    ssot_md.write_text(ssot_md.read_text(encoding="utf-8") + "\n" + "x" * 31000 + "\n", encoding="utf-8")
-    out = passes(t, "--check")
-    assert "[REPORT] caps not enforced until M4" in out and "bytes (cap 30720)" in out, out
-    assert "[FAIL]" not in out, out
+def append(root: Path, text: str) -> None:
+    p = root / "SSOT.md"
+    p.write_text(p.read_text(encoding="utf-8").rstrip("\n") + "\n\n" + text + "\n", encoding="utf-8", newline="\n")
 
 
 @case
-def caps_fail_once_enforced():
+def file_cap_stops_the_check():
     t = make_tree()
-    saved = ssot.CAPS_ENFORCED
-    ssot.CAPS_ENFORCED = True
-    try:
-        ssot_md = t / "SSOT.md"
-        ssot_md.write_text(ssot_md.read_text(encoding="utf-8") + "\n" + "x" * 31000 + "\n", encoding="utf-8")
-        fails_with(t, "bytes (cap 30720)")
-    finally:
-        ssot.CAPS_ENFORCED = saved
+    size = (t / "SSOT.md").stat().st_size
+    append(t, "x\n" * ((ssot.SIZE_CAP - size - 2) // 2))
+    while (t / "SSOT.md").stat().st_size < ssot.SIZE_CAP:
+        with (t / "SSOT.md").open("a", encoding="utf-8", newline="\n") as fh:
+            fh.write("\n")
+    passes(t, "--check")  # exactly at the cap
+    with (t / "SSOT.md").open("a", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n")
+    fails_with(t, "bytes (cap 30720), 1 too many: move history and detail to a new file in docs/status/log/", "--check")
+
+
+@case
+def line_cap_stops_the_check():
+    t = make_tree()
+    append(t, "x" * ssot.LINE_CAP)
+    passes(t, "--check")
+    append(t, "x" * (ssot.LINE_CAP + 1))
+    n = len((t / "SSOT.md").read_text(encoding="utf-8").splitlines())
+    fails_with(t, f"1 line(s) over 600 characters in SSOT.md (line {n} has 601): wrap the line, or move", "--check")
+
+
+@case
+def table_row_cap_stops_the_check():
+    t = make_tree()
+    append(t, "|" + "x" * (ssot.TABLE_ROW_CAP - 1))
+    passes(t, "--check")
+    append(t, "|" + "x" * ssot.TABLE_ROW_CAP)
+    n = len((t / "SSOT.md").read_text(encoding="utf-8").splitlines())
+    fails_with(t, f"1 table row(s) over 800 characters in SSOT.md (line {n} has 801): a row cannot be wrapped, so "
+                  "shorten it: move", "--check")
+
+
+@case
+def legacy_not_merged_row_stops_the_check():
+    t = make_tree()
+    (t / "SSOT.md").write_text(f"# x\n\n## 1. Current state\n\n| Item | State |\n|---|---|\n| a | Not merged yet |\n\n"
+                               f"{ssot.SECTION2}\n\nmore\n", encoding="utf-8")
+    fails_with(t, "1 legacy section 1 row(s) in SSOT.md say 'not merged' (line 7): a row describes main, so say", "--check")
 
 
 @case

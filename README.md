@@ -191,8 +191,8 @@ entities), plus `ws10-sealer` for evidence sealing. The **only** coupling betwee
 message bus; every source format is absorbed at the edge (one parser per source in WS-2), so the interior
 handles a single schema (OCSF). The console (WS-7) reaches WS-3/WS-6 over HTTP via nginx and never touches the
 bus. The full diagram with bus topics, and each service's role:
-**[docs/design/architecture.md](docs/design/architecture.md)**. Current status and roadmap:
-**[SSOT.md](SSOT.md)** (read that first).
+**[docs/design/architecture.md](docs/design/architecture.md)**. Current status:
+**[SSOT.md](SSOT.md)** (read that first). Plan for the next 12 months: **[ROADMAP.md](ROADMAP.md)**.
 
 ## Contributing
 

@@ -488,9 +488,25 @@ def _seed_mock(bus, log) -> None:
     log.info("seeded", raw_events=counts["raw.events"], asset_updates=counts["assets.updates"])
 
 
+def _ingest_dev_switch() -> bool:
+    """FENGARDE_INGEST_DEV_LOOPBACK: the HTTP ingest takes events without a token from this machine. Any non-empty
+    value is ON, "0" and "false" included. The prod gate and the listener both ask here, so they cannot disagree."""
+    return bool(os.getenv("FENGARDE_INGEST_DEV_LOOPBACK"))
+
+
+def _prod_problems() -> tuple:
+    """ws1's own entry for the prod gate's list; prod_or_die reads it under FENGARDE_PROFILE=prod only. A token next
+    to the switch does not help: the day the token goes missing, the switch would open the ingest."""
+    if not _ingest_dev_switch():
+        return ()
+    return ("FENGARDE_INGEST_DEV_LOOPBACK is set (developer switch: HTTP ingest without a token). Remove it (any "
+            "value counts, 0 too) and set FENGARDE_INGEST_TOKEN or FENGARDE_INGEST_SENDER_TOKENS_FILE instead",)
+
+
 def main() -> None:
     from shared.prodcheck import prod_or_die  # noqa: E402
-    prod_or_die("ws1-collectors", rbac=False)  # WP-3.2: prod needs the Redis bus password
+    # WP-3.2: prod needs the Redis bus password, and refuses the HTTP ingest's developer switch
+    prod_or_die("ws1-collectors", rbac=False, extra=_prod_problems())
     # Daemon: seed raw.events once from the bundled mock sources (offline-friendly),
     # then start the REAL live ingestion path — a UDP syslog listener — and stay up
     # behind the runner's /health endpoint until SIGTERM. WS-1 is a producer, not a
@@ -553,7 +569,8 @@ def main() -> None:
 
     # WP-1.1: HTTP/JSON ingest (POST /v1/ingest). Auth REQUIRED -- without
     # FENGARDE_INGEST_TOKEN the listener refuses to start, unless the explicit
-    # loopback-only dev switch (FENGARDE_INGEST_DEV_LOOPBACK) is set. A refused
+    # loopback-only dev switch (FENGARDE_INGEST_DEV_LOOPBACK) is set, which
+    # the prod gate at the top of main() refuses. A refused
     # start (missing token, unreadable spool path, bind failure) is logged and
     # the daemon stays up. Only the deliberate refusal (no token, no dev
     # loopback) leaves http=None ("not configured"); a requested listener that
@@ -583,7 +600,7 @@ def main() -> None:
             bus,
             ingest_token=os.getenv("FENGARDE_INGEST_TOKEN"),
             sender_tokens=sender_tokens,
-            dev_loopback=bool(os.getenv("FENGARDE_INGEST_DEV_LOOPBACK")),
+            dev_loopback=_ingest_dev_switch(),
             host=os.getenv("INGEST_HTTP_HOST", INGEST_DEFAULT_HOST),
             port=_int_env("INGEST_HTTP_PORT", INGEST_DEFAULT_PORT, log,
                           crash_on_bad=True),
@@ -611,7 +628,7 @@ def main() -> None:
             if udp is not None:
                 udp.stop()
             raise SystemExit(2) from None
-        if http is None and (os.getenv("FENGARDE_INGEST_TOKEN") or os.getenv("FENGARDE_INGEST_DEV_LOOPBACK")):
+        if http is None and (os.getenv("FENGARDE_INGEST_TOKEN") or _ingest_dev_switch()):
             http = FailedListener()  # requested but not constructed (spool path, proxies, loopback rule, ...)
 
     # WP-1.2: TCP syslog listener (RFC 6587 framing: newline or

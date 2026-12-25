@@ -1,6 +1,7 @@
 # FENGARDE — Single Source of Truth
 
-**This file is the canonical status/roadmap pointer for BOTH repos:**
+**This file is the canonical status pointer for BOTH repos** (the plan of `fengarde` for the next 12 months is in
+[ROADMAP.md](ROADMAP.md))**:**
 - `fengarde` (this repo, public, Apache-2.0) — the shipped security evidence pipeline (positioned as an open-source SIEM alternative; owner decision (d), 2026-12-01)
 - `fengarde-sec` (private, closed) — the proprietary LLM layer, see its own `docs/STATUS.md`
 
@@ -10,7 +11,7 @@ Update this file whenever status changes; it's a living index, not an archive.
 
 ---
 
-## 1. Current state (as of 2026-12-25, `origin/main` = `311db01e` (PR #408))
+## 1. Current state (as of 2026-12-25, `origin/main` = `fd7e75b1` (PR #415))
 
 One row per claim area (the `areas:` list in `docs/claims.yml`). **State** says what is true on `main` now. Each of its
 sentences is one row of the claim register, named in brackets with where it is proven (`gate`: on every pull request;
