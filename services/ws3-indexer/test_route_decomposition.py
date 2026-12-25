@@ -430,7 +430,9 @@ def test_auth_routes_with_fake_rbac_deps():
                 if u == "alice" and p == "pw" else None
         def is_totp_enabled(self, u): return u in self.totp
         def verify_totp(self, u, code): return True
-        def get_user(self, u): return {"username": u} if u == "bob" else None
+        def get_user(self, u):
+            # the real store knows every account that can log in (the login route reads it once more)
+            return {"username": u, "role": "admin", "tenant_id": "acme", "disabled": False} if u in ("alice", "bob") else None
         def provision_totp(self, u): return "otpauth://totp/x?secret=ABC"
 
     class _Sessions:
