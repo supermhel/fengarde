@@ -15,3 +15,5 @@ answered with a stricter decision rule. Nothing here supports a claim yet.
 | `prompts.py`, `run_window.py` | the three prompt candidates and the runner |
 | `statistic.py` | the decision rule: exact paired test, the 34 pairs, the strict subset |
 | `test_run_window.py` | gate test of runner and statistic on made-up answers |
+| `results/`, `render_window.py`, `RESULTS.md` | every answer, and the figures computed from them |
+| `PROMPT.json` | the chosen prompt with its hash |

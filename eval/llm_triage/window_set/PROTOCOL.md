@@ -231,3 +231,7 @@ written into the places that speak of AI triage, on this branch, as a proposal.
      coin. The counters trained on the development pairs do not have this effect; they get 65 to 67 cases.
 4. **2026-12-25:** section 9 replaces the condition for a gain in section 1 by a stricter one, takes the 54 known cases out of
    the prompt work and fixes the number of tries. Written before any model saw a pair.
+5. **2026-12-25, development runs.** P1 broke off after 72 of 80 answers: the machine ran out of memory, because the model
+   server keeps a cache of earlier prompts (up to 8 GB). Swap was turned on and the run continued with question 73, as section 9
+   says; no question was asked twice. P2 and P3 ran through. The dirty flag in their files comes from `run_all_tests.sh`
+   (one more gate check), not from the prompts, the runner or the sets.
