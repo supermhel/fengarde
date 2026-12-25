@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import threading
 
-from canonical import dated_base, preferred_index
+from canonical import dated_base, preferred_copy, preferred_index, triaged_ms
 
 from .adapter import StorageAdapter
 
@@ -139,15 +139,13 @@ class MemoryStore(StorageAdapter):
         size during iteration`` in CPython. This is the DEFAULT storage
         backend and is genuinely shared across threads (one bus-consumer
         thread per topic, the triage HTTP server, the webhook dispatcher),
-        so this isn't a hypothetical race."""
+        so this isn't a hypothetical race.
+
+        Of several copies the one triaged last counts, else the first."""
         with self._lock:
-            for index in self._indices:
-                if not index.startswith("alerts-"):
-                    continue
-                doc = self._indices[index].get(alert_id)
-                if doc is not None:
-                    return index, doc
-            return None
+            copies = [(index, docs[alert_id]) for index, docs in self._indices.items()
+                      if index.startswith("alerts-") and docs.get(alert_id) is not None]
+        return max(copies, key=lambda c: triaged_ms(c[1]), default=None)
 
     def find_alerts(self, alert_ids, *, tenant_id: str | None = None) -> list[dict]:
         """Bulk cross-index lookup by id across all alerts-* indices
@@ -160,25 +158,22 @@ class MemoryStore(StorageAdapter):
         write race find_alert's own docstring and OpenSearchStore's
         FIX #12 document), and this used to append every matching copy,
         regressing from the old per-id `find_alert()` loop it replaced
-        (which always returns at most one doc per id). Keeps the FIRST
-        copy encountered per id, in the same `self._indices` iteration
-        order `find_alert()` itself scans in -- same "first match wins"
-        contract, just batched. `tenant_id` filters before the dedup."""
+        (which always returns at most one doc per id). Keeps the copy
+        `find_alert()` picks (triaged last, else the first encountered in
+        `self._indices` order), just batched. `tenant_id` filters before the dedup."""
         wanted = set(alert_ids)
         if not wanted:
             return []
-        seen: set[str] = set()
-        found: list[dict] = []
+        found: dict[str, dict] = {}
         with self._lock:
             for index, bucket in self._indices.items():
                 if not index.startswith("alerts-"):
                     continue
                 for doc_id, doc in bucket.items():
-                    if doc_id in wanted and doc_id not in seen \
-                            and tenant_id in (None, doc.get("tenant_id") or "default"):
-                        seen.add(doc_id)
-                        found.append(doc)
-        return found
+                    if doc_id in wanted and tenant_id in (None, doc.get("tenant_id") or "default") \
+                            and (doc_id not in found or triaged_ms(doc) > triaged_ms(found[doc_id])):
+                        found[doc_id] = doc
+        return list(found.values())
 
     def find_events(self, event_ids) -> list[dict]:
         """Bulk cross-index lookup by id across all events-* indices
@@ -223,8 +218,8 @@ class MemoryStore(StorageAdapter):
     def locate_dated(self, base: str, doc_ids: list[str]) -> dict[str, str]:
         with self._lock:
             names = [i for i in self._indices if i != base and dated_base(i) == base]
-            copies = {d: [i for i in names if d in self._indices[i]] for d in doc_ids}
-        return {d: preferred_index(found) for d, found in copies.items() if found}
+            copies = {d: {i: self._indices[i][d] for i in names if d in self._indices[i]} for d in doc_ids}
+        return {d: preferred_copy(found) for d, found in copies.items() if found}
 
     # -- v0.4 Track R: cross-index lookup by report_id -----------------------
     def find_report(self, alert_id: str) -> dict | None:

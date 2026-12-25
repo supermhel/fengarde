@@ -20,7 +20,7 @@ from router import claimed_tenant, route, route_with_tenant  # noqa: E402
 from storage.memory import MemoryStore  # noqa: E402
 from storage.opensearch import SERVER_WAITED  # noqa: E402
 from storage.outage import ItemRejected, judge, judging  # noqa: E402
-from canonical import canonical_base, place, place_many  # noqa: E402
+from canonical import canonical_base, dated_base, found_at, place, place_many  # noqa: E402
 import seal  # noqa: E402
 from shared.authz import require_auth_or_die  # noqa: E402
 from shared.tenant_gate import UNTENANTED, TenantGate  # noqa: E402
@@ -494,8 +494,8 @@ _ALERT_CAS_MAX_RETRIES = 5
 
 
 class _NotWritten:
-    """Falsy write outcome: nothing was stored for this payload (a routing-drift
-    skip whose stored copy differs, or CAS retries exhausted outside strict
+    """Falsy write outcome: nothing was stored for this payload (its id
+    is in another tenant's index with other content, or CAS retries exhausted outside strict
     mode). Counts as a duplicate, like False, but gets no seal leaf (ADR-013
     WP-3: never seal a version that was not stored)."""
 
@@ -554,25 +554,27 @@ def _index_alert_preserving_triage(store, index: str, doc_id: str, doc: dict,
     for attempt in range(_ALERT_CAS_MAX_RETRIES):
         existing = store.get_versioned(index, doc_id)
         if existing is None:
-            # Not found at the KNOWN expected index -- but that alone doesn't
-            # rule out routing drift (the same alert_id landing under a
-            # DIFFERENT index on an earlier delivery, e.g. a day-boundary
-            # rollover). Only pay for the slower cross-index search on this
-            # (rare) miss path, never on the hot repeat-write path above,
-            # which get_versioned already resolves immediately-consistently.
+            # Not found where place() said. It may still be stored under another
+            # day: the placement lookup went on without a missing shard and the
+            # shard is back, or the 300 s memory outlived a change. Only pay for
+            # the cross-index search on this (rare) miss path, never on the hot
+            # repeat-write path above, which get_versioned resolves at once.
             drift = store.find_alert_versioned(doc_id)
             if drift is not None and drift[0] != index:
-                from shared.log import get_logger  # noqa: E402
-                get_logger("ws3-indexer").warn(
-                    f"alert {doc_id} already indexed under {drift[0]}, not "
-                    f"{index} -- skipping write (routing drift, not a "
-                    f"transient conflict)"
-                )
-                # ADR-013 WP-3: a redelivery of the version already stored there
-                # is a benign no-op (its leaf may be the one still missing);
-                # a different version was never stored, so it gets no leaf.
-                same = seal.sealed_view(drift[1]) == seal.sealed_view(doc)
-                return False if same else NOT_WRITTEN
+                if dated_base(drift[0]) != dated_base(index):
+                    # Another tenant's index: never followed, never written to.
+                    from shared.log import get_logger  # noqa: E402
+                    get_logger("ws3-indexer").warn(
+                        f"alert {doc_id} already indexed under {drift[0]}, not in "
+                        f"the family of {index} -- skipping write")
+                    # ADR-013 WP-3: a version that was not stored gets no leaf.
+                    same = seal.sealed_view(drift[1]) == seal.sealed_view(doc)
+                    return False if same else NOT_WRITTEN
+                # Update it where it is, and send later versions there too.
+                index = drift[0]
+                found_at(store, index, doc_id)
+                existing = store.get_versioned(index, doc_id)
+        if existing is None:
             # Brand-new alert_id: a CREATE. Route it through index_cas with
             # version=None -- BOTH backends treat that as an unconditional
             # write (byte-identical to the plain store.index() this used to

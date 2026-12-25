@@ -392,6 +392,49 @@ def _test_late_event_sent_again(store: OpenSearchStore):
                 pass
 
 
+def _test_triaged_copy_counts_first(store: OpenSearchStore):
+    """Two copies of one alert, as after a missing shard: the older one closed by an analyst, the newer
+    one untouched. Look-ups by id and the next version go to the closed one; and the query that
+    INTERFACE.md gives the operator lists the id."""
+    import canonical
+    import main as ws3
+    from router import route
+
+    tenant = f"livetest{uuid.uuid4().hex[:8]}"
+    now = int(time.time() * 1000)
+    aid = f"live-{uuid.uuid4()}"
+    closed = {"status": "closed", "note": "", "updated_at": now}
+
+    def alert(t: int, title: str, triage: dict) -> dict:
+        return {"alert_id": aid, "time": t, "tenant_id": tenant, "rule_title": title, "triage": triage}
+
+    first, second = alert(now - 3 * 86_400_000, "v1", closed), alert(now, "v2", {"status": "new"})
+    old, new = str(route(first)[0]), str(route(second)[0])
+    try:
+        store.index(old, aid, first)
+        store.index(new, aid, second)
+        store._request("POST", f"/alerts-{tenant}-*/_refresh")
+        by_id, versioned = store.find_alert(aid), store.find_alert_versioned(aid)
+        check(by_id is not None and by_id[0] == old and versioned is not None and versioned[0] == old,
+              f"by id: the closed copy in {old}, got {by_id}")
+        check([a["triage"] for a in store.find_alerts([aid])] == [closed], "find_alerts: the closed copy")
+        check(store.locate_dated(f"alerts-{tenant}", [aid]) == {aid: old}, "placement: the closed copy")
+        twice = store._request("POST", "/alerts-*/_search", {"size": 0, "aggs": {"twice": {
+            "terms": {"field": "alert_id", "min_doc_count": 2, "size": 1000}}}})["aggregations"]["twice"]["buckets"]
+        check(aid in [b["key"] for b in twice], f"the operator's query lists the id: {twice}")
+        canonical._LOCATORS.clear()
+        results = ws3.BatchIndexHandler(store).handle_batch([alert(now, "v3", {"status": "new"})])
+        got = store.get_versioned(old, aid)
+        check(results == [None] and got is not None and got[0]["rule_title"] == "v3" and got[0]["triage"] == closed,
+              f"the next version updates the closed copy and keeps its triage: {results} {got}")
+    finally:
+        for name in (old, new):
+            try:
+                store._request("DELETE", f"/{name}")
+            except urllib.error.HTTPError:
+                pass
+
+
 def _test_migrate_live(store: OpenSearchStore):
     """Run the real tools/migrate_opensearch.py plan/apply cycle against the
     live cluster -- the standing 'wire-format tested only' caveat closer:
@@ -481,6 +524,7 @@ def main() -> None:
     _test_ism_record_buckets_attach(store)
     _test_one_record_across_buckets(store)
     _test_late_event_sent_again(store)
+    _test_triaged_copy_counts_first(store)
     _test_bulk_index_round_trips(store)
 
     if FAILS:

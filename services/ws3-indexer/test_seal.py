@@ -319,17 +319,22 @@ def test_batch_seals_only_written_versions():
 
 
 def test_skipped_write_not_sealed():
-    """Review N2: a write that stored nothing (routing-drift skip of a different
-    version, CAS exhausted outside strict mode) is acked as before, without a
-    leaf; a drift skip of the version already stored there keeps its leaf."""
+    """Review N2: a write that stored nothing (the id is only in another tenant's index,
+    CAS exhausted outside strict mode) is acked as before, without a leaf. An alert found
+    under another day is written there, so it is sealed like any other write."""
     store = MemoryStore()
     a = alert("a-drift")
     index, doc_id = ws3.route(a)
     store.index("alerts-2001.01.01", doc_id, a)                       # stored under another day
-    same = ws3._index_alert_preserving_triage(store, index, doc_id, dict(a, triage={"status": "x"}))
-    diff = ws3._index_alert_preserving_triage(store, index, doc_id, alert("a-drift", event_ids=["e1", "e9"]))
-    check(same is False and diff is ws3.NOT_WRITTEN and not diff,
-          f"drift: same sealed content -> benign no-op, different -> NOT_WRITTEN (falsy): {same} {diff}")
+    moved = ws3._index_alert_preserving_triage(store, index, doc_id, alert("a-drift", event_ids=["e1", "e9"]))
+    check(moved is False and store.indices() == ["alerts-2001.01.01"]
+          and store.get("alerts-2001.01.01", doc_id)["event_ids"] == ["e1", "e9"],
+          f"found under another day: updated there: {moved} {store.indices()}")
+    b = alert("b-foreign", "acme")
+    store.index("alerts-globex-2001.01.01", "b-foreign", b)
+    other = ws3._index_alert_preserving_triage(store, ws3.route(b)[0], "b-foreign", dict(b, event_ids=["e9"]))
+    check(other is ws3.NOT_WRITTEN and not other and store.get("alerts-globex-2001.01.01", "b-foreign") == b,
+          f"another tenant's index is never written to: {other}")
     bus = Bus()
     pub = seal.LeafPublisher(bus)
     saved = ws3._index_alert_preserving_triage

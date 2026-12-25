@@ -41,6 +41,7 @@ import threading
 import time
 import weakref
 from collections import OrderedDict
+from collections.abc import Mapping
 from datetime import date, datetime, timezone
 
 # Must stay below the min_index_age of ism-entities-365d / ism-incident-graphs-365d /
@@ -90,6 +91,22 @@ def preferred_index(names: "list[str]") -> str:
         m = _DATE_SUFFIX_RE.search(name)
         return (m.group(1) if m else "", name)
     return max(names, key=key)
+
+
+def triaged_ms(alert: object) -> int:
+    """When an analyst last triaged this alert (``triage.updated_at``, set by the triage API only;
+    WS-4 sends every alert with ``triage: {"status": "new"}``). -1 for never."""
+    triage = alert.get("triage") if isinstance(alert, dict) else None
+    at = triage.get("updated_at") if isinstance(triage, dict) else None
+    return at if isinstance(at, int) and not isinstance(at, bool) else -1
+
+
+def preferred_copy(copies: "Mapping[str, object]") -> str:
+    """:func:`preferred_index` for alerts and events, ``{index: document}``: an alert's copy that an
+    analyst triaged (the latest, if several) counts before one that nobody touched. A second copy can
+    exist after a shard was missing (INTERFACE.md, "Which day")."""
+    latest = max(map(triaged_ms, copies.values()))
+    return preferred_index([i for i, doc in copies.items() if latest < 0 or triaged_ms(doc) == latest])
 
 
 def _today() -> date:
@@ -221,6 +238,15 @@ class DatedLocator(CanonicalLocator):
     def _live(self, base: str, index: str) -> str:
         return index
 
+    def found_at(self, index: str, doc_id: str) -> None:
+        """The writer found ``doc_id`` in ``index``, not where ``place`` said: remember that instead."""
+        key = (dated_base(index), doc_id)
+        with self._lock:
+            self._cache[key] = (index, self._now() + self._ttl_s)
+            self._cache.move_to_end(key)
+            while len(self._cache) > self._cap:
+                self._cache.popitem(last=False)
+
 
 class _Locators:
     def __init__(self) -> None:
@@ -254,6 +280,11 @@ def place(store, index: str, doc_id: str) -> str:
             raise placed
         return placed
     return index
+
+
+def found_at(store, index: str, doc_id: str) -> None:
+    """Correct the memory of where an alert is; see DatedLocator.found_at."""
+    _locators(store).dated.found_at(index, doc_id)
 
 
 def place_many(store, items: "list[tuple[str, str]]") -> list:

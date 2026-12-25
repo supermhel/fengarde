@@ -476,13 +476,123 @@ def test_growing_alert_and_incident_across_midnight():
 
 
 def test_alert_that_turns_recent():
-    """An alert dated ahead is stored under today; when its date has come the drift check in
-    main.py still finds the stored copy, so there is never a second one."""
+    """An alert dated ahead is stored under today; when its date has come the lookup
+    finds the stored copy and updates it, so there is never a second one."""
     store = BulkStore()
     for later in (0, 40):
         with clock(later):
-            one_by_one(store, [alert("a1", NOW_MS + 40 * DAY)])
+            one_by_one(store, [alert("a1", NOW_MS + 40 * DAY, n=later)])
     check(len(where(store, "a1")) == 1, f"one document: {where(store, 'a1')}")
+    check(store.find_alert("a1")[1]["n"] == 40, "and the later version is stored, not skipped")
+
+
+CLOSED = {"status": "closed", "note": "false positive", "updated_at": NOW_MS}
+
+
+class ShardAway(BulkStore):
+    """The state after two minutes without a shard: searches go on without the index ``away``. The
+    shard comes back by itself after the placement lookup if ``returns`` is set."""
+
+    def __init__(self, away, returns=False):
+        super().__init__()
+        self.away, self.returns = away, returns
+
+    def _without(self, fn, *args):
+        held = self._indices.pop(self.away, None) if self.away else None
+        try:
+            return fn(*args)
+        finally:
+            if held is not None:
+                self._indices = {self.away: held, **self._indices}
+
+    def locate_dated(self, base, doc_ids):
+        found = self._without(super().locate_dated, base, doc_ids)
+        if self.returns:
+            self.away = None
+        return found
+
+    def find_alert_versioned(self, doc_id):
+        return self._without(super().find_alert_versioned, doc_id)
+
+
+def forget_places(store):
+    """The 300 s memory is over (or WS-3 was restarted)."""
+    canonical._locators(store).dated = canonical.DatedLocator()
+
+
+def test_shard_returns_between_lookup_and_write():
+    """The placement lookup went on without the shard, the write finds the alert on it: every version is
+    written there, the triage stays, each has its leaf, and no wrong index stays in the memory."""
+    old = f"alerts-{day(NOW_MS - 3 * DAY)}"
+    for batch in (True, False):
+        store, bus = ShardAway(old, returns=True), Bus()
+        store.index(old, "a1", alert("a1", NOW_MS - 3 * DAY, n=1, triage=CLOSED))
+        h = ws3.BatchIndexHandler(store, leaves=ws3.seal.LeafPublisher(bus))
+        with clock():
+            for n in (2, 3):
+                doc = alert("a1", NOW_MS, n=n)
+                if batch:
+                    check(h.handle_batch([doc]) == [None], f"version {n} is acked")
+                else:
+                    h(doc)
+                got = store.get(old, "a1")
+                check(where(store, "a1") == [old] and got["n"] == n and got["triage"] == CLOSED,
+                      f"batch={batch}: version {n} is stored where the alert is: {where(store, 'a1')}, {got}")
+            check(canonical.place(store, router.route(alert("a1", NOW_MS))[0], "a1") == old,
+                  f"batch={batch}: the memory names the right index")
+        leaves = list(bus.consume(ws3.seal.LEAF_TOPIC, group="t"))
+        check(len(leaves) == 2, f"batch={batch}: a leaf for each stored version, got {len(leaves)}")
+
+
+def test_closed_alert_stays_closed_after_a_missing_shard():
+    """The shard is away for the write too: a second copy without the triage appears. Once the shard is
+    back, look-ups by id and later versions go to the copy the analyst closed."""
+    old, new = f"alerts-{day(NOW_MS - 3 * DAY)}", f"alerts-{day(NOW_MS)}"
+    for write in (one_by_one, in_batches):
+        store = ShardAway(old)
+        store.index(old, "a1", alert("a1", NOW_MS - 3 * DAY, n=1, triage=CLOSED))
+        with clock():
+            write(store, [alert("a1", NOW_MS, n=2)])
+            check(where(store, "a1") == [old, new], f"two copies, as documented: {where(store, 'a1')}")
+            store._indices = {new: store._indices[new], old: store._indices[old]}   # whichever comes first
+            store.away = None
+            check(store.find_alert("a1")[0] == old and store.find_alert_versioned("a1")[0] == old
+                  and [a["triage"] for a in store.find_alerts(["a1"])] == [CLOSED],
+                  f"{write.__name__}: the closed copy is found, {store.find_alert('a1')}")
+            forget_places(store)
+            write(store, [alert("a1", NOW_MS, n=3)])
+            got = store.get(old, "a1")
+            check(got["n"] == 3 and got["triage"] == CLOSED, f"{write.__name__}: later versions go there: {got}")
+    copies: dict = {"alerts-2026.12.01": alert("a", 1, triage={"status": "new", "updated_at": 5}),
+                    "alerts-2026.12.02": alert("a", 2, triage={"status": "closed", "updated_at": 6}),
+                    "alerts-2026.12.03": alert("a", 3)}
+    check(canonical.preferred_copy(copies) == "alerts-2026.12.02", "both triaged: the one triaged last")
+    for odd in (None, "closed", {"updated_at": True}, {"updated_at": "9"}, {"updated_at": None}):
+        check(canonical.triaged_ms({"triage": odd}) == -1, f"not a triage: {odd!r}")
+
+
+def test_opensearch_prefers_the_triaged_copy():
+    """The same on the OpenSearch requests: the sort of the look-ups by id, and the placement lookup."""
+    asked: list = []
+
+    def reply(_method, _path, body=None):
+        asked.append(body)
+        hits = [{"_id": "a1", "_index": "alerts-2026.12.20", "_source": {"triage": {"updated_at": 5}}},
+                {"_id": "a1", "_index": "alerts-2026.12.23", "_source": {}},
+                {"_id": "a2", "_index": "alerts-2026.12.20", "_source": {}},
+                {"_id": "a2", "_index": "alerts-2026.12.23"}]
+        return {"hits": {"total": {"value": 4, "relation": "eq"}, "hits": hits}}
+
+    store = OpenSearchStore.__new__(OpenSearchStore)
+    store._request = reply  # type: ignore[method-assign,assignment]
+    check(store.locate_dated("alerts", ["a1", "a2"]) == {"a1": "alerts-2026.12.20", "a2": "alerts-2026.12.23"},
+          "placement: the triaged copy, else the newest")
+    check(asked[0]["_source"] == ["triage.updated_at"], f"only that field is fetched: {asked[0]['_source']}")
+    asked.clear()
+    store.find_alert("a1"), store.find_alert_versioned("a1"), store.find_alerts(["a1"])
+    check([[next(iter(s)) for s in b["sort"]] for b in asked] == [["triage.updated_at", "time"]] * 3
+          and all(s[k]["order"] == "desc" and s[k]["unmapped_type"] == "long" for b in asked for s in b["sort"] for k in s),
+          f"by id: triaged last first, then newest: {[b['sort'] for b in asked]}")
 
 
 def test_lookup_only_for_late_documents_and_never_across_tenants():

@@ -44,7 +44,7 @@ import urllib.error
 import urllib.parse
 from typing import TypedDict
 
-from canonical import CANONICAL_FINDERS, dated_base, preferred_index
+from canonical import CANONICAL_FINDERS, dated_base, preferred_copy, preferred_index
 
 from .adapter import StorageAdapter
 
@@ -575,10 +575,15 @@ class OpenSearchStore(StorageAdapter):
     # live-verified against an actual cluster by
     # storage/test_opensearch_live.py::_test_cas_conflict_on_stale_version
     # (`make test-live`).
+    # Which of several copies of one alert comes first: triaged last, then newest. A copy without
+    # triage.updated_at sorts last (OpenSearch's default for a missing value).
+    _ALERT_COPY_SORT = [{"triage.updated_at": {"order": "desc", "unmapped_type": "long"}},
+                        {"time": {"order": "desc", "unmapped_type": "long"}}]
+
     def _search_alert(self, alert_id: str) -> dict | None:
         # FIX (#12): the same _id can exist in two adjacent daily alerts-*
         # indices (a re-indexed/re-timed alert), and a size-1 search with no
-        # sort returns either one arbitrarily. Sort by time desc so the
+        # sort returns either one arbitrarily. Sorted by time desc the
         # search deterministically returns the NEWEST copy.
         # unmapped_type: a fresh daily index that hasn't taken its first
         # write yet has no mapping for `time` at all -- sorting a wildcard
@@ -586,9 +591,10 @@ class OpenSearchStore(StorageAdapter):
         # "No mapping found for [time] in order to sort on" (live-caught in
         # CI, 2026-08-27). Same idiom every other cross-index sort in this
         # codebase already uses (see find_report below, _list's sort_field).
+        # Before that, the copy an analyst triaged: after a missing shard (INTERFACE.md,
+        # "Which day") a newer copy without the triage can stand beside it.
         body = {"size": 1, "query": {"term": {"_id": alert_id}},
-                "seq_no_primary_term": True,
-                "sort": [{"time": {"order": "desc", "unmapped_type": "long"}}]}
+                "seq_no_primary_term": True, "sort": self._ALERT_COPY_SORT}
         try:
             result = self._request("POST", "/alerts-*/_search", body)
         except urllib.error.HTTPError as exc:
@@ -629,8 +635,8 @@ class OpenSearchStore(StorageAdapter):
 
         Same duplicate-_id risk `_search_alert`/FIX #12 documents (a
         re-indexed/re-timed alert can exist in two adjacent daily indices):
-        oversize the fetch and sort by time desc so, per id, the FIRST hit
-        encountered is the newest -- same "newest wins" contract as
+        oversize the fetch and sort so that, per id, the FIRST hit is the copy
+        triaged last, else the newest -- same contract as
         find_alert's single-id lookup, just deduped across one bulk result
         instead of one size-1 search per id. `tenant_id` is part of the query,
         so it filters before the size limit and the dedup."""
@@ -643,8 +649,7 @@ class OpenSearchStore(StorageAdapter):
             if tenant_id == "default":  # may be stored without the field, see _list
                 tenant = {"bool": {"should": [tenant, {"bool": {"must_not": [{"exists": {"field": "tenant_id"}}]}}]}}
             query = {"bool": {"filter": [query, tenant]}}
-        body = {"size": len(wanted) * 4, "query": query,
-                "sort": [{"time": {"order": "desc", "unmapped_type": "long"}}]}
+        body = {"size": len(wanted) * 4, "query": query, "sort": self._ALERT_COPY_SORT}
         try:
             result = self._request("POST", "/alerts-*/_search", body)
         except urllib.error.HTTPError as exc:
@@ -801,14 +806,16 @@ class OpenSearchStore(StorageAdapter):
         """One ``terms`` search on ``_id`` over ``{base}-*`` per chunk of ids. That pattern
         also matches the indices of a tenant (``events-common-*`` finds
         ``events-common-acme-...``), so only names that are ``base`` plus a day count. A chunk
-        with more copies than the page holds is split; one id alone takes what the page shows."""
+        with more copies than the page holds is split; one id alone takes what the page shows.
+        For alerts each hit also carries ``triage.updated_at``: the triaged copy counts first."""
+        source: "bool | list[str]" = ["triage.updated_at"] if base.split("-", 1)[0] == "alerts" else False
         out: dict[str, str] = {}
         wanted = list(dict.fromkeys(str(d) for d in doc_ids))
         chunks = [wanted[n:n + self.LOCATE_CHUNK] for n in range(0, len(wanted), self.LOCATE_CHUNK)]
         while chunks:
             chunk = chunks.pop(0)
             result = self._locate_search(f"{base}-", {
-                "size": len(chunk) * self.LOCATE_HITS_PER_ID, "_source": False,
+                "size": len(chunk) * self.LOCATE_HITS_PER_ID, "_source": source,
                 "track_total_hits": True, "query": {"terms": {"_id": chunk}}})
             if result is None:  # no index of this family yet
                 continue
@@ -819,13 +826,13 @@ class OpenSearchStore(StorageAdapter):
                 half = len(chunk) // 2
                 chunks += [chunk[:half], chunk[half:]]
                 continue
-            copies: dict[str, list[str]] = {}
+            copies: dict[str, dict[str, object]] = {}
             for h in hits:
                 name = h.get("_index")
                 if isinstance(h.get("_id"), str) and isinstance(name, str) and name != base \
                         and dated_base(name) == base:
-                    copies.setdefault(h["_id"], []).append(name)
-            out.update({doc_id: preferred_index(names) for doc_id, names in copies.items()})
+                    copies.setdefault(h["_id"], {})[name] = h.get("_source")
+            out.update({doc_id: preferred_copy(found) for doc_id, found in copies.items()})
         return out
 
     # HTTP statuses on which one locate search is repeated in place before the batch's

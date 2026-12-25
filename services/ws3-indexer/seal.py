@@ -12,9 +12,9 @@ checks a signature:
    message is acked before its leaf is on the bus. Exceptions, acked without a
    leaf: a document with a NaN or infinite number (it cannot be hashed; counted
    in `leaves_unhashable`, and OpenSearch rejects it anyway), and a write that
-   stored nothing (`main.NOT_WRITTEN`: an alert skipped for routing drift whose
-   stored copy differs). A benign no-op write (a create-only event that is
-   already stored, a drift skip whose stored copy is this same version) still
+   stored nothing (`main.NOT_WRITTEN`: compare-and-swap retries exhausted, or an
+   alert id found only in another tenant's index). A benign no-op write (a
+   create-only event that is already stored) still
    publishes its leaf: an earlier delivery may have written the document and
    then failed to publish. In a batch, the leaf is for the payload actually
    written: repeats of one id coalesce to one write and one leaf.

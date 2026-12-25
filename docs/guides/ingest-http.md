@@ -129,9 +129,10 @@ retries before upgrading ws1.
 already accepted (the body says how many, and carries a `note` when it applies). A shipper that resends the whole batch
 must send `X-Fengarde-Idempotency-Key`, or the accepted records are ingested twice.
 
-**A record without its own date** gets the receipt time as its date. Resent on another day (UTC), it is stored a second
-time in that day's index, even with the key: the `ingest_id` is the same, the daily index is not. A few rarer cases are
-listed in `services/ws3-indexer/INTERFACE.md`, "Which day".
+**A record that gets the receipt time as its date**, resent on another day (UTC), is stored a second time in that day's
+index, even with the key: the `ingest_id` is the same, the daily index is not. This happens to a record without a date of
+its own, and to every record of these sources, because their parsers do not use the date in the line: OpenSSH, Cisco ASA,
+RuggedCom, Siemens, CEF, dnsmasq. A few rarer cases are listed in `services/ws3-indexer/INTERFACE.md`, "Which day".
 
 **Importing old logs.** A record keeps the date its sender gave it, and a search finds it by that date. It is
 stored in the daily index of that date only if the date is at most 7 days old when the record arrives; older ones go

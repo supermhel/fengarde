@@ -98,7 +98,10 @@ OpenSearch refuses new ones for everybody.
   `canonical.place` / `place_many` ask the store whether the id is already in an index of the same tenant and
   family (`StorageAdapter.locate_dated`, one `terms` search per 500 ids) and write there. Copies in one batch
   go to one index, and a memory cache (300 s) covers the time until a search sees a new document. A later
-  version of an alert with another date now updates the stored one instead of being skipped. An event further
+  version of an alert with another date now updates the stored one instead of being skipped. If the write finds
+  the alert under another day than the lookup did (a missing shard came back in between), it updates it there,
+  and the memory cache is corrected. Of several copies of one alert the one an analyst triaged last counts
+  (`triage.updated_at`), else the newest: for this lookup and for `find_alert` / `find_alerts`. An event further
   inside the window costs no lookup. The 6 hours are a judgement, not a measurement: they cover a sender that
   retries through an outage of a few hours, and stay below 10 hours, from where a device with a wrong time zone
   (up to 14 hours ahead) would cost a lookup for every log.
@@ -111,7 +114,8 @@ OpenSearch refuses new ones for everybody.
   starts a new wait: each outage gets its own, and with a shard lost for good an alert that follows a quiet spell
   is stored about 2 minutes late. The waiting uses up none of the message's redeliveries: to the runner it is
   "no answer in time" (see "When OpenSearch does not take a message" below).
-- **The rule drops and rewrites nothing.** `time` stays the sender's date, and `siem.received_ms` and
+- **The rule rewrites nothing and drops only a `time` that is not a number** (text, NaN, infinity: a breach of the
+  event contract; WS-3 cannot route such a document). `time` stays the sender's date, and `siem.received_ms` and
   `siem.clock_skew_ms` stand beside it. All reads search `events-*`, `alerts-*` and so on and filter on `time`,
   so a search finds a late event under its own date, not under the day it arrived. Only a tool that picks
   one daily index by name must know the rule. Sealed hashes cover the document, not the index name.
@@ -131,13 +135,16 @@ OpenSearch refuses new ones for everybody.
   hash, and shift WS-4's windows and time-of-day rules, incident ordering and every evaluation set with fixed
   dates. The index name is storage only.
 - **Still possible as two documents** (the price of closing the first five would be to look up every event, as for alerts):
-  - a record with no date of its own (its `time` is then the receipt time) that its sender repeats on another
-    day, for example a retry across midnight UTC. Not new: the index always followed `time`;
+  - a record whose `time` is the receipt time and that its sender repeats on another day, for example a retry
+    across midnight UTC. That is a record with no date of its own, and also every record of a source whose parser
+    does not use the date in the line. Not new: the index always followed `time`.
+    Sources that do not use it: OpenSSH (`linux_ssh`), Cisco ASA (`cisco_asa`), RuggedCom (`ruggedcom_ros`),
+    Siemens (`siemens_netsyslog`), CEF (`cef`), dnsmasq (`dns_query`);
   - an event dated more than 1 day ahead that is repeated more than 6 hours later, when its date is inside
     the window (without a receipt time, a redelivery from the bus is enough);
   - a late event repeated after `WS3_INDEX_PAST_DAYS` was raised so far that its date is now inside;
-  - an event whose first copy failed to be written, while a repeat received more than 6 hours later, and by
-    then outside the window, was stored first;
+  - an event received inside the window and again more than 6 hours later outside it, when the later copy is
+    stored first, for example because the first one failed and came back by a dead-letter replay;
   - an event received inside the window and again more than 6 hours later outside it, when both copies are
     handled within OpenSearch's refresh delay (1 s by default) but in different batches, for example while WS-3
     works through the backlog after an outage;
@@ -146,6 +153,21 @@ OpenSearch refuses new ones for everybody.
   - a record on a shard that OpenSearch leaves out of its answers for more than 2 minutes, all the time or now
     and then (above). Without batch writes (`WS3_BULK=0`), lookups for incidents, graphs and entities do not
     notice a missing shard at all.
+- **What a missing shard means for a triaged alert.** If a new version of an alert arrives while the shard with the
+  stored one has been missing for more than 2 minutes, WS-3 stores it as a new alert, **without the triage**: an
+  alert that an analyst closed is open again. The old copy keeps status and note.
+  - While the shard is missing, every reader sees only the new copy.
+  - When it is back, the triage API, reports and evidence packages, which look an alert up by its id, use the
+    triaged copy again. Later versions go there too, after at most 300 s (memory cache). If both copies were
+    triaged, the one triaged last counts, and the other's note stays in its own copy only.
+  - **Lists still show both copies** (`GET /alerts`, the console feed, dashboards), the second as `new`. Changing
+    its status in the console does not help: that changes the triaged copy. The second one can hold the newer
+    version of the alert until the next version arrives.
+  - What to do: after the warning "answers without some shards", bring the shard back (`GET _cat/shards`), then list
+    the ids stored twice: `POST alerts-*/_search` with
+    `{"size":0,"aggs":{"twice":{"terms":{"field":"alert_id","min_doc_count":2,"size":1000}}}}`. For each, compare the
+    copies and, if you do not need the one without `triage.updated_at`, delete that document by its index and id.
+    WS-3 deletes nothing itself. If the shard is lost for good, the triage on it is lost too, unless a snapshot has it.
 
 Tests: `test_index_window.py` (memory store and the OpenSearch request), `test_store_outage.py` (a missing shard through
 the real worker); `storage/test_opensearch_live.py` has a check for the lookup on a real cluster. Run once on a real
@@ -162,9 +184,9 @@ only: before the evidence route calls a block `sealed` (see "What WS-3 checks it
   - **Order:** the write, then the leaf, then the ack. A failed write publishes nothing; a failed publish
     leaves the message unacked, and its redelivery rewrites the document (idempotent on `siem.ingest_id` /
     `alert_id`) and publishes the same leaf again (WS-10 dedupes on the leaf hash). A benign no-op (a
-    create-only 409, an alert skipped for routing drift whose stored copy is this same version) still
+    create-only 409) still
     publishes, because an earlier delivery may have written and then failed to publish. A write that stored
-    nothing (`main.NOT_WRITTEN`: a drift skip whose stored copy differs, CAS retries exhausted outside the
+    nothing (`main.NOT_WRITTEN`: an alert id found only in another tenant's index, CAS retries exhausted outside the
     daemon's strict mode) is acked as before, without a leaf. In a batch, repeats of one id coalesce to one
     write and get one leaf, for the payload written (the last for an upsert, the first for create-only);
     the first failed publish leaves that message and every later one in the batch unacked. So no stored

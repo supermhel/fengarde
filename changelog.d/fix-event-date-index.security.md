@@ -6,18 +6,26 @@
   under its own date as before.
 - WS-3: a redelivery days later stays one document, and so does a late record that its sender repeats under the same
   idempotency key, also when the repeats lie on two sides of the 7-day line or of midnight. Exceptions are listed in
-  `services/ws3-indexer/INTERFACE.md`, "Which day"; the one to expect, a record without its own date resent on another
-  day, is not new and is now documented in `docs/guides/ingest-http.md`.
+  `services/ws3-indexer/INTERFACE.md`, "Which day"; the one to expect, a record that gets its receipt time as
+  its date (no date of its own, or a source such as OpenSSH or Cisco ASA whose parser does not use it) resent on another day,
+  is not new and is now documented in `docs/guides/ingest-http.md`.
 - WS-3: an incident whose `first_seen` moves to an earlier day, and an alert whose later version carries another day, are
   now updated where they are. Before, the incident was stored twice, and the alert was stored twice or not updated.
 - WS-3: when OpenSearch answers a lookup without some of its shards, the message now waits for a complete answer instead of
   being stored as new. When such answers have kept coming for 2 minutes, WS-3 logs a warning and goes on with them, so a
   lost shard does not stop alerts. The wait uses up none of the message's redeliveries.
+  **What you can lose then:** a new version of an alert on the missing shard is stored as a new alert without its triage,
+  so an alert that an analyst closed is open again while the shard is away. The old copy keeps the triage. When the shard is
+  back, look-ups by id and later versions use the triaged copy again, but lists show both, the second as `new`, until you
+  delete it. How to find and remove such copies: `services/ws3-indexer/INTERFACE.md`, "What a missing shard means for a
+  triaged alert".
+- WS-3: an alert found under another day than expected is now updated there. Before, the new version was skipped with
+  only a warning, and for up to 5 minutes so was every later one.
 - New setting `WS3_INDEX_PAST_DAYS` (default 7, 1 to 400) on `ws3-indexer`. **Importing old logs:** with the default they all
   go into the index of the day they arrive; raise the setting for the import if you want one index per day. Do not raise it
   for bank events: `events-bank-*` indices become read-only after 30 days and refuse them. Existing indices are not changed.
 - WS-3 no longer drops an event because its `time` is a number no calendar can name: it goes to the index of the day it
-  arrived. OpenSearch can still reject a number outside its own date range.
+  arrived. A `time` that is not a number (text, NaN, infinity) is still dropped. OpenSearch can still reject a number outside its own date range.
 - Proven by `services/ws3-indexer/test_index_window.py` (in-memory store and the OpenSearch request),
   `services/ws3-indexer/test_store_outage.py` (the wait uses up no redelivery) and one run on a real OpenSearch 2.13 with
   one node: `docs/reports/index-window-2026-12-25-cloud.md`.
