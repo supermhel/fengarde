@@ -73,8 +73,8 @@ def main() -> int:
     if FAILS:
         print("[FAIL] build_keyed_fixtures:", *FAILS, sep="\n  - ")
         return 1
-    print(f"[OK] build_keyed_fixtures: {len(linked)} incidents with {n_links} process_tree and same_process links, every link keyed and "
-          f"asserted (never causal), fixture current")
+    print(f"[OK] build_keyed_fixtures: {len(linked)} incidents with {n_links} process_tree and same_process links, "
+          f"every link keyed and asserted (never causal), fixture current")
     return 0
 
 
