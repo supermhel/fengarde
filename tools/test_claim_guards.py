@@ -162,7 +162,7 @@ def static_demo_bundle_labels_recorded_data():
 # classified here; a section on server hardware means the README's "not yet on server hardware" (row intro-limits)
 # has to change in the same PR.
 LOADTEST_HOSTS = {1: "laptop", 2: "laptop", 3: "laptop", 4: "laptop", 5: "laptop", 6: "laptop", 7: "laptop",
-                  8: "ci-runner", 9: "laptop", 10: "cloud-vm"}
+                  8: "ci-runner", 9: "laptop", 10: "cloud-vm", 11: "cloud-vm"}
 
 
 @case
@@ -179,8 +179,9 @@ def loadtest_sections_are_not_server_hardware():
     assert "Intel Core i5-8365U" in text.split("## 1.")[0], "the Machine table no longer names the laptop"
     sec8 = text.split("## 8.")[1].split("\n## ")[0]
     assert "GitHub-hosted" in sec8, "section 8 no longer says it ran on a GitHub-hosted runner"
-    sec10 = " ".join(text.split("## 10.")[1].split("\n## ")[0].split())
-    assert "shared cloud virtual machine, not a server" in sec10, "section 10 no longer says it ran on a shared cloud VM"
+    for n in (10, 11):
+        sec = " ".join(text.split(f"## {n}.")[1].split("\n## ")[0].split())
+        assert "shared cloud virtual machine, not a server" in sec, f"section {n} no longer says it ran on a shared cloud VM"
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "not yet on server hardware" in re.sub(r"\s+", " ", readme), "README dropped 'not yet on server hardware'"
 
