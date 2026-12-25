@@ -48,7 +48,7 @@ Aktive Verbindungen
   TCP    [::]:9200              [::]:0                 ABHXREN
   TCP    0.0.0.0:135            0.0.0.0:0              ABHXREN
   TCP    127.0.0.1:50000        127.0.0.1:6379         HERGESTELLT
-  UDP    0.0.0.0:5514           *:*
+  UDP    0.0.0.0:5514           *:*                                    X
 """.replace("\n", "\r\n").encode("ascii").replace(b"X", b"\x99")
 LINUX = b"""Active Internet connections (servers and established)
 Proto Recv-Q Send-Q Local Address           Foreign Address         State
@@ -62,6 +62,13 @@ Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)
 tcp4       0      0  127.0.0.1.9200         *.*                    LISTEN
 tcp4       0      0  127.0.0.1.50000        127.0.0.1.6379         ESTABLISHED
 udp4       0      0  *.5514                 *.*
+"""
+# other ports that contain 9200 or 5514: free
+NEIGHBOURS = b"""Proto Recv-Q Send-Q Local Address           Foreign Address         State
+tcp        0      0 0.0.0.0:19200           0.0.0.0:*               LISTEN
+tcp        0      0 0.0.0.0:92001           0.0.0.0:*               LISTEN
+udp        0      0 0.0.0.0:15514           0.0.0.0:*
+udp        0      0 0.0.0.0:55141           0.0.0.0:*
 """
 SS_TCP = b"""State  Recv-Q Send-Q Local Address:Port Peer Address:Port
 LISTEN 0      4096       127.0.0.1:9200      0.0.0.0:*
@@ -99,6 +106,9 @@ def run(tools: dict, docker: str = DOCKER_UP) -> "tuple[int, str, dict]":
                       f'*) "{CAT}" "{here}/{name}.tcp" ;; esac\nexit {code}')
         env = dict(os.environ, PATH=d)
         env.pop("REDIS_PASSWORD", None)
+        # a UTF-8 locale, as in a user's shell: only there does grep trip over a translated netstat
+        env.pop("LC_ALL", None)
+        env["LANG"] = "C.UTF-8"
         p = subprocess.run([SH, SCRIPT], env=env, capture_output=True, encoding="utf-8",
                            errors="replace", timeout=120)
         calls = {}
@@ -135,11 +145,15 @@ for label, data in (("netstat/Windows", WINDOWS), ("netstat/German Windows", GER
 busy("ss", {"ss": (SS_TCP, SS_UDP, 0)}, 2)
 busy("lsof", {"lsof": (LSOF_TCP, LSOF_UDP, 0)}, 2)
 
+rc, out, _ = run({"netstat": (NEIGHBOURS, NEIGHBOURS, 0)})
+check("19200, 92001, 15514 and 55141 are not 9200 or 5514", rc == 0 and "already in use" not in out, out)
+
 rc, out, _ = run({"lsof": (b"", b"", 1)})
 check("lsof with nothing listening passes", rc == 0 and "could not be checked" not in out, out)
 
 for label, tools in (("netstat fails", {"netstat": (WINDOWS, WINDOWS, 1)}),
                      ("netstat prints nothing", {"netstat": (b"", b"", 0)}),
+                     ("netstat prints no socket list", {"netstat": (b"The service is not available.\n",) * 2 + (0,)}),
                      ("ss fails", {"ss": (b"", b"", 1)}),
                      ("lsof fails", {"lsof": (b"lsof: cannot read\n", b"lsof: cannot read\n", 1)}),
                      ("lsof prints another list", {"lsof": (b"1 /sbin/init /dev/null\n",) * 2 + (0,)})):

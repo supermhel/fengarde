@@ -175,7 +175,8 @@ else
         else
           sockets="$(printf '%s\n' "$netstat_out" | LC_ALL=C grep -iE "$LISTENING")"
         fi
-        [ "$netstat_rc" -eq 0 ] && [ -n "$netstat_out" ]
+        # every netstat heads its socket list with a "Proto" line, in any language
+        [ "$netstat_rc" -eq 0 ] && printf '%s\n' "$netstat_out" | LC_ALL=C grep -q '^[[:space:]]*Proto[[:space:]]'
         ;;
     esac
   }
