@@ -38,12 +38,11 @@ ADR-012 (network_flow): ``flow_id`` of every mapped record kind (alert, flow, dn
 """
 from __future__ import annotations
 
-import time
 from typing import Optional
 
 from .base import Parser, SEV_HIGH, SEV_INFO, SEV_LOW, SEV_MEDIUM
 from .dns_query import parent_domain
-from .timeutil import to_epoch_ms
+from .timeutil import receipt_ms, to_epoch_ms
 from ._netjson import (drop_none, endpoint, envelope_meta, integer, load_record, sector, stamp_flow_key, strings,
                        text)
 
@@ -213,5 +212,4 @@ class SuricataEveParser(Parser):
         end = to_epoch_ms(_d(rec.get("flow")).get("end")) if closing else None
         if end is not None and end > _MAX_TIME_MS:  # to_epoch_ms reads a huge float as FILETIME: not a time
             end = None
-        return (end or to_epoch_ms(rec.get("timestamp")) or to_epoch_ms(meta.get("received_at"))
-                or int(time.time() * 1000))
+        return (end or to_epoch_ms(rec.get("timestamp")) or receipt_ms(meta))

@@ -20,11 +20,10 @@ contracts/rules/cloud_root_console_login.yml (root login, no MFA).
 """
 from __future__ import annotations
 
-import time
 from typing import Optional
 
 from .base import Parser, SEV_BY_CATEGORY, SEV_HIGH, SEV_INFO, status_from_outcome
-from .timeutil import to_epoch_ms
+from .timeutil import receipt_ms, to_epoch_ms
 from shared.ocsf import valid_ip, safe_str
 
 _CLASS_AUTH = 3002
@@ -116,7 +115,6 @@ class CloudTrailParser(Parser):
         ts = rec.get("eventTime")
         if isinstance(ts, str) and ts:
             parsed = to_epoch_ms(ts)
-            if parsed is not None:
+            if parsed:
                 return parsed
-        parsed = to_epoch_ms(meta.get("received_at"))
-        return parsed if parsed is not None else int(time.time() * 1000)
+        return receipt_ms(meta)

@@ -21,12 +21,11 @@ extension keys they populate), not a full per-vendor CEF dictionary.
 """
 from __future__ import annotations
 
-import time
 from typing import Optional
 
 from .base import Parser, SEV_HIGH, SEV_INFO, status_from_outcome
 from .generic_syslog import _unwrap_syslog_message
-from .timeutil import to_epoch_ms
+from .timeutil import receipt_ms
 from shared.ocsf import valid_ip, valid_port
 
 _CLASS_AUTH = 3002
@@ -122,8 +121,7 @@ class CefParser(Parser):
     @staticmethod
     def _time_ms(meta: dict) -> int:
         # FIX 15: route through to_epoch_ms (FILETIME / ISO / epoch handling).
-        parsed = to_epoch_ms(meta.get("received_at"))
-        return parsed if parsed is not None else int(time.time() * 1000)
+        return receipt_ms(meta)
 
 
 def _as_int(v) -> Optional[int]:

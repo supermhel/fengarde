@@ -97,13 +97,12 @@ or this repo's own EVTX/Splunk-XML extractor produces), e.g.::
 from __future__ import annotations
 
 import json
-import time
 from typing import Optional
 
 from .base import Parser, SEV_INFO, SEV_MEDIUM
 from shared.ocsf import valid_ip, safe_str
 from shared.causal_keys import canon_guid
-from .timeutil import to_epoch_ms
+from .timeutil import receipt_ms, to_epoch_ms
 from .proc_launch import launch_info
 
 _CLS_PROC = 1002    # Kernel / Process
@@ -194,7 +193,7 @@ class SysmonParser(Parser):
             return None
         class_uid, activity_id, severity_id, verb = mapping
 
-        time_ms = to_epoch_ms(rec.get("TimeCreated")) or self._epoch_ms(meta.get("received_at"))
+        time_ms = to_epoch_ms(rec.get("TimeCreated")) or receipt_ms(meta)
         host = safe_str(rec.get("Computer"))
         user = safe_str(rec.get("User"))
         image = safe_str(rec.get("Image"))
@@ -222,7 +221,7 @@ class SysmonParser(Parser):
             severity_id=severity_id,
             time_ms=time_ms,
             ingest_id=meta.get("ingest_id"),
-            logged_time=self._epoch_ms(meta.get("received_at")) if meta.get("received_at") else None,
+            logged_time=to_epoch_ms(meta.get("received_at")),
             status="Success",
             message=message,
             meta=meta,
@@ -332,10 +331,6 @@ class SysmonParser(Parser):
             if isinstance(k, str) and k.lower() == low:
                 return v
         return None
-
-    @staticmethod
-    def _epoch_ms(value) -> int:
-        return to_epoch_ms(value) or int(time.time() * 1000)
 
     @staticmethod
     def _parse_pid(value) -> Optional[int]:

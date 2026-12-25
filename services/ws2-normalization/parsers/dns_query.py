@@ -21,12 +21,11 @@ needed and common_dns_exfil.yml can group/distinct-count on it directly.
 from __future__ import annotations
 
 import re
-import time
 from typing import Optional
 
 from .base import Parser, SEV_INFO
 from .origin import strip_line_end
-from .timeutil import to_epoch_ms
+from .timeutil import receipt_ms
 from shared.ocsf import valid_ip
 
 _CLASS = 4002  # DNS / HTTP Activity
@@ -175,5 +174,4 @@ class DnsQueryParser(Parser):
     @staticmethod
     def _time_ms(meta: dict) -> int:
         # FIX 15: route through to_epoch_ms (FILETIME / ISO / epoch handling).
-        parsed = to_epoch_ms(meta.get("received_at"))
-        return parsed if parsed is not None else int(time.time() * 1000)
+        return receipt_ms(meta)

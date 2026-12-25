@@ -27,11 +27,10 @@ read as data, length-capped, never evaluated.
 from __future__ import annotations
 
 import json
-import time
 from typing import Iterable, Optional
 
 from .base import Parser, SEV_BY_CATEGORY, SEV_HIGH, SEV_INFO
-from .timeutil import to_epoch_ms
+from .timeutil import receipt_ms, to_epoch_ms
 from shared.ocsf import valid_ip, safe_str
 
 _CLASS_AUTH = 3002
@@ -191,8 +190,5 @@ class M365AuditParser(Parser):
 
     @staticmethod
     def _time_ms(rec: dict, meta: dict) -> int:
-        for value in (rec.get("CreationTime"), meta.get("received_at")):
-            parsed = to_epoch_ms(value)
-            if parsed is not None:
-                return parsed
-        return int(time.time() * 1000)
+        parsed = to_epoch_ms(rec.get("CreationTime"))
+        return parsed or receipt_ms(meta)

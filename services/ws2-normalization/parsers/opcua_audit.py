@@ -36,11 +36,10 @@ Raw bus payload ``raw`` is one JSON audit-log record, e.g.::
 from __future__ import annotations
 
 import json
-import time
 from typing import Optional
 
 from .base import Parser, SEV_HIGH, SEV_INFO, SEV_MEDIUM, status_from_outcome
-from .timeutil import to_epoch_ms
+from .timeutil import receipt_ms, to_epoch_ms
 from shared.ocsf import valid_ip, safe_str
 
 _CLASS_AUTH = 3002       # Authentication
@@ -170,8 +169,7 @@ class OpcUaAuditParser(Parser):
     def _time_ms(rec: dict, meta: dict) -> int:
         return (to_epoch_ms(rec.get("time"))
                 or to_epoch_ms(rec.get("timestamp"))
-                or to_epoch_ms(meta.get("received_at"))
-                or int(time.time() * 1000))
+                or receipt_ms(meta))
 
     @staticmethod
     def _logged_time(rec: dict, meta: dict) -> Optional[int]:

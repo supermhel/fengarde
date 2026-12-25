@@ -99,20 +99,19 @@ with no device and no relay.
 
 Device identity: the syslog header's HOSTNAME (or ``meta.host``) is written to ``unmapped.siemens.device`` (the same key the
 siemens_netsyslog parser writes, with ``family = "ruggedcom_ros"``) and to ``dst_endpoint`` (the device is the
-target of the logon). Event time is ``meta.received_at`` when present,
-else now: RFC 3164 timestamps carry no year, the ROS date format is not documented, and an RFC 5424 timestamp is
+target of the logon). Event time is ``meta.received_at``:
+RFC 3164 timestamps carry no year, the ROS date format is not documented, and an RFC 5424 timestamp is
 not used (as in linux_ssh).
 """
 from __future__ import annotations
 
 import ipaddress
 import re
-import time
 from typing import Optional
 
 from .base import Parser, SEV_HIGH, SEV_INFO, SEV_MEDIUM, device_object
 from .rfc5424 import read_header
-from .timeutil import to_epoch_ms
+from .timeutil import receipt_ms, to_epoch_ms
 from shared.ip_utils import canonical_mac
 from shared.ocsf import valid_ip
 
@@ -419,5 +418,4 @@ def _message(hit: dict, user: Optional[str], src_ip: Optional[str], host: Option
 
 
 def _time_ms(meta: dict) -> int:
-    parsed = to_epoch_ms(meta.get("received_at"))
-    return parsed if parsed is not None else int(time.time() * 1000)
+    return receipt_ms(meta)

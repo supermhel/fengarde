@@ -238,9 +238,9 @@ class TestParsers(unittest.TestCase):
             ev = normalize(line("x", app="sudo", ts=sent))
             self.assertEqual((ev["time"], ev["unmapped"]["syslog"]["timestamp"]), (received, sent))
             self.assertEqual(ev["siem"]["clock_skew_ms"], read_header(line(ts=sent)).time_ms - received)
-        before = int(time.time() * 1000)
+        # no receipt time (never from ws1): the header has the full date, so that is the event time
         ev = normalize(line("x", app="sudo", ts="1985-04-12T00:00:00Z"), meta={})
-        self.assertGreaterEqual(ev["time"], before)
+        self.assertEqual(ev["time"], read_header(line(ts="1985-04-12T00:00:00Z")).time_ms)
         self.assertNotIn("clock_skew_ms", ev["siem"])  # no receipt time: not measurable
 
     def test_pid_length(self):

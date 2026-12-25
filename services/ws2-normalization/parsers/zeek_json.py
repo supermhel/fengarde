@@ -41,12 +41,11 @@ is kept in ``unmapped.community_id`` only; Zeek ``uid`` and Suricata ``flow_id``
 from __future__ import annotations
 
 import re
-import time
 from typing import Optional
 
 from .base import Parser, SEV_INFO, SEV_LOW
 from .dns_query import parent_domain
-from .timeutil import to_epoch_ms
+from .timeutil import receipt_ms, to_epoch_ms
 from ._netjson import (drop_none, endpoint, envelope_meta, integer, load_record, number, sector, stamp_flow_key,
                        strings, text)
 
@@ -194,7 +193,7 @@ class ZeekJsonParser(Parser):
         d = number(rec.get("duration")) if closing else None
         if start and d is not None and 0 <= d <= _MAX_DURATION_S:  # a hostile 1e300 duration keeps the start time
             start += int(d * 1000)
-        return start or to_epoch_ms(meta.get("received_at")) or int(time.time() * 1000)
+        return start or receipt_ms(meta)
 
 
 def _bool(v) -> Optional[bool]:

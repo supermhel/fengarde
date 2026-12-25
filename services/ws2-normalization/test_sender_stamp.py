@@ -66,7 +66,8 @@ def main():
     ev = run({"received_at": 1700000000, "ingest_id": "s4"})
     check("sender" not in ev["siem"], "meta without shipper_ip/source: siem.sender absent")
 
-    raw = {"source_type": "linux_ssh", "raw": LINE}
+    # a line with a full date of its own: without one, a record without meta has no time and gives no event
+    raw = {"source_type": "generic_syslog", "raw": "<86>1 2023-11-14T22:13:20Z web01 sudo 812 - - alice : USER=root"}
     ev, errors = ws2.normalize_one(raw)
     check(ev is not None and "sender" not in ev["siem"], "no meta at all: siem.sender absent")
 

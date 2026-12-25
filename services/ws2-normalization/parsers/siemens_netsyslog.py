@@ -80,17 +80,16 @@ authentication / account events also to ``dst_endpoint`` (the device is the targ
 SCALANCE-family rule pack groups on ``unmapped.siemens.device``; a line with no hostname cannot be attributed
 to a device and is not counted by it (``common_bruteforce`` still sees failures that carry a source IP).
 
-Event time is ``meta.received_at`` when present, else now: RFC 3164 timestamps carry no year (same choice
+Event time is ``meta.received_at``: RFC 3164 timestamps carry no year (same choice
 as the Linux SSH and Cisco ASA parsers).
 """
 from __future__ import annotations
 
 import re
-import time
 from typing import Optional
 
 from .base import Parser, SEV_HIGH, SEV_INFO, SEV_LOW, SEV_MEDIUM, device_object
-from .timeutil import to_epoch_ms
+from .timeutil import receipt_ms, to_epoch_ms
 from shared.ocsf import valid_ip, valid_port
 
 _AUTH = 3002
@@ -470,8 +469,7 @@ def _message(hit: dict, src_ip: Optional[str], host: Optional[str]) -> str:
 
 
 def _time_ms(meta: dict) -> int:
-    parsed = to_epoch_ms(meta.get("received_at"))
-    return parsed if parsed is not None else int(time.time() * 1000)
+    return receipt_ms(meta)
 
 
 def _as_int(v) -> Optional[int]:

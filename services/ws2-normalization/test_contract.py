@@ -254,7 +254,7 @@ def run_ruggedcom_ros():
         if line.startswith(_ROS_HDR):
             check(ev["unmapped"]["siemens"].get("device") == "rsg-cell2", f"ruggedcom_ros: device lost for {line!r}")
     for line, act, event in _ROS_PORT:
-        ev, errs = ws2.normalize_one({"source_type": "generic_syslog", "raw": line, "meta": {}})
+        ev, errs = ws2.normalize_one({"source_type": "generic_syslog", "raw": line, "meta": {"received_at": 1750000700000}})
         check(not errs and ev is not None and validate(ev) == [], f"ruggedcom_ros: {line!r} rejected: {errs}")
         if ev is None:
             continue
@@ -263,7 +263,7 @@ def run_ruggedcom_ros():
         check(ev.get("src_endpoint") == {"mac": "00:0A:DC:12:30:00"} and "actor" not in ev,
               f"ruggedcom_ros: MAC only, no account, for {line!r}: {ev.get('src_endpoint')} {ev.get('actor')}")
     for source, line, cls, act in _SIEMENS_STATE:
-        ev, errs = ws2.normalize_one({"source_type": "generic_syslog", "raw": line, "meta": {}})
+        ev, errs = ws2.normalize_one({"source_type": "generic_syslog", "raw": line, "meta": {"received_at": 1750000700000}})
         check(not errs and ev is not None and validate(ev) == [], f"{source}: {line!r} rejected: {errs}")
         if ev is not None:
             check((ev["siem"]["source_type"], ev["class_uid"], ev["activity_id"]) == (source, cls, act),
@@ -273,11 +273,11 @@ def run_ruggedcom_ros():
         check(ev is None, f"ruggedcom_ros: must return None for {line[:90]!r}, got {ev and ev['type_uid']}")
     # Through the real WS-2 path from the label the ws1 syslog listener stamps: a documented ROS line is routed to
     # ruggedcom_ros; a look-alike that does not fully parse stays generic_syslog.
-    ev, errs = ws2.normalize_one({"source_type": "generic_syslog", "raw": _ROS_MAPPED[4][0], "meta": {}})
+    ev, errs = ws2.normalize_one({"source_type": "generic_syslog", "raw": _ROS_MAPPED[4][0], "meta": {"received_at": 1750000700000}})
     check(not errs and ev is not None and ev["siem"]["source_type"] == "ruggedcom_ros",
           f"ruggedcom_ros: generic_syslog line not routed: {errs} {ev and ev['siem']['source_type']}")
     look_alike = _ROS_HDR + "app[12]: Failed SSH user 'mallory' login attempt from the jump host"
-    ev, errs = ws2.normalize_one({"source_type": "generic_syslog", "raw": look_alike, "meta": {}})
+    ev, errs = ws2.normalize_one({"source_type": "generic_syslog", "raw": look_alike, "meta": {"received_at": 1750000700000}})
     check(ev is not None and ev["siem"]["source_type"] == "generic_syslog",
           f"ruggedcom_ros: look-alike claimed: {ev and ev['siem']['source_type']}")
 

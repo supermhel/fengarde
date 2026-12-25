@@ -72,6 +72,23 @@ Not covered by envelope v1 (left to M4): per-tenant OpenSearch data streams/ILM,
 per-tenant rule enablement — `siem.tenant` being populated is the prerequisite,
 not the isolation itself.
 
+## Event time comes from the record
+
+`time` never depends on when WS-2 parses a record: the same record gives the same event, also a year later. WS-2 takes,
+in this order:
+
+1. the record's own time, when its parser reads one and it can be read. An RFC 3164 date has no year: it gets the year
+   that fits `meta.received_at`, so a line from 31 December that arrives on 1 January keeps the old year.
+2. `meta.received_at`: for a date that does not exist (30 February, hour 29), for a time that cannot be read, and always
+   for `linux_ssh`, `cisco_asa`, `cef`, `dns_query`, `siemens_netsyslog` and `ruggedcom_ros`, which do not read the
+   date in the line.
+3. Neither: **no event**. The record goes to `raw.events.deadletter` with the error `no usable time: neither the record
+   nor meta.received_at has one`, each time it is delivered.
+
+So every producer of `raw.events` stamps `meta.received_at` (epoch seconds or milliseconds) or sends a time in the
+record itself. WS-1 always stamps it; WS-6's `inventory_diff` carries `seen_at`. A parser, a plugin's too, returns
+`time` 0 when it finds none; WS-2 then applies 2 and 3. An event with `time` 0 is never published.
+
 ## Enrichment on `normalized.events` (A5, additive)
 
 WS-2 adds optional OCSF-additive fields to events post-normalize (offline, local

@@ -72,7 +72,7 @@ Now edit `acme_firewall.py`. The key pieces of a parser are:
                  class_uid=4001,          # e.g. Network Activity; pick the right OCSF class
                  activity_id=6,           # per contracts/ocsf-classes.md
                  severity_id=SEV_HIGH,
-                 time_ms=...,             # event time in epoch ms
+                 time_ms=to_epoch_ms(...) or receipt_ms(meta),   # both from .timeutil; never the current time
                  meta=meta,               # the raw pre-parser log record (source_type + raw + extras)
                  ingest_id=meta.get("ingest_id"),
                  sector="common",         # bank | datacenter | common -- feeds siem.sector for rules

@@ -105,17 +105,27 @@ def test_fast_probe() -> None:
     _check("A2 NEGATIVE control: the same leaky probe fails the A/B/A state-leak check",
            not ps.state_leak_check(sd, SEED, ps.FastProbe(strict_clock=False, reset_counter=False)))
 
-    # wall-clock honesty
+    # wall-clock honesty. No shipped parser reads the clock, so one that does is put in place of the real one.
+    import time as _t
     p = ps.FastProbe(strict_clock=True)
     undated = ("mcp_agent", {"tool": "read_file", "arguments": {}}, {})
+    _check("A3 a record without any time gives no event, whatever the clock says",
+           p.normalized([undated]) == [] and p.stats["wall_clock_events"] == 0 and p.stats["dead_lettered"] == 1,
+           str(p.stats))
+    import parsers  # the ws2 registry the probe normalises with (FastProbe put it on sys.path)
+    clocked = parsers.get_parser("mcp_agent")
+    clocked._time_ms = lambda rec, meta: int(_t.time() * 1000)
     try:
-        p.normalized([undated])
-        refused = False
-    except ps.WallClockDerivedTime:
-        refused = True
+        try:
+            ps.FastProbe(strict_clock=True).normalized([undated])
+            refused = False
+        except ps.WallClockDerivedTime:
+            refused = True
+        lax = ps.FastProbe(strict_clock=False)
+        lax.normalized([undated])
+    finally:
+        del clocked._time_ms
     _check("A3 strict FastProbe REFUSES an event whose time comes from the wall clock", refused)
-    lax = ps.FastProbe(strict_clock=False)
-    lax.normalized([undated])
     _check("A3 a wall-clock event is never cached", len(lax._cache) == 0 and lax.stats["wall_clock_events"] == 1)
     dated = ("mcp_agent", {"ts": 1751500000000, "tool": "read_file", "session_id": "s", "arguments": {}},
              {"received_at": 1751500000000})
@@ -124,7 +134,6 @@ def test_fast_probe() -> None:
     _check("A3 a dated event IS cached and reused", p.stats["cache_hits"] >= 1 and len(p._cache) >= 1)
 
     # determinism does not depend on the wall clock
-    import time as _t
     pl = sd.build(SEED)[0]
     pairs = ps.payloads_to_pairs(pl)
     a = ps.FastProbe(strict_clock=True).detect(pairs)

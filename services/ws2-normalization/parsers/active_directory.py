@@ -16,11 +16,10 @@ Raw bus payload ``raw`` is the parsed winevent record as a dict, e.g.::
 from __future__ import annotations
 
 import json
-import time
 from typing import Optional
 
 from .base import Parser, SEV_HIGH, SEV_INFO
-from .timeutil import to_epoch_ms
+from .timeutil import receipt_ms, to_epoch_ms
 from shared.ocsf import valid_ip, valid_mac, safe_str
 from shared.causal_keys import canon_logon_id
 
@@ -227,10 +226,9 @@ class ActiveDirectoryParser(Parser):
     def _time_ms(rec: dict, meta: dict) -> int:
         # TimeCreated may be epoch s/ms, an ISO-8601 string, or a Windows FILETIME
         # -- to_epoch_ms handles all three (the old int-only check turned an ISO
-        # string into now() and a FILETIME into a year-33000 timestamp).
+        # string into the current time and a FILETIME into a year-33000 timestamp).
         return (to_epoch_ms(rec.get("TimeCreated"))
-                or to_epoch_ms(meta.get("received_at"))
-                or int(time.time() * 1000))
+                or receipt_ms(meta))
 
     @staticmethod
     def _logged_time(rec: dict, meta: dict) -> Optional[int]:

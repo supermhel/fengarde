@@ -1,8 +1,8 @@
 """Event time of a record that does not say it in full: an RFC 3164 line has no year, some records have no readable time.
 
 The year is that of the time of receipt (``meta.received_at``), except at the turn of the year, and an unreadable time
-is the time of receipt. WS-2's own clock counts only for a record without a time of receipt, so every test sets that
-clock: a record parsed later, or parsed again, must give the same event. Synthetic lines, zero infra.
+is the time of receipt. WS-2's own clock never counts, so every test sets that clock: a record parsed later, or parsed
+again, must give the same event (test_no_clock_in_parsers.py finds a parser that reads it). Synthetic lines, zero infra.
 
 Run: python services/ws2-normalization/test_syslog_new_year.py
 """
@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import datetime
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -23,7 +24,7 @@ sys.path.insert(0, str(SERVICES))                   # for `shared`
 sys.path.insert(0, str(HERE))                       # ws2 `main` / `parsers` win
 
 from check_rule_producers import FIXTURES  # noqa: E402
-from parsers import get_parser  # noqa: E402
+from parsers import _REGISTRY, get_parser  # noqa: E402
 from parsers.test_extreme_values import leaf_paths, set_path  # noqa: E402
 import main as ws2  # noqa: E402
 
@@ -59,6 +60,9 @@ def normalize(raw, received, parsed, source_type="generic_syslog"):
         event, errors = ws2.normalize_one({"source_type": source_type, "raw": raw, "meta": meta})
     assert not errors, errors
     return event
+
+
+DATE = re.compile(r"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ \d]\d \d\d:\d\d:\d\d")
 
 
 def line(stamp):
@@ -136,17 +140,55 @@ class TestYearOfAnRfc3164Line(unittest.TestCase):
         # Written on 10 June 2025. Nothing in the line says so: it gets the year of receipt.
         self.check("Jun 10 09:00:00", "2026-12-24T09:00:00", "2026-12-24T09:00:00", "2026-06-10T09:00:00")
 
-    def test_without_a_time_of_receipt_the_current_time_decides(self):
-        self.check("Dec 31 23:59:57", None, "2027-01-01T00:00:03", "2026-12-31T23:59:57")
-        self.check("Jan  1 00:30:00", None, "2026-12-31T23:30:02", "2027-01-01T00:30:00")
-        self.check("Jun 10 13:55:36", None, "2026-06-10T13:55:38", "2026-06-10T13:55:36")
-        self.check("Feb 30 12:00:00", None, "2026-06-10T13:55:38", "2026-06-10T13:55:38")
+    def test_without_a_time_of_receipt_there_is_no_event(self):
+        """Nothing in the record says which year, so it is refused, each time with the same words."""
+        for meta in ({}, *({"received_at": v} for v in (1e300, "soon", float("nan"), None, 0, -1, True))):
+            for stamp in ("Dec 31 23:59:57", "Jun 10 13:55:36", "Feb 30 12:00:00"):
+                for parsed in ("2027-01-01T00:00:03", "2028-06-10T00:00:00"):
+                    with clock(parsed):
+                        event, errors = ws2.normalize_one(
+                            {"source_type": "generic_syslog", "raw": line(stamp), "meta": meta})
+                    self.assertIsNone(event, meta)
+                    self.assertEqual(errors, ["no usable time: neither the record nor meta.received_at has one"])
 
-    def test_a_time_of_receipt_that_is_no_date_is_none(self):
-        for received_at in (1e300, "soon", float("nan"), None):
-            raw = {"source_type": "generic_syslog", "raw": line("Dec 31 23:59:57"), "meta": {"received_at": received_at}}
-            with clock("2027-01-01T00:00:03"):
-                self.assertEqual(get_parser("generic_syslog").parse(raw)["time"], ms("2026-12-31T23:59:57"), received_at)
+
+#: The field each source type takes the event time from. A closing connection of zeek_json and suricata_eve is dated
+#: by its end; the samples used here do not close one.
+OWN_TIME = {
+    "active_directory": "TimeCreated", "cloudtrail": "eventTime", "db_audit": "timestamp", "inventory_diff": "seen_at",
+    "k8s_audit": "requestReceivedTimestamp", "m365_audit": "CreationTime", "mail_gateway": "ts", "mcp_agent": "ts",
+    "modbus_anomaly": "time", "n8n_audit": "ts", "opcua_audit": "time", "suricata_eve": "timestamp",
+    "sysmon": "TimeCreated", "vmware_vsphere": "createdTime", "windows_eventlog": "TimeCreated", "zeek_json": "ts"}
+#: These never read the date in the line: their event time is the time of receipt (services/ws2-normalization/INTERFACE.md).
+RECEIPT_TIME = {"cef", "cisco_asa", "dns_query", "linux_ssh", "ruggedcom_ros", "siemens_netsyslog"}
+
+
+class TestEverySourceTypeOverNewYear(unittest.TestCase):
+    RECEIVED = "2027-01-01T00:00:02"
+
+    def test_the_lists_are_complete(self):
+        self.assertEqual(set(OWN_TIME) | RECEIPT_TIME | {"generic_syslog"}, set(_REGISTRY))
+
+    def times(self, source_type, raw):
+        """The event time of ``raw``, received just after New Year, parsed at once and a year later."""
+        return {normalize(copy.deepcopy(raw), self.RECEIVED, parsed, source_type)["time"]
+                for parsed in ("2027-01-01T00:00:03", "2028-01-02T00:00:00")}
+
+    def test_records_with_a_time_of_their_own(self):
+        for source_type, field in OWN_TIME.items():
+            record = next(f["raw"] for f in FIXTURES[source_type] if isinstance(f["raw"], dict)
+                          and f["raw"].get("event_type") != "flow" and "duration" not in f["raw"])
+            for value, want in (("2026-12-31T23:59:57Z", "2026-12-31T23:59:57"),  # a day before: keeps the old year
+                                ("2026-02-30T12:00:00Z", self.RECEIVED), ("2026-12-31T29:00:00Z", self.RECEIVED),
+                                ("1970-01-01T00:00:00Z", self.RECEIVED), ("no date", self.RECEIVED),
+                                (None, self.RECEIVED)):
+                self.assertEqual(self.times(source_type, {**record, field: value}), {ms(want)}, (source_type, value))
+
+    def test_lines_dated_by_their_receipt(self):
+        for source_type in RECEIPT_TIME:
+            text = next(f["raw"] for f in FIXTURES[source_type] if isinstance(f["raw"], str))
+            for stamp in ("Dec 31 23:59:57", "Feb 30 12:00:00", "Dec 31 29:00:00"):
+                self.assertEqual(self.times(source_type, DATE.sub(stamp, text)), {ms(self.RECEIVED)}, source_type)
 
 
 class TestUnreadableTime(unittest.TestCase):
