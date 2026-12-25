@@ -1,0 +1,3 @@
+services:
+  opensearch: { ports: !override ["127.0.0.1:19200:9200"] }
+  ws1-collectors: { ports: !override ["127.0.0.1:15514:5514/udp"] }

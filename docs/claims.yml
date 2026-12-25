@@ -368,7 +368,7 @@ claims:
     - path: docs/design/adr/012-causal-evidence-keys.md
   note: >-
     The hash-chain half is PASS as a consistency check (row cap-evidence-package), with its limit: the route builds the package fresh from the store on every request and verifies it in the same call (services/ws3-indexer/triage_api.py _build_incident_evidence); nothing is signed, anchored or persisted. 'Verified' therefore means the package is internally consistent (hash chain), NOT that stored alerts or events were not modified: a changed store yields a new, valid chain. The 409 path is reachable only by test mutation.
-    The README bullet uses ADR-012 wording: "causal" only where a source-assigned id backs the link, scope observed (sender identified by a per-sender ingest token, ADR-012 S2; W3c measured it with FENGARDE_WS1_DIRECT=1, now retired), measured on synthetic builder-authored data (observed pass on main via PR #214: 61 of 61 gradable links, key_shuffle collapses, key_forge at event level through ws4), keyed coverage 161/299 = 0.5385 (143/299 = 0.4783 linkable; 18 twin 4624 / 4672 logon keys are keyed, never linkable, 2026-12-03; the 17 MCP alerts carry an agent key the agent declares, never causal, S12), split by source and rule family in row causal-keyed-coverage (B4). The intro line now says "a typed graph" (D1, row intro-pipeline). B3 is merged (PR #221): the mirror, swap and shift_1h order controls exist and pass on the same synthetic data (mirror takes direction to 0/61, swap to 42/57), and the multi-hop rule is a tested labelling function (ws8 still emits single-hop links only). INSUFFICIENT, not PASS: every keyed storyline is builder-authored; the first real capture (RD1 Windows Sandbox, 2026-12-10, one machine) went through the same gate and gave 1 gradable process_tree link, matched, verdict insufficient_n (row causal-real-capture); no real Suricata/Zeek capture has been graded (roadmap RD2). See causal-key-linked.
+    The README bullet uses ADR-012 wording: "causal" only where a source-assigned id backs the link, scope observed (sender identified by a per-sender ingest token, ADR-012 S2; W3c measured it with FENGARDE_WS1_DIRECT=1, now retired), measured on synthetic builder-authored data (observed pass on main via PR #214: 61 of 61 gradable links, key_shuffle collapses, key_forge at event level through ws4), keyed coverage 161/299 = 0.5385 (143/299 = 0.4783 linkable; 18 twin 4624 / 4672 logon keys are keyed, never linkable, 2026-12-03; the 17 MCP alerts carry an agent key the agent declares, never causal, S12), split by source and rule family in row causal-keyed-coverage (B4). The intro line now says "a typed graph" (D1, row intro-pipeline). B3 is merged (PR #221): the mirror, swap and shift_1h order controls exist and pass on the same synthetic data (mirror takes direction to 0/61, swap to 42/57), and the multi-hop rule is a tested labelling function (ws8 still emits single-hop links only). INSUFFICIENT, not PASS: every keyed storyline is builder-authored; the first real capture (RD1 Windows Sandbox, 2026-12-10, one machine) went through the same gate and gave 1 gradable process_tree link, matched, verdict insufficient_n (row causal-real-capture); the first real Zeek capture (2026-12-24, own cloud lab, not independent, one made-up DNS tunnel) gave 36 of 36 planned network_flow links, none wrong, verdict insufficient_n too, because it is one storyline and one basis (docs/reports/network-recording-2026-12.md); no real Windows capture with enough links has been graded (roadmap RD1). See causal-key-linked.
   exit: "Real Sysmon, Suricata or Zeek captures pass the same gate (RD1/RD2, row causal-real-capture) -> PASS for the qualified text."
 
 - id: why-honest
@@ -510,9 +510,9 @@ claims:
     and the regenerated sample is complete (36 blocks). Every package now states `missing_events`, which
     the verifier recomputes from the chained blocks (an edited field fails); fengarde-verify prints
     INCOMPLETE for missing events and for alerts that cite no event, and `--require-complete` makes
-    either a failure. Events left uncited by WS-4's per-alert cap are reported, not failed: "complete"
-    means every cited event is present, not that every contributing event is cited
-    (tools/test_verify_evidence.py).
+    either a failure. Since 2026-12-24 an incident that a cap cut is INCOMPLETE too (WS-8's member cap, or
+    events WS-4 left uncited): "complete" means every named alert and cited event is present and no
+    cap left any out (tools/test_verify_evidence.py, services/ws3-indexer/test_seal_status.py).
   exit: "The test or the CI step fails, or the README drops the 'internal consistency only' qualifier."
 
 - id: try-make-e2e
@@ -782,6 +782,11 @@ claims:
     - path: services/ws3-indexer/storage/test_opensearch_ha_failover_live.py
       cmd: "FENGARDE_E2E_STRICT=1 OPENSEARCH_URL=http://127.0.0.1:9201,http://127.0.0.1:9202,http://127.0.0.1:9203 python services/ws3-indexer/storage/test_opensearch_ha_failover_live.py"
     - path: docs/archive/handoff/live-proof-ha-2026-10-23.md
+    - path: docs/reports/ha-recovery-2026-12-24.md
+    - path: tools/ha_recovery_live.py
+      cmd: "make ha-recovery  # needs the running HA stack (INVENTORY_BASELINE_SECONDS=0 make ha-up)"
+    - path: tools/test_redis_node_entrypoint.py
+      cmd: python tools/test_redis_node_entrypoint.py
   note: >-
     Reworded 2026-12-15 (owner decision on the PR #327 review): the row states what CI enforces,
     "promotion under 8 s, CI-enforced", with the values of the first CI run, instead of the recorded
@@ -814,6 +819,12 @@ claims:
     with #319, so sealing on): stack 26/26 healthy, promotions 6.29 s and 6.21 s, window count 5 then 6
     after the move, 21 of 21 acked writes on the new master (1 refused), OpenSearch node kill PASS, no
     skip; the job took 3 min 33 s.
+    2026-12-24: docs/reports/ha-recovery-2026-12-24.md measures what this row does not claim: every service, not the
+    probes' own writes, across a master kill and across a full restart after it (tools/ha_recovery_live.py, recorded
+    run in one cloud container with all nodes on it, not in CI). It found that a full restart after a failover brought the old master back
+    with its old data. If the old master was still down at the restart, every write acknowledged since the failover was
+    gone from the bus (15 of 15 rounds); if it had already rejoined and copied the new data, 1 of 4638 events was lost
+    in 5 rounds. infra/redis-node-entrypoint.sh fixes that. The row's own wording and its level (live-ci) are unchanged.
   exit: "CI job ha-live fails: a promotion of 8 s or more, an acked write or window count lost across the failover, or the store failing to index after an OpenSearch node kill."
 
 # ------------------------------------------------------ What is real: analyst workflow
@@ -959,7 +970,7 @@ claims:
       cmd: python services/ws3-indexer/test_evidence_package.py
     - path: services/ws3-indexer/test_phase5_read_path.py
   note: >-
-    Limit: the route builds the package fresh from the store on every request and verifies it in the same call (services/ws3-indexer/triage_api.py _build_incident_evidence). 'Verified' here means the package is internally consistent (hash chain); the route's own check does not verify signatures. Since ADR-013 WP-4 the package is v2 (v3 since Amendment 1): a stored alert or event that matches no sealed version makes the route answer 409 naming the block (detail since ADR-013 Amendment 1: changed after sealing (WS-10 has no record of this version); a version WS-10 received but has not checkpointed reads pending instead), and the offline check against a pinned key is row evidence-tamper-evident. Otherwise the 409 path is reachable only by test mutation.
+    Limit: the route builds the package fresh from the store on every request and verifies it in the same call (services/ws3-indexer/triage_api.py _build_incident_evidence). 'Verifies' here means the package is internally consistent (hash chain), and the 409 depends on that alone; whether the seals hold is a separate statement per block (seal.status, checked with WS-3's trusted key since roadmap C4), and the console and the incident report show the two apart. Since ADR-013 WP-4 the package is v2 (v3 since Amendment 1): a stored alert or event that matches no sealed version makes the route answer 409 naming the block (detail since ADR-013 Amendment 1: changed after sealing (WS-10 has no record of this version); a version WS-10 received but has not checkpointed reads pending instead), and the offline check against a pinned key is row evidence-tamper-evident. Otherwise the 409 path is reachable only by test mutation.
   exit: "Chain verification or the 409 path fails. Tamper evidence against the store is the separate row evidence-tamper-evident."
 
 - id: cap-ot-context
@@ -1980,10 +1991,16 @@ claims:
     link then grades wrong). On this capture that audit truth and the Sysmon truth agree on 22 of 22
     children. The one link matches its truth link in the right direction (1 of 1, Wilson 95 % interval
     0.21 to 1.0). causal_links.gate verdict insufficient_n: 1 gradable link (needs 40), 1 storyline (needs
-    4), no basis with 15 links (needs 2). Suricata and Zeek: still nothing real graded. The key_shuffle
-    control was not run, because the gate stops at insufficient_n first. Known strict choice: a keyed link to
+    4), no basis with 15 links (needs 2). The key_shuffle
+    control was not run, because the gate stops at insufficient_n first. Zeek, 2026-12-24: the first real
+    network capture (own cloud lab, not independent, one made-up DNS tunnel) was graded on its own: 36 of 36
+    planned network_flow links, none wrong, key_shuffle collapses, verdict insufficient_n (36 links, 1
+    storyline, 1 basis). That is nearly true by construction: truth and link come from the same sensor
+    record, and the 36 links sit on 18 connections. Suricata on the same packets: the same result, not
+    pooled. Report, files and command: docs/reports/network-recording-2026-12.md. The run recorded below
+    is still the Windows one. Known strict choice: a keyed link to
     a later Sysmon 3/5/11 event of a process would count as a false link (that event is its own step).
-    This capture does not count for the claim: it was made before 2026-12-23 (owner decision,
+    The Windows capture does not count for the claim: it was made before 2026-12-23 (owner decision,
     ADR-012 amendment of 2026-12-23).
   recorded:
     date: "2026-12-15"
@@ -2115,6 +2132,8 @@ claims:
   evidence:
     - path: services/ws3-indexer/test_evidence_v2.py
       cmd: python services/ws3-indexer/test_evidence_v2.py
+    - path: services/ws3-indexer/test_seal_status.py
+      cmd: python services/ws3-indexer/test_seal_status.py
     - path: services/ws10-sealer/test_seal_index.py
       cmd: python services/ws10-sealer/test_seal_index.py
     - path: services/shared/test_sealing.py
@@ -2168,7 +2187,16 @@ claims:
     revocation list yet (path: --later-checkpoint and a signed revocations file); (8) leaves after the last
     checkpoint read pending and are listed, not verified, until the next checkpoint (SEAL_TICK_S, default 5
     s); with a pinned key they fail unless --allow-unsealed is given. Without the optional cryptography
-    extra the verifier says SEALS NOT CHECKED, never PASS for seals.
+    extra the verifier says SEALS NOT CHECKED, never PASS for seals. Since roadmap C4 (2026-12-24) the evidence
+    API runs the verifier's own check before it states sealed or superseded: with the public key in
+    WS3_SEAL_TRUSTED_KEYS a changed or foreign-signed checkpoint and a damaged tree node read invalid, and a version
+    not proven the newest (limit 1) reads unverified; without the key, the default, blocks read unverified, never
+    sealed, and a superseded one says that the signature was not checked. pending, unsealed and mismatch come from
+    WS-10's files without a signature check (test_seal_status.py, which compares each package with the offline
+    tool and the same key). Only the reader's own key makes it a proof. The incident report is not
+    evidence_verified when an alert the incident names, or an event those alerts cite, is not in the package, or a cap
+    cut the incident (member cap, older alerts missing as far as tactics or a 24 h span show it, uncited events), and
+    names what is missing; the incident document itself is not sealed.
   exit: "Any check in test_evidence_v2.py or test_seal_index.py fails, a block is reported sealed without a proof, a block below map_from is reported proven newest, or the README or capability table states tamper evidence beyond sealed blocks and a pinned key."
 
 - id: nis2-draft-causal-heading

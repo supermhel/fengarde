@@ -1,0 +1,9 @@
+# The example overlay of docs/guides/upgrade.md ("What the default compose actually persists"), unchanged.
+services:
+  ws3-indexer:
+    environment:
+      - FENGARDE_RBAC_DB=/app/ws3-indexer/data/rbac.sqlite
+      - FENGARDE_ADMIN_PASSWORD=${FENGARDE_ADMIN_PASSWORD}
+  ws6-inventory:
+    environment:
+      - INVENTORY_DB=/data/inventory.db

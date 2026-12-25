@@ -231,6 +231,10 @@ services:
       # Hours after which a message OpenSearch refuses goes to the dead letters although others are
       # written (empty = 1, 0 = never; services/ws3-indexer/INTERFACE.md).
       - BUS_REFUSED_MAX_WAIT_HOURS=${BUS_REFUSED_MAX_WAIT_HOURS:-}
+      # Consumer groups this installation does not run on purpose, comma-separated (empty = none).
+      # The clean-up of the bus waits for every group of contracts/bus-topics.md and warns while one
+      # is missing (services/ws3-indexer/INTERFACE.md).
+      - BUS_GROUPS_OFF=${BUS_GROUPS_OFF:-}
       # ADR-013 WP-3: publish a seal.leaves message per stored event/alert for ws10-sealer
       # (1 = on, the default here and in the homelab overlay; 0 = off). ws10 keeps its tree on
       # disk, so its memory stays flat; its disk and its time to vouch after a start grow with the
@@ -267,8 +271,12 @@ services:
       - FENGARDE_FIRST_BOOT_FILE=${FENGARDE_FIRST_BOOT_FILE:-}
       # ADR-013 WP-4: the evidence package reads inclusion proofs from ws10's tile store
       # (leaves.bin, nodes.bin: hashes only, no key), mounted READ-ONLY below. Unset = no
-      # proofs: every receipted block of a package reads "pending", never "sealed".
+      # proofs: every alert and event block of a package reads "unsealed".
       - WS3_SEAL_TILES_DIR=/var/lib/fengarde/seal-tiles
+      # Roadmap C4: the sealing PUBLIC key (64 hex; several separated by commas). WS-3 calls a
+      # block "sealed" only after checking the checkpoint's signature with it; empty = at best
+      # "unverified". Printed at every start: docker compose logs ws10-seal-keygen (public_key=).
+      - WS3_SEAL_TRUSTED_KEYS=${WS3_SEAL_TRUSTED_KEYS:-}
     # Deploy fix (same bug class as ws1's spool volume, live-docker-caught
     # 2026-08-21): a fresh named volume is created root:root, but this service
     # drops to uid 10001 (Dockerfile USER app) -- without a one-shot chown the
@@ -513,13 +521,15 @@ services:
 
   # DX2-live: one-shot feeder. Injects an SSH brute-force burst into raw.events
   # so a fresh `docker compose up` yields a REAL alert in the dashboard with no
-  # manual step. Exits 0 after producing the burst; idempotent (deterministic ids).
+  # manual step. Exits 0 after producing the burst. The events carry the current time;
+  # FEEDER_BASE_S (epoch seconds) fixes the date for a replay.
   devkit-feeder:
     build: { context: .., dockerfile: services/devkit-feeder/Dockerfile }
     restart: "no"
     environment:
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
       - REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0
+      - FEEDER_BASE_S=${FEEDER_BASE_S:-}
     depends_on:
       redis: { condition: service_healthy }
 

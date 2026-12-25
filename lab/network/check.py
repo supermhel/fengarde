@@ -6,9 +6,10 @@
 Checksums are written once, when the files are produced (``seal_raw``, ``seal_pass``, called by ``start.py``); a check
 only compares them and never overwrites one. A recorded reason for an incomplete run or sensor pass stays.
 
-Completeness is judged from the packets, the clients' own report and tcpdump's drop counter, never from what a sensor
-found. An incomplete recording or Zeek reading gets no ``SHA256SUMS.txt`` in its grader folder: the grader lists the
-folder and never counts it. A failed Suricata reading is reported and does not make the Zeek capture incomplete.
+Completeness is judged from the packets, the clients' own report, tcpdump's drop counter and the clocks
+(``clockwatch.py``), never from what a sensor found. An incomplete recording or Zeek reading gets no ``SHA256SUMS.txt``
+in its grader folder: the grader lists the folder and never counts it. A failed Suricata reading is reported and does
+not make the Zeek capture incomplete.
 A trial gets no truth file and no ``SHA256SUMS.txt`` either way, so it can never be graded as the capture.
 """
 from __future__ import annotations
@@ -26,6 +27,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "traffic"))
 
+import clockwatch  # noqa: E402
 import pcap_truth as pt  # noqa: E402
 import plan  # noqa: E402
 
@@ -239,6 +241,9 @@ def recording_problems(run: Path) -> tuple:
         data = (raw / "capture.pcap").read_bytes()
         convs = pt.conversations(data)
         problems += plan_problems(convs, mode, t0_ms)
+        if "clock" in meta:   # check() refuses a real capture without it
+            times = [t / 1e6 for t, _frame in pt.packets(data)]
+            problems += clockwatch.problems(raw / clockwatch.FILE, min(times), max(times))
     except (OSError, pt.PcapError) as exc:
         problems.append(f"packet file refused: {exc}")
     return _keep(run / "INCOMPLETE.txt", problems), data, convs
@@ -295,6 +300,8 @@ def check(run: Path, simulated: bool = False) -> tuple:
     meta = json.loads((run / "raw" / "metadata.json").read_text(encoding="utf-8"))
     mode = meta["mode"]
     problems, data, convs = recording_problems(run)
+    if mode == "capture" and not simulated and "clock" not in meta:
+        problems.append("clock watch: the run was recorded without it")
     zeek, zeek_bad = reading(run, "zeek")
     suricata, suricata_bad = reading(run, "suricata")
 
