@@ -5,7 +5,7 @@
 - Same place: the way out of a Redis that is full when OpenSearch comes back. Raising the limit alone, as the guide said,
   left the indexer standing still when the spools were full too. The guide now also stops `ws2-normalization` and
   `ws4-detection` for the catch-up and lets `ws3-indexer` clean up every 5 seconds; that brought a completely full stack
-  back in 9 minutes, without losing a line that ws1 had taken.
+  back in 9 minutes and one with an almost empty spool in 5.5, without losing a line that ws1 had taken.
 - `docs/guides/deployment.md`: the optional visit counter was recorded with a packet capture. Visitors get no cookie and the
   container opened no connection; signing in to its dashboard does set a cookie.
 - Claim register: `homelab-outage-buffer` (with the corrected table) and `visit-counter-cookies` go from INSUFFICIENT to PASS.

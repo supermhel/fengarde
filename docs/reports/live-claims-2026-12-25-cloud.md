@@ -6,7 +6,7 @@ Scripts and raw files: `benchmark/raw/cloud-2026-12-25-outage-buffer/` and `benc
 | Row | Result |
 |---|---|
 | `homelab-outage-buffer` | **The old table was 10 to 14 % too high in its rows for 5 and 50 events per second** and is corrected. At 50 events per second Redis refused writes after 57.9 minutes with 4 KB events (table: 1.1 hours) and after 2.35 hours with 1.7 KB events (table: 2.6 hours) |
-| the guide's way out of a full Redis | **Did not work** with full spools; replaced by one that did |
+| the guide's way out of a full Redis | **Did not work** with full spools; replaced by one that did, twice |
 | `visit-counter-cookies` | **Holds**: visitors get no cookie, the container opened no connection and looked up no name |
 
 Machine: shared cloud virtual machine, 4 vCPU Intel Xeon @ 2.30 GHz, 15.7 GiB, no swap; CPU steal 0.1 % mean, 0.5 % at most, at
@@ -66,15 +66,18 @@ files but not used here.
 | `fast-1700-hold` | 709,629 | 27,358 | 27,358 | 0 |
 | `fast-4000` | 238,859 | 13,728 | 13,728 | 0 |
 | `slow50-4000` | 178,817 | 0 | 0 | 0 |
-| `slow50-1700` | 428,125 | 0 | not read back yet | - |
+| `slow50-1700` | 428,125 | 0 | 0 | 0 |
 
 ### Getting out of a full Redis
 
-The guide said: raise the limit to 900 MB, not run. It is not enough when the spools are full.
+The guide said: raise the limit to 900 MB, not run. It is not enough when the spools are full. Without any help the indexer
+may get through or may not, even with almost nothing in the spool: two runs that started alike ended differently.
 
 | Run | What was done | Result |
 |---|---|---|
 | `slow50-4000` | nothing; 1,480 lines in the spool | caught up by itself in 11 minutes |
+| `slow50-1700` | nothing; 1,402 lines in the spool | (after the machine restart, see below) one short burst per clean-up: 24,500 of 848,800 waiting copies indexed in 16 minutes |
+| | the guide's new steps, all of them | indexed in 4.5 minutes, all of it done in 5.5, back on the shipped settings |
 | `fast-1700` | 5 minutes at 768 MB | about 1,500 events indexed, then nothing |
 | | limit 900 MB | the spool (128,000 lines) and the services before the indexer took the room within a minute; it moved in short bursts after each clean-up, then **nothing moved for 18 minutes** |
 | | clean-up every 5 s, then 930 MB as well | the first changed nothing, the second lasted about two minutes |
@@ -82,9 +85,15 @@ The guide said: raise the limit to 900 MB, not run. It is not enough when the sp
 | `fast-4000` | after 5 minutes: 900 MB and a clean-up every 5 s | caught up in 4 minutes |
 | `fast-1700-hold` | at once: both services stopped, 900 MB, clean-up every 5 s | indexed in 5 minutes, all of it done in 9 |
 
-The last row is what the guide says now. The cause: the indexer has to write a sealing record before it may release a
+The steps of `slow50-1700` and `fast-1700-hold` are what the guide says now; the second one ended before the step back to
+768 MB. The cause: the indexer has to write a sealing record before it may release a
 message, everything else writes too, and what is released is deleted only every 300 s. **Path to yes, not built:** let the
 clean-up run at once when Redis refuses writes, and let the spool wait while Redis is nearly full.
+
+**An unplanned test:** the machine itself was restarted between 08:00 and 09:47, about a minute into the catch-up of
+`slow50-1700` (Redis full). When Docker ran again, all containers came back by themselves, and in the end every one of the
+428,125 lines was in OpenSearch once. This needs Redis' and OpenSearch's data on disk, as shipped; it is one case, not a proof for
+every crash.
 
 **Not proven:** the rows for 1 and 5 events per second over their full time; events that raise alerts, which take more; the
 HTTP ingest and its spool; the container's 1 GiB limit at 930 MB and more (1,001 MiB were in use once, file cache included).

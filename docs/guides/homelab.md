@@ -207,7 +207,7 @@ on top. The 50 per second row was measured on a running homelab stack, the other
 
 After that Redis refuses writes, the services before the indexer wait as well, and ws1 writes new lines to its spools (on in
 this profile, 64 MiB each: about 128,000 of the short lines, 40,000 of the long ones). Lines that no longer fit there are lost
-and counted for syslog (`events_dropped` on ws1's `/metrics`; in three runs exactly the lines counted there were missing
+and counted for syslog (`events_dropped` on ws1's `/metrics`; in five runs exactly the lines counted there were missing
 afterwards, no others); HTTP senders get a 503 (not run). You see
 the outage on `ws3-indexer`: `/ready` answers 503, `/metrics` shows `<topic>.waiting_s`, and the log has an error line every
 minute.
@@ -227,8 +227,9 @@ takes for good, the pile itself grows and refused messages may stay in it, and w
 messages stay. From the dead letters, `tools/dlq_peek.py --requeue` brings the messages back once the index takes writes.
 
 **If Redis is already full when OpenSearch comes back, the indexer can stand still**: before it may release a message it
-has to write a small sealing record to Redis, which is refused too. Nothing is lost. If hardly anything waits in the spools, it
-gets through by itself (11 minutes in one run). If the spools are full, a higher limit alone is not enough: the spools and the
+has to write a small sealing record to Redis, which is refused too. Nothing is lost. Do not count
+on it getting through by itself: with almost empty spools one run did in 11 minutes, another had done 3 % after 16. If the
+spools are full, a higher limit alone is not enough: the spools and the
 services before the indexer used up the new room within a minute, and nothing moved any more. So stop those two services, give
 Redis more room inside the 1 GiB of the container, and let `ws3-indexer` clean up every 5 seconds instead of every 5 minutes.
 Leave ws1 running, it keeps taking lines. Save this as `catch-up.yml`:
@@ -254,9 +255,9 @@ docker compose <your -f files> up -d --no-deps ws3-indexer
 docker compose <your -f files> exec redis redis-cli CONFIG SET maxmemory 768mb
 ```
 
-Run on 2026-12-25 on a stack with Redis and the syslog spool completely full: the indexer had caught up after 5 minutes, the
-whole stack after 9, and every line ws1 had taken was in OpenSearch. The run left out the last step, back to 768 MB; a restart
-of the Redis container does the same.
+Run twice on 2026-12-25 with Redis full: with an almost empty spool, all steps, done after 5.5 minutes; with a full syslog
+spool, without the last step, done after 9. Every line ws1 had taken was in OpenSearch afterwards. A restart of the Redis
+container also brings the 768 MB back.
 
 ## Retention
 
