@@ -5,7 +5,8 @@
     python tools/shipping_proof.py outage-refused   # ws1 stopped for 60 s (connection refused), about 6 minutes
     python tools/shipping_proof.py outage-dropped   # the same with every packet dropped (iptables, needs root), 6 minutes
     python tools/shipping_proof.py relay            # bind addresses and host name through the UDP relays, 1 minute
-    options: --out DIR (default docs/reports/shipping-proof), --only NAME (cases that start with NAME)
+    options: --out DIR (default docs/reports/shipping-proof), --only A,B (cases that start with A or B),
+             --idle-timeout S (ws1's SYSLOG_TCP_IDLE_TIMEOUT_S), --image vector=REF (another image), --label NAME (file name)
 
 Needs Docker on Linux and this repository's ws1/ws2 Python packages. Not part of `make test`: it pulls images.
 tools/test_shipping_proof.py (in the gate) checks the committed output against the committed configs.
@@ -140,7 +141,8 @@ class Lab:
 class Ws1:
     """ws1's TCP syslog and HTTP listeners on 192.0.2.10 with their code defaults."""
 
-    def __init__(self) -> None:
+    def __init__(self, idle_timeout: Optional[float]) -> None:
+        self.idle = {} if idle_timeout is None else {"idle_timeout_s": idle_timeout}
         for p in ("ws1-collectors", "", "ws2-normalization"):  # `main` must be WS-2's
             sys.path.insert(0, str(ROOT / "services" / p))
         from shared.bus import Bus
@@ -160,7 +162,7 @@ class Ws1:
     def start(self) -> None:
         from collectors.http_json_collector import HttpJsonCollector
         from collectors.syslog_tcp_server import SyslogTCPServer
-        self.tcp = SyslogTCPServer(self.bus, host=WS1_IP, port=5515)
+        self.tcp = SyslogTCPServer(self.bus, host=WS1_IP, port=5515, **self.idle)
         self.http = HttpJsonCollector(self.bus, ingest_token=self.token, host=WS1_IP, port=8554)
         self.tcp.start()
         self.http.start()
@@ -447,7 +449,7 @@ def one_recipe(lab: Lab, ws1: Ws1, r: Recipe, journal: Optional[tuple[list[str],
 
 
 def recipes(lab: Lab, ws1: Ws1, only: str) -> list[dict]:
-    chosen = [r for r in RECIPES if r.name.startswith(only)]
+    chosen = [r for r in RECIPES if r.name.startswith(tuple(only.split(",")))]
     journal = make_journal(lab) if any(r.feed == "journal" for r in chosen) else None
     out = []
     for r in chosen:  # one at a time: Vector's docker_logs source reads every container
@@ -570,7 +572,8 @@ class OutageCase:
         self.pipe.stdin.flush()
 
     def play(self, t0: float) -> None:
-        """t0 = start of the outage. A record every 2 s: ten before it (the last 1 s before), 30 during it, ten after."""
+        """t0 = start of the outage. A record every 2 s: ten before it (the last 1 s before), 30 during it, ten after.
+        Then one every 10 s for two more minutes ("later"): does a sender that lost its connection come back at all?"""
         def until(t: float) -> None:
             time.sleep(max(0.0, t0 + t - time.time()))
         for i in range(10):
@@ -597,6 +600,9 @@ class OutageCase:
         for i in range(10):
             until(OUTAGE_S + 2 + i * 2)
             self.write("after")
+        for i in range(13):
+            until(OUTAGE_S + 30 + i * 10)
+            self.write("later")
 
     def result(self, t0: float) -> dict[str, Any]:
         got: dict[str, list[float]] = {}
@@ -611,7 +617,7 @@ class OutageCase:
             c = phases.setdefault(phase, [0, 0])
             c[0] += 1
             c[1] += mark in got
-        late = [got[m][0] - w for ph, m, w in self.sent if m in got and ph not in ("before", "after")]
+        late = [got[m][0] - w for ph, m, w in self.sent if m in got and ph not in ("before", "after", "later")]
         back = [t - t0 - OUTAGE_S for ts in got.values() for t in ts if t > t0 + OUTAGE_S]
         return {"case": self.name, "image": IMAGES[self.s.image], "config": self.s.config, "changed": self.s.changed or "nothing",
                 "settings_sha256": settings_hash(self.s.config), "restart": self.restart,
@@ -624,7 +630,8 @@ class OutageCase:
 
 
 def outage(lab: Lab, ws1: Ws1, only: str, dropped: bool) -> list[dict]:
-    cases = [OutageCase(lab, ws1, i, s, r) for i, s in enumerate(SHIPPERS) if s.name.startswith(only) for r in (False, True)]
+    names = tuple(only.split(","))
+    cases = [OutageCase(lab, ws1, i, s, r) for i, s in enumerate(SHIPPERS) if s.name.startswith(names) for r in (False, True)]
     with ThreadPoolExecutor(4) as pool:
         list(pool.map(OutageCase.start, cases))
     time.sleep(10)
@@ -666,7 +673,7 @@ def relay(lab: Lab, ws1: Ws1, only: str) -> list[dict]:
     sender = lab.start("appliance", "rsyslog", "sleep", ["infinity"])
     out = []
     for i, (name, image, config, pairs, want, kept) in enumerate(RELAYS):
-        if not name.startswith(only):
+        if not name.startswith(tuple(only.split(","))):
             continue
         ip, base = f"10.99.0.{100 + i}", len(ws1.seen)
         text = swap(committed(config), *((a, b.replace("@IP@", ip)) for a, b in pairs))
@@ -702,30 +709,39 @@ MODES: dict[str, Callable[[Lab, Ws1, str], list[dict]]] = {
 def main() -> int:
     ap = argparse.ArgumentParser(description="Run the shipping recipes for real and keep the raw output.")
     ap.add_argument("mode", choices=sorted(MODES))
-    ap.add_argument("--only", default="", help="cases whose name starts with this")
+    ap.add_argument("--only", default="", help="cases whose name starts with one of these, comma-separated")
+    ap.add_argument("--idle-timeout", type=float, help="ws1 closes a silent TCP connection after this many seconds")
+    ap.add_argument("--image", default="", help="NAME=REFERENCE, for example vector=timberio/vector:0.61.0-debian")
+    ap.add_argument("--label", default="", help="name of the output file, default the mode")
     ap.add_argument("--out", type=Path, default=OUT)
     args = ap.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    if args.image:
+        name, _, ref = args.image.partition("=")
+        if name not in IMAGES or not ref:
+            ap.error(f"--image: NAME must be one of {sorted(IMAGES)}")
+        IMAGES[name] = ref
     for image in IMAGES.values():
         if not run("docker", "images", "-q", image, check=False).strip():
             run("docker", "pull", "-q", image, timeout=900)
     lab = Lab()
     try:
         lab.open()
-        ws1 = Ws1()
+        ws1 = Ws1(args.idle_timeout)
         began = time.time()
         results = MODES[args.mode](lab, ws1, args.only)
         ws1.stop()
     finally:
         lab.close()
     args.out.mkdir(parents=True, exist_ok=True)
-    head = {"command": f"python tools/shipping_proof.py {args.mode}" + (f" --only {args.only}" if args.only else ""),
+    head = {"command": "python tools/shipping_proof.py " + " ".join(sys.argv[1:]),
+            "ws1_idle_timeout_s": ws1.tcp.idle_timeout_s,
             "date": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(began)), "seconds": round(time.time() - began),
-            "code": run("git", "-C", str(ROOT), "rev-parse", "HEAD", check=False).strip(),
+            "code": run("git", "-C", str(ROOT), "describe", "--always", "--abbrev=40", "--dirty", "--exclude=*", check=False).strip(),
             "docker": run("docker", "version", "-f", "{{.Server.Version}}", check=False).strip(), "results": results}
     text = json.dumps(head, indent=1, ensure_ascii=False)
     text = re.sub(r"\[\s+([^\[\]{}]*?)\s+\]", lambda m: "[" + re.sub(r"\s*\n\s*", " ", m.group(1)) + "]", text)  # one line per record
-    path = args.out / f"{args.mode}.json"
+    path = args.out / f"{args.label or args.mode}.json"
     path.write_text(text + "\n", encoding="utf-8")
     print(f"wrote {path}")
     return 0 if all(all(r.get("checks", {}).values()) for r in results) else 1
