@@ -239,28 +239,27 @@ def test_incident_id_stable_across_a_horizon_bucket_boundary():
     incident, silently forking it into two documents. incident_id must
     bucket on first_seen (the earliest live member's own time) instead,
     which stays anchored to the first alert as long as it hasn't aged out."""
-    # horizon_s=1000 -> 1,000,000ms buckets. b1 is inserted at t=999s (bucket 0,
-    # 999,000ms), b2 only 2s later at t=1001s (bucket 1, 1,001,000ms) -- a tiny
-    # gap that leaves b1 comfortably inside the 1000s window (cutoff at the
-    # second call is 1,001,000 - 1,000,000 = 1,000ms, and b1's insertion at
-    # 999,000ms is far above that), so BOTH alerts are still live and
-    # promotion fires -- the boundary crossing is the only thing under test.
-    clock = _Clock(t=999.0)
-    c = _new_correlator(horizon_s=1000, now_fn=clock)
-    incs = c.ingest_alert(_alert("b1", tactic="TA0001", actor="judy", time_ms=999000))
+    # Buckets of a day. b1 comes 20 minutes before the end of day 1000, b2 half an
+    # hour later on day 1001: b1 is still in the window, so promotion fires and the
+    # boundary crossing is the only thing under test. (A track that begins in the
+    # last 10 minutes gets another kind of id: test_incident_id.py.)
+    day, start = 86_400_000, 1001 * 86_400_000 - 20 * 60_000
+    clock = _Clock(t=start / 1000)
+    c = _new_correlator(horizon_s=86_400, now_fn=clock)
+    incs = c.ingest_alert(_alert("b1", tactic="TA0001", actor="judy", time_ms=start))
     check(incs == [], "boundary: single-tactic alert must not yet promote")
-    clock.advance(2)  # now at t=1001s -- crossed the bucket boundary (999_000 -> bucket 0; 1_001_000 -> bucket 1)
-    incs = c.ingest_alert(_alert("b2", tactic="TA0002", actor="judy", time_ms=1001000))
+    clock.advance(1800)
+    check(int(clock() * 1000) // day == 1001, "boundary: the second alert must come on the next day")
+    incs = c.ingest_alert(_alert("b2", tactic="TA0002", actor="judy", time_ms=start + 1_800_000))
     check(len(incs) == 1, "boundary: second distinct-tactic alert must promote (b1 must still be live)")
     if incs:
-        # first_seen is b1's real time (999_000ms), so the bucket must be
-        # 999_000 // 1_000_000 == 0 -- NOT the processing time's bucket
-        # (1_001_000 // 1_000_000 == 1), which is what the bug used to compute.
-        expected_id = "default:actor:judy:0"
+        # first_seen is b1's real time, so the bucket must be 1000, NOT the
+        # processing time's bucket (1001), which is what the bug used to compute.
+        expected_id = "default:actor:judy:1000"
         check(incs[0]["incident_id"] == expected_id,
               f"boundary: incident_id must bucket on first_seen (expected {expected_id!r}, "
               f"got {incs[0]['incident_id']!r} -- a now_ms-bucketed id would read "
-              f"'default:actor:judy:1', forking this incident in two)")
+              f"'default:actor:judy:1001', forking this incident in two)")
 
 
 # --- 8. no transitive merge -------------------------------------------------

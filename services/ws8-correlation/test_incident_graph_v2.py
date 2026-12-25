@@ -136,7 +136,7 @@ def test_v2_emitted_shape_and_incidents_topic_untouched():
     tactic_sources matches v1's shape, and the INCIDENTS payload emitted
     alongside is byte-for-byte the documented v1 incident literal (no graph
     keys, same fields/values)."""
-    c = _new_correlator()
+    c = _new_correlator(now_fn=lambda: 3600.0)      # an hour after the alerts' own bucket began
     c.ingest_alert(_alert("a1", tactic="TA0001", technique="T1078.004",
                           actor="alice", ip="10.0.0.5",
                           time_ms=1000, event_ids=["ev-1"]))
@@ -228,7 +228,10 @@ def test_redelivery_and_fresh_instance_emit_byte_identical_v2():
     r2 = _alert("r2", tactic="TA0002", actor="frank", time_ms=2000,
                 event_ids=["ev-2"])
 
-    c = _new_correlator()
+    def clock():
+        return 5.0                  # fixed: the id of an incident from old alerts names the time its track began
+
+    c = _new_correlator(now_fn=clock)
     c.ingest_alert(r1)
     incs = c.ingest_alert(r2)
     iid = incs[0]["incident_id"]
@@ -245,7 +248,7 @@ def test_redelivery_and_fresh_instance_emit_byte_identical_v2():
           == json.dumps(g1, sort_keys=True),
           "idem: same-instance redelivery must be byte-identical (json)")
 
-    c2 = _new_correlator()
+    c2 = _new_correlator(now_fn=clock)
     c2.ingest_alert(dict(r1))
     incs2 = c2.ingest_alert(dict(r2))
     g_fresh = c2.incident_graph(incs2[0]["incident_id"])
@@ -808,13 +811,14 @@ def test_ts_ms_semantics_contract():
     c = _new_correlator()
     c.ingest_alert(_alert("ts-b1", tactic="TA0006", actor="Lee", ip="10.30.0.2",
                           time_ms=1000, event_ids=["ev-b1"]))
-    c.ingest_alert(_alert("ts-b2", tactic="TA0007", actor="lee", ip="10.30.0.2",
-                          time_ms=3000, event_ids=["ev-b2"]))
-    c.ingest_alert(_alert("ts-b3", tactic="TA0008", actor="lee", time_ms=4000, event_ids=["ev-b3"]))
+    [by_ip] = c.ingest_alert(_alert("ts-b2", tactic="TA0007", actor="lee", ip="10.30.0.2",
+                                    time_ms=3000, event_ids=["ev-b2"]))
+    [by_actor] = c.ingest_alert(_alert("ts-b3", tactic="TA0008", actor="lee", time_ms=4000, event_ids=["ev-b3"]))
+    check((by_ip["entity_type"], by_actor["entity_type"]) == ("ip", "actor"), "ts_ms (b): two incidents expected")
     lee, ip2 = (canonical_entity_id("default", "actor", "lee"),
                 canonical_entity_id("default", "ip", "10.30.0.2"))
-    on_ip = _edge(c.incident_graph("default:ip:10.30.0.2:0"), lee, ip2)
-    on_actor = _edge(c.incident_graph("default:actor:lee:0"), lee, ip2)
+    on_ip = _edge(c.incident_graph(by_ip["incident_id"]), lee, ip2)
+    on_actor = _edge(c.incident_graph(by_actor["incident_id"]), lee, ip2)
     check(on_ip is not None and on_actor is not None and on_ip["ts_ms"] == 1000 and on_actor["ts_ms"] == 3000,
           f"ts_ms (b): one pair, two incidents, two ts_ms (1000 on the ip track, 3000 on the actor "
           f"track) -- consumers must take the minimum, never the first seen. ip={on_ip} actor={on_actor}")

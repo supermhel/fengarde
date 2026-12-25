@@ -147,11 +147,11 @@ Cost of an alert that pushes another one out, cap 200, memory backend, one track
 - When a late alert moves `first_seen` to an earlier day, ws3 stores the incident in that day's index as well. The
   older document stays, and `find_incident` on OpenSearch prefers it (latest `first_seen`). Older than step 1.
 - The graph and the severity still cover only the live members.
-- **The second incident under one id replaces the first document**, with its list of members. That is older than step 1
-  and not solved by it. It can be prevented: where the rule above says "not certain", put the creation time of the track
-  into the id as well. That was not done here because the id is a documented contract, and a replay of old alerts, which
-  today updates its incident, would then make a second one. It needs its own decision and task. Remembering used ids
-  instead has no natural end: old event times can come after any delay.
+- **The second incident under one id replaced the first document**, with its list of members. Older than step 1 and
+  not solved by it. Solved on 2026-12-25 in a task of its own, decided by the owner: where the rule above says "not
+  certain", the id ends with the creation time of the track (`contracts/bus-topics.md`, "Incident ids"). The price: a
+  replay of old alerts after their track expired, which used to update its incident, makes a second one. Remembering
+  used ids instead has no natural end: old event times can come after any delay.
 
 ## Decisions of the owner, 2026-12-24
 

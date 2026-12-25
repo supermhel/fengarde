@@ -3,7 +3,8 @@
 WS-8's real handler writes them to the memory bus, WS-3's real wiring stores them. Checked on
 the per-document and the bulk path: live list + stored records = every alert, a full replay
 adds nothing, two tenants with the same alert id, a tenant that is not on the list, messages
-of another shape, and records that were sent before this WS-3 knew the topic.
+of another shape, and records that were sent before this WS-3 knew the topic. An attack that
+returns after its track expired is stored beside the old incident (roadmap E35).
 
 Run: python services/ws3-indexer/test_incident_members.py
 """
@@ -109,6 +110,39 @@ def test_every_alert_is_found_again_and_a_replay_adds_nothing():
         check(_stored(store, "incident-members") == members, f"{who}: the replay changed the records")
         check([d for ds in _stored(store, "incidents").values() for d in ds.values()] == [incident],
               f"{who}: the replay changed the incident")
+
+
+def test_an_attack_that_returns_leaves_the_old_incident_alone():
+    """A log of one day, uploaded in two parts more than a horizon apart: the old incident, its graph, its report and
+    its records stay as they are, and the new incident is stored beside them."""
+    for store in (Spy(), BulkStore()):
+        who = type(store).__name__
+        bus, now = Bus(), [T0 / 1000 + 3600]
+        correlate = _ws8_handler(bus, lambda now=now: now[0])
+        handlers = ws3.build_handlers(store)
+
+        def upload(alerts, correlate=correlate, bus=bus, handlers=handlers):
+            for al in alerts:
+                correlate(al)
+            for topic in ("incidents", "incident.graph", TOPIC):
+                for payload in drain(bus, topic):
+                    deliver(handlers, topic, payload)
+
+        upload(_alerts())
+        [old_id] = [i for docs in _stored(store, "incidents").values() for i in docs]
+        store.index("reports", f"{old_id}:incident-report", {"report_id": f"{old_id}:incident-report", "body": "x"})
+        old = copy.deepcopy(store._indices)
+        now[0] += 86_400 + 1800
+        for _ in range(256):                             # memory backend: expired tracks go with a sweep
+            correlate({"alert_id": "x", "tenant_id": "acme", "time": T0, "mitre": {}, "actor": {"user": {"name": "z"}}})
+        upload([dict(a, alert_id="again-" + a["alert_id"]) for a in _alerts()])
+        for index, docs in old.items():
+            for doc_id, doc in docs.items():
+                check(store._indices[index].get(doc_id) == doc, f"{who}: {index} {doc_id} was changed or is gone")
+        for family, size in (("incidents", 2), ("incident-graphs", 2), ("incident-members", 2 * (N - CAP))):
+            docs = [d for ds in _stored(store, family).values() for d in ds.values()]
+            check(len(docs) == size, f"{who}: {len(docs)} {family}, expected {size}")
+            check(len({d["incident_id"] for d in docs}) == 2, f"{who}: {family} of one incident only")
 
 
 def test_a_stored_record_is_never_replaced():
