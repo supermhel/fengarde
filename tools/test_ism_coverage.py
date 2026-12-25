@@ -46,7 +46,8 @@ LEGACY_FLAT = ("incident-graphs", "incident-graphs-acme", "incident-graphs-acme-
 
 # The hardened fengarde_indexer role's index_patterns (infra/opensearch/hardened-entrypoint.sh), pinned.
 # "seal-*" (ADR-013 WP-3): WS-3 writes seal-checkpoints-* and seal-receipts-*.
-ROLE_PATTERNS = ["events*", "alerts*", "incidents*", "incident-graphs*", "reports*", "entities*", "assets*", "seal-*"]
+ROLE_PATTERNS = ["events*", "alerts*", "incidents*", "incident-members-*", "incident-graphs*", "reports*",
+                 "entities*", "assets*", "seal-*"]
 
 FAILS: list[str] = []
 
@@ -68,6 +69,7 @@ def written_indices() -> set[str]:
         names.add(route({"alert_id": "a1", "time": t, **tid})[0])
         names.add(route({"incident_id": "i1", "first_seen": t, "member_alert_ids": ["a1"], **tid})[0])
         names.add(route({"incident_id": "i1", "nodes": [], "edges": [], **tid})[0])
+        names.add(route({"incident_id": "i1", "alert_id": "a1", "incident_day": t, **tid})[0])
         names.add(route({"entity_id": "u1", "entity_type": "user", **tid})[0])
         # ADR-013 WP-3: the sealer's checkpoints and receipts, named by seal.py
         cp: dict[str, object] = {
@@ -194,7 +196,7 @@ def main() -> int:
               f"fengarde_indexer pattern {g!r} matches no index WS-3 writes or reads, nor a template's index")
 
     # the policies keep their documented lifetimes (a typo here silently changes retention)
-    expect_days = {"alerts-365d": 365, "incidents-365d": 365, "reports-365d": 365,
+    expect_days = {"alerts-365d": 365, "incidents-365d": 365, "incident-members-365d": 365, "reports-365d": 365,
                    "events-common-90d": 90, "events-90d": 90, "events-400d-pci": 400,
                    "incident-graphs-365d": 365, "entities-365d": 365, "seal-400d": 400}
     for name, days in expect_days.items():

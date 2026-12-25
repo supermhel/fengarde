@@ -12,7 +12,9 @@ precision. The lane (every default path is git-ignored):
       ->  python tools/alert_labeller.py scrub --dir eval/real/review/ \
              --labels eval/real/labels.jsonl --out eval/real/out/scrubbed/
       ->  python tools/alert_labeller.py publish --src eval/real/out/scrubbed/
-             (re-scans every line; refuses on any stamp/digest/ip/host/user hit)
+             (re-scans every line; refuses on any stamp/digest/ip/host/user hit;
+              then lists every word it does not know and stops until a person
+              has answered for each one: publish --review)
       ->  python eval/real/grade.py --review-dir eval/real/out/scrubbed/ \
              --labels eval/real/out/scrubbed/labels.jsonl
 
@@ -45,6 +47,10 @@ import unicodedata
 import urllib.parse
 from pathlib import Path
 from typing import Optional
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import label_words  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 REAL = ROOT / "eval" / "real"
@@ -776,7 +782,7 @@ class Scrubber:
 # gap in one of those is a gap in both. A refused record is fixed in the REVIEW
 # file, then scrubbed again.
 _MARK = "\ue000"  # stands for one pseudonym; a private-use character, not \w
-_OURS_RE = re.compile(r"(?:user|host|sid|ip6)-[0-9a-f]{8}|(?:mac|alert|event)-[0-9a-f]{12}"
+_OURS_RE = re.compile(r"(?:user|host|sid|ip6|word)-[0-9a-f]{8}|(?:mac|alert|event)-[0-9a-f]{12}"
                       r"|(?<!\d)198\.1[89]\.\d{1,3}\.\d{1,3}(?!\d)")
 _OCTET = r"(?:25[0-5]|2[0-4]\d|1?\d?\d)"
 # A user or host pseudonym where a label sits, with a name still behind it: the scrub
@@ -1322,13 +1328,13 @@ def is_scrubbed(doc: dict) -> bool:
                 and _stamp(doc)["scrub_digest"] == doc["scrub_digest"])
 
 
-def publish_dir(src_dir: Path, dst_dir: Path) -> int:
-    """Copy scrubbed files only. Validates EVERY line of EVERY file first
-    (stamp + digest + independent private-value re-scan), then copies."""
+def read_scrubbed(src_dir: Path) -> list[tuple[str, list[dict]]]:
+    """Every file with its records. Validates EVERY line of EVERY file
+    (stamp + digest + independent private-value re-scan)."""
     if not src_dir.is_dir():
         raise NotADirectoryError(str(src_dir))
     files = [p for p in sorted(src_dir.iterdir()) if p.is_file() and p.suffix != ".lock"]
-    checked: list[tuple[str, bytes]] = []
+    checked: list[tuple[str, list[dict]]] = []
     for nr, path in enumerate(files, 1):
         named = _text_hits(path.stem)
         if named:
@@ -1338,8 +1344,8 @@ def publish_dir(src_dir: Path, dst_dir: Path) -> int:
             recs = read_jsonl_strict(path)
             # publish what is scanned below, not the file text: a repeated JSON key
             # would keep a value there that no reader and no scan ever sees
-            checked.append((path.name, "".join(
-                json.dumps(rec, ensure_ascii=False) + "\n" for rec in recs).encode("utf-8")))
+            checked.append((path.name, recs))
+            json.dumps(recs, ensure_ascii=False).encode("utf-8")  # half an emoji fails here, not when it is written
         except (ValueError, OSError) as exc:
             raise ValueError(f"{path.name}: unreadable/not JSONL ({exc})") from exc
         if not recs:  # a scrub that failed halfway must not pass as a clean, empty set
@@ -1354,10 +1360,31 @@ def publish_dir(src_dir: Path, dst_dir: Path) -> int:
                 raise ValueError(
                     f"{path.name}:{n}: stamped but still looks private - the lane "
                     f"refuses to publish ({'; '.join(hits[:5])})")
+    return checked
+
+
+def publish_dir(src_dir: Path, dst_dir: Path, words: Optional[label_words.WordCheck] = None) -> int:
+    """Copy scrubbed files only: every line passes read_scrubbed, and a person has
+    answered for every word that is not known (label_words.UnknownWords if not).
+    Without ``words`` nobody has answered for any."""
+    files = read_scrubbed(src_dir)
+    words = words or new_word_check(None)
+    done = []
+    for (name, before), (_, after) in zip(files, words.apply(files)):
+        after = [rec if rec == old else _stamp(rec) for old, rec in zip(before, after)]
+        for n, rec in enumerate(after, 1):
+            if find_private(rec):   # a replaced word can be the label that explained the next one
+                raise ValueError(f"{name}:{n}: looks private after a word was replaced - the lane refuses to publish; "
+                                 "correct that text in the review file and scrub again")
+        done.append((name, "".join(json.dumps(rec, ensure_ascii=False) + "\n" for rec in after).encode("utf-8")))
     dst_dir.mkdir(parents=True, exist_ok=True)
-    for name, payload in checked:
+    for name, payload in done:
         (dst_dir / name).write_bytes(payload)
     return len(files)
+
+
+def new_word_check(answers: Optional[Path]) -> label_words.WordCheck:
+    return label_words.WordCheck(label_words.Answers(answers), _OURS_RE)
 
 
 def ensure_ignored(path: Path, *, is_dir: bool = False) -> None:
@@ -1449,7 +1476,27 @@ def cmd_scrub(args) -> int:
 def cmd_publish(args) -> int:
     try:
         ensure_ignored(args.dst, is_dir=True)
-        n = publish_dir(args.src, args.dst)
+        ensure_ignored(args.words)
+        words = new_word_check(args.words)
+        if args.review:
+            if not sys.stdin.isatty():
+                raise ValueError("--review asks a person about one word after the other; it needs a terminal")
+            files = read_scrubbed(args.src)
+            while found := words.unanswered(files):     # a replacement can leave a new word of a longer one
+                if not label_words.review(words, found):
+                    print(f"stopped: nothing published; the answers so far are in {args.words}", file=sys.stderr)
+                    return 3
+        n = publish_dir(args.src, args.dst, words)
+    except label_words.UnknownWords as exc:
+        print("PRIVATE: this list can hold names and passwords. Do not share it.")
+        print("\n".join(label_words.render(exc.found or exc.left)))
+        if exc.found:
+            print(f"error: nothing published: nobody has answered for {len(exc.found)} word(s) that this tool does not know. "
+                  f"Go through them one by one with: publish --review", file=sys.stderr)
+        else:
+            print(f"error: nothing published: {len(exc.left)} word(s) cannot be replaced where they stand (encoded, one letter "
+                  f"in each field, or in a file name). Correct them in the review file, then scrub again", file=sys.stderr)
+        return 3
     except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -1484,9 +1531,12 @@ def build_parser() -> argparse.ArgumentParser:
                    "private); default: random per run, never stored")
     p.set_defaults(fn=cmd_scrub)
 
-    p = sub.add_parser("publish", help="copy scrubbed files, refuse anything else")
+    p = sub.add_parser("publish", help="copy scrubbed files, refuse anything else; "
+                       "exit 3: there are words nobody has answered for")
     p.add_argument("--src", type=Path, default=REAL / "out" / "scrubbed")
     p.add_argument("--dst", type=Path, default=REAL / "out" / "published")
+    p.add_argument("--review", action="store_true", help="ask about each word the tool does not know, one after the other")
+    p.add_argument("--words", type=Path, default=REAL / "words.jsonl", help="the answers so far (private, never committed)")
     p.set_defaults(fn=cmd_publish)
     return ap
 

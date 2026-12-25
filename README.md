@@ -82,7 +82,7 @@ MITRE-tagged rule fires on its own sample (`eval/attack/fire_check.py`).
   them: Sysmon process trees (ProcessGuid) and Suricata/Zeek flows within one sensor, and only when the sender
   is identified by its own ingest token, never by its address (ADR-012 amendment S2, proposed; or, opt-in, by
   a client certificate ws1 verified itself, gate-tested only). Measured on synthetic, builder-authored data
-  (61 of 61 links; a shuffled-key control collapses it); keyed coverage is 161 of 297 attack alerts (~54%),
+  (61 of 61 links; a shuffled-key control collapses it); keyed coverage is 161 of 299 attack alerts (~54%),
   143 (~48%) with a key ws8 can link (17 of them an agent key the agent declares, never causal); no real
   capture yet. Everything else is entity- or time-linked, not causal (see SSOT.md).
 - **Honest status.** What is proven, what is claimed and what is stubbed is written down in [SSOT.md](SSOT.md)
@@ -186,8 +186,8 @@ entities), plus `ws10-sealer` for evidence sealing. The **only** coupling betwee
 message bus; every source format is absorbed at the edge (one parser per source in WS-2), so the interior
 handles a single schema (OCSF). The console (WS-7) reaches WS-3/WS-6 over HTTP via nginx and never touches the
 bus. The full diagram with bus topics, and each service's role:
-**[docs/design/architecture.md](docs/design/architecture.md)**. Current status and roadmap:
-**[SSOT.md](SSOT.md)** (read that first).
+**[docs/design/architecture.md](docs/design/architecture.md)**. Current status:
+**[SSOT.md](SSOT.md)** (read that first). Plan for the next 12 months: **[ROADMAP.md](ROADMAP.md)**.
 
 ## Contributing
 
