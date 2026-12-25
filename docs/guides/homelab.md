@@ -52,6 +52,21 @@ docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml s
 docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml down
 ```
 
+**Once, after the first start: give WS-3 the sealing key.** Until then the evidence API says `unverified` where it could
+say `sealed`, because it cannot check who signed the checkpoints. Sealing itself runs without this step. Print the public
+key, put it into `infra/.env`, and recreate the one container:
+
+```sh
+docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml logs ws10-seal-keygen   # copy the value after public_key=
+echo 'WS3_SEAL_TRUSTED_KEYS=<the 64 hex characters>' >> infra/.env
+docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml up -d ws3-indexer
+```
+
+It is a public key, not a secret. Keep a copy away from this host: `fengarde-verify --trusted-key` needs it to check an
+exported package, and a copy someone can change on the same host proves less. Before you ever change the signing key, add
+the new public key to this line first ([hardened-profile.md](hardened-profile.md)). These commands were not run on a live
+stack for this guide.
+
 Avoid `make down` on this install. It runs `down -v` against the **base file only**. Tested on a minimal two-file project
 with the same layout (not on the full stack): that command removes the project's containers and network, but does **not**
 delete volumes the override renamed, so the `<prefix>-*` data survives it. What it would delete are the base file's own

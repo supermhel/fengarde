@@ -510,9 +510,9 @@ claims:
     and the regenerated sample is complete (36 blocks). Every package now states `missing_events`, which
     the verifier recomputes from the chained blocks (an edited field fails); fengarde-verify prints
     INCOMPLETE for missing events and for alerts that cite no event, and `--require-complete` makes
-    either a failure. Events left uncited by WS-4's per-alert cap are reported, not failed: "complete"
-    means every cited event is present, not that every contributing event is cited
-    (tools/test_verify_evidence.py).
+    either a failure. Since 2026-12-24 an incident that a cap cut is INCOMPLETE too (WS-8's member cap, or
+    events WS-4 left uncited): "complete" means every named alert and cited event is present and no
+    cap left any out (tools/test_verify_evidence.py, services/ws3-indexer/test_seal_status.py).
   exit: "The test or the CI step fails, or the README drops the 'internal consistency only' qualifier."
 
 - id: try-make-e2e
@@ -970,7 +970,7 @@ claims:
       cmd: python services/ws3-indexer/test_evidence_package.py
     - path: services/ws3-indexer/test_phase5_read_path.py
   note: >-
-    Limit: the route builds the package fresh from the store on every request and verifies it in the same call (services/ws3-indexer/triage_api.py _build_incident_evidence). 'Verified' here means the package is internally consistent (hash chain); the route's own check does not verify signatures. Since ADR-013 WP-4 the package is v2 (v3 since Amendment 1): a stored alert or event that matches no sealed version makes the route answer 409 naming the block (detail since ADR-013 Amendment 1: changed after sealing (WS-10 has no record of this version); a version WS-10 received but has not checkpointed reads pending instead), and the offline check against a pinned key is row evidence-tamper-evident. Otherwise the 409 path is reachable only by test mutation.
+    Limit: the route builds the package fresh from the store on every request and verifies it in the same call (services/ws3-indexer/triage_api.py _build_incident_evidence). 'Verifies' here means the package is internally consistent (hash chain), and the 409 depends on that alone; whether the seals hold is a separate statement per block (seal.status, checked with WS-3's trusted key since roadmap C4), and the console and the incident report show the two apart. Since ADR-013 WP-4 the package is v2 (v3 since Amendment 1): a stored alert or event that matches no sealed version makes the route answer 409 naming the block (detail since ADR-013 Amendment 1: changed after sealing (WS-10 has no record of this version); a version WS-10 received but has not checkpointed reads pending instead), and the offline check against a pinned key is row evidence-tamper-evident. Otherwise the 409 path is reachable only by test mutation.
   exit: "Chain verification or the 409 path fails. Tamper evidence against the store is the separate row evidence-tamper-evident."
 
 - id: cap-ot-context
@@ -2126,6 +2126,8 @@ claims:
   evidence:
     - path: services/ws3-indexer/test_evidence_v2.py
       cmd: python services/ws3-indexer/test_evidence_v2.py
+    - path: services/ws3-indexer/test_seal_status.py
+      cmd: python services/ws3-indexer/test_seal_status.py
     - path: services/ws10-sealer/test_seal_index.py
       cmd: python services/ws10-sealer/test_seal_index.py
     - path: services/shared/test_sealing.py
@@ -2179,7 +2181,16 @@ claims:
     revocation list yet (path: --later-checkpoint and a signed revocations file); (8) leaves after the last
     checkpoint read pending and are listed, not verified, until the next checkpoint (SEAL_TICK_S, default 5
     s); with a pinned key they fail unless --allow-unsealed is given. Without the optional cryptography
-    extra the verifier says SEALS NOT CHECKED, never PASS for seals.
+    extra the verifier says SEALS NOT CHECKED, never PASS for seals. Since roadmap C4 (2026-12-24) the evidence
+    API runs the verifier's own check before it states sealed or superseded: with the public key in
+    WS3_SEAL_TRUSTED_KEYS a changed or foreign-signed checkpoint and a damaged tree node read invalid, and a version
+    not proven the newest (limit 1) reads unverified; without the key, the default, blocks read unverified, never
+    sealed, and a superseded one says that the signature was not checked. pending, unsealed and mismatch come from
+    WS-10's files without a signature check (test_seal_status.py, which compares each package with the offline
+    tool and the same key). Only the reader's own key makes it a proof. The incident report is not
+    evidence_verified when an alert the incident names, or an event those alerts cite, is not in the package, or a cap
+    cut the incident (member cap, older alerts missing as far as tactics or a 24 h span show it, uncited events), and
+    names what is missing; the incident document itself is not sealed.
   exit: "Any check in test_evidence_v2.py or test_seal_index.py fails, a block is reported sealed without a proof, a block below map_from is reported proven newest, or the README or capability table states tamper evidence beyond sealed blocks and a pinned key."
 
 - id: nis2-draft-causal-heading
