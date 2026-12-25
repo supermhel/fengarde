@@ -237,7 +237,8 @@ def test_docker_streams() -> None:
     two = lost[2]
     check(f"{', '.join(map(str, two[:-1]))} and {two[-1]} of 400 lines never arrived in six runs" in page and len(two) == 6,
           f"docker.md: two streams lost {two}")
-    check(lost[1] == [0] * 6 and "both lines of a pair on stdout: 0 of 400 in six runs" in page, f"docker.md: one stream lost {lost[1]}")
+    check(lost[1] == [0] * 6 and "both lines of a pair on stdout: 0 of 400 in six runs" in page,
+          f"docker.md: one stream lost {lost[1]}")
     check(f"{min(two)} to {max(two)} of 400 in six runs" in README.read_text(encoding="utf-8"), f"README: two streams lost {two}")
 
 
