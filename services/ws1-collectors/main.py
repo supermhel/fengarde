@@ -530,7 +530,7 @@ def main() -> None:
     if spool_path:
         spool_max_bytes = _int_env("SYSLOG_SPOOL_MAX_BYTES", SPOOL_DEFAULT_MAX_BYTES, log)
         spool = BoundedSpool(spool_path, max_bytes=spool_max_bytes, logger=log)
-        log.info("syslog zero-loss spool enabled", path=spool_path, max_bytes=spool_max_bytes)
+        log.info("syslog spool enabled", path=spool_path, max_bytes=spool_max_bytes)
     # P0-4 (2026-07-21 audit): recv/dispatch decoupling knobs -- see
     # syslog_udp_server.py's module docstring for the live-proven kernel-drop
     # issue these exist to fix.
@@ -569,7 +569,7 @@ def main() -> None:
                 max_bytes=_int_env("INGEST_HTTP_SPOOL_MAX_BYTES",
                                    SPOOL_DEFAULT_MAX_BYTES, log),
                 logger=log)
-            log.info("http ingest zero-loss spool enabled",
+            log.info("http ingest spool enabled",
                      path=ingest_spool_path)
         # ADR-012 S2: optional per-sender tokens (one '<sender_id> <token>' per line). A request presenting one is
         # authenticated AS that sender (meta.sender_auth). With this file set, a listener that does not start (bad
@@ -634,7 +634,7 @@ def main() -> None:
                 max_bytes=_int_env("SYSLOG_TCP_SPOOL_MAX_BYTES",
                                    SPOOL_DEFAULT_MAX_BYTES, log),
                 logger=log)
-            log.info("syslog tcp zero-loss spool enabled",
+            log.info("syslog tcp spool enabled",
                      path=tcp_spool_path)
         tcp = SyslogTCPServer(
             bus,

@@ -84,7 +84,7 @@ alone is wrong for a huge volume and a percentage floor alone is wrong for
 a tiny one.
 
 It's wired into `services/ws1-collectors/collectors/spool.py`'s
-`BoundedSpool.append()`: the opt-in zero-loss syslog spool (`SYSLOG_SPOOL_
+`BoundedSpool.append()`: the opt-in, size-capped syslog spool (`SYSLOG_SPOOL_
 PATH`, see `docs/guides/agent-monitoring.md`'s sibling coverage in `SECURITY.md`
 §8) now refuses to grow further once the underlying volume — not just the
 spool's own `max_bytes` cap — is critically low on free space. A generous

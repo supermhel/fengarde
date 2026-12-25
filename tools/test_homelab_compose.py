@@ -120,6 +120,21 @@ for gone, count in ((" seal-log:seal-log", 1), (" ws1-spool seal-log seal-key;",
     check(len(guide_gaps(doc.replace(gone, " ;" if gone.endswith(";") else ""))) == count,
           f"control: the guide check does not notice that {gone.strip()!r} is gone")
 
+# 8. the ws1-spool row says how much the spools hold; both are capped at the code's default unless the override sets a cap.
+sys.path[:0] = [str(ROOT / "services"), str(ROOT / "services" / "ws1-collectors")]
+from collectors.spool import DEFAULT_MAX_BYTES  # noqa: E402
+spool_row = next((ln for ln in doc.splitlines() if ln.startswith("| `ws1-spool` |")), "")
+ws1_env = dict(str(e).partition("=")[::2] for e in hs["ws1-collectors"]["environment"] + bs["ws1-collectors"]["environment"])
+check({"SYSLOG_SPOOL_PATH", "INGEST_HTTP_SPOOL_PATH"} <= ws1_env.keys(), "the override no longer switches both spools on")
+for var in ("SYSLOG_SPOOL_MAX_BYTES", "INGEST_HTTP_SPOOL_MAX_BYTES"):
+    check(resolve(ws1_env.get(var, "")) in ("", str(DEFAULT_MAX_BYTES)), f"{var} is not the default cap docs/guides/homelab.md states")
+check(f"{DEFAULT_MAX_BYTES // 2**20} MiB each" in spool_row and "is lost and counted" in spool_row,
+      f"docs/guides/homelab.md does not state the spools' cap of {DEFAULT_MAX_BYTES // 2**20} MiB: {spool_row!r}")
+# A capped spool can lose lines, so no guide and no compose file may promise that it does not.
+for page in [ROOT / "SECURITY.md", *(ROOT / "docs" / "guides").rglob("*.md"), *(ROOT / "infra").glob("*.yml")]:
+    check(not re.search(r"zero[- ]loss", page.read_text(encoding="utf-8"), re.I),
+          f"{page.relative_to(ROOT)} calls something zero-loss; the spool has a cap")
+
 if FAILS:
     print("[FAIL] homelab compose:", *FAILS, sep="\n  - ")
     sys.exit(1)

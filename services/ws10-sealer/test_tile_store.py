@@ -461,18 +461,34 @@ def bench(n: int) -> None:
               f"background verify {took_verify:.1f} s ({'ok' if res.ok else res.kind})")
 
 
-def bench_docs(n: int, per: int, versions: int = 1) -> None:
-    """`... test_tile_store.py --bench-docs 40000 [--per 10000] [--versions 1]`: a log of n
+def _evict(folder: Path) -> None:
+    """Drop the folder's files from this machine's page cache (Linux). A cloud host may still hold them in its own."""
+    for p in folder.iterdir():
+        fd = os.open(p, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+        finally:
+            os.close(fd)
+
+
+def bench_docs(n: int, per: int, versions: int = 1, cold: bool = False) -> None:
+    """`... test_tile_store.py --bench-docs 40000 [--per 10000] [--versions 1] [--cold]`: a log of n
     document leaves (leaf inputs, so the per-document map is built), `versions`
     leaves in a row per document id, one checkpoint per `per` leaves; then the fast open, its background `verify_files` without
-    pauses, and a full open, each in CPU and wall time. The source of the
+    pauses, and a full open, each in CPU and wall time. `--cold` (Linux) drops the files from the page cache before
+    the fast open and before the full open, and prints how much was read from the disk. The source of the
     start-time figures in the docs."""
     import time
 
+    def disk_bytes() -> int:
+        return int(Path("/proc/self/io").read_text().split("read_bytes:")[1].split()[0]) if cold else 0
+
     def timed(fn):
-        c, w = time.process_time(), time.perf_counter()
+        r, c, w = disk_bytes(), time.process_time(), time.perf_counter()
         out = fn()
-        return out, f"cpu {time.process_time() - c:.2f} s, wall {time.perf_counter() - w:.2f} s"
+        took = f"cpu {time.process_time() - c:.2f} s, wall {time.perf_counter() - w:.2f} s"
+        return out, took + (f", read from disk {(disk_bytes() - r) / 1e6:.1f} MB" if cold else "")
 
     with temp_store() as tmp:
         root = Path(tmp)
@@ -482,9 +498,14 @@ def bench_docs(n: int, per: int, versions: int = 1) -> None:
                     for i in range(b, min(n, b + per))]
             s.append("t1", docs, T0 + b)
             s.checkpoint("t1", T0 + b)
-        sizes = {p.name: p.stat().st_size for p in s.tenant("t1").dir.iterdir()}
+        folder = s.tenant("t1").dir
+        sizes = {p.name: p.stat().st_size for p in folder.iterdir()}
+        if cold:
+            _evict(folder)
         fast, t_open = timed(lambda: log_store.TenantLog(root, "t1", its.verifier(K1), lambda: K1, fast=True))
         res, t_verify = timed(lambda: fast.verify_files(fast.verify_job()))
+        if cold:
+            _evict(folder)
         full, t_full = timed(lambda: open_log(root))
         print(f"[bench-docs] {n} leaves, {versions} per document, {len(full.checkpoints)} checkpoints: open mode {fast.open_mode} "
               f"({t_open}); verify {'ok' if res.ok else res.kind} ({t_verify}); full open ({t_full}); "
@@ -495,7 +516,7 @@ def main() -> int:
     if "--bench-docs" in sys.argv:
         per = int(sys.argv[sys.argv.index("--per") + 1]) if "--per" in sys.argv else 10_000
         versions = int(sys.argv[sys.argv.index("--versions") + 1]) if "--versions" in sys.argv else 1
-        bench_docs(int(sys.argv[sys.argv.index("--bench-docs") + 1]), per, versions)
+        bench_docs(int(sys.argv[sys.argv.index("--bench-docs") + 1]), per, versions, "--cold" in sys.argv)
         return 0
     if "--bench" in sys.argv:
         bench(int(sys.argv[sys.argv.index("--bench") + 1]))
