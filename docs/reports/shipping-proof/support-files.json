@@ -1,0 +1,27 @@
+{
+ "about": "Hashes of the files the Fluent Bit configs load, for the runs of 2026-12-25, which recorded only the hash of the main config. Taken after the runs from the commit they ran on (`code`), with git show; no recorded result was changed. Newer runs state them themselves (support_sha256).",
+ "code": "b41f432bb699c351b74176c1be7ad3641d96288a",
+ "loaded_by": {
+  "fluent-bit-docker.conf": [
+   "docker_ids.lua",
+   "fluent-bit-docker-parsers.conf"
+  ],
+  "fluent-bit-n8n.conf": [
+   "fluent-bit-n8n-parsers.conf"
+  ]
+ },
+ "files": {
+  "docker_ids.lua": {
+   "git_blob": "bd3e1d9ae7c8c21bf8e2749cb95ac64446454d1c",
+   "settings_sha256": "ddad79bb8f9cdd4868ebf2bf1831e8ec456ac86d7e920dde43dcc4d56bb8e6b7"
+  },
+  "fluent-bit-docker-parsers.conf": {
+   "git_blob": "6e1b88d823c99b8029976b09c991d335c71dc512",
+   "settings_sha256": "d8aba96e68e32445708fb8153e9bb1f45b3c5685b35220f72b29646aefd4cb0f"
+  },
+  "fluent-bit-n8n-parsers.conf": {
+   "git_blob": "38daac117b11a3b592510ce33eb5b6c3c5de4223",
+   "settings_sha256": "a637de56a917a2d6aa0ecd86d434d7f8365947e6f46dbbb49fa9807af2e9d54f"
+  }
+ }
+}

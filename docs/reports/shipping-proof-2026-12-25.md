@@ -22,7 +22,9 @@ unchanged. What arrives goes through WS-2's `normalize_one`. Not part of it: Com
 
 `tools/test_shipping_proof.py` runs in the gate without Docker. It sends every recorded record through today's WS-2 code
 again, counts the outage records again and compares them with the tables here and in the shipping README, and fails when the
-settings of a config no longer are those of its run.
+settings of a config, or of the Lua script or parsers file it loads, no longer are those of its run. These runs recorded
+only the hash of the main config; the hashes of the other files were taken later from the commit the runs name, `b41f432b`
+([`support-files.json`](shipping-proof/support-files.json)). No recorded result was changed.
 
 In the output each case is one line. For an outage case it gives, per phase, when each record was sent and when it arrived
 (seconds from the start of the outage, `null` = never), the ids that never arrived and those that arrived twice; the test

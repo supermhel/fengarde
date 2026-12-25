@@ -70,10 +70,20 @@ def swap(text: str, *pairs: tuple[str, str]) -> str:
     return text
 
 
+def settings(text: str) -> str:
+    """What a config sets: comments, indentation and blank lines do not count."""
+    lines = [" ".join(ln.split()) for ln in text.splitlines()]
+    return "\n".join(ln for ln in lines if ln and not ln.startswith(("#", "--")))
+
+
 def settings_hash(name: str) -> str:
-    """Hash of what a config sets: comments, indentation and blank lines do not count."""
-    lines = [" ".join(ln.split()) for ln in committed(name).splitlines()]
-    return hashlib.sha256("\n".join(ln for ln in lines if ln and not ln.startswith(("#", "--"))).encode()).hexdigest()
+    return hashlib.sha256(settings(committed(name)).encode()).hexdigest()
+
+
+def support_hashes(name: str) -> dict[str, str]:
+    """The same hash of every other committed file the config loads (Lua script, parsers file): they are the recipe, too."""
+    words = set(settings(committed(name)).replace('"', " ").split())
+    return {p.name: settings_hash(p.name) for p in sorted(CONFIGS.iterdir()) if p.name in words and p.name != name}
 
 
 # ---------------------------------------------------------------------------------------------------- docker and ws1
@@ -208,7 +218,7 @@ def files_for(image: str, text: str) -> dict[str, str]:
         return {"/etc/syslog-ng/syslog-ng.conf": SYSLOGNG_MAIN, "/etc/syslog-ng/conf.d/fengarde.conf": text}
     if image == "vector":
         return {"/cfg/vector.toml": text}
-    support = ("docker_ids.lua", "fluent-bit-docker-parsers.conf", "fluent-bit-n8n-parsers.conf")
+    support = [p.name for p in sorted(CONFIGS.iterdir()) if p.suffix == ".lua" or "-parsers" in p.name]
     return {"/cfg/fluent-bit.conf": text, **{f"/cfg/{n}": committed(n) for n in support}}
 
 
@@ -444,7 +454,8 @@ def one_recipe(lab: Lab, ws1: Ws1, r: Recipe, journal: Optional[tuple[list[str],
     return {"recipe": r.name, "image": IMAGES[r.image], "config": r.config, "changed": r.changed or "nothing",
             "reads_what_was_there_before_it_started": (
                 any("written-before-start" in x["text"] for x in rows) if r.feed in ("n8n", "dns") else None),
-            "settings_sha256": settings_hash(r.config), "running": alive(box), "records": len(rows),
+            "settings_sha256": settings_hash(r.config), "support_sha256": support_hashes(r.config),
+            "running": alive(box), "records": len(rows),
             "parsers": dict(Counter(f"{x['parser']}/{x['class_uid']}" for x in rows)), "checks": checks,
             "journal": {k: v for k, v in fact.items() if k != "sshd_entries"}, "journal_sshd_entries": fact.get("sshd_entries", []),
             "arrived": [{k: v for k, v in x.items() if k != "text"} for x in rows], "shipper_log": shipper_log(box)}
@@ -617,7 +628,8 @@ class OutageCase:
         late = [got[m][0] - w for ph, m, w in self.sent if m in got and ph not in ("before", "after", "later")]
         back = [t - t0 - OUTAGE_S for ts in got.values() for t in ts if t > t0 + OUTAGE_S]
         return {"case": self.name, "image": IMAGES[self.s.image], "config": self.s.config, "changed": self.s.changed or "nothing",
-                "settings_sha256": settings_hash(self.s.config), "restart": self.restart,
+                "settings_sha256": settings_hash(self.s.config), "support_sha256": support_hashes(self.s.config),
+                "restart": self.restart,
                 "parsers": {str(k): v for k, v in parsers.items()},
                 "first_after_restore_s": round(min(back), 1) if back else None,
                 "delay_of_outage_records_s": [round(min(late), 1), round(max(late), 1)] if late else None, "running": alive(self.box),
@@ -716,6 +728,7 @@ def relay(lab: Lab, ws1: Ws1, only: str) -> list[dict]:
         checks = {f"only {' and '.join(sorted(want))} arrived": got == {s: 3 * (s in want) for s in ("lan", "loopback")},
                   f"host name {'kept' if kept else 'replaced'}": bool(lines) and all((" FWHOST " in ln) is kept for ln in lines)}
         out.append({"relay": name, "image": IMAGES[image], "config": config, "settings_sha256": settings_hash(config),
+                    "support_sha256": support_hashes(config),
                     "changed": [b.replace("@IP@", ip) if b else "removed: " + a.strip() for a, b in pairs] or "nothing",
                     "relay_address": ip, "datagrams_sent": {"lan": 3, "loopback": 3}, "arrived": got, "host_field": hosts,
                     "checks": checks, "lines": lines, "shipper_log": shipper_log(box)})

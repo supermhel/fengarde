@@ -3,14 +3,17 @@
     python tools/test_shipping_proof.py
 
 It starts no shipper. It reads the output of tools/shipping_proof.py and checks: a config whose settings changed after its
-run is red until the run is repeated; every recorded record goes through today's WS-2 code again and must reach the same parser;
-the counts are taken again from the times of the single records and must equal the report and the outage table in the
-shipping README, and so must the lists of missing and doubled records in the files.
+run, or the settings of a Lua script or parsers file it loads, is red until the run is repeated; every recorded record goes
+through today's WS-2 code again and must reach the same parser; the counts are taken again from the times of the single
+records and must equal the report and the outage table in the shipping README, and so must the lists of missing and
+doubled records in the files.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
@@ -74,22 +77,74 @@ def load(name: str) -> dict:
     return json.loads((sp.OUT / f"{name}.json").read_text(encoding="utf-8"))
 
 
-def stale(results: list[dict]) -> list[str]:
-    return sorted({r["config"] for r in results if r["settings_sha256"] != sp.settings_hash(r["config"])})
+def support_at_run(run: dict, r: dict) -> dict[str, str]:
+    """The hashes of the files the case's config loads, when it ran. The runs of commit b41f432b do not state them; they
+    were taken from that commit afterwards (support-files.json) and the runs themselves were left as they are."""
+    if "support_sha256" in r:
+        return r["support_sha256"]
+    later = json.loads((sp.OUT / "support-files.json").read_text(encoding="utf-8"))
+    return {n: later["files"][n]["settings_sha256"] for n in later["loaded_by"].get(r["config"], [])} if (
+        run["code"] == later["code"]) else {"no hash recorded": ""}
+
+
+def stale(run: dict) -> list[str]:
+    old = set()
+    for r in run["results"]:
+        if r["settings_sha256"] != sp.settings_hash(r["config"]):
+            old.add(r["config"])
+        now, then = sp.support_hashes(r["config"]), support_at_run(run, r)
+        old |= {f"{r['config']} ({n})" for n in now.keys() | then.keys() if now.get(n) != then.get(n)}
+    return sorted(old)
 
 
 def test_runs_belong_to_the_committed_configs() -> None:
     for name in ("recipes", "relay", *sp.RUNS):
         run = load(name)
-        old = stale(run["results"])
+        old = stale(run)
         check(not old, f"{name}.json: settings changed since the run, repeat `{run['command']}`: {old}")
         check("-dirty" not in run["code"], f"{name}.json: made with uncommitted code")
         for r in run["results"]:
             check("@sha256:" in r["image"] or "0.61.0" in name, f"{name}.json: image without digest: {r['image']}")
             for label, ok in r.get("checks", {}).items():
                 check(ok, f"{name}.json: {r.get('recipe') or r.get('relay')}: {label}")
-    changed = [dict(load("relay")["results"][0], settings_sha256="0" * 64)]
-    check(stale(changed) == [changed[0]["config"]], "self-test: a config changed after its run is not noticed")
+    changed = load("relay")
+    changed["results"] = [dict(changed["results"][0], settings_sha256="0" * 64)]
+    check(stale(changed) == [changed["results"][0]["config"]], "self-test: a config changed after its run is not noticed")
+
+
+def test_a_changed_script_or_parsers_file_is_noticed() -> None:
+    support = {p.name for p in sp.CONFIGS.iterdir() if p.suffix == ".lua" or "-parsers" in p.name}
+    loaded = {n for p in sp.CONFIGS.iterdir() for n in sp.support_hashes(p.name)}
+    check(support == loaded, f"files that no config loads, or that are not mounted in a run: {sorted(support ^ loaded)}")
+    committed, runs = sp.committed, ("recipes", "outage-refused", "outage-dropped")
+    before = {run: stale(load(run)) for run in runs}
+    for name in sorted(support):
+        for text, noticed in ((committed(name) + "\nx y", True), ("\n  " + committed(name), False)):
+            sp.committed = lambda n, name=name, text=text: text if n == name else committed(n)
+            try:
+                for run in runs:
+                    got = stale(load(run))
+                    check(any(f"({name})" in s for s in got) if noticed else got == before[run],
+                          f"self-test: {name} {'changed' if noticed else 'only indented'}, {run}.json: {got}")
+            finally:
+                sp.committed = committed
+
+
+def test_later_hashes_are_those_of_the_commit_that_ran() -> None:
+    """support-files.json was written after the runs, from the commit they name. Where that commit is at hand (not in a
+    shallow clone), the files are hashed from it again."""
+    later = json.loads((sp.OUT / "support-files.json").read_text(encoding="utf-8"))
+    check(later["loaded_by"] == {p.name: list(h) for p in sorted(sp.CONFIGS.iterdir()) if (h := sp.support_hashes(p.name))},
+          "support-files.json: loaded_by is not what the configs load")
+    for name, stated in later["files"].items():
+        ref = f"{later['code']}:docs/guides/shipping/configs/{name}"
+        blob, text = (subprocess.run(["git", *a, ref], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+                      for a in (("rev-parse", "--verify", "-q"), ("show",)))
+        if text.returncode:
+            print(f"[SKIP] {name}: commit {later['code'][:8]} is not in this clone, its hash was not taken again")
+            continue
+        got = {"git_blob": blob.stdout.strip(), "settings_sha256": hashlib.sha256(sp.settings(text.stdout).encode()).hexdigest()}
+        check(got == stated, f"support-files.json: {name} was not that in {later['code'][:8]}: {got}")
 
 
 def test_every_linux_config_ran() -> None:

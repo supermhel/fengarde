@@ -1608,7 +1608,7 @@ claims:
     - path: tools/test_claim_guards.py
       cmd: python tools/test_claim_guards.py
     - path: docs/design/adr/001-redis-streams-as-the-bus.md
-  note: "A not-done row, as notdone-syslog. SSOT.md section 1 said it without a row until 2026-12-25. The test asks Bus() for each backend name and reads the bus classes from the module."
+  note: "A not-done row, as notdone-syslog. SSOT.md section 1 said it without a row until 2026-12-25. The test calls Bus() for memory, redis, redis-sentinel and eleven Kafka names and reads its branches; every Kafka name gets the memory bus, as any unknown name does. Six planted Kafka backends (among them startswith and a missing client library) turn it red."
   exit: "A Kafka backend lands with a test (the guard then fails until this row changes)."
 
 - id: notdone-s7
@@ -2803,12 +2803,13 @@ claims:
     - path: docs/reports/shipping-proof/outage-refused-vector-0.61.0.json
     - path: docs/reports/shipping-proof/outage-dropped.json
     - path: docs/reports/shipping-proof/outage-dropped-idle-600.json
+    - path: docs/reports/shipping-proof/support-files.json
   recorded:
     date: "2026-12-25"
     cmd: "python tools/shipping_proof.py outage-refused; python tools/shipping_proof.py outage-dropped"
     output: docs/reports/shipping-proof/outage-dropped.json
   why_manual: "It pulls about 2.7 GB of images, needs root to drop packets and takes 12 minutes. Path: a scheduled job that runs both commands and compares the counts with the table."
-  note: "PASS means the table states what was measured, losses included, not that nothing is lost. 16 cases, with and without a restart of the shipper, connection refused and packets dropped, every record with its times. The page was wrong and is corrected: every plain TCP sender, with a disk queue or not, loses all 30 records of an outage in which packets are dropped, because ws1 closes a connection after 30 silent seconds; with 600 seconds they deliver 30 of 30. The gate counts the records again, compares them with the table and fails when a config's settings change without a new run. The Windows config was not run and its cell says unverified. At most 66 records per case, one run each."
+  note: "PASS means the table states what was measured, losses included, not that nothing is lost. 16 cases, with and without a restart of the shipper, connection refused and packets dropped, every record with its times. The page was wrong and is corrected: every plain TCP sender, with a disk queue or not, loses all 30 records of an outage in which packets are dropped, because ws1 closes a connection after 30 silent seconds; with 600 seconds they deliver 30 of 30. The gate counts the records again, compares them with the table and fails when a config's settings, or those of the Lua script or parsers file it loads, change without a new run. The runs of 2026-12-25 recorded only the main config; the hashes of the other files were taken afterwards from the commit the runs name (support-files.json), and the recorded results were not touched. The Windows config was not run and its cell says unverified. At most 66 records per case, one run each."
   exit: "A repeated run contradicts a cell, or a config changes and the gate test is made green without a new run -> FAIL or INSUFFICIENT."
 
 - id: shipping-live-runs
