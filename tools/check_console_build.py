@@ -24,6 +24,9 @@ other being rebuilt and the stamp rewritten.
 
 --normal needs Node and npm. It runs `npm run build`, the command of the Docker image, into a scratch folder and looks
 for the texts that only src/demo has: the recorded data, the code that answers from it, the demo bar.
+
+It also fails when a source map is anywhere under docs/, the published site. Readable code is a developer's build
+(`make console-readable`), never a published one.
 """
 from __future__ import annotations
 
@@ -160,6 +163,18 @@ def check_normal() -> int:
     return 1 if found else 0
 
 
+def source_maps(folder: Path) -> list[str]:
+    """What only a developer's build has: source map files, and scripts, styles or pages that name or carry one."""
+    found = []
+    for p in sorted(p for p in folder.rglob("*") if p.is_file()):
+        name = p.relative_to(folder).as_posix()
+        if p.suffix == ".map":
+            found.append(f"{name} is a source map, which only `make console-readable` makes: publish the normal build")
+        elif p.suffix in (".js", ".mjs", ".css", ".html") and b"sourceMappingURL=" in p.read_bytes():
+            found.append(f"{name} names or carries a source map: publish the normal build")
+    return found
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--write", action="store_true", help="record the current inputs and docs/console in the stamp")
@@ -176,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
     if not stamp.exists():
         print(f"[FAIL] console build: {STAMP} is missing; {REBUILD}")
         return 1
-    problems = compare(parse(stamp.read_text(encoding="utf-8")), actual)
+    problems = compare(parse(stamp.read_text(encoding="utf-8")), actual) + source_maps(ROOT / "docs")
     for p in problems:
         print(f"[FAIL] console build: {p}")
     if problems:
