@@ -449,7 +449,7 @@ def outage_table(root: Path) -> tuple[int, list[tuple[float, int, float]]]:
     for row in table.rows:
         for size, cell in zip(sizes, row[1:]):
             value, unit = cell.split()
-            cells.append((float(row[0]), size, float(value) * (24 if unit.startswith("day") else 1)))
+            cells.append((float(row[0]), size, float(value) * {"day": 24, "hou": 1, "min": 1 / 60}[unit[:3]]))
     return cap, cells
 
 
