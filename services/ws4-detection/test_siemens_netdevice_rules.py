@@ -129,9 +129,9 @@ def run_ros_ports():
 
     # Negative control: without the exclusion the same events fire on the 5th, so the exclusion is what keeps it quiet.
     raw = copy.deepcopy(rule(BURST_ID).raw)
-    check(raw["detection"]["condition"] == "failed_device_logon and not port_access_failed",
+    check(raw["detection"]["condition"] == "(failed_device_logon or failed_device_logon_status) and not port_access_failed",
           f"burst condition changed: {raw['detection']['condition']!r}")
-    raw["detection"]["condition"] = "failed_device_logon"
+    raw["detection"]["condition"] = "failed_device_logon or failed_device_logon_status"
     open_rule = Rule(raw)
     got = [open_rule.evaluate(e) for e in failures[:5]]
     check(got == [False] * 4 + [True], f"control: without the exclusion the 5th port failure fires, got {got}")
