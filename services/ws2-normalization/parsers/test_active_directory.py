@@ -212,8 +212,11 @@ class TestActiveDirectoryLogonKey(unittest.TestCase):
     def test_name_domain_and_sid_come_from_one_side(self):
         rec = {"EventID": 4634, "TimeCreated": 1750000000000, "Computer": "dc01", "SubjectUserName": "svc",
                "SubjectDomainName": "CORP", "SubjectUserSid": "S-1-5-21-7", "TargetDomainName": "OTHER", "TargetUserSid": "S-1-5-21-9"}
-        self.assertEqual(PARSER.parse(_raw(dict(rec, TargetUserName="-")))["actor"]["user"],
-                         {"name": "svc", "domain": "CORP", "uid": "S-1-5-21-7"})
+        self.assertEqual(PARSER.parse(_raw(rec))["actor"]["user"], {"name": "svc", "domain": "CORP", "uid": "S-1-5-21-7"})
+        for eid in (4624, 4634, 4647, 4768, 4771):  # "-" is an unknown account, not the process that asked
+            ev = PARSER.parse(_raw(dict(rec, EventID=eid, TargetUserName="-")))
+            self.assertNotIn("user", ev.get("actor", {}), eid)
+            self.assertIn("for user ?", ev["message"])
         self.assertEqual(PARSER.parse(_raw(dict(rec, TargetUserName="jdoe", TargetDomainName="-")))["actor"]["user"],
                          {"name": "jdoe", "uid": "S-1-5-21-9"})
 

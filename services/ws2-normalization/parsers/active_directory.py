@@ -143,9 +143,9 @@ class ActiveDirectoryParser(Parser):
         # a FAILED logon must never fall back to SubjectUserName -- that is the
         # requesting process (usually the machine account, e.g. WIN11-LAB$),
         # not the account that failed, so the failure was misattributed.
-        # Name, domain and SID come from the same side, as in windows_eventlog.py.
+        # Name, domain and SID come from the same side, and a "-" there means "unknown", as in windows_eventlog.py.
         side = "Target"
-        if _hostname(rec.get("TargetUserName")) is None and activity_id != 4:
+        if rec.get("TargetUserName") is None and activity_id != 4:
             side = "Subject"
         user = _hostname(rec.get(f"{side}UserName"))
         domain = _hostname(rec.get(f"{side}DomainName"))

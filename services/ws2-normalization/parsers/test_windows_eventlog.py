@@ -280,8 +280,6 @@ class TestWindowsLogonKeys(unittest.TestCase):
                            TargetDomainName="-"))
         self.assertNotIn("user", ev.get("actor", {}))
         self.assertIn("(by ?)", ev["message"])
-        ev = self._ev(dict(REC_4624, TargetUserName="-", SubjectUserName="jdoe"))
-        self.assertEqual(ev["actor"]["user"]["name"], "jdoe")
 
     def test_missing_subject_never_blames_the_target(self):
         """A record whose Subject is "-" (or absent) has no known actor: not the Target, not the Target's name with the
@@ -307,8 +305,11 @@ class TestWindowsLogonKeys(unittest.TestCase):
                 rec = {"EventID": eid, "TimeCreated": 1750000000000, "Computer": "dc01", **subject}
                 ev = self._ev(dict(rec, TargetUserName="jdoe", TargetDomainName="-"))
                 self.assertEqual(ev["actor"]["user"], {"name": "jdoe"})
-                ev = self._ev(dict(rec, TargetUserName="-", TargetDomainName="OTHER", TargetUserSid="S-1-0-0"))
-                self.assertEqual(ev["actor"]["user"], {"name": "SVC$", "domain": "CORP", "uid": "S-1-5-18"})
+                self.assertEqual(self._ev(rec)["actor"]["user"], {"name": "SVC$", "domain": "CORP", "uid": "S-1-5-18"})
+                for unknown in ("-", " - ", ""):  # who logged on is unknown; the process that asked for it did not
+                    ev = self._ev(dict(rec, TargetUserName=unknown, TargetDomainName="OTHER", TargetUserSid="S-1-0-0"))
+                    self.assertNotIn("user", ev.get("actor", {}))
+                    self.assertTrue(ev["message"].endswith("for user ?"), ev["message"])
         ev = self._ev({"EventID": 4720, "TimeCreated": 1750000000000, "Computer": "dc01", "SubjectUserName": "admin",
                        "TargetUserName": "victim", "TargetDomainName": "CORP", "TargetUserSid": "S-1-5-21-9"})
         self.assertEqual(ev["actor"]["user"], {"name": "admin"})
