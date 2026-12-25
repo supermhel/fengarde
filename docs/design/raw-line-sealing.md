@@ -1,7 +1,7 @@
 # Sealing raw log lines as they arrive: design (2026-12-24)
 
-**Status:** proposal for the owner, corrected after three rounds of outside review. Nothing here is built, and no
-command marked **(new)** exists. It would replace work package WP-5 of [ADR-013](adr/013-evidence-sealing.md) (line
+**Status:** accepted by the owner on 2026-12-25, nothing built yet. Corrected after three rounds of outside review. No
+command marked **(new)** exists. It replaces work package WP-5 of [ADR-013](adr/013-evidence-sealing.md) (line
 284), which needs an amendment there first. Code references are to `main` at `8f06b9d4`.
 
 **How numbers are marked:** **[measured]** here, see [Measurements](#measurements). **[repo]** published in this
@@ -563,9 +563,10 @@ leave the kept record out of `scored.events` and WS-3 keep it from the first wri
 
 ### Questions for the owner
 
-Decided so far: question 2 and question 3. Questions 1 and 4 to 8 are open.
+**All eight are decided (2026-12-25), each as recommended.** Both sides stay here, so that the reasons can be read
+later.
 
-**1. Which way do we go?**
+**1. Which way do we go?** **Decided on 2026-12-25: signed batches with the original record kept; WP-5 is dropped.**
 
 - *Build B with the original record kept, and drop WP-5.* You can show afterwards that no line was changed, removed or
   planted between arrival and storage, **except in the minutes and for the lines that the answer lists as not
@@ -598,7 +599,7 @@ with the event, and never sent to the AI model.
 - **My recommendation:** yes, always together with B and with one switch for both; it is deleted together with the
   event.
 
-**4. Does each collector get its own key?**
+**4. Does each collector get its own key?** **Decided on 2026-12-25: yes.**
 
 - *Yes:* an investigator can check the signature without trusting us, and one stolen key affects one collector. There is
   one more key per collector to keep, replace and list.
@@ -606,7 +607,7 @@ with the event, and never sent to the AI model.
   nobody outside can check anything.
 - **My recommendation:** yes, a key of its own that can sign only batches, never a checkpoint.
 
-**5. Should the check run every day and raise an alarm?**
+**5. Should the check run every day and raise an alarm?** **Decided on 2026-12-25: yes, every night.**
 
 - *Yes:* a swap or a loss is noticed the next day, while the lines may still exist at the source and the parser
   version is the same. It takes about half an hour to an hour of one core a day at 100 events/s, and someone has to
@@ -618,7 +619,7 @@ with the event, and never sent to the AI model.
   for more than a day; and when the check itself did not run. Clean restarts and lines sent again only go into the
   report, and so would a run of less than 5 minutes that was hidden together with an older waiting file.
 
-**6. How long do the hash lists stay?**
+**6. How long do the hash lists stay?** **Decided on 2026-12-25: 400 days.**
 
 - *400 days, like the other sealing records:* the store stops growing with them (about 0.35 GB a day at 100 events/s).
   After that, nobody can show for an old day that no line was missing; single events in a sealed package stay provable.
@@ -626,14 +627,14 @@ with the event, and never sent to the AI model.
   line.
 - **My recommendation:** 400 days, and the signed statements stay.
 
-**7. How long may lines lie in the error piles?**
+**7. How long may lines lie in the error piles?** **Decided on 2026-12-25: 90 days.**
 
 - *90 days, like ordinary events:* personal data has an end date everywhere. A line nobody looked at by then is lost.
 - *No limit, as today:* nothing is lost, but original lines stay for ever, and a request to erase data has to search
   there.
 - **My recommendation:** 90 days, and the check's report about them is kept.
 
-**8. On or off in the first release?**
+**8. On or off in the first release?** **Decided on 2026-12-25: off at first.**
 
 - *Off:* nobody gets more storage, more personal data or a slower Redis by an update. Few will turn it on, so problems
   show late.
