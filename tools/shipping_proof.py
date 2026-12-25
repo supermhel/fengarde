@@ -5,6 +5,7 @@
     python tools/shipping_proof.py outage-refused   # ws1 stopped for 60 s (connection refused), about 6 minutes
     python tools/shipping_proof.py outage-dropped   # the same with every packet dropped (iptables, needs root), 6 minutes
     python tools/shipping_proof.py relay            # bind addresses and host name through the UDP relays, 1 minute
+    python tools/shipping_proof.py tables           # the count tables of the report, from the committed output
     options: --out DIR (default docs/reports/shipping-proof), --only A,B (cases that start with A or B),
              --idle-timeout S (ws1's SYSLOG_TCP_IDLE_TIMEOUT_S), --image vector=REF (another image), --label NAME (file name)
 
@@ -698,6 +699,35 @@ def relay(lab: Lab, ws1: Ws1, only: str) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------------------------------------------- tables
+
+RUNS = ("outage-refused", "outage-refused-vector-0.61.0", "outage-dropped", "outage-dropped-idle-600")
+
+
+def count(result: dict, *phases: str) -> str:
+    """`arrived of sent` over some phases, counted again from the raw records."""
+    rows = [r for r in result["records"] if r[0] in phases]
+    return f"{sum(bool(r[3]) for r in rows)} of {len(rows)}" if rows else "-"
+
+
+def tables(folder: Path = OUT) -> str:
+    """The count tables of the report, from the committed output of the runs."""
+    out: list[str] = []
+    for name in RUNS:
+        run_ = json.loads((folder / f"{name}.json").read_text(encoding="utf-8"))
+        out += [f"### `{name}.json`", "", f"`{run_['command']}`, {run_['date']}, ws1 idle timeout {run_['ws1_idle_timeout_s']:g} s.",
+                "",
+                "| Case | Changed in the committed config | Before | Outage | Shipper stopped | After its restart "
+                "| 2 to 20 s after | 30 to 150 s after | Twice | First after ws1 is back (s) |", "|" + "---|" * 10]
+        for r in run_["results"]:
+            cells = [count(r, "before"), count(r, "down"), count(r, "stopped"), count(r, "down after restart"), count(r, "after"),
+                     count(r, "later"), str(sum(max(0, len(x[3]) - 1) for x in r["records"])),
+                     "never" if r["first_after_restore_s"] is None else str(r["first_after_restore_s"])]
+            out.append(f"| {r['case']} | {r['changed']} | " + " | ".join(cells) + " |")
+        out.append("")
+    return "\n".join(out)
+
+
 # ---------------------------------------------------------------------------------------------------- main
 
 MODES: dict[str, Callable[[Lab, Ws1, str], list[dict]]] = {
@@ -708,13 +738,16 @@ MODES: dict[str, Callable[[Lab, Ws1, str], list[dict]]] = {
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Run the shipping recipes for real and keep the raw output.")
-    ap.add_argument("mode", choices=sorted(MODES))
+    ap.add_argument("mode", choices=[*sorted(MODES), "tables"])
     ap.add_argument("--only", default="", help="cases whose name starts with one of these, comma-separated")
     ap.add_argument("--idle-timeout", type=float, help="ws1 closes a silent TCP connection after this many seconds")
     ap.add_argument("--image", default="", help="NAME=REFERENCE, for example vector=timberio/vector:0.61.0-debian")
     ap.add_argument("--label", default="", help="name of the output file, default the mode")
     ap.add_argument("--out", type=Path, default=OUT)
     args = ap.parse_args()
+    if args.mode == "tables":
+        print(tables(args.out))
+        return 0
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     if args.image:
         name, _, ref = args.image.partition("=")

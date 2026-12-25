@@ -36,7 +36,7 @@ an idle timeout `SYSLOG_TCP_IDLE_TIMEOUT_S` (30 s).
 | more than `SYSLOG_TCP_MAX_CONNECTIONS` peers | newest connection refused (closed), `tcp_syslog_conn_refused` |
 | more than `SYSLOG_TCP_MAX_CONN_PER_PEER` (16) connections from one address | the extra one is refused, `tcp_syslog_conn_refused_peer` |
 | connection closes with an unterminated last line (newline mode) | the line is dispatched; in octet mode an unfinished frame is counted in `tcp_syslog_truncated_frames` |
-| connection silent past the idle timeout | closed, `tcp_syslog_idle_closed` |
+| connection silent past the idle timeout | closed, `tcp_syslog_idle_closed`. If the network silently drops packets for longer than that, the sender does not notice and loses what it wrote ([measured](shipping/README.md#delivery-guarantees-what-happens-when-ws1-is-down)) |
 | rate limit (default 2000/s per source; `SYSLOG_MAX_EVENTS_PER_SEC`, or `SYSLOG_TCP_MAX_EVENTS_PER_SEC` when TCP runs alone) | frames shed + counted like UDP (connection stays up) |
 | bus down | kept in the bounded spool if one is set (`SYSLOG_SPOOL_PATH`, or `SYSLOG_TCP_SPOOL_PATH` when TCP runs alone); without one, or when it is full, dropped+counted |
 

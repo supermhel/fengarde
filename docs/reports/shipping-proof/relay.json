@@ -1,0 +1,231 @@
+{
+ "command": "python tools/shipping_proof.py relay",
+ "ws1_idle_timeout_s": 30.0,
+ "date": "2026-12-25 06:13 UTC",
+ "seconds": 39,
+ "code": "b41f432bb699c351b74176c1be7ad3641d96288a",
+ "docker": "29.10.2",
+ "results": [
+  {
+   "relay": "rsyslog",
+   "image": "rsyslog/rsyslog:2026-10@sha256:cac80b5513d78de76c301151e4d248547bcf2b5161d9c891a4b10c302f76dd56",
+   "config": "rsyslog-relay.conf",
+   "settings_sha256": "a2404c44d76143504fe274822ffe271ebfa7dba3906d93f38b2caf2af0261b6e",
+   "changed": "nothing",
+   "relay_address": "10.99.0.100",
+   "datagrams_sent": {
+    "lan": 3,
+    "loopback": 3
+   },
+   "arrived": {
+    "lan": 3,
+    "loopback": 3
+   },
+   "host_field": {
+    "lan": ["FWHOST"],
+    "loopback": ["FWHOST"]
+   },
+   "checks": {
+    "only lan and loopback arrived": true,
+    "host name kept": true
+   },
+   "lines": [
+    "<38>Nov  5 10:00:01 FWHOST sshd[77]: Failed password for lan from 198.51.100.23 port 51234 ssh2",
+    "<38>Nov  5 10:00:01 FWHOST sshd[77]: Failed password for lan from 198.51.100.23 port 51234 ssh2",
+    "<38>Nov  5 10:00:01 FWHOST sshd[77]: Failed password for lan from 198.51.100.23 port 51234 ssh2",
+    "<38>Nov  5 10:00:01 FWHOST sshd[77]: Failed password for loopback from 198.51.100.23 port 51234 ssh2",
+    "<38>Nov  5 10:00:01 FWHOST sshd[77]: Failed password for loopback from 198.51.100.23 port 51234 ssh2",
+    "<38>Nov  5 10:00:01 FWHOST sshd[77]: Failed password for loopback from 198.51.100.23 port 51234 ssh2"
+   ],
+   "shipper_log": ["rsyslogd 8.2610.0: running as pid 1, enabling container-specific defaults, press ctl-c to terminate rsyslog"]
+  },
+  {
+   "relay": "rsyslog-lan",
+   "image": "rsyslog/rsyslog:2026-10@sha256:cac80b5513d78de76c301151e4d248547bcf2b5161d9c891a4b10c302f76dd56",
+   "config": "rsyslog-relay.conf",
+   "settings_sha256": "a2404c44d76143504fe274822ffe271ebfa7dba3906d93f38b2caf2af0261b6e",
+   "changed": ["port=\"514\" address=\"10.99.0.101\""],
+   "relay_address": "10.99.0.101",
+   "datagrams_sent": {
+    "lan": 3,
+    "loopback": 3
+   },
+   "arrived": {
+    "lan": 3,
+    "loopback": 0
+   },
+   "host_field": {
+    "lan": ["FWHOST"],
+    "loopback": []
+   },
+   "checks": {
+    "only lan arrived": true,
+    "host name kept": true
+   },
+   "lines": [
+    "<38>Nov  5 10:00:01 FWHOST sshd[77]: Failed password for lan from 198.51.100.23 port 51234 ssh2",
+    "<38>Nov  5 10:00:01 FWHOST sshd[77]: Failed password for lan from 198.51.100.23 port 51234 ssh2",
+    "<38>Nov  5 10:00:01 FWHOST sshd[77]: Failed password for lan from 198.51.100.23 port 51234 ssh2"
+   ],
+   "shipper_log": ["rsyslogd 8.2610.0: running as pid 1, enabling container-specific defaults, press ctl-c to terminate rsyslog"]
+  },
+  {
+   "relay": "rsyslog-loopback",
+   "image": "rsyslog/rsyslog:2026-10@sha256:cac80b5513d78de76c301151e4d248547bcf2b5161d9c891a4b10c302f76dd56",
+   "config": "rsyslog-relay.conf",
+   "settings_sha256": "a2404c44d76143504fe274822ffe271ebfa7dba3906d93f38b2caf2af0261b6e",
+   "changed": ["port=\"514\" address=\"127.0.0.1\""],
+   "relay_address": "10.99.0.102",
+   "datagrams_sent": {
+    "lan": 3,
+    "loopback": 3
+   },
+   "arrived": {
+    "lan": 0,
+    "loopback": 3
+   },
+   "host_field": {
+    "lan": [],
+    "loopback": ["FWHOST"]
+   },
+   "checks": {
+    "only loopback arrived": true,
+    "host name kept": true
+   },
+   "lines": [
+    "<38>Nov  5 10:00:01 FWHOST sshd[77]: Failed password for loopback from 198.51.100.23 port 51234 ssh2",
+    "<38>Nov  5 10:00:01 FWHOST sshd[77]: Failed password for loopback from 198.51.100.23 port 51234 ssh2",
+    "<38>Nov  5 10:00:01 FWHOST sshd[77]: Failed password for loopback from 198.51.100.23 port 51234 ssh2"
+   ],
+   "shipper_log": ["rsyslogd 8.2610.0: running as pid 1, enabling container-specific defaults, press ctl-c to terminate rsyslog"]
+  },
+  {
+   "relay": "syslog-ng",
+   "image": "balabit/syslog-ng:4.13.1@sha256:2538ac28268ed64b9593bbe9f5d6b7d8c92228f32d254780c6903dab34303ab0",
+   "config": "syslog-ng-relay.conf",
+   "settings_sha256": "8f8e77b0627f6aae1297b06891ee238d00640abcd81a21ad000abdd0910d4ae1",
+   "changed": "nothing",
+   "relay_address": "10.99.0.103",
+   "datagrams_sent": {
+    "lan": 3,
+    "loopback": 3
+   },
+   "arrived": {
+    "lan": 3,
+    "loopback": 3
+   },
+   "host_field": {
+    "lan": ["FWHOST"],
+    "loopback": ["FWHOST"]
+   },
+   "checks": {
+    "only lan and loopback arrived": true,
+    "host name kept": true
+   },
+   "lines": [
+    "<38>Nov  5 10:00:01 FWHOST sshd[77]: Failed password for lan from 198.51.100.23 port 51234 ssh2",
+    "<38>Nov  5 10:00:01 FWHOST sshd[77]: Failed password for lan from 198.51.100.23 port 51234 ssh2",
+    "<38>Nov  5 10:00:01 FWHOST sshd[77]: Failed password for lan from 198.51.100.23 port 51234 ssh2",
+    "<38>Nov  5 10:00:01 FWHOST sshd[77]: Failed password for loopback from 198.51.100.23 port 51234 ssh2",
+    "<38>Nov  5 10:00:01 FWHOST sshd[77]: Failed password for loopback from 198.51.100.23 port 51234 ssh2",
+    "<38>Nov  5 10:00:01 FWHOST sshd[77]: Failed password for loopback from 198.51.100.23 port 51234 ssh2"
+   ],
+   "shipper_log": []
+  },
+  {
+   "relay": "syslog-ng-lan",
+   "image": "balabit/syslog-ng:4.13.1@sha256:2538ac28268ed64b9593bbe9f5d6b7d8c92228f32d254780c6903dab34303ab0",
+   "config": "syslog-ng-relay.conf",
+   "settings_sha256": "8f8e77b0627f6aae1297b06891ee238d00640abcd81a21ad000abdd0910d4ae1",
+   "changed": ["ip(\"10.99.0.104\") port(514)"],
+   "relay_address": "10.99.0.104",
+   "datagrams_sent": {
+    "lan": 3,
+    "loopback": 3
+   },
+   "arrived": {
+    "lan": 3,
+    "loopback": 0
+   },
+   "host_field": {
+    "lan": ["FWHOST"],
+    "loopback": []
+   },
+   "checks": {
+    "only lan arrived": true,
+    "host name kept": true
+   },
+   "lines": [
+    "<38>Nov  5 10:00:01 FWHOST sshd[77]: Failed password for lan from 198.51.100.23 port 51234 ssh2",
+    "<38>Nov  5 10:00:01 FWHOST sshd[77]: Failed password for lan from 198.51.100.23 port 51234 ssh2",
+    "<38>Nov  5 10:00:01 FWHOST sshd[77]: Failed password for lan from 198.51.100.23 port 51234 ssh2"
+   ],
+   "shipper_log": []
+  },
+  {
+   "relay": "syslog-ng-loopback",
+   "image": "balabit/syslog-ng:4.13.1@sha256:2538ac28268ed64b9593bbe9f5d6b7d8c92228f32d254780c6903dab34303ab0",
+   "config": "syslog-ng-relay.conf",
+   "settings_sha256": "8f8e77b0627f6aae1297b06891ee238d00640abcd81a21ad000abdd0910d4ae1",
+   "changed": ["ip(\"127.0.0.1\") port(514)"],
+   "relay_address": "10.99.0.105",
+   "datagrams_sent": {
+    "lan": 3,
+    "loopback": 3
+   },
+   "arrived": {
+    "lan": 0,
+    "loopback": 3
+   },
+   "host_field": {
+    "lan": [],
+    "loopback": ["FWHOST"]
+   },
+   "checks": {
+    "only loopback arrived": true,
+    "host name kept": true
+   },
+   "lines": [
+    "<38>Nov  5 10:00:01 FWHOST sshd[77]: Failed password for loopback from 198.51.100.23 port 51234 ssh2",
+    "<38>Nov  5 10:00:01 FWHOST sshd[77]: Failed password for loopback from 198.51.100.23 port 51234 ssh2",
+    "<38>Nov  5 10:00:01 FWHOST sshd[77]: Failed password for loopback from 198.51.100.23 port 51234 ssh2"
+   ],
+   "shipper_log": []
+  },
+  {
+   "relay": "syslog-ng-no-keep-hostname",
+   "image": "balabit/syslog-ng:4.13.1@sha256:2538ac28268ed64b9593bbe9f5d6b7d8c92228f32d254780c6903dab34303ab0",
+   "config": "syslog-ng-relay.conf",
+   "settings_sha256": "8f8e77b0627f6aae1297b06891ee238d00640abcd81a21ad000abdd0910d4ae1",
+   "changed": [
+    "removed: options { keep-hostname(yes); };"
+   ],
+   "relay_address": "10.99.0.106",
+   "datagrams_sent": {
+    "lan": 3,
+    "loopback": 3
+   },
+   "arrived": {
+    "lan": 3,
+    "loopback": 3
+   },
+   "host_field": {
+    "lan": ["ship-e7ec2a-appliance"],
+    "loopback": ["localhost"]
+   },
+   "checks": {
+    "only lan and loopback arrived": true,
+    "host name replaced": true
+   },
+   "lines": [
+    "<38>Nov  5 10:00:01 ship-e7ec2a-appliance sshd[77]: Failed password for lan from 198.51.100.23 port 51234 ssh2",
+    "<38>Nov  5 10:00:01 ship-e7ec2a-appliance sshd[77]: Failed password for lan from 198.51.100.23 port 51234 ssh2",
+    "<38>Nov  5 10:00:01 ship-e7ec2a-appliance sshd[77]: Failed password for lan from 198.51.100.23 port 51234 ssh2",
+    "<38>Nov  5 10:00:01 localhost sshd[77]: Failed password for loopback from 198.51.100.23 port 51234 ssh2",
+    "<38>Nov  5 10:00:01 localhost sshd[77]: Failed password for loopback from 198.51.100.23 port 51234 ssh2",
+    "<38>Nov  5 10:00:01 localhost sshd[77]: Failed password for loopback from 198.51.100.23 port 51234 ssh2"
+   ],
+   "shipper_log": []
+  }
+ ]
+}

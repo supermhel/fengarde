@@ -2672,16 +2672,17 @@ claims:
       cmd: python services/ws2-normalization/test_adapters.py
     - path: tools/test_shipping_recipes.py
       cmd: python tools/test_shipping_recipes.py
+    - path: docs/guides/shipping/samples/docker-sshd-stderr.fluentbit.json
     - path: docs/guides/shipping/README.md
-  note: "All four adapters are tested field by field on fixtures. The Fluent Bit winevtlog shape rests on a captured record and the journald one on a journalctl capture; the Winlogbeat fixtures are built from Elastic's field reference and no real Winlogbeat output was ever read, and the Docker fixture is a documented example."
-  exit: "A captured, scrubbed record of a real Winlogbeat 7 or 8 and of a Fluent Bit Docker tail is committed as a sample and maps as the fixtures do."
+  note: "All four adapters are tested field by field on fixtures. The Fluent Bit winevtlog shape rests on a captured record and the journald one on a journalctl capture. Docker half done 2026-12-25: a record of Fluent Bit 5.2.2 tailing the log of a container with a real sshd is a sample and maps as the fixture does (generic_syslog, 1002). Still open: the Winlogbeat fixtures are built from Elastic's field reference and no real Winlogbeat output was ever read. That needs a Windows host and is handled apart from this Linux run."
+  exit: "A captured, scrubbed record of a real Winlogbeat 7 or 8 is committed as a sample beside the Fluent Bit Docker one and maps as the fixtures do."
 
 - id: shipping-recipes-parsers
   area: parsers
   claim: "Each committed shipping sample reaches the parser its recipe names, through the real WS-2 path, and becomes a valid OCSF event; the unmapped Windows Application record becomes none, as the table says."
   source: docs/guides/shipping/README.md
   anchor: "Source / shipper | Recipe | Ingest path | Parser (source_type in the registry) | Sample checked | Sample provenance"
-  table_rows: 20
+  table_rows: 21
   quote: "Each recipe names the parser that handles the data"
   status: PASS
   runs_in: gate
@@ -2689,7 +2690,7 @@ claims:
     - path: tools/test_shipping_recipes.py
       cmd: python tools/test_shipping_recipes.py
     - path: docs/reports/claim-tables-2026-12-24.md
-  note: "The row is about the committed samples, and only three of the 20 are captures (row shipping-sample-provenance). Since 2026-12-24 the test compares this table's Parser cells too: the first name in each cell with the parser the sample reaches. Before, a wrong cell planted there stayed green."
+  note: "The row is about the committed samples, and only four of the 21 are captures (row shipping-sample-provenance). Since 2026-12-24 the test compares this table's Parser cells too: the first name in each cell with the parser the sample reaches. Before, a wrong cell planted there stayed green."
   exit: "The test fails, or a sample is added without a case in it."
 
 - id: shipping-sample-provenance
@@ -2705,7 +2706,7 @@ claims:
     - path: tools/test_shipping_recipes.py
       cmd: python tools/test_shipping_recipes.py
     - path: docs/guides/shipping/README.md
-  note: "The test holds the recipe table, the class table and the link texts to one class list; since 2026-12-24 that includes this class table, row by row (an illustrative sample put into the captured row stayed green before). It cannot show that a sample called captured was captured; for the three captures that rests on the record in the same page (software, version, date)."
+  note: "The test holds the recipe table, the class table and the link texts to one class list; since 2026-12-24 that includes this class table, row by row (an illustrative sample put into the captured row stayed green before). It cannot show that a sample called captured was captured; for the four captures that rests on the record in the same page (software, version, date)."
   exit: "The test fails, or a sample called captured turns out not to be one."
 
 - id: shipping-outage-delivery
@@ -2715,13 +2716,24 @@ claims:
   anchor: "Shipper and config | What ran (60 s outage) | Verdict"
   table_rows: 12
   quote: "**proven** = ran as stated, **contradicted** = ran and the earlier claim was wrong, **unverified** = not run"
-  status: INSUFFICIENT
-  runs_in: none
+  status: PASS
+  runs_in: manual
   evidence:
-    - path: docs/guides/shipping/README.md
-    - path: docs/guides/shipping/configs
-  note: "Run by hand on 2026-11-11 against a real ws1 listener. The page holds the counts, but the driver script and the raw output were not kept, so nobody can repeat or check them, and 'proven' in the Verdict column means no more than that. Some cells say unverified themselves (the Windows, Docker, dnsmasq and journald configs). At most 40 records per run, connection refused only."
-  exit: "The outage driver is committed and a run's raw counts per shipper with it, or a CI job runs it."
+    - path: tools/shipping_proof.py
+    - path: tools/test_shipping_proof.py
+      cmd: python tools/test_shipping_proof.py
+    - path: docs/reports/shipping-proof-2026-12-25.md
+    - path: docs/reports/shipping-proof/outage-refused.json
+    - path: docs/reports/shipping-proof/outage-refused-vector-0.61.0.json
+    - path: docs/reports/shipping-proof/outage-dropped.json
+    - path: docs/reports/shipping-proof/outage-dropped-idle-600.json
+  recorded:
+    date: "2026-12-25"
+    cmd: "python tools/shipping_proof.py outage-refused; python tools/shipping_proof.py outage-dropped"
+    output: docs/reports/shipping-proof/outage-dropped.json
+  why_manual: "It pulls about 2.7 GB of images, needs root to drop packets and takes 12 minutes. Path: a scheduled job that runs both commands and compares the counts with the table."
+  note: "PASS means the table states what was measured, losses included, not that nothing is lost. 16 cases, with and without a restart of the shipper, connection refused and packets dropped, every record with its times. The page was wrong and is corrected: every plain TCP sender, with a disk queue or not, loses all 30 records of an outage in which packets are dropped, because ws1 closes a connection after 30 silent seconds; with 600 seconds they deliver 30 of 30. The gate counts the records again, compares them with the table and fails when a config's settings change without a new run. The Windows config was not run and its cell says unverified. At most 66 records per case, one run each."
+  exit: "A repeated run contradicts a cell, or a config changes and the gate test is made green without a new run -> FAIL or INSUFFICIENT."
 
 - id: shipping-live-runs
   area: parsers
@@ -2731,13 +2743,22 @@ claims:
   table_rows: 12
   quote: "configs copied with the placeholder address / ports substituted, nothing else changed unless noted"
   status: INSUFFICIENT
-  runs_in: none
+  runs_in: manual
   evidence:
-    - path: docs/guides/shipping/README.md
+    - path: tools/shipping_proof.py
+    - path: tools/test_shipping_proof.py
+      cmd: python tools/test_shipping_proof.py
+    - path: docs/reports/shipping-proof-2026-12-25.md
+    - path: docs/reports/shipping-proof/recipes.json
     - path: docs/status/log/2026-11-05-shipper-recipes.md
     - path: tools/lint_shipping_recipes.sh
-  note: "Run by hand on 2026-11-05 and 2026-11-11. The page says the driver script lives outside the repository; no raw output was kept. The configs changed after some of these runs."
-  exit: "The driver is committed and a CI job or a recorded run with its raw output shows each committed config delivering to its parser."
+  recorded:
+    date: "2026-12-25"
+    cmd: "python tools/shipping_proof.py recipes"
+    output: docs/reports/shipping-proof/recipes.json
+  why_manual: "It pulls about 2.7 GB of images and takes 4 minutes. Path: a scheduled job that runs the command; its exit status is the result."
+  note: "12 of the 13 committed configs ran unchanged with the shipper's own image on 2026-12-25 and their records reached the named parser; the gate sends the recorded records through WS-2 again. fluent-bit-docker.conf did not start (two input settings under [FILTER] since 2026-11-11) and is corrected. INSUFFICIENT because the exit asks for each committed config: fluent-bit-windows.conf needs Windows, and that exact file was never run there (rows shipping-windows-channels and shipping-windows-dst hold what was)."
+  exit: "A recorded run with its raw output shows fluent-bit-windows.conf, unchanged, delivering to its parser on a Windows host, as recipes.json does for the other 12 configs."
 
 - id: shipping-second-pass
   area: parsers
@@ -2746,15 +2767,25 @@ claims:
   anchor: "Item | Setup | Result"
   table_rows: 5
   quote: "81 log lines committed as `samples/pihole-v6.dnsmasq.txt`"
-  status: INSUFFICIENT
-  runs_in: none
+  status: PASS
+  runs_in: manual
   evidence:
-    - path: docs/guides/shipping/README.md
+    - path: tools/shipping_proof.py
+    - path: tools/test_shipping_proof.py
+      cmd: python tools/test_shipping_proof.py
+    - path: docs/reports/shipping-proof-2026-12-25.md
+    - path: docs/reports/shipping-proof/relay.json
+    - path: docs/reports/shipping-proof/recipes.json
     - path: docs/guides/shipping/samples/pihole-v6.dnsmasq.txt
     - path: tools/test_shipping_recipes.py
       cmd: python tools/test_shipping_recipes.py
-  note: "The Pi-hole log is committed and the gate checks its 81 lines and 25 queries. The other four items were run by hand on 2026-11-05 and left no output. The unit filter was replaced on 2026-11-11, so that row describes a config that no longer ships."
-  exit: "The relay and host-field checks run from a committed script with their output kept, and the unit-filter row describes the config that ships."
+  recorded:
+    date: "2026-12-25"
+    cmd: "python tools/shipping_proof.py relay; python tools/shipping_proof.py recipes"
+    output: docs/reports/shipping-proof/relay.json
+  why_manual: "It pulls container images and needs Docker with a fixed test network. Path: the same scheduled job as row shipping-live-runs."
+  note: "Relay bindings: without an option both datagram paths arrive, with the LAN address only that one, with 127.0.0.1 only loopback, for rsyslog and syslog-ng. Host field: both committed relay configs keep FWHOST; syslog-ng without keep-hostname(yes) replaces it. The unit-filter row described include_units, which no longer ships; it now describes the shipped SYSLOG_IDENTIFIER filter: 30 of 30 sshd entries, against 16 of 30 with include_units in its place. The gate checks the Pi-hole log's 81 lines and 25 queries and counts the recorded relay lines again. The datagrams came from /dev/udp, not from an appliance."
+  exit: "A repeated run contradicts a row, or a relay config or vector-journald.toml changes without a new recorded run."
 
 - id: shipping-network-gear
   area: parsers

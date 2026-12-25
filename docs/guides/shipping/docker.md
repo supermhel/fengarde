@@ -3,7 +3,7 @@
 > **Status of this recipe.** The configs were linted with the official container images (Vector 0.61.0, Fluent Bit 5.1.5, rsyslog 8.2610.0,
 > syslog-ng 4.12.0) and, where Linux-capable, run live on Docker Desktop against a real ws1 listener and the real WS-2 path
 > (see the [Verification log](README.md#verification-log)). What was not run is stated below. The committed samples are still adapter
-> fixtures / templates; none of this recipe's samples is a capture ([sample provenance](README.md#sample-provenance)). `tools/test_shipping_recipes.py` runs them through WS-2.
+> fixtures / templates; one of this recipe's samples is a capture, `docker-sshd-stderr.fluentbit.json` ([sample provenance](README.md#sample-provenance)). `tools/test_shipping_recipes.py` runs them through WS-2.
 
 Parser: `generic_syslog` for ordinary container output; `linux_ssh` when the container line is an sshd line (via the text sniff).
 A container's application logs are **not** parsed by an app-specific parser, only as generic syslog text.
@@ -87,6 +87,9 @@ Samples (the adapter fixtures, i.e. the shape the adapter accepts; **NOT this co
 `docker_name` such as `n8n_bankcorp`, whereas this config's Lua sets `docker_name` to the 12-hex id):
 [n8n container line](samples/docker-n8n.fluentbit.json) -> `generic_syslog`; [sshd in a container](samples/docker-sshd.fluentbit.json) -> `linux_ssh`.
 
+Captured with this config on 2026-12-25 (Fluent Bit 5.2.2, OpenSSH 10.0p2 run with `sshd -D -e`): [a real sshd's failed login](samples/docker-sshd-stderr.fluentbit.json) -> `generic_syslog`, **not** `linux_ssh`:
+`sshd -e` writes no `sshd[pid]:` prefix, so logins at an sshd that logs to its container's stderr do not reach the SSH rules. Read them from the journal or `/dev/log` instead ([linux-auth.md](linux-auth.md)).
+
 **Verified (Fluent Bit 5.1.5, Linux container):** `%L` consumed the 9-digit Docker fraction and the trailing `Z`: `2026-11-05T08:30:00.123456789Z` parsed to
 08:30:00.123457 UTC (double precision), `...01.5Z` to 01.5; non-time text logs `invalid time format ... for 'garbage'`. With `Time_Keep On` the original `time`
 string reaches ws1 unchanged. Run live: the Lua `add_ids` script added `docker_id` (64 hex from the path) and `docker_name` (first 12); two
@@ -113,7 +116,7 @@ Vendor docs: <https://vector.dev/docs/reference/configuration/sources/docker_log
 ```toml vector-docker.toml
 # Vector docker_logs -> FENGARDE TCP syslog 5515. Linted and run live on Linux containers 2026-11-05 (README Verification log).
 # Verified on Vector 0.61.0: .container_name, .stream, .timestamp and .message exist on docker_logs events. Needs the Docker socket mounted.
-# Outage behaviour (measured 2026-11-11, README 'Delivery guarantees'): the TCP socket sink discards the events in flight when the connection drops (3 of 24 in a 60 s outage; a disk buffer did not help). The http sink with a disk buffer lost nothing. Use the http-based recipes (or a syslog-ng / rsyslog relay) if loss matters.
+# Outage behaviour (measured 2026-12-25, README 'Delivery guarantees'): the TCP socket sink keeps the records when ws1 refuses connections (at most one in flight is lost), but loses the whole outage when packets are silently dropped, with a disk buffer too, unless ws1's SYSLOG_TCP_IDLE_TIMEOUT_S is longer than the outage. The http sink with a disk buffer lost nothing. Use the http-based recipes if loss matters.
 [sources.docker]
 type = "docker_logs"
 

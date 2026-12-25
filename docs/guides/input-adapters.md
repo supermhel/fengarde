@@ -70,6 +70,10 @@ documented Fluent Bit setup).
 - `docker-json` FIXTURE — **documented example**: Docker's own canonical
   json-file example (docs.docker.com/engine/logging/drivers/json-file) +
   `docker_id`/`docker_name` are fields the shipper config must add; they are not a documented Fluent Bit filter output (Fluent Bit has no `docker` filter).
+  Since 2026-12-25 a **captured** record stands beside it, `docs/guides/shipping/samples/docker-sshd-stderr.fluentbit.json`: Fluent Bit 5.2.2 with the
+  committed config, reading the log Docker 29.10 wrote for a container running a real sshd. It has the fixture's fields plus `path`, a 64-hex `docker_id`
+  and `docker_name` = its first 12, and maps the same way (`test_adapters.py`).
+- No real Winlogbeat output has been read here; that needs a Windows host.
 
 No specimen value was invented in any fixture.
 
