@@ -136,6 +136,7 @@ class Lab:
             run("docker", "rm", "-f", "-v", *self.names, check=False)
         run("docker", "run", "--rm", "-v", f"{self.dir}:/d", IMAGES["alpine"], "sh", "-c", "rm -rf /d/*", check=False)
         run("docker", "network", "rm", self.prefix, self.prefix + "-ws1", check=False)
+        run("docker", "rmi", "-f", self.prefix + "-systemd", check=False)
         shutil.rmtree(self.dir, ignore_errors=True)
 
 
