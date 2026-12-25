@@ -155,6 +155,27 @@ KNOWN_HEADERS = frozenset((
 ))
 
 
+def _repeat_errors(root: Path, where: str, row: dict) -> list[str]:
+    """`repeat` says whether a CI job runs the measurement again (tools/claim_repeat.py), or why none can."""
+    rep = row.get("repeat")
+    if rep is None:
+        return []
+    if not isinstance(rep, dict):
+        return [f"{where}: repeat must be a mapping"]
+    if "cannot" in rep:
+        ok = set(rep) == {"cannot", "needs"} and all(str(v).strip() for v in rep.values())
+        return [] if ok else [f"{where}: a repeat that cannot run has exactly 'cannot' and 'needs'"]
+    errs = [f"{where}: repeat.{k} is missing" for k in ("job", "every", "machine", "passed") if not rep.get(k)]
+    name, _, job = str(rep.get("job", "")).partition(":")
+    wf = root / ".github" / "workflows" / name
+    if rep.get("job") and not (wf.is_file() and re.search(rf"^  {re.escape(job)}:$", wf.read_text("utf-8"), re.M)):
+        errs.append(f"{where}: repeat.job names no such job: {rep.get('job')}")
+    passed = str(rep.get("passed", ""))
+    if passed and passed != "not yet" and not passed.startswith("https://github.com/"):
+        errs.append(f"{where}: repeat.passed is 'not yet' or the URL of the run that passed")
+    return errs
+
+
 def _ws(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
@@ -376,6 +397,7 @@ def validate(root: Path, rows: list[dict], areas: list[dict] | None = None, list
             elif not (root / path).exists():
                 errors.append(f"{where}: evidence path does not exist: {path}")
         errors.extend(_recorded_errors(root, where, row))
+        errors.extend(_repeat_errors(root, where, row))
         anchor = row.get("readme")
         page_anchor = row.get("anchor")
         if anchor and page_anchor:
@@ -512,6 +534,13 @@ def render(rows: list[dict], areas: list[dict]) -> str:
         if r.get("why_manual"):
             why = _ws(str(r["why_manual"])).replace("*", "\\*")  # a literal * would end the italics early
             ev.append(f"*Not automated: {why}*")
+        rep = r.get("repeat")
+        if isinstance(rep, dict) and "cannot" in rep:
+            ev.append(_ws(f"*Not repeated in CI: {rep['cannot']} Needed: {rep['needs']}*"))
+        elif isinstance(rep, dict):
+            done = "not passed on GitHub yet" if rep["passed"] == "not yet" else f"[passed]({rep['passed']})"
+            covers = f"; covers: {rep['covers']}" if rep.get("covers") else ""
+            ev.append(_ws(f"*Repeat job `{rep['job']}`, {rep['every']}, on {rep['machine']}: {done}{covers}*"))
         out.append(
             f"| `{r['id']}` | {claim} | {_esc(where)} | `{r['area']}` | **{r['status']}** | {r['runs_in']} | "
             f"{'<br>'.join(ev).replace('|', chr(92) + '|')} | {_esc(r['exit'])} |"

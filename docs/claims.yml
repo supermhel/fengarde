@@ -420,6 +420,9 @@ claims:
     off without a result, most likely because the machine stopped (eval/llm_triage/PLAN_qwen2.5-14b.md). Path: a
     CI job started by hand that pulls a pinned model, runs run_eval.py --direct and checks the bar. Not tried.
   exit: "A model beats both baselines with abstain < 20 %, error < 5 % and 0 % stub share, measured --direct. The step named here before, a >=14B model, was measured on 2026-12-24 (qwen2.5:14b) and missed the bar. Not measured: a larger model (e.g. a ~30B MoE). Prompt work on the abstentions and the benign bias is a separate item."
+  repeat: {cannot: 'No job runs it: the run needs Ollama and a 9 GB model downloaded on each run, hours of CPU time
+      on 4 cores (not measured there), and the claim is FAIL, so the job would be red.', needs: 'The owner''s yes
+      to install Ollama and fetch the model weekly, and a model that meets the bar.'}
 
 - id: why-evidence
   area: evidence
@@ -656,6 +659,14 @@ claims:
     runner is a different machine with its own layer cache, so a CI number could not stand for it. Path: repeat the timed
     starts per release (benchmark/raw/pc-2026-12-25-demo/run_series.py).
   exit: "FAIL again if a recorded start with the images built on a quiet Windows laptop or a cloud machine that is not overloaded shows no alarm in the console, or shows it later than its limit and the sentence does not name that start, as it names the one of 51 s; or if the README states a time without these conditions. Limits: 1.5 times the median of the recorded starts of that machine on a page opened once the alert exists, so 71 s on the laptop (median 47.5 s) and 32 s on the cloud machine (21.1 s); 10 s more on a page that was already open, because it asks every 10 s, so 81 s and 42 s. The 1.5 is a choice: the slowest laptop start was 1.27 times the median, 17 of the 18 cloud starts at most 1.03 times, the known slow one 2.4 times."
+  repeat:
+    job: claim-repeats-nightly.yml:demo
+    every: nightly
+    machine: GitHub-hosted ubuntu-latest (4 vCPU, 16 GB, shared)
+    passed: not yet
+    marks: {opened_s_max: 71, left_open_s_max: 81}
+    covers: one start with the images built; the limits are the row's wider written ones (the laptop's), fixed before
+      the first run on this machine
 
 # --------------------------------------------------- What is real: pipeline/detection
 - id: cap-pipeline
@@ -1037,6 +1048,7 @@ claims:
     model. The recorded run was made on commit 26dc53c7; the file was then renamed to the output named here and a
     notes field was added. Path: the same CI job as why-ai-quality.
   exit: "Same as why-ai-quality."
+  repeat: {cannot: Same run as why-ai-quality., needs: Same as why-ai-quality.}
 
 - id: cap-reports
   area: nis2
@@ -1353,6 +1365,15 @@ claims:
     scheduled run whose pass bound is the lower of the two recorded envelopes (800 events/s held, the
     500 events/s soak held), recorded with the runner's CPU model.
   exit: "A re-run of the workflow on the current main contradicts the numbers, or the README drops 'not server hardware'."
+  repeat:
+    job: claim-repeats-weekly.yml:perf-ci-envelope
+    every: weekly
+    machine: GitHub-hosted ubuntu-latest (4 vCPU, 16 GB, shared)
+    passed: not yet
+    marks:
+      held_rates: [100, 200, 400, 600, 800]
+      soak_eps: 500
+    covers: the ramp up to 800 events/s and the 12-minute soak at 500
 
 - id: sender-auth-signed
   area: causal-keys
@@ -1824,6 +1845,14 @@ claims:
     runs (loadtest section 9) were on a contended host: a finding, not the claim measure. Path: a CI job on a
     reserved, idle reference host that runs the full harness and fails below a stated bound.
   exit: "PASS holds only while the figures are measured on the current rule set, on a host that is idle at least inside the guest, and recorded in benchmark/loadtest.md with the host load; otherwise -> INSUFFICIENT, also when the WS-2, WS-4 or MemoryStore code changes in a way that can move them and nothing is measured again. A re-run of the recorded command on a comparable machine that does not reach them -> FAIL. A run on server hardware or a reserved host gets its own figures and names its machine."
+  repeat:
+    job: claim-repeats-nightly.yml:perf-zero-infra
+    every: nightly
+    machine: GitHub-hosted ubuntu-latest (4 vCPU, 16 GB, shared)
+    passed: not yet
+    marks: {normalize_eps_min: 6400, detect_eps_min: 6400, end_to_end_eps: 2000, peak_rss_mb_max: 100}
+    covers: half the row's stage figures, because this is another machine; 2,000 events/s end to end and under 100
+      MB as stated
 
 - id: perf-live
   area: performance
@@ -1891,6 +1920,13 @@ claims:
     perf-ci-envelope). Path: a CI job on a reserved, idle reference host that runs the soak and fails below
     a stated bound.
   exit: "PASS holds only while the figures are measured on the current rule set with evidence sealing on, on a host that is idle at least inside the guest, and the table and prose of docs/guides/sizing.md agree with them; otherwise -> INSUFFICIENT, also when WS-2, WS-3, WS-4, WS-8 or the bus change in a way that can move them and nothing is measured again. A re-run on a comparable machine that does not hold 100 events/s for 12 minutes -> FAIL. A run on server hardware or a reserved host gets its own figures and names its machine."
+  repeat:
+    job: claim-repeats-weekly.yml:perf-live
+    every: weekly
+    machine: GitHub-hosted ubuntu-latest (4 vCPU, 16 GB, shared)
+    passed: not yet
+    marks: {offered_eps: 100, minutes: 12, eps_min: 99, lag_end_max: 1000, lost_max: 0}
+    covers: 100 events/s for 12 minutes with three WS-4 replicas; not the 500 events/s sentence
 
 # ------------------------------------------------------- claims outside README.md
 - id: page-rule-count
@@ -2173,6 +2209,10 @@ claims:
     Real captures with at least 40 gradable links over 4 storylines and 2 bases (process_tree from Sysmon
     on more attack runs, network_flow from a real Suricata or Zeek capture, roadmap RD2) pass the same gate
     with key_shuffle collapsing -> PASS for the qualified text.
+  repeat: {cannot: 'The run needs a Windows machine recorded with Sysmon, which the repository does not hold and a
+      job would have to download; the network recording is already regraded by the gate, which is not a new capture.',
+    needs: 'The owner''s yes to install Sysmon on a Windows runner and an unattended capture script; one runner is
+      one machine, short of the row''s exit.'}
 
 - id: reconstructed-synthetic
   area: causal-keys
@@ -2278,6 +2318,8 @@ claims:
     the child's own second (the one-holder-off case), taken only if the twin shows it costs no recall.
     Then n >= 300 per grade from >= 2 hosts, no host above 60 %, Wilson lower bound >= 0.95 and all 12
     controls holding -> PASS.
+  repeat: {cannot: The same Windows capture with Sysmon as causal-real-capture., needs: 'The same as causal-real-capture,
+      and the kit change the row''s exit names.'}
 
 - id: evidence-tamper-evident
   area: evidence
@@ -2530,6 +2572,8 @@ claims:
     - path: docs/design/proposals/2026-12-ocsf-conformance/gap-measurement-2026-12-23.json
   note: "Design measurement, not a gate test: 0 of 1243 events from the 2026-12-04 parser set (21 sources; siemens_netsyslog and ruggedcom_ros were added later and are not in it) pass on 2026-12-04 (siem, metadata.original_format and metadata.schema_version undefined on every event; 969 events miss a required attribute; 528 sit in a class that moves). Re-measured 2026-12-23 on 891030c6, all 23 sources: 0 of 1245 pass, 971 miss a required attribute. The OCSF rebuild has not started; it follows the next release (owner, 2026-12-23)."
   exit: "tools/test_ocsf_strict.py runs in the gate in zero-error mode over the S6 corpus against the vendored, sha256-pinned 1.10.0 schema, every negative control is caught, and the ocsf-server cross-check job reports zero errors and agrees with it."
+  repeat: {cannot: 'There is nothing to repeat yet: the strict test is not built and the claim is not promised as
+      true.', needs: The OCSF rebuild named in the row's exit; then the test runs in the gate.}
 
 - id: ocsf-upstream-semantics
   area: parsers
@@ -2541,6 +2585,8 @@ claims:
     - path: docs/design/proposals/2026-12-ocsf-conformance.md
   note: "S6 (#270) lists the deviations (1002, 3003 and 4002 whole; 3002/4, 4001/6, 4001/7, 6005/1-5; no status_id) and two per-source mismatches (opcua_audit method calls on 6003/1 Create, inventory_diff new devices on 4001/1 Open). S6b work package WP5 moves them, one class per PR. The OCSF rebuild has not started; it follows the next release (owner, 2026-12-23)."
   exit: "S6's mapping test (tools/test_ocsf_profile.py) recomputes an empty deviation set from the captions, contracts/ocsf-profile.json lists no source_mismatches, and every class-move PR showed twin alert equivalence at seed 7."
+  repeat: {cannot: 'There is nothing to repeat yet: the deviation list is not empty.', needs: The class moves named
+      in the row's exit.}
 
 - id: ocsf-fengarde-extension
   area: parsers
@@ -2552,6 +2598,8 @@ claims:
     - path: docs/design/proposals/2026-12-ocsf-conformance.md
   note: "Owner decided D1 = OCSF extension (2026-12-04). On 2026-12-04 siem was a top-level key no OCSF class defines (1243 of 1243 events). The OCSF rebuild has not started; it follows the next release (owner, 2026-12-23)."
   exit: "The extension source is in contracts/, the vendored schema is compiled with it, events list it in metadata.extensions, and the strict test passes with siem present."
+  repeat: {cannot: 'There is nothing to repeat yet: the extension is not written.', needs: The extension named in
+      the row's exit.}
 
 # ------------------------------------------------------------- tables in the guides and SSOT.md
 # Added 2026-12-24, when tools/claims.py started to read every table. No page was changed; where a cell goes too far
@@ -2614,6 +2662,9 @@ claims:
   why_manual: "The plant is a deliberately broken branch, so a job that planted it on every pull request would always be red. Path: the audit repeated on a schedule from a script that plants each defect on a scratch branch and expects the named job to fail."
   note: "The job logs were read again on 2026-12-24: every job in the table ended in failure and holds the line the table quotes; those lines are copied to the report because GitHub deletes logs. It shows each gate could fail on that day's workflow, not on every later version of it. Which checks branch protection requires was not read again. Until 2026-12-24 the page said that jobs with no plant stayed green. It now names the jobs that another row's plant turned red, and ha-live, red once without any plant (report section 2)."
   exit: "A required check is added or its job rewritten without a new planted run, or a planted defect no longer turns its job red."
+  repeat: {cannot: 'A planted fault is seen to fail a CI job only by pushing a branch that carries the fault, which
+      writes to the repository.', needs: 'A scheduled job allowed to push and delete scratch branches, or applying
+      each plant inside one job and running the gate''s command, which tests the command but not the workflow job.'}
 
 - id: ci-gates-other
   area: governance
@@ -2635,6 +2686,7 @@ claims:
   why_manual: "Same as ci-gates-required: the plant is a deliberately broken branch. Same path."
   note: "Job logs read again on 2026-12-24 (report section 2). Own plant: ha-live, fuzz, ratchet-integrity. Another row's plant: the coverage step (the parser plant of fuzz), env-file-acl-windows (the port plant of hardened-boot) and ot-new-device-live-e2e (the Dockerfile plant of docker-build), so those three were seen to fail but not on a defect chosen for them. The coverage-step log names the failing suite (test_extreme_values.py), not the planted parser. The page itself lists five jobs that got no plant of their own: one-minute-path, redis-legacy, opensearch-integration, ws3-mfa-live-e2e and ha-compose-config."
   exit: "One of these jobs is rewritten without a new planted run, or a planted defect no longer turns its job red."
+  repeat: {cannot: Same as ci-gates-required., needs: Same as ci-gates-required.}
 
 - id: ci-gates-weak-spots
   area: governance
@@ -2839,6 +2891,14 @@ claims:
   why_manual: "It pulls about 2.7 GB of images, needs root to drop packets and takes 12 minutes. Path: a scheduled job that runs both commands and compares the counts with the table."
   note: "PASS means the table states what was measured, losses included, not that nothing is lost. 16 cases, with and without a restart of the shipper, connection refused and packets dropped, every record with its times. The page was wrong and is corrected: every plain TCP sender, with a disk queue or not, loses all 30 records of an outage in which packets are dropped, because ws1 closes a connection after 30 silent seconds; with 600 seconds they deliver 30 of 30. The gate counts the records again, compares them with the table and fails when a config's settings, or those of the Lua script or parsers file it loads, change without a new run. The runs of 2026-12-25 recorded only the main config; the hashes of the other files were taken afterwards from the commit the runs name (support-files.json), and the recorded results were not touched. The Windows config was not run and its cell says unverified. At most 66 records per case, one run each."
   exit: "A repeated run contradicts a cell, or a config changes and the gate test is made green without a new run -> FAIL or INSUFFICIENT."
+  repeat:
+    job: claim-repeats-nightly.yml:shipping-outage-delivery
+    every: nightly
+    machine: GitHub-hosted ubuntu-latest (4 vCPU, 16 GB, shared)
+    passed: not yet
+    marks:
+      runs: [outage-refused, outage-dropped]
+    covers: every case and phase arrives all, partly or not at all as in the committed run; counts are not compared
 
 - id: shipping-live-runs
   area: parsers
@@ -2864,6 +2924,14 @@ claims:
   why_manual: "It pulls about 2.7 GB of images and takes 4 minutes. Path: a scheduled job that runs the command; its exit status is the result."
   note: "12 of the 13 committed configs ran unchanged with the shipper's own image on 2026-12-25 and their records reached the named parser; the gate sends the recorded records through WS-2 again. fluent-bit-docker.conf did not start (two input settings under [FILTER] since 2026-11-11) and is corrected. INSUFFICIENT because the exit asks for each committed config: fluent-bit-windows.conf needs Windows, and that exact file was never run there (rows shipping-windows-channels and shipping-windows-dst hold what was)."
   exit: "A recorded run with its raw output shows fluent-bit-windows.conf, unchanged, delivering to its parser on a Windows host, as recipes.json does for the other 12 configs."
+  repeat:
+    job: claim-repeats-nightly.yml:shipping-live-runs
+    every: nightly
+    machine: GitHub-hosted ubuntu-latest (4 vCPU, 16 GB, shared)
+    passed: not yet
+    marks:
+      cases: {recipes: 13}
+    covers: every check of the Linux recipes; not the Windows Fluent Bit config
 
 - id: shipping-second-pass
   area: parsers
@@ -2891,6 +2959,14 @@ claims:
   why_manual: "It pulls container images and needs Docker with a fixed test network. Path: the same scheduled job as row shipping-live-runs."
   note: "Relay bindings: without an option both datagram paths arrive, with the LAN address only that one, with 127.0.0.1 only loopback, for rsyslog and syslog-ng. Host field: both committed relay configs keep FWHOST; syslog-ng without keep-hostname(yes) replaces it. The unit-filter row described include_units, which no longer ships; it now describes the shipped SYSLOG_IDENTIFIER filter: 30 of 30 sshd entries, against 16 of 30 with include_units in its place. The gate checks the Pi-hole log's 81 lines and 25 queries and counts the recorded relay lines again. The datagrams came from /dev/udp, not from an appliance."
   exit: "A repeated run contradicts a row, or a relay config or vector-journald.toml changes without a new recorded run."
+  repeat:
+    job: claim-repeats-nightly.yml:shipping-second-pass
+    every: nightly
+    machine: GitHub-hosted ubuntu-latest (4 vCPU, 16 GB, shared)
+    passed: not yet
+    marks:
+      cases: {relay: 7, recipes: 13}
+    covers: relay bindings, host field and the recipe checks; the Pi-hole log is a committed sample the gate parses
 
 - id: shipping-network-gear
   area: parsers
@@ -3002,6 +3078,14 @@ claims:
     Not known: longer runs, other
     days or machines, server hardware, more than 150 events/s with one replica.
   exit: "PASS holds only while the figures are measured on the current rule set with evidence sealing on and the table agrees with them, together with perf-live; otherwise -> INSUFFICIENT, also when WS-2, WS-3, WS-4, WS-8 or the bus change in a way that can move them and nothing is measured again. A re-run on a comparable machine in which one of the held rows does not hold -> FAIL."
+  repeat:
+    job: claim-repeats-weekly.yml:perf-measured-capacity
+    every: weekly
+    machine: GitHub-hosted ubuntu-latest (4 vCPU, 16 GB, shared)
+    passed: not yet
+    marks: {offered_eps: 150, minutes: 12, eps_min: 148.5, lag_end_max: 1500, lost_max: 0}
+    covers: 150 events/s for 12 minutes with one WS-4 replica; 100 events/s is row perf-live; not the 300 and 500
+      figures
 
 - id: sealer-verify-time
   area: evidence
@@ -3018,6 +3102,8 @@ claims:
     - path: docs/guides/sizing.md
   note: "Measured by hand on 2026-12-24 on one Windows laptop, twice per row and once for the last two. Anyone can run the benchmark, but the output of these runs was not kept, and only that laptop can repeat them; the Linux table has its raw output (row sealer-verify-time-linux). Nothing above 100,000 leaves was measured here; the day, month and year figures below the table are marked as estimates."
   exit: "The benchmark's raw output is committed with the machine's specs, including one run at a million leaves or more."
+  repeat: {cannot: 'The sentence is about one Windows laptop, which no GitHub machine is.', needs: 'A recorded run
+      on that laptop; a Windows runner figure would be a second sentence, not this one.'}
 
 - id: sealer-verify-time-linux
   area: evidence
@@ -3042,6 +3128,13 @@ claims:
   why_manual: "Times on a shared CI runner say nothing about this machine, and a million leaves take minutes. The gate compares the table with the recorded output."
   note: "INSUFFICIENT until the evening of 2026-12-24: the first series had no raw output, no million leaves and no cold cache. The second one has them and was slower, so the table shows it and names the first. A gate test compares each range of the table with the raw output. One shared machine, with other load on it; one run at a million leaves, and none with a cold cache there. The test signer is used, no network or OpenSearch."
   exit: "A change to the sealer's verify, or a run on server hardware, needs a new recorded run. The table and the raw output differ -> the gate fails."
+  repeat:
+    job: claim-repeats-nightly.yml:sealer-verify-time-linux
+    every: nightly
+    machine: GitHub-hosted ubuntu-latest (4 vCPU, 16 GB, shared)
+    passed: not yet
+    marks: {cpu_s_max_100k: 23.4, cpu_s_max_1m: 196}
+    covers: twice the row's worst figures; not the read-from-disk sentence
 
 - id: ops-bucket-age
   area: pipeline-core
@@ -3158,6 +3251,9 @@ claims:
     optional third-party image that changes only when its pinned version does. Path: run both scripts again in the
     pull request that changes the version. No check enforces that.
   exit: "The pinned version or its settings change, or a recorded run shows a Set-Cookie on a page view or an outgoing connection."
+  repeat: {job: 'claim-repeats-nightly.yml:visit-counter-cookies', every: nightly, machine: 'GitHub-hosted ubuntu-latest
+      (4 vCPU, 16 GB, shared)', passed: not yet, covers: 'tools/check_visit_counter.py for 20 minutes: no cookie for
+      a visitor, no packet past the docker host; exit status is the mark'}
 
 - id: console-views
   area: console
@@ -3245,6 +3341,13 @@ claims:
     homelab stack with OpenSearch stopped; CI jobs here are kept to minutes. Path: a scheduled job that fills it at
     900 per second (about 7 minutes) and compares the bytes per event with the ones recorded here. Not built.
   exit: "A stored event gets larger, the memory limit or the clean-up interval changes, or a run at a stated rate and size is refused earlier than the table says. A full run at 5 per second would replace a calculated row."
+  repeat:
+    job: claim-repeats-weekly.yml:homelab-outage-buffer
+    every: weekly
+    machine: GitHub-hosted ubuntu-latest (4 vCPU, 16 GB, shared)
+    passed: not yet
+    marks: {rate: 50, chars: 1395, seconds_min: 3078}
+    covers: 'the measured row only (50 events/s, 4 KB): at least 90 % of the stated 57 minutes'
 
 - id: testing-paths
   area: demo
@@ -3268,3 +3371,11 @@ claims:
   why_manual: "Same as try-make-demo: the claim is about a person's first run on their own machine. Same path: a timed fresh-clone run per release."
   note: "The full-stack row of the table says what row try-make-demo says, which is PASS by the owner's decision of 2026-12-25; it was FAIL while the table said \"within about a minute\". The other four rows are covered by rows try-one-minute, try-make-e2e and try-project-page, all PASS; make test has no row of its own."
   exit: "try-make-demo turns back to FAIL, or the table states a time without its conditions."
+  repeat:
+    job: claim-repeats-nightly.yml:demo
+    every: nightly
+    machine: GitHub-hosted ubuntu-latest (4 vCPU, 16 GB, shared)
+    passed: not yet
+    marks: {opened_s_max: 71, left_open_s_max: 81}
+    covers: one start with the images built; the limits are the row's wider written ones (the laptop's), fixed before
+      the first run on this machine; only the `make demo` times

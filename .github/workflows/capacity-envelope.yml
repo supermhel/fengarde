@@ -12,7 +12,7 @@
 # not server hardware": a shared, virtualised runner is not a server, so this
 # lane never settles a server-sizing claim (none exists in docs/claims.yml).
 #
-# workflow_dispatch only: never on a schedule, never part of the PR gate.
+# Started by hand, or called weekly by claim-repeats-weekly.yml, never part of the PR gate.
 # Results ride the per-run capacity-envelope artifact and the job summary; they
 # land in git only when someone commits them (benchmark/loadtest.md section 8).
 #
@@ -41,6 +41,21 @@ on:
       ws4_replicas:
         description: "WS-4 detection replicas"
         default: "3"
+      sealer:
+        description: "Start ws10-sealer too (evidence sealing on)"
+        type: boolean
+        default: false
+
+  workflow_call:
+    inputs:
+      rates: {type: string, required: true}
+      step_s: {type: string, default: "60"}
+      soak_rate: {type: string, required: true}
+      soak_min: {type: string, default: "12"}
+      ws2_replicas: {type: string, default: "2"}
+      ws4_replicas: {type: string, default: "3"}
+      sealer: {type: boolean, default: false}
+      artifact: {type: string, default: "capacity-envelope"}
 
 permissions:
   contents: read
@@ -61,6 +76,7 @@ jobs:
       IN_SOAK_MIN: ${{ inputs.soak_min }}
       IN_WS2: ${{ inputs.ws2_replicas }}
       IN_WS4: ${{ inputs.ws4_replicas }}
+      SEALER: ${{ inputs.sealer && 'ws10-sealer' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -99,14 +115,15 @@ jobs:
       - name: Build and start the stack
         run: |
           set -euo pipefail
+          # shellcheck disable=SC2086  # SEALER is empty or one fixed service name
           docker compose -f infra/docker-compose.yml -f infra/docker-compose.loadtest.yml up -d --build \
             --scale ws2-normalization="$IN_WS2" --scale ws4-detection="$IN_WS4" \
-            redis opensearch provision ws2-normalization ws3-indexer ws4-detection ws5-ai ws8-correlation ws9-resolver
+            redis opensearch provision ws2-normalization ws3-indexer ws4-detection ws5-ai ws8-correlation ws9-resolver $SEALER
 
       - name: Wait for every service to report healthy
         run: |
           set -euo pipefail
-          want="ws2-normalization ws3-indexer ws4-detection ws5-ai ws8-correlation ws9-resolver"
+          want="ws2-normalization ws3-indexer ws4-detection ws5-ai ws8-correlation ws9-resolver $SEALER"
           for i in $(seq 1 60); do
             not_ready=""
             for svc in $want; do
@@ -131,6 +148,14 @@ jobs:
             --soak-rate "$IN_SOAK_RATE" --soak-min "$IN_SOAK_MIN" --drain-timeout-s 900 \
             --out "$OUT_DIR/live"
 
+      # The harness stops sampling once the queues are empty, before the last documents are visible: count them now.
+      - name: Count the stored events
+        run: |
+          set -euo pipefail
+          sleep 30
+          curl -sf -X POST "http://127.0.0.1:$LT_OS_PORT/events-*/_refresh" >/dev/null
+          curl -sf "http://127.0.0.1:$LT_OS_PORT/events-*/_count" | tee "$OUT_DIR/live.stored.json"
+
       - name: Envelope table and WS-8 verdict
         run: |
           set -euo pipefail
@@ -149,7 +174,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: capacity-envelope
+          name: ${{ inputs.artifact || 'capacity-envelope' }}
           path: capacity-envelope/
           if-no-files-found: error
           retention-days: 30

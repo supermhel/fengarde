@@ -217,64 +217,53 @@ def ci_envelope(root: Path) -> None:
           f"events/s and fell behind at {behind[1]:,}", f"A {minutes}-minute soak at {rate} events/s held on both")
 
 
-# ---------------------------------------------------------------------------- laptop live stack
-SOAK100, SOAK150, SOAK500, RAMP = (RAW + n for n in (
-    "live-soak-alerts-ws4x3-2026-10-28", "live-soak-lua-cap-r1-2026-10-29", "live-soak-idle-500-2026-10-29",
-    "live-ramp-lua-cap-ws4x3-2026-10-29"))
+# ---------------------------------------------------------------------------- live stack on the cloud machines
+C24, C25 = RAW + "cloud-2026-12-24-d5206c32/", RAW + "cloud-2026-12-25-"
+HOLD100 = (C25 + "dfacdb69/hold100-ws2x1-ws4x3-sealer.json", C24 + "hold100-ws2x1-ws4x3-sealer.json",
+           RAW + "cloud-2026-12-24/live-hold100-ws2x1-ws4x3-sealer.json")
+HOLD500 = (C24 + "hold500-ws2x2-ws4x3-sealer.json", C24 + "hold500-repeat.json", C24 + "hold500-control-a53149d1.json",
+           RAW + "cloud-2026-12-24/live-hold500-ws2x2-ws4x3-sealer.json")
+SOAK150 = tuple(C25 + f"capacity/soak150-ws4x1-run{i}.json" for i in (1, 2))
+RAMP = tuple(C25 + f"capacity/ramp300-ws4x3-run{i}.json" for i in (1, 2))
 
 
-def _soak(root: Path, base: str) -> dict:
-    """One soak, with what the samples show: events that reached the store, and the replicas that ran."""
-    soak = _json(root, base + ".json")["soak"]
-    samples = [json.loads(x) for x in (root / (base + ".samples.jsonl")).read_text(encoding="utf-8").splitlines()]
-    soaking = [s for s in samples if s["phase"] == "soak"]
-    before = next(s for s in samples if s["produced"] == 0 and s.get("events_docs") is not None)
-    replicas = {svc: {len(s["docker"][svc]["mem"].split("+")) for s in soaking if svc in s.get("docker", {})}
-                for svc in ("ws2-normalization", "ws4-detection")}
-    return {**soak, "stored": samples[-1]["events_docs"] - before["events_docs"],
-            "ws2": replicas["ws2-normalization"], "ws4": replicas["ws4-detection"]}
+def half_up(x: float) -> int:
+    return math.floor(x + 0.5)
 
 
-def _no_loss(name: str, s: dict) -> None:
-    assert s["events_sent"] == s["offered_eps"] * s["minutes"] * 60 + (s["events_sent"] % 100), f"{name}: rate x time"
-    assert s["stored"] == s["events_sent"], f"{name}: sent {s['events_sent']}, the store grew by {s['stored']}"
+def _held(root: Path, files: tuple, rate: int) -> int:
+    """Every run offered ``rate`` for 12 minutes, stored at that pace, and ended with nothing waiting."""
+    for rel in files:
+        s = _json(root, rel)["soak"]
+        assert (s["offered_eps"], s["minutes"]) == (rate, 12) and s["events_sent"] >= rate * 720, f"{rel}: not {rate}/s"
+        assert s["os_events_docs_per_s"] >= 0.99 * rate and s["ws4_detect_eps"] >= 0.99 * rate, f"{rel}: not held"
+        assert s["lag_end"] < rate and s["post_drain_seconds"] is not None, f"{rel}: a backlog stayed"
+    return len(files)
 
 
-LIVE_INPUTS = [b + e for b in (SOAK100, SOAK150, SOAK500) for e in (".json", ".samples.jsonl")] + [RAMP + ".json", SIZING]
-
-
-@case(("perf-live", "perf-measured-capacity"), LIVE_INPUTS,
-      [("row:perf-live.claim", "100 events/s with three", "200 events/s with three"),
-       ("row:perf-measured-capacity.claim", "about 150 with one", "about 250 with one"),
-       ("row:perf-measured-capacity.claim", "300 events/s only", "400 events/s only"),
-       (SIZING, "(72,010 events)", "(73,010 events)"),
-       (SIZING, "step-end lag 279", "step-end lag 179"),
-       (SOAK100 + ".json", '"events_sent": 72010', '"events_sent": 72110'),
-       (RAMP + ".json", '"offered_eps": 300', '"offered_eps": 350')])
-def laptop_live_stack(root: Path) -> None:
-    a, b, c = _soak(root, SOAK100), _soak(root, SOAK150), _soak(root, SOAK500)
-    for name, s in (("100", a), ("150", b), ("500", c)):
-        _no_loss(name, s)
-    assert (a["ws2"], a["ws4"]) == ({1}, {3}), f"100 soak replicas {a['ws2']} {a['ws4']}"
-    assert b["ws4"] == {1} and c["ws2"] == {2}, f"replicas {b['ws4']} {c['ws2']}"
-    assert b["lag_end"] > 10 * b["lag_start"], "the 150 soak's lag no longer grew"
-    step = _json(root, RAMP + ".json")["steps"][0]
-    later = [s["os_events_docs_per_s"] for s in _json(root, RAMP + ".json")["steps"][1:]]
-    assert step["os_events_docs_per_s"] >= 0.95 * step["offered_eps"] and all(x < 300 for x in later)
-    m = int(a["minutes"])
+@case(("perf-live", "perf-measured-capacity"), [*HOLD100, *HOLD500, *SOAK150, *RAMP],
+      [("row:perf-live.claim", "held 100 events/s", "held 120 events/s"),
+       ("row:perf-live.claim", "409 to 467", "449 to 467"),
+       ("row:perf-measured-capacity.claim", "at 150 with one", "at 250 with one"),
+       (HOLD100[0], '"ws4_detect_eps": 100.0', '"ws4_detect_eps": 80.0'),
+       (SOAK150[0], '"offered_eps": 150', '"offered_eps": 140'),
+       (HOLD500[0], '"os_events_docs_per_s": 408.8', '"os_events_docs_per_s": 498.8')])
+def cloud_live_stack(root: Path) -> None:
+    """The rates only. That no event was lost is in the reports; the stored samples end before the last index."""
+    held100, held150 = _held(root, HOLD100, 100), _held(root, SOAK150, 150)
+    stored = [_json(root, rel)["soak"]["os_events_docs_per_s"] for rel in HOLD500]
+    assert all(_json(root, rel)["soak"]["offered_eps"] == 500 for rel in HOLD500) and max(stored) < 475, stored
+    for rel in RAMP:
+        step = _json(root, rel)["steps"][0]
+        assert step["offered_eps"] == 300 and step["os_events_docs_per_s"] >= 297, f"{rel}: the 300 step"
+        assert _json(root, rel)["params"]["step_s"] == 40
+    words = {2: "two", 3: "three", 4: "four"}
     _says("row perf-live", _field(root, "perf-live"),
-          f"on the order of {a['offered_eps']} events/s with three WS-4 replicas for {m} minutes")
+          f"held 100 events/s for 12 minutes in all {words[held100]} runs",
+          f"({half_up(min(stored))} to {half_up(max(stored))} stored per second in {words[len(stored)]} runs")
     _says("row perf-measured-capacity", _field(root, "perf-measured-capacity"),
-          f"{int(a['minutes'])} minutes without loss: {a['offered_eps']} events/s with three WS-4 replicas",
-          f"about {b['offered_eps']} with one while its lag grew",
-          f"{step['offered_eps']} events/s only in a {int(_json(root, RAMP + '.json')['params']['step_s'])}-second step")
-    page = _text(root, SIZING)
-    _says("sizing.md", page, f"({b['events_sent']:,} events)", f"({a['events_sent']:,} events)",
-          f"**{step['offered_eps']} events/s held in a",
-          f"step-end lag {step['lag_end']} (lag at step start {step['lag_start']})",
-          f"held {a['offered_eps']} events/s for {m} minutes",
-          f"held {c['offered_eps']} events/s for {int(c['minutes'])} minutes without loss",
-          f"fell to {math.floor(min(later) / 5) * 5}-{math.ceil(max(later) / 5) * 5} events/s")
+          f"100 events/s with three WS-4 replicas ({words[held100]} runs)",
+          f"at 150 with one ({words[held150]} runs)", f"300 events/s only in a 40-second step ({words[len(RAMP)]} runs)")
 
 
 # ---------------------------------------------------------------------------- sealer (table: test_claim_guards.py)
@@ -453,28 +442,39 @@ def outage_table(root: Path) -> tuple[int, list[tuple[float, int, float]]]:
     return cap, cells
 
 
-def _shown(hours: float, cell_hours: float) -> bool:
-    """Does ``hours`` round to the figure the page prints (days, whole hours or one decimal)?"""
-    if cell_hours >= 48:
-        return round(hours / 24) == cell_hours / 24
-    return round(hours, 0 if cell_hours >= 10 else 1) == cell_hours
+LIVE_REPORT = "docs/reports/live-claims-2026-12-25-cloud.md"
+SLOW = tuple(RAW + f"cloud-2026-12-25-outage-buffer/slow50-{n}.jsonl" for n in (1700, 4000))
 
 
-@case(("homelab-outage-buffer",), [HOMELAB, OVERRIDE],
+@case(("homelab-outage-buffer",), [HOMELAB, OVERRIDE, LIVE_REPORT, *SLOW],
       [("row:homelab-outage-buffer.claim", "768 MB", "512 MB"),
-       ("row:homelab-outage-buffer.claim", "from 5 days", "from 6 days"),
-       ("row:homelab-outage-buffer.claim", "to 1.1 hours", "to 2.1 hours"),
-       (HOMELAB, "| 26 hours |", "| 30 hours |"),
+       ("row:homelab-outage-buffer.claim", "from 4.9 days", "from 6 days"),
+       ("row:homelab-outage-buffer.claim", "to 57 minutes", "to 97 minutes"),
+       (HOMELAB, "| 23 hours |", "| 26 hours |"),
+       (HOMELAB, "| 57 minutes |", "| 66 minutes |"),
+       (LIVE_REPORT, "| 1,890 bytes |", "| 1,740 bytes |"),
        (OVERRIDE, "768mb --maxmemory-policy noeviction --requirepass", "512mb --maxmemory-policy noeviction --requirepass")])
-def homelab_table_is_the_stated_division(root: Path) -> None:
-    """The arithmetic only. Whether a real Redis holds that long: tools/check_homelab_buffer.py (needs a server)."""
+def homelab_table_follows_from_the_runs(root: Path) -> None:
+    """The 50 per second row is the two recorded runs; the others are the report's formula. Both rounded down."""
     cap, cells = outage_table(root)
+    report = (root / LIVE_REPORT).read_text(encoding="utf-8")
+    num = r"\| ([\d,]+)(?:-([\d,]+))? bytes "
+    waiting_row = _found(r"both waiting copies (\| [^\n]*)", report)
+    waiting = [int(x.replace(",", "")) for x, _ in re.findall(num, waiting_row)]
+    raw_row = _found(r"raw line, until the next clean-up \(every 300 s\) (\| [^\n]*)", report)
+    raw = [int((hi or lo).replace(",", "")) for lo, hi in re.findall(num, raw_row + " |")]
+    measured = []
+    for rel in SLOW:
+        rows = [json.loads(x) for x in (root / rel).read_text(encoding="utf-8").splitlines()]
+        measured.append(next(r["since_down"] for r in rows if r["kind"] == "first_refusal") / 3600)
     for rate, size, hours in cells:
-        assert _shown(cap / size / rate / 3600, hours), f"{rate}/s, {size} B: {cap / size / rate / 3600:.2f} h, page {hours}"
+        col = 0 if size < 3000 else 1
+        got = measured[col] if rate == 50 else (cap - 1.9e6 - rate * 300 * raw[col]) / (rate * waiting[col]) / 3600
+        assert 0.95 * got <= hours <= got, f"{rate}/s, {size} B: page {hours:.2f} h, the runs give {got:.2f} h"
     first, last = cells[0], cells[-1]
     _says("row homelab-outage-buffer", _field(root, "homelab-outage-buffer"), f"{cap // 1024 ** 2} MB of Redis",
-          f"from {first[2] / 24:.0f} days at {first[0]:.0f} event per second and {first[1] / 1024:.1f} KB per event",
-          f"to {last[2]} hours at {last[0]:.0f} per second and {last[1] / 1024:.0f} KB")
+          f"from {first[2] / 24:.1f} days at 1 event per second and 1.7 KB per event",
+          f"to {last[2] * 60:.0f} minutes at 50 per second and 4 KB")
 
 
 # ---------------------------------------------------------------------------- runner

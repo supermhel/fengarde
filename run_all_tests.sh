@@ -51,6 +51,8 @@ $PY tools/test_claim_guards.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 # Rows whose run CI cannot repeat: their numbers recomputed from the committed raw files (with changed-copy controls).
 $PY tools/test_claim_records.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/check_visit_counter.py --self-test || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+# The pass marks of the scheduled repeats: each judge goes red on a bad and on a missing result.
+$PY tools/claim_repeat.py --self-test || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== P1: project site generated from the repo (strings EN+DE complete, counts, no third-party loads) =="; LAST_HEADER="== P1: project site generator =="
 $PY tools/build_site.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

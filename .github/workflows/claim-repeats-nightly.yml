@@ -1,0 +1,210 @@
+# Runs the measurements behind rows of docs/claims.yml again and fails when a row's pass marks are missed
+# (tools/claim_repeat.py reads them from the row). Minutes per job.
+# The figures belong to this runner, not to the laptop or cloud machine the rows name.
+name: Claim repeats (nightly)
+
+on:
+  schedule:
+    - cron: '40 2 * * *'
+  workflow_dispatch:
+  push:
+    branches: [test/claims-under-gate]  # until these jobs are on main: to see each pass once
+
+permissions:
+  contents: read
+
+jobs:
+  perf-zero-infra:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install deps (hash-pinned, the CI gate's set)
+        run: pip install --require-hashes -r .github/ci-requirements/yaml-hypothesis-redis.txt
+      - name: Measure
+        run: python tools/fengarde_loadtest.py --repeat 3 --max-events 20000 --out out/zero-infra.json
+      - name: Compare with the row's pass marks
+        run: python tools/claim_repeat.py perf-zero-infra out/zero-infra.json
+      - name: Keep the raw result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: perf-zero-infra
+          path: out/
+          if-no-files-found: warn
+          retention-days: 90
+
+  sealer-verify-time-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install deps (hash-pinned, the CI gate's set)
+        run: pip install --require-hashes -r .github/ci-requirements/yaml-hypothesis-redis.txt
+      - name: Measure
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          t=services/ws10-sealer/test_tile_store.py
+          for args in "100000" "100000 --per 1200 --versions 2" "100000 --per 1000" "1000000"; do
+            # shellcheck disable=SC2086  # fixed argument lists
+            python $t --bench-docs $args | tee -a out/sealer.txt
+          done
+      - name: Compare with the row's pass marks
+        run: python tools/claim_repeat.py sealer-verify-time-linux out/sealer.txt
+      - name: Keep the raw result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: sealer-verify-time-linux
+          path: out/
+          if-no-files-found: warn
+          retention-days: 90
+
+  visit-counter-cookies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install deps (hash-pinned, the CI gate's set)
+        run: pip install --require-hashes -r .github/ci-requirements/yaml-hypothesis-redis.txt
+      - name: Run the pinned counter for 20 minutes (the exit status is the mark)
+        run: sudo "$(which python)" tools/check_visit_counter.py --seconds 1200
+
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        row: [try-make-demo, testing-paths]  # one job per claim, each with its own start
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install deps (hash-pinned, the CI gate's set)
+        run: pip install --require-hashes -r .github/ci-requirements/yaml-hypothesis-redis.txt
+      - name: Console browser driver (playwright-core only; it drives the runner's Google Chrome)
+        run: npm ci --prefix tools/console_e2e --no-audit --no-fund
+      - name: OpenSearch kernel setting
+        run: sudo sysctl -w vm.max_map_count=262144
+      - name: Build the images (the row's times are with the images built)
+        run: |
+          docker compose -f infra/docker-compose.yml build
+          docker compose -f infra/docker-compose.yml pull --ignore-buildable --quiet
+      - name: Start the demo and watch the console
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          python benchmark/raw/cloud-2026-12-24-d5206c32/demo_timing.py --repo "$PWD" --project demo --out "$PWD/out/demo"
+      - name: Compare with the row's pass marks
+        run: python tools/claim_repeat.py ${{ matrix.row }} out/demo.json
+      - name: Keep the raw result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: demo-${{ matrix.row }}
+          path: out/
+          if-no-files-found: warn
+          retention-days: 90
+
+  shipping-outage-delivery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install deps (hash-pinned, the CI gate's set)
+        run: pip install --require-hashes -r .github/ci-requirements/yaml-hypothesis-redis.txt
+      - name: Run the shippers with their own images
+        run: |
+          set -euo pipefail
+          python tools/shipping_proof.py outage-refused --out out
+          sudo "$(which python)" tools/shipping_proof.py outage-dropped --out out
+      - name: Compare with the row's pass marks
+        run: python tools/claim_repeat.py shipping-outage-delivery out
+      - name: Keep the raw result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: shipping-outage-delivery
+          path: out/
+          if-no-files-found: warn
+          retention-days: 90
+
+  shipping-live-runs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install deps (hash-pinned, the CI gate's set)
+        run: pip install --require-hashes -r .github/ci-requirements/yaml-hypothesis-redis.txt
+      - name: Run the shippers with their own images
+        run: |
+          set -euo pipefail
+          python tools/shipping_proof.py recipes --out out
+      - name: Compare with the row's pass marks
+        run: python tools/claim_repeat.py shipping-live-runs out
+      - name: Keep the raw result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: shipping-live-runs
+          path: out/
+          if-no-files-found: warn
+          retention-days: 90
+
+  shipping-second-pass:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install deps (hash-pinned, the CI gate's set)
+        run: pip install --require-hashes -r .github/ci-requirements/yaml-hypothesis-redis.txt
+      - name: Run the shippers with their own images
+        run: |
+          set -euo pipefail
+          python tools/shipping_proof.py relay --out out
+          python tools/shipping_proof.py recipes --out out
+      - name: Compare with the row's pass marks
+        run: python tools/claim_repeat.py shipping-second-pass out
+      - name: Keep the raw result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: shipping-second-pass
+          path: out/
+          if-no-files-found: warn
+          retention-days: 90

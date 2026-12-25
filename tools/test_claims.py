@@ -42,6 +42,7 @@ def make_tree() -> Path:
         (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / rel, tmp / rel)
     shutil.copytree(ROOT / "contracts" / "rules", tmp / "contracts" / "rules")
+    shutil.copytree(ROOT / ".github" / "workflows", tmp / ".github" / "workflows")  # repeat.job names a job there
     # Pages that quoted rows without a README anchor quote (claims.py checks the quote is still there).
     for row in claims.load(ROOT):
         src = str(row.get("source", ""))

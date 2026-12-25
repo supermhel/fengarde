@@ -1,0 +1,132 @@
+# Runs the measurements behind rows of docs/claims.yml again and fails when a row's pass marks are missed
+# (tools/claim_repeat.py reads them from the row). The load runs and the full Redis take up to two hours.
+# The figures belong to this runner, not to the laptop or cloud machine the rows name.
+name: Claim repeats (weekly)
+
+on:
+  schedule:
+    - cron: '20 1 * * 0'
+  workflow_dispatch:
+  push:
+    branches: [test/claims-under-gate]  # until these jobs are on main: to see each pass once
+
+permissions:
+  contents: read
+
+jobs:
+  perf-live-load:
+    uses: ./.github/workflows/capacity-envelope.yml
+    with:
+      rates: "100"
+      soak_rate: "100"
+      ws2_replicas: "1"
+      ws4_replicas: "3"
+      sealer: true
+      artifact: perf-live
+
+  perf-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: perf-live-load
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install deps (hash-pinned, the CI gate's set)
+        run: pip install --require-hashes -r .github/ci-requirements/yaml-hypothesis-redis.txt
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: perf-live
+          path: out
+      - name: Compare with the row's pass marks
+        run: python tools/claim_repeat.py perf-live out/live
+
+  perf-measured-capacity-load:
+    uses: ./.github/workflows/capacity-envelope.yml
+    with:
+      rates: "100"
+      soak_rate: "150"
+      ws2_replicas: "1"
+      ws4_replicas: "1"
+      sealer: true
+      artifact: perf-measured-capacity
+
+  perf-measured-capacity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: perf-measured-capacity-load
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install deps (hash-pinned, the CI gate's set)
+        run: pip install --require-hashes -r .github/ci-requirements/yaml-hypothesis-redis.txt
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: perf-measured-capacity
+          path: out
+      - name: Compare with the row's pass marks
+        run: python tools/claim_repeat.py perf-measured-capacity out/live
+
+  perf-ci-envelope-load:
+    uses: ./.github/workflows/capacity-envelope.yml
+    with:
+      rates: "100 200 400 600 800"
+      soak_rate: "500"
+      ws2_replicas: "2"
+      ws4_replicas: "3"
+      sealer: false
+      artifact: perf-ci-envelope
+
+  perf-ci-envelope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: perf-ci-envelope-load
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install deps (hash-pinned, the CI gate's set)
+        run: pip install --require-hashes -r .github/ci-requirements/yaml-hypothesis-redis.txt
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: perf-ci-envelope
+          path: out
+      - name: Compare with the row's pass marks
+        run: python tools/claim_repeat.py perf-ci-envelope out/envelope.json
+
+  homelab-outage-buffer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install deps (hash-pinned, the CI gate's set)
+        run: pip install --require-hashes -r .github/ci-requirements/yaml-hypothesis-redis.txt
+      - name: OpenSearch kernel setting
+        run: sudo sysctl -w vm.max_map_count=262144
+      - name: Fill the homelab stack's Redis with OpenSearch stopped (about an hour, then the catch-up)
+        run: PYTHON="$(which python)" benchmark/raw/cloud-2026-12-25-outage-buffer/run.sh slow50-4000 50 1395 2
+      - name: Compare with the row's pass marks
+        run: python tools/claim_repeat.py homelab-outage-buffer benchmark/raw/cloud-2026-12-25-outage-buffer/slow50-4000.jsonl
+      - name: Keep the raw result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: homelab-outage-buffer
+          path: benchmark/raw/cloud-2026-12-25-outage-buffer/slow50-4000.*
+          if-no-files-found: warn
+          retention-days: 90
