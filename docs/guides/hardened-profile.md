@@ -542,7 +542,7 @@ system-index pattern, and fails when an index WS-3 writes matches none of the ro
   Nothing is stored with it: the next start uses it.
 - **Upgrading an existing `infra/hardened.env` (2026-12-25).** Every service now has its own Redis user. A file from before
   has no passwords for them, so the profile refuses to render and names the first missing one. Run
-  `python tools/hardened_env.py --redis-users infra/hardened.env`, then `make up-hardened`
+  `python tools/hardened_env.py --redis-users infra/hardened.env`, build the images, then `make up-hardened`
   ([redis-users.md](redis-users.md), "Update an existing installation").
 - **Grafana is guarded at start-up, not by compose.** See "Start" for why.
 - **The live boot runs in CI, on Linux only.** CI job `hardened-boot` boots the profile on every PR

@@ -58,6 +58,8 @@ log names the variables. `FENGARDE_PROFILE=prod` and `tools/check_open_surfaces.
 
 This is for an installation that already sets `REDIS_PASSWORD`. Without one there is nothing to do.
 
+The images must be built anew (`build` or `--build`): in HA, services from an old image cannot log in as their own user.
+
 **Base files, homelab:** run these from the repository, with the same `-f` files you always use.
 
 ```sh
@@ -70,6 +72,8 @@ docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml u
 
 ```sh
 python tools/hardened_env.py --redis-users infra/hardened.env
+docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml -f infra/docker-compose.hardened.yml \
+  --env-file infra/hardened.env build
 make up-hardened
 ```
 
@@ -80,7 +84,7 @@ before 2026-12-24, read "Upgrading a running HA stack" in [running-the-stack.md]
 unset REDIS_PASSWORD
 python tools/hardened_env.py --redis-users infra/.env
 docker compose -f infra/docker-compose.yml -f infra/docker-compose.ha.yml --profile ha stop
-make ha-up
+docker compose -f infra/docker-compose.yml -f infra/docker-compose.ha.yml --profile ha up -d --build
 ```
 
 A log shipper on the host (`tools/agent_log_shipper.py`) needs its new login:
