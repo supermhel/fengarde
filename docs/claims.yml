@@ -3095,13 +3095,25 @@ claims:
   claim: "The optional visit counter (GoatCounter 2.7.0) sets no cookie for visitors and sends nothing out of your network."
   source: docs/guides/running-the-stack.md
   quote: "cookie-free, nothing leaves your network"
-  status: INSUFFICIENT
-  runs_in: none
+  status: PASS
+  runs_in: manual
   evidence:
+    - path: docs/reports/live-claims-2026-12-25-cloud.md
+    - path: benchmark/raw/cloud-2026-12-25-visit-counter/run.sh
+    - path: benchmark/raw/cloud-2026-12-25-visit-counter/run-from-first-packet.sh
+    - path: benchmark/raw/cloud-2026-12-25-visit-counter/first-packet.txt
     - path: infra/docker-compose.yml
     - path: docs/guides/deployment.md
-  note: "Split from row stack-ports on 2026-12-24. The image and its loopback port are in the compose file; that a page view sets no cookie and that the container opens no outside connection is what its makers say, and nothing here measures it. deployment.md says the same."
-  exit: "A recorded run of the pinned image: one page view answers without a Set-Cookie header, and the container opens no connection to another host."
+  note: "Split from row stack-ports on 2026-12-24. Recorded with the pinned image and the shipped settings: page views, the counter script and the sign-in page answer without Set-Cookie, and a visitor's browser holds no cookie. The owner's dashboard does set cookies: a 60-second message for somebody not signed in, and the session after signing in. In 22 minutes with a restart, and in 17 minutes captured from before the program's first packet, the container opened no connection and looked up no name; a control lookup and connection from the same place were seen. Settings that make it send mail or download a location database were not used."
+  recorded:
+    date: "2026-12-25"
+    cmd: "MINUTES=20 benchmark/raw/cloud-2026-12-25-visit-counter/run.sh"
+    output: benchmark/raw/cloud-2026-12-25-visit-counter/run.txt
+  why_manual: >-
+    It needs root for the packet capture, a pull of the counter's image and at least 15 minutes of waiting, for an
+    optional third-party image that changes only when its pinned version does. Path: run both scripts again in the
+    pull request that changes the version. No check enforces that.
+  exit: "The pinned version or its settings change, or a recorded run shows a Set-Cookie on a page view or an outgoing connection."
 
 - id: console-views
   area: console
@@ -3166,20 +3178,29 @@ claims:
 
 - id: homelab-outage-buffer
   area: ha
-  claim: "How long the homelab profile's 768 MB of Redis hold events while OpenSearch is down: from 5 days at 1 event per second and 1.7 KB per event to 1.1 hours at 50 per second and 4 KB."
+  claim: "How long the homelab profile's 768 MB of Redis hold events while OpenSearch is down: from 4.9 days at 1 event per second and 1.7 KB per event to 57 minutes at 50 per second and 4 KB. The 50 per second row is measured, the others are calculated from it."
   source: docs/guides/homelab.md
   anchor: "Events per second | 1.7 KB per event | 4 KB per event"
   table_rows: 3
-  quote: "Calculated from that, not measured on a running installation"
-  status: INSUFFICIENT
-  runs_in: none
+  quote: "The 50 per second row was measured on a running homelab stack, the other two are calculated from the same runs"
+  status: PASS
+  runs_in: manual
   evidence:
-    - path: docs/guides/homelab.md
-    - path: infra/docker-compose.homelab.yml
+    - path: docs/reports/live-claims-2026-12-25-cloud.md
+    - path: benchmark/raw/cloud-2026-12-25-outage-buffer/run.sh
+    - path: benchmark/raw/cloud-2026-12-25-outage-buffer/model.py
     - path: services/ws3-indexer/test_store_outage.py
       cmd: python services/ws3-indexer/test_store_outage.py
-  note: "The six figures are 768 MiB divided by the rate and the size, rounded; recalculated 2026-12-24. The test shows that messages wait and are stored after a store outage, not how many fit. The memory an event takes in Redis was not measured on a running stack, and the 50 per second row assumes nothing else fills Redis."
-  exit: "OpenSearch is stopped on a running homelab stack at a stated rate and event size until Redis refuses writes, and the recorded time is at least the one in the table."
+  note: "The table this row had until 2026-12-25 did not hold and was corrected: it promised 1.1 and 2.6 hours at 50 per second; Redis refused writes after 57.9 minutes and 2.35 hours. It had divided 768 MiB by the size of the JSON; Redis needs 1,890 bytes for 1.7 KB and 4,492 bytes for 4 KB, plus up to 300 s of raw lines. The rows for 1 and 5 per second are calculated and were not run over their full time. Lines that raise no alerts; alerts need more. Every line was in OpenSearch afterwards, but for those that came after ws1's spool was full, which ws1 counted. The guide's way out of a full Redis did not work with full spools and was replaced by one that did."
+  recorded:
+    date: "2026-12-25"
+    cmd: "benchmark/raw/cloud-2026-12-25-outage-buffer/run.sh slow50-4000 50 1395 2"
+    output: benchmark/raw/cloud-2026-12-25-outage-buffer/slow50-4000.jsonl
+  why_manual: >-
+    Filling Redis at 50 events per second takes one hour with 4 KB events and more than two with 1.7 KB, on a full
+    homelab stack with OpenSearch stopped; CI jobs here are kept to minutes. Path: a scheduled job that fills it at
+    900 per second (about 7 minutes) and compares the bytes per event with the ones recorded here. Not built.
+  exit: "A stored event gets larger, the memory limit or the clean-up interval changes, or a run at a stated rate and size is refused earlier than the table says. A full run at 5 per second would replace a calculated row."
 
 - id: testing-paths
   area: demo

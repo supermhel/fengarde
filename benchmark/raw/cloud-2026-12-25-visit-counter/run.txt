@@ -1,0 +1,118 @@
+05:40:17 image arp242/goatcounter@sha256:791df3317bf5ce379511181a4802aaf29127a318b372d4fe39ec59e1c5af44be, network infra_default = br-4b0068f3e998, 172.21.0.0/16
+05:40:19 capture on the network started
+05:40:20 container started, second capture inside its network namespace (loopback included)
+                        geoip.nodes       = 1522374
+                        location          = zgo.at/goatcounter/v2/cmd/goatcounter/serve.go:339
+Dec 25 05:40:21  WARN  No sites yet; access the web interface or use the CLI to create one:
+                            docker exec -it fede5194dfbf goatcounter db create site -vhost=.. -user.email=..
+                        location = zgo.at/goatcounter/v2/pkg/log/log.go:109
+05:40:26 site created: exit 0
+05:40:26 GET /count (page view)
+    HTTP/1.1 200 OK
+    Access-Control-Allow-Origin: *
+    Cache-Control: no-store,no-cache
+    Connection: close
+    Content-Security-Policy: frame-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; form-action 'self'; manifest-src 'self'; connect-src 'self' wss:; default-src 'none'; font-src 'self'; frame-ancestors 'none'
+    Content-Type: image/gif
+    Cross-Origin-Resource-Policy: cross-origin
+    Strict-Transport-Security: max-age=7776000
+    X-Content-Type-Options: nosniff
+    X-Frame-Options: deny
+    X-Rate-Limit-Limit: 4
+    X-Rate-Limit-Remaining: 3
+    X-Rate-Limit-Reset: 1
+    Date: Fri, 25 Dec 2026 05:40:26 GMT
+    Content-Length: 43
+    
+    [body 43 bytes] Set-Cookie lines: 0
+05:40:26 GET /count again, same visitor
+    HTTP/1.1 200 OK
+    Access-Control-Allow-Origin: *
+    Cache-Control: no-store,no-cache
+    Connection: close
+    Content-Security-Policy: default-src 'none'; font-src 'self'; form-action 'self'; manifest-src 'self'; connect-src 'self' wss:; frame-ancestors 'none'; frame-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'
+    Content-Type: image/gif
+    Cross-Origin-Resource-Policy: cross-origin
+    Strict-Transport-Security: max-age=7776000
+    X-Content-Type-Options: nosniff
+    X-Frame-Options: deny
+    X-Rate-Limit-Limit: 4
+    X-Rate-Limit-Remaining: 2
+    X-Rate-Limit-Reset: 1
+    Date: Fri, 25 Dec 2026 05:40:26 GMT
+    Content-Length: 43
+    
+    [body 43 bytes] Set-Cookie lines: 0
+05:40:26 GET /count.js (counter script)
+    HTTP/1.1 200 OK
+    Access-Control-Allow-Origin: *
+    Cache-Control: public, max-age=86400
+    Content-Security-Policy: connect-src 'self' wss:; font-src 'self'; form-action 'self'; manifest-src 'self'; frame-ancestors 'none'; frame-src 'self'; default-src 'none'; img-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'
+    Content-Type: text/javascript; charset=utf-8
+    Cross-Origin-Resource-Policy: cross-origin
+    X-Content-Type-Options: nosniff
+    Date: Fri, 25 Dec 2026 05:40:26 GMT
+    Transfer-Encoding: chunked
+    
+    [body 8940 bytes] Set-Cookie lines: 0
+05:40:26 GET / (dashboard, not signed in)
+    HTTP/1.1 303 See Other
+    Cache-Control: no-store,no-cache
+    Content-Security-Policy: style-src 'self' 'unsafe-inline'; form-action 'self'; manifest-src 'self'; frame-ancestors 'none'; script-src 'self'; font-src 'self'; connect-src 'self' wss:; frame-src 'self'; default-src 'none'; img-src 'self' data:
+    Location: /user/new
+    Set-Cookie: flash=iTmVlZCB0byBsb2cgaW4=; Path=/; Expires=Fri, 25 Dec 2026 05:41:26 GMT; HttpOnly; SameSite=Lax
+    Strict-Transport-Security: max-age=63072000
+    X-Content-Type-Options: nosniff
+    Date: Fri, 25 Dec 2026 05:40:26 GMT
+    Content-Length: 0
+    
+    [body 0 bytes] Set-Cookie lines: 1
+05:40:26 GET /user/new (sign-in page)
+    HTTP/1.1 200 OK
+    Cache-Control: no-store,no-cache
+    Content-Security-Policy: style-src 'self' 'unsafe-inline'; form-action 'self'; connect-src 'self' wss:; frame-ancestors 'none'; img-src 'self' data:; script-src 'self'; font-src 'self'; manifest-src 'self'; frame-src 'self'; default-src 'none'
+    Content-Type: text/html; charset=utf-8
+    Strict-Transport-Security: max-age=63072000
+    X-Content-Type-Options: nosniff
+    Date: Fri, 25 Dec 2026 05:40:26 GMT
+    Transfer-Encoding: chunked
+    
+    [body 6453 bytes] Set-Cookie lines: 0
+05:40:27 browser:
+visitor 200 GET http://127.0.0.1:8099/index.html set-cookie=[]
+visitor 200 GET http://counter.example.local:8081/count.js set-cookie=[]
+visitor 200 POST http://counter.example.local:8081/count?p=%2Findex.html&t=page&s=1280&b=153&rnd=9y276 set-cookie=[]
+visitor 200 GET http://127.0.0.1:8099/index.html?second set-cookie=[]
+visitor 200 GET http://counter.example.local:8081/count.js set-cookie=[]
+visitor 200 POST http://counter.example.local:8081/count?p=%2Findex.html%3Fsecond&t=page&s=1280&b=153&q=%3Fsecond&rnd=efq4z set-cookie=[]
+visitor localStorage/sessionStorage entries: [ 0, 0 ]
+visitor cookies held: []
+visitor answers per host: {"127.0.0.1:8099":2,"counter.example.local:8081":4}
+owner 200 GET http://counter.example.local:8081/user/new set-cookie=[]
+owner 303 POST http://counter.example.local:8081/user/requestlogin set-cookie=["key=<value>; Path=/; Expires=Sat, 25 Dec 2027 05:40:34 GMT; HttpOnly; SameSite=Lax"]
+owner 200 GET http://counter.example.local:8081/ set-cookie=[]
+owner 200 GET http://counter.example.local:8081/?no-websocket=1 set-cookie=[]
+owner is on http://counter.example.local:8081/?no-websocket=1 | title: GoatCounter
+owner 200 GET http://counter.example.local:8081/ set-cookie=[]
+owner 200 GET http://counter.example.local:8081/?no-websocket=1 set-cookie=[]
+owner /: script snippet: none
+owner /: absolute links/sources in the page: ["https://www.goatcounter.com","https://github.com/arp242/goatcounter","https://nlnet.nl/project/GoatCounter/","https://github.com/sponsors/arp242","https://www.producthunt.com/posts/goatcounter","https://alternativeto.net/software/goatcounter/about"]
+owner 301 GET http://counter.example.local:8081/code set-cookie=[]
+owner 301 GET http://counter.example.local:8081/help set-cookie=[]
+owner 200 GET http://counter.example.local:8081/help/start set-cookie=[]
+owner FAILED http://gc.zgo.at/count.js csp
+owner /code: script snippet: &lt;script data-goatcounter="https://counter.example.local/count" async src="//counter.example.local/count.js"&gt;&lt;/script
+owner /code: absolute links/sources in the page: ["https://goatcounter.localhost:8081,static.goatcounter.localhost:8081/help/start","//counter.example.local/count.js","https://www.npmjs.com/package/gatsby-plugin-goatcounter","https://github.com/htejera/publii-goatcounter-analytics-plugin","https://www.schlix.com/extensions/analytics/goatcounter.html","https://github.com/arp242/goatcounter-wordpress","https://example.com/path.html","https://github.com/arp242/goatcounter/issues/new","https://www.goatcounter.com","https://github.com/arp242/goatcounter","https://nlnet.nl/project/GoatCounter/","https://github.com/sponsors/arp242","https://www.producthunt.com/posts/goatcounter","https://alternativeto.net/software/goatcounter/about","//gc.zgo.at/count.js"]
+owner 200 GET http://counter.example.local:8081/help/start set-cookie=[]
+owner FAILED http://gc.zgo.at/count.js csp
+owner /help/start: script snippet: &lt;script data-goatcounter="https://counter.example.local/count" async src="//counter.example.local/count.js"&gt;&lt;/script
+owner /help/start: absolute links/sources in the page: ["https://goatcounter.localhost:8081,static.goatcounter.localhost:8081/help/start","//counter.example.local/count.js","https://www.npmjs.com/package/gatsby-plugin-goatcounter","https://github.com/htejera/publii-goatcounter-analytics-plugin","https://www.schlix.com/extensions/analytics/goatcounter.html","https://github.com/arp242/goatcounter-wordpress","https://example.com/path.html","https://github.com/arp242/goatcounter/issues/new","https://www.goatcounter.com","https://github.com/arp242/goatcounter","https://nlnet.nl/project/GoatCounter/","https://github.com/sponsors/arp242","https://www.producthunt.com/posts/goatcounter","https://alternativeto.net/software/goatcounter/about","//gc.zgo.at/count.js"]
+owner 200 GET http://counter.example.local:8081/settings/main set-cookie=[]
+owner /settings/main: script snippet: none
+owner /settings/main: absolute links/sources in the page: ["https://www.goatcounter.com","https://github.com/arp242/goatcounter","https://nlnet.nl/project/GoatCounter/","https://github.com/sponsors/arp242","https://www.producthunt.com/posts/goatcounter","https://alternativeto.net/software/goatcounter/about"]
+owner cookies held: [["key","counter.example.local"]]
+owner answers per host: {"counter.example.local:8081":120}
+05:41:00 page views stored: path          views /index.html   1 /second.html  1  
+06:00:21 20 minutes after the start; restart, 2 more minutes
+06:02:21 control: a name lookup and a connection to an outside address from another container on the same network
+06:02:26 done

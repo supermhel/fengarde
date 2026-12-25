@@ -1,0 +1,51 @@
+05:34:56 commit 0db3b3a02c5aa1d37a2c85b2367b871544439cd0, rate 50/s, mean 1395 characters, until refused
+05:35:26 up exit 0
+05:35:33 maxmemory 805306368, container limit 1073741824
+06:35:14 sent 178817 lines; mean JSON bytes of the last 2000 messages:
+  raw.events 1647.8
+  normalized.events 1996.8
+  scored.events 2008.8
+06:35:15 spool after the last line:
+total 2400
+-rw-r--r-- 1 app app       0 Dec 25 05:35 http-spool.jsonl
+-rw------- 1 app app 2455293 Dec 25 06:35 spool.jsonl
+      0 /var/lib/fengarde/spool/http-spool.jsonl
+   1471 /var/lib/fengarde/spool/spool.jsonl
+   1471 total
+06:35:15 ws3 /ready: 503 {"status": "waiting", "service": "ws3-indexer", "waiting": {"seal.checkpoints": {"since_s": 3455, "for": "OpenSearch: cannot connect (gaierror)", "others_pass": false}, "normalized.events": {"since_s": 3510, "for": "OpenSearch: cannot connect (gaierror)", "others_pass": false}, "scored.events": {"si
+06:35:16 opensearch started again
+06:47:02 spool after the catch-up:
+total 0
+-rw-r--r-- 1 app app 0 Dec 25 05:35 http-spool.jsonl
+-rw------- 1 app app 0 Dec 25 06:35 spool.jsonl
+0 /var/lib/fengarde/spool/http-spool.jsonl
+0 /var/lib/fengarde/spool/spool.jsonl
+0 total
+06:47:08 verify: {"run": "slow50-4000", "sent": 178817, "documents": 178817, "distinct_lines_stored": 178817, "stored_twice": 0, "missing": 0, "missing_ranges": 0, "first_ranges": []}
+06:47:08 dead letters: 
+06:47:08 redis killed or restarted: false 0
+  ws1-collectors      53 {"ts": "-", "level": "warn", "service": "wsN-collectors", "trace_id": "-", "msg": "liveness heartbeat failed", "error": "command not allowed when used memory > 'maxmemory'."}
+  ws1-collectors       1 {"ts": "-", "level": "warn", "service": "wsN-collectors", "trace_id": "-", "msg": "no syslog datagrams received recently", "seconds_since_last_event": N, "threshold_s": N}
+  ws1-collectors       1 {"ts": "-", "level": "error", "service": "wsN-collectors", "trace_id": "-", "msg": "HTTP/JSON ingest not started", "error": "FENGARDE_INGEST_TOKEN is required for the HTTP/JSON ingest listener (refusing to start unauthenticated); set it, or bind loopback-only with FENGARDE_INGEST_DEV_LOOPBACK=N for local dev"}
+  ws2-normalization      65 {"ts": "-", "level": "warn", "service": "wsN-normalization", "trace_id": "-", "msg": "topic backlog crossed warning threshold", "topic": "normalized.events", "backlog": N, "threshold": N}
+  ws2-normalization       6 {"ts": "-", "level": "error", "service": "wsN-normalization", "trace_id": "N-N", "msg": "a dependency takes nothing: the messages wait on the bus, none is dead-lettered for it", "topic": "raw.events", "group": "cg-normalize", "waiting_for": "Redis: OutOfMemoryError", "waiting_s": N, "refused_now": N}
+  ws3-indexer      56 {"ts": "-", "level": "error", "service": "wsN-indexer", "trace_id": "-", "msg": "a dependency takes nothing: the messages wait on the bus, none is dead-lettered for it", "topic": "scored.events", "group": "cg-index", "waiting_for": "OpenSearch: cannot connect (gaierror)", "waiting_s": N, "refused_now": N}
+  ws3-indexer      56 {"ts": "-", "level": "error", "service": "wsN-indexer", "trace_id": "-", "msg": "a dependency takes nothing: the messages wait on the bus, none is dead-lettered for it", "topic": "normalized.events", "group": "cg-index", "waiting_for": "OpenSearch: cannot connect (gaierror)", "waiting_s": N, "refused_now": N}
+  ws3-indexer      55 {"ts": "-", "level": "error", "service": "wsN-indexer", "trace_id": "-", "msg": "a dependency takes nothing: the messages wait on the bus, none is dead-lettered for it", "topic": "seal.checkpoints", "group": "cg-index", "waiting_for": "OpenSearch: cannot connect (gaierror)", "waiting_s": N, "refused_now": N}
+  ws3-indexer       8 {"ts": "-", "level": "error", "service": "wsN-indexer", "trace_id": "-", "msg": "a dependency takes nothing: the messages wait on the bus, none is dead-lettered for it", "topic": "scored.events", "group": "cg-index", "waiting_for": "Redis: OutOfMemoryError", "waiting_s": N, "refused_now": N}
+  ws3-indexer       8 {"ts": "-", "level": "error", "service": "wsN-indexer", "trace_id": "-", "msg": "a dependency takes nothing: the messages wait on the bus, none is dead-lettered for it", "topic": "normalized.events", "group": "cg-index", "waiting_for": "Redis: OutOfMemoryError", "waiting_s": N, "refused_now": N}
+  ws3-indexer       1 {"ts": "-", "level": "warn", "service": "wsN-indexer-triage", "trace_id": "-", "msg": "auth disabled: FENGARDE_API_KEY not set"}
+  ws3-indexer       1 {"ts": "-", "level": "warn", "service": "wsN-indexer", "trace_id": "-", "msg": "no tenant allow-list is configured: enforcement is OFF and every tenant is processed (set FENGARDE_TENANTS, or FENGARDE_TENANTS_FILE, or create allowed-tenants.txt)"}
+  ws3-indexer       1 {"ts": "-", "level": "error", "service": "wsN-indexer", "trace_id": "-", "msg": "a dependency takes nothing: the messages wait on the bus, none is dead-lettered for it", "topic": "seal.checkpoints", "group": "cg-index", "waiting_for": "OpenSearch: cannot connect (ConnectionRefusedError)", "waiting_s": N, "refused_now": N}
+  ws3-indexer       1 {"level":"warning","service":"wsN-indexer-audit","msg":"audit log /app/wsN-indexer/data/audit.jsonl not found (treating as empty): [Errno N] No such file or directory: '/app/wsN-indexer/data/audit.jsonl'"}
+  ws4-detection      65 {"ts": "-", "level": "warn", "service": "wsN-detection", "trace_id": "-", "msg": "topic backlog crossed warning threshold", "topic": "scored.events", "backlog": N, "threshold": N}
+  ws4-detection       6 {"ts": "-", "level": "error", "service": "wsN-detection", "trace_id": "N-N", "msg": "a dependency takes nothing: the messages wait on the bus, none is dead-lettered for it", "topic": "normalized.events", "group": "cg-detect", "waiting_for": "Redis: OutOfMemoryError", "waiting_s": N, "refused_now": N}
+  ws4-detection       1 {"ts": "-", "level": "warn", "service": "wsN-detection", "trace_id": "-", "msg": "no tenant allow-list is configured: enforcement is OFF and every tenant is processed (set FENGARDE_TENANTS, or FENGARDE_TENANTS_FILE, or create allowed-tenants.txt)"}
+  redis      65 N:C N Dec N N:N:N * Fork CoW for RDB: current N MB, peak N MB, average N MB
+  redis       8 N:M N Dec N N:N:N * Successfully renamed the temporary AOF base file temp-rewriteaof-bg-N.aof into appendonly.aof.N.base.rdb
+  redis       8 N:M N Dec N N:N:N * Creating AOF incr file appendonly.aof.N.incr.aof on background rewrite
+  redis       8 N:M N Dec N N:N:N * Background AOF rewrite terminated with success
+  redis       8 N:M N Dec N N:N:N * Background AOF rewrite finished successfully
+  redis       8 N:C N Dec N N:N:N * Successfully created the temporary AOF base file temp-rewriteaof-bg-N.aof
+  redis       8 N:C N Dec N N:N:N * Fork CoW for AOF rewrite: current N MB, peak N MB, average N MB
+06:47:22 done
