@@ -98,7 +98,8 @@ def ip_of(run: str, n: int) -> str:
 
 
 def send(r, args, run: str) -> dict:
-    bus, sent, n = Bus(), {}, 0
+    bus, n = Bus(), 0
+    sent: dict[str, list[str]] = {}
     started = time.monotonic()
     for i in range(args.alerts):
         for a in range(args.actors):
