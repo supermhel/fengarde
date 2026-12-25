@@ -1189,6 +1189,22 @@ jobs:
         if: always()
         run: docker compose down
 
+  # Two claims that CI can check by running the thing itself (rows visit-counter-cookies, homelab-outage-buffer).
+  claim-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install deps
+        run: pip install --require-hashes -r .github/ci-requirements/yaml-hypothesis-redis.txt
+      - name: Visit counter -- no cookie for a visitor, no packet past the docker host (60 s)
+        run: sudo "$(which python)" tools/check_visit_counter.py
+      - name: Homelab buffer table against a Redis capped as the homelab override caps it
+        run: python tools/check_homelab_buffer.py
+
   actionlint:
     runs-on: ubuntu-latest
     steps:
