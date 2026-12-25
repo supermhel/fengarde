@@ -1,0 +1,609 @@
+{
+  "date_utc": "2026-12-24T12:53:15Z",
+  "run_tag": "56399adc",
+  "params": {
+    "redis_port": 16379,
+    "os_port": 19200,
+    "project": "fgloadtest",
+    "rates": [
+      100,
+      200,
+      400,
+      600,
+      800,
+      1000,
+      1200,
+      1600,
+      2000
+    ],
+    "step_s": 60.0,
+    "soak_rate": 0,
+    "soak_min": 10,
+    "sample_s": 3,
+    "drain_timeout_s": 900,
+    "out": "benchmark/raw/cloud-2026-12-24/live-ramp-ws2x2-ws4x3-sealing-off"
+  },
+  "steps": [
+    {
+      "offered_eps": 100,
+      "events_sent": 6010,
+      "window_s": 51.0,
+      "produced_eps": 100.2,
+      "ws2_normalize_eps": 100.2,
+      "ws4_detect_eps": 100.0,
+      "ws3_index_msgs_per_s": 268.5,
+      "os_events_docs_per_s": 99.6,
+      "os_alert_docs_per_s": 0.6,
+      "os_index_ops_per_s": 228.2,
+      "lag_start": 7,
+      "lag_end": 22,
+      "raw_lag_end": 0,
+      "norm_lag_end": 1,
+      "os_heap_pct_max": 71,
+      "os_heap_used_mb_max": 364,
+      "os_index_failed_end": 1421,
+      "os_write_rejected_end": null,
+      "redis_mem_mb_max": 20.6,
+      "redis_ops_per_s_mean": 4469,
+      "redis_ops_per_s_max": 5337,
+      "redis_slowlog_len_end": 0,
+      "container_cpu_pct": {
+        "redis": {
+          "mean": 13.8,
+          "max": 16.6
+        },
+        "opensearch": {
+          "mean": 111.2,
+          "max": 190.3
+        },
+        "ws2-normalization": {
+          "mean": 9.2,
+          "max": 10.0
+        },
+        "ws3-indexer": {
+          "mean": 20.1,
+          "max": 21.9
+        },
+        "ws4-detection": {
+          "mean": 20.4,
+          "max": 28.0
+        },
+        "ws5-ai": {
+          "mean": 0.4,
+          "max": 0.7
+        },
+        "ws8-correlation": {
+          "mean": 6.8,
+          "max": 14.5
+        },
+        "ws9-resolver": {
+          "mean": 7.2,
+          "max": 9.5
+        }
+      }
+    },
+    {
+      "offered_eps": 200,
+      "events_sent": 12020,
+      "window_s": 51.0,
+      "produced_eps": 200.0,
+      "ws2_normalize_eps": 200.4,
+      "ws4_detect_eps": 200.1,
+      "ws3_index_msgs_per_s": 542.9,
+      "os_events_docs_per_s": 198.6,
+      "os_alert_docs_per_s": 0.9,
+      "os_index_ops_per_s": 447.5,
+      "lag_start": 24,
+      "lag_end": 33,
+      "raw_lag_end": 0,
+      "norm_lag_end": 0,
+      "os_heap_pct_max": 77,
+      "os_heap_used_mb_max": 397,
+      "os_index_failed_end": 4316,
+      "os_write_rejected_end": null,
+      "redis_mem_mb_max": 56.0,
+      "redis_ops_per_s_mean": 8690,
+      "redis_ops_per_s_max": 9220,
+      "redis_slowlog_len_end": 0,
+      "container_cpu_pct": {
+        "redis": {
+          "mean": 21.3,
+          "max": 26.9
+        },
+        "opensearch": {
+          "mean": 66.3,
+          "max": 125.9
+        },
+        "ws2-normalization": {
+          "mean": 13.5,
+          "max": 14.3
+        },
+        "ws3-indexer": {
+          "mean": 29.7,
+          "max": 32.1
+        },
+        "ws4-detection": {
+          "mean": 29.5,
+          "max": 31.1
+        },
+        "ws5-ai": {
+          "mean": 0.4,
+          "max": 0.5
+        },
+        "ws8-correlation": {
+          "mean": 10.7,
+          "max": 13.2
+        },
+        "ws9-resolver": {
+          "mean": 13.8,
+          "max": 16.3
+        }
+      }
+    },
+    {
+      "offered_eps": 400,
+      "events_sent": 24040,
+      "window_s": 51.0,
+      "produced_eps": 400.0,
+      "ws2_normalize_eps": 400.0,
+      "ws4_detect_eps": 400.0,
+      "ws3_index_msgs_per_s": 1086.7,
+      "os_events_docs_per_s": 395.5,
+      "os_alert_docs_per_s": 1.7,
+      "os_index_ops_per_s": 874.6,
+      "lag_start": 48,
+      "lag_end": 66,
+      "raw_lag_end": 0,
+      "norm_lag_end": 4,
+      "os_heap_pct_max": 78,
+      "os_heap_used_mb_max": 400,
+      "os_index_failed_end": 9716,
+      "os_write_rejected_end": null,
+      "redis_mem_mb_max": 80.5,
+      "redis_ops_per_s_mean": 16525,
+      "redis_ops_per_s_max": 17282,
+      "redis_slowlog_len_end": 0,
+      "container_cpu_pct": {
+        "redis": {
+          "mean": 35.3,
+          "max": 40.7
+        },
+        "opensearch": {
+          "mean": 76.5,
+          "max": 122.3
+        },
+        "ws2-normalization": {
+          "mean": 24.6,
+          "max": 35.9
+        },
+        "ws3-indexer": {
+          "mean": 41.1,
+          "max": 43.3
+        },
+        "ws4-detection": {
+          "mean": 57.9,
+          "max": 67.5
+        },
+        "ws5-ai": {
+          "mean": 0.5,
+          "max": 0.5
+        },
+        "ws8-correlation": {
+          "mean": 19.6,
+          "max": 21.9
+        },
+        "ws9-resolver": {
+          "mean": 24.8,
+          "max": 32.6
+        }
+      }
+    },
+    {
+      "offered_eps": 600,
+      "events_sent": 36060,
+      "window_s": 51.0,
+      "produced_eps": 599.9,
+      "ws2_normalize_eps": 599.9,
+      "ws4_detect_eps": 600.1,
+      "ws3_index_msgs_per_s": 1629.2,
+      "os_events_docs_per_s": 602.7,
+      "os_alert_docs_per_s": 2.5,
+      "os_index_ops_per_s": 1299.7,
+      "lag_start": 76,
+      "lag_end": 117,
+      "raw_lag_end": 0,
+      "norm_lag_end": 9,
+      "os_heap_pct_max": 77,
+      "os_heap_used_mb_max": 399,
+      "os_index_failed_end": 17179,
+      "os_write_rejected_end": null,
+      "redis_mem_mb_max": 174.2,
+      "redis_ops_per_s_mean": 23953,
+      "redis_ops_per_s_max": 25524,
+      "redis_slowlog_len_end": 0,
+      "container_cpu_pct": {
+        "redis": {
+          "mean": 56.6,
+          "max": 80.7
+        },
+        "opensearch": {
+          "mean": 64.4,
+          "max": 92.7
+        },
+        "ws2-normalization": {
+          "mean": 31.8,
+          "max": 38.1
+        },
+        "ws3-indexer": {
+          "mean": 43.8,
+          "max": 50.5
+        },
+        "ws4-detection": {
+          "mean": 73.1,
+          "max": 84.3
+        },
+        "ws5-ai": {
+          "mean": 0.5,
+          "max": 0.7
+        },
+        "ws8-correlation": {
+          "mean": 23.3,
+          "max": 24.4
+        },
+        "ws9-resolver": {
+          "mean": 28.9,
+          "max": 31.1
+        }
+      }
+    },
+    {
+      "offered_eps": 800,
+      "events_sent": 48080,
+      "window_s": 51.0,
+      "produced_eps": 800.0,
+      "ws2_normalize_eps": 804.3,
+      "ws4_detect_eps": 806.1,
+      "ws3_index_msgs_per_s": 2194.1,
+      "os_events_docs_per_s": 801.0,
+      "os_alert_docs_per_s": 3.3,
+      "os_index_ops_per_s": 1793.7,
+      "lag_start": 1153,
+      "lag_end": 1209,
+      "raw_lag_end": 0,
+      "norm_lag_end": 7,
+      "os_heap_pct_max": 61,
+      "os_heap_used_mb_max": 313,
+      "os_index_failed_end": 22846,
+      "os_write_rejected_end": null,
+      "redis_mem_mb_max": 316.7,
+      "redis_ops_per_s_mean": 29255,
+      "redis_ops_per_s_max": 33438,
+      "redis_slowlog_len_end": 0,
+      "container_cpu_pct": {
+        "redis": {
+          "mean": 60.8,
+          "max": 95.2
+        },
+        "opensearch": {
+          "mean": 58.9,
+          "max": 81.5
+        },
+        "ws2-normalization": {
+          "mean": 38.2,
+          "max": 46.6
+        },
+        "ws3-indexer": {
+          "mean": 41.5,
+          "max": 46.4
+        },
+        "ws4-detection": {
+          "mean": 76.6,
+          "max": 93.1
+        },
+        "ws5-ai": {
+          "mean": 0.6,
+          "max": 0.8
+        },
+        "ws8-correlation": {
+          "mean": 27.5,
+          "max": 35.8
+        },
+        "ws9-resolver": {
+          "mean": 29.9,
+          "max": 36.4
+        }
+      }
+    },
+    {
+      "offered_eps": 1000,
+      "events_sent": 60100,
+      "window_s": 51.0,
+      "produced_eps": 999.8,
+      "ws2_normalize_eps": 993.9,
+      "ws4_detect_eps": 958.1,
+      "ws3_index_msgs_per_s": 2631.1,
+      "os_events_docs_per_s": 1002.3,
+      "os_alert_docs_per_s": 3.9,
+      "os_index_ops_per_s": 2251.8,
+      "lag_start": 2397,
+      "lag_end": 8975,
+      "raw_lag_end": 500,
+      "norm_lag_end": 2044,
+      "os_heap_pct_max": 74,
+      "os_heap_used_mb_max": 383,
+      "os_index_failed_end": 23538,
+      "os_write_rejected_end": null,
+      "redis_mem_mb_max": 491.2,
+      "redis_ops_per_s_mean": 32666,
+      "redis_ops_per_s_max": 45266,
+      "redis_slowlog_len_end": 2,
+      "container_cpu_pct": {
+        "redis": {
+          "mean": 74.0,
+          "max": 132.7
+        },
+        "opensearch": {
+          "mean": 72.5,
+          "max": 100.6
+        },
+        "ws2-normalization": {
+          "mean": 44.8,
+          "max": 59.0
+        },
+        "ws3-indexer": {
+          "mean": 41.6,
+          "max": 44.2
+        },
+        "ws4-detection": {
+          "mean": 71.2,
+          "max": 83.3
+        },
+        "ws5-ai": {
+          "mean": 0.6,
+          "max": 0.8
+        },
+        "ws8-correlation": {
+          "mean": 22.6,
+          "max": 27.3
+        },
+        "ws9-resolver": {
+          "mean": 28.1,
+          "max": 31.8
+        }
+      }
+    },
+    {
+      "offered_eps": 1200,
+      "events_sent": 72120,
+      "window_s": 51.0,
+      "produced_eps": 1200.0,
+      "ws2_normalize_eps": 1207.4,
+      "ws4_detect_eps": 1009.8,
+      "ws3_index_msgs_per_s": 2939.8,
+      "os_events_docs_per_s": 1186.5,
+      "os_alert_docs_per_s": 4.2,
+      "os_index_ops_per_s": 2544.0,
+      "lag_start": 10853,
+      "lag_end": 24784,
+      "raw_lag_end": 120,
+      "norm_lag_end": 13561,
+      "os_heap_pct_max": 75,
+      "os_heap_used_mb_max": 386,
+      "os_index_failed_end": 23538,
+      "os_write_rejected_end": null,
+      "redis_mem_mb_max": 671.0,
+      "redis_ops_per_s_mean": 35747,
+      "redis_ops_per_s_max": 49575,
+      "redis_slowlog_len_end": 2,
+      "container_cpu_pct": {
+        "redis": {
+          "mean": 64.8,
+          "max": 85.0
+        },
+        "opensearch": {
+          "mean": 56.3,
+          "max": 81.3
+        },
+        "ws2-normalization": {
+          "mean": 53.8,
+          "max": 66.1
+        },
+        "ws3-indexer": {
+          "mean": 41.5,
+          "max": 46.9
+        },
+        "ws4-detection": {
+          "mean": 65.5,
+          "max": 78.5
+        },
+        "ws5-ai": {
+          "mean": 0.6,
+          "max": 0.7
+        },
+        "ws8-correlation": {
+          "mean": 22.4,
+          "max": 31.7
+        },
+        "ws9-resolver": {
+          "mean": 26.6,
+          "max": 33.2
+        }
+      }
+    },
+    {
+      "offered_eps": 1600,
+      "events_sent": 96160,
+      "window_s": 51.0,
+      "produced_eps": 1599.7,
+      "ws2_normalize_eps": 1262.5,
+      "ws4_detect_eps": 944.9,
+      "ws3_index_msgs_per_s": 2877.0,
+      "os_events_docs_per_s": 1256.8,
+      "os_alert_docs_per_s": 3.8,
+      "os_index_ops_per_s": 2505.9,
+      "lag_start": 30116,
+      "lag_end": 67708,
+      "raw_lag_end": 20379,
+      "norm_lag_end": 30952,
+      "os_heap_pct_max": 73,
+      "os_heap_used_mb_max": 379,
+      "os_index_failed_end": 23538,
+      "os_write_rejected_end": null,
+      "redis_mem_mb_max": 736.2,
+      "redis_ops_per_s_mean": 34147,
+      "redis_ops_per_s_max": 50014,
+      "redis_slowlog_len_end": 7,
+      "container_cpu_pct": {
+        "redis": {
+          "mean": 66.0,
+          "max": 97.8
+        },
+        "opensearch": {
+          "mean": 73.6,
+          "max": 97.2
+        },
+        "ws2-normalization": {
+          "mean": 52.2,
+          "max": 73.3
+        },
+        "ws3-indexer": {
+          "mean": 40.2,
+          "max": 47.0
+        },
+        "ws4-detection": {
+          "mean": 69.0,
+          "max": 84.7
+        },
+        "ws5-ai": {
+          "mean": 1.5,
+          "max": 6.3
+        },
+        "ws8-correlation": {
+          "mean": 22.1,
+          "max": 29.4
+        },
+        "ws9-resolver": {
+          "mean": 26.5,
+          "max": 31.2
+        }
+      }
+    },
+    {
+      "offered_eps": 2000,
+      "events_sent": 120200,
+      "window_s": 51.0,
+      "produced_eps": 2000.0,
+      "ws2_normalize_eps": 996.1,
+      "ws4_detect_eps": 709.8,
+      "ws3_index_msgs_per_s": 2214.3,
+      "os_events_docs_per_s": 1003.2,
+      "os_alert_docs_per_s": 3.0,
+      "os_index_ops_per_s": 1952.0,
+      "lag_start": 77340,
+      "lag_end": 145994,
+      "raw_lag_end": 77379,
+      "norm_lag_end": 48731,
+      "os_heap_pct_max": 77,
+      "os_heap_used_mb_max": 398,
+      "os_index_failed_end": 23538,
+      "os_write_rejected_end": null,
+      "redis_mem_mb_max": 447.9,
+      "redis_ops_per_s_mean": 27506,
+      "redis_ops_per_s_max": 39989,
+      "redis_slowlog_len_end": 14,
+      "container_cpu_pct": {
+        "redis": {
+          "mean": 84.9,
+          "max": 159.8
+        },
+        "opensearch": {
+          "mean": 57.8,
+          "max": 80.4
+        },
+        "ws2-normalization": {
+          "mean": 45.2,
+          "max": 59.3
+        },
+        "ws3-indexer": {
+          "mean": 39.4,
+          "max": 47.3
+        },
+        "ws4-detection": {
+          "mean": 57.8,
+          "max": 74.8
+        },
+        "ws5-ai": {
+          "mean": 3.0,
+          "max": 15.7
+        },
+        "ws8-correlation": {
+          "mean": 23.7,
+          "max": 39.0
+        },
+        "ws9-resolver": {
+          "mean": 25.8,
+          "max": 31.6
+        }
+      }
+    }
+  ],
+  "drain": {
+    "backlog_msgs_at_stop": 145994,
+    "drain_seconds": 220.0,
+    "window_s": 219.0,
+    "produced_eps": 0.0,
+    "ws2_normalize_eps": 362.9,
+    "ws4_detect_eps": 589.9,
+    "ws3_index_msgs_per_s": 1376.6,
+    "os_events_docs_per_s": 369.8,
+    "os_alert_docs_per_s": 2.4,
+    "os_index_ops_per_s": 1154.5,
+    "lag_start": 149473,
+    "lag_end": 0,
+    "raw_lag_end": 0,
+    "norm_lag_end": 0,
+    "os_heap_pct_max": 78,
+    "os_heap_used_mb_max": 402,
+    "os_index_failed_end": 23538,
+    "os_write_rejected_end": null,
+    "redis_mem_mb_max": 745.9,
+    "redis_ops_per_s_mean": 22917,
+    "redis_ops_per_s_max": 46847,
+    "redis_slowlog_len_end": 26,
+    "container_cpu_pct": {
+      "redis": {
+        "mean": 67.5,
+        "max": 134.3
+      },
+      "opensearch": {
+        "mean": 34.8,
+        "max": 69.4
+      },
+      "ws2-normalization": {
+        "mean": 15.7,
+        "max": 61.4
+      },
+      "ws3-indexer": {
+        "mean": 26.1,
+        "max": 56.8
+      },
+      "ws4-detection": {
+        "mean": 44.6,
+        "max": 105.3
+      },
+      "ws5-ai": {
+        "mean": 1.5,
+        "max": 12.7
+      },
+      "ws8-correlation": {
+        "mean": 35.9,
+        "max": 64.7
+      },
+      "ws9-resolver": {
+        "mean": 18.7,
+        "max": 42.5
+      }
+    }
+  },
+  "total_events_sent": 474790
+}

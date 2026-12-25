@@ -1,0 +1,9 @@
+start {'VmRSS': 32, 'RssAnon': 17, 'RssFile': 15}
+500000 {'VmRSS': 219, 'RssAnon': 204, 'RssFile': 15} checkpoints 50 full gc runs 1 dedupe 100000 38s 
+1000000 {'VmRSS': 428, 'RssAnon': 413, 'RssFile': 15} checkpoints 100 full gc runs 1 dedupe 100000 78s 
+1500000 {'VmRSS': 661, 'RssAnon': 646, 'RssFile': 15} checkpoints 150 full gc runs 1 dedupe 100000 121s 
+2000000 {'VmRSS': 883, 'RssAnon': 867, 'RssFile': 15} checkpoints 200 full gc runs 1 dedupe 100000 167s 
+2500000 {'VmRSS': 1136, 'RssAnon': 1121, 'RssFile': 15} checkpoints 250 full gc runs 1 dedupe 100000 216s 
+3000000 {'VmRSS': 1384, 'RssAnon': 1368, 'RssFile': 15} checkpoints 300 full gc runs 1 dedupe 100000 267s 
+3500000 {'VmRSS': 298, 'RssAnon': 282, 'RssFile': 15} checkpoints 350 full gc runs 2 dedupe 100000 320s 
+4000000 {'VmRSS': 568, 'RssAnon': 552, 'RssFile': 15} checkpoints 400 full gc runs 2 dedupe 100000 365s 

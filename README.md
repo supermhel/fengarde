@@ -49,8 +49,7 @@ piece can be scaled or replaced without rewriting the others.
 Where it stands against a SIEM: it does the same job (collect, normalize, correlate, alert, index, show it in
 a console) and then carries on to the incident, its evidence and the notification draft. Throughput is
 measured at laptop scale, not yet on server hardware, and the detection content is the 60 rules this repo
-ships, not a vendor library of hundreds. Next for throughput: a re-measure on an idle host with the current
-rules, then a run on server hardware (see the "Next" line under
+ships, not a vendor library of hundreds. Next for throughput: a run on server hardware (see the "Next" line under
 [Performance](docs/guides/sizing.md#performance-summary) and row `perf-live` in [CLAIMS.md](docs/CLAIMS.md)).
 Next for rules: more of them, each with a sample log that makes it fire; CI already checks that every
 MITRE-tagged rule fires on its own sample (`eval/attack/fire_check.py`).

@@ -17,9 +17,11 @@ From the source history, checked 2026-11-07: the `!override` tag first appears i
 stack on a throwaway run (2026-11-06, `docker stats --no-stream`, no data ingested): about **2.0 GiB**, of which OpenSearch
 1.6 GiB, OpenSearch Dashboards 0.17 GiB, each Python service 10-30 MiB, Redis 6 MiB. The evidence sealer (`ws10-sealer`,
 256 MiB) is on here, as in the base file: WS-3 feeds it one leaf per stored event or alert version (ADR-013 WP-3; an
-event's normalized and scored copies are two). It keeps its tree and checkpoints on disk, so its memory stays flat
-however long it runs: about 20 MiB per tenant for its dedupe window (`services/ws10-sealer/INTERFACE.md`, Capacity;
-measured with `tracemalloc` in `test_tile_store.py`). What grows is the `seal-log` volume, roughly 550 to 900 bytes per leaf as measured
+event's normalized and scored copies are two). It keeps its tree and checkpoints on disk, and keeps about 20 MiB
+per tenant in memory for its dedupe window. **Its memory is not flat, though. This is a known fault, not fixed in this version:** data of finished checkpoints stays until Python's
+full garbage collection frees it. In a test under this 256 MiB limit it survived the leaves of about 14 hours at about 10 events/s, but at
+about 100 events/s the kernel killed it after the leaves of 15 to 23 minutes (`benchmark/loadtest.md` section 11h). The live service was not killed in 25 minutes at 300 events/s, but had filled 242 MB of the limit. If this profile is to take
+such a rate, raise the limit of `ws10-sealer`; how much is enough was not measured. What also grows is the `seal-log` volume, roughly 550 to 900 bytes per leaf as measured
 at 100,000 leaves (about 1 GB a day or more at 10 events/s **[estimate]**), and the time it needs to vouch after a start:
 it takes leaves at once, but signs no checkpoint until a background verify has re-read every leaf and recomputed the
 per-document map, about 240 s of CPU per million leaves at 100,000 leaves on a development laptop, more for a larger log

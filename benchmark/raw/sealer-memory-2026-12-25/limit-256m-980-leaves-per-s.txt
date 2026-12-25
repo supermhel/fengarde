@@ -1,0 +1,4 @@
+start {'VmRSS': 37, 'RssAnon': 20, 'RssFile': 17}
+100000 {'VmRSS': 108, 'RssAnon': 91, 'RssFile': 17} checkpoints 10 full gc runs 1 dedupe 100000 10s  ('highest total', {'VmRSS': 142, 'RssAnon': 91, 'RssFile': 51}, 'highest anonymous', 99) map.bin MB 39
+200000 {'VmRSS': 196, 'RssAnon': 178, 'RssFile': 17} checkpoints 20 full gc runs 1 dedupe 100000 21s  ('highest total', {'VmRSS': 267, 'RssAnon': 178, 'RssFile': 88}, 'highest anonymous', 182) map.bin MB 94
+exit 137 (137 = killed)
