@@ -5,4 +5,5 @@
   dropping WP-5. It names three parsers that take a time from WS-2's own clock and have to change first, keeps the
   original record away from the AI model, and says what the design does not catch (a sender that lies, lines lost
   before WS-1, a changed score or alert, a taken-over collector). Eight questions for the owner, each with both sides.
+  Two are decided (2026-12-25): separate Redis users first, and the original record is kept.
   Pieces were measured in a container; no run of the full stack was made.

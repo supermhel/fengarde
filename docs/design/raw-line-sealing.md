@@ -563,6 +563,8 @@ leave the kept record out of `scored.events` and WS-3 keep it from the first wri
 
 ### Questions for the owner
 
+Decided so far: question 2 and question 3. Questions 1 and 4 to 8 are open.
+
 **1. Which way do we go?**
 
 - *Build B with the original record kept, and drop WP-5.* You can show afterwards that no line was changed, removed or
@@ -575,7 +577,7 @@ leave the kept record out of `scored.events` and WS-3 keep it from the first wri
 - **My recommendation:** build B with the record kept and drop WP-5, because it is the only one of the three that
   holds against someone who knows how it works.
 
-**2. Separate Redis users first?**
+**2. Separate Redis users first?** **Decided on 2026-12-25: yes.** It is being built separately.
 
 - *Yes:* one pull request makes it much harder to get at the lines at all, and it helps every installation, also without
   sealing. It delays B by that one step, and an existing installation has to set new passwords.
@@ -583,7 +585,8 @@ leave the kept record out of `scored.events` and WS-3 keep it from the first wri
   prevented.
 - **My recommendation:** yes, first.
 
-**3. Keep the original record inside the event?**
+**3. Keep the original record inside the event?** **Decided on 2026-12-25: yes.** The complete record is kept, deleted
+with the event, and never sent to the AI model.
 
 - *Yes:* the check can parse it again and see whether an event says what its line said. An investigator can show the
   exact line. It takes about 1.8 GB a day at 100 events/s on top, and it stores things that are thrown away today,
