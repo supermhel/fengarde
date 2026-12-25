@@ -163,6 +163,32 @@ The `make test-live` list mirrors the Makefile; if it drifts, the Makefile wins.
 
 `make preflight` checks the published ports are free before you start.
 
+## Failed-logon alerts that are not attacks
+
+Two harmless patterns raise an alert:
+
+| What happens | Rule that fires | Rule id |
+|---|---|---|
+| A client retries a wrong password every few seconds (10 or more failures from one address in 60 s) | `common_bruteforce` | `6f1c8a2e-0d3b-4c11-9a21-7b5e2f9a1c01` |
+| 8 or more different accounts fail from one address within 5 minutes (typing errors behind a shared gateway) | `common_password_spray_by_source` | `8c2f6a14-3d97-4e05-b1a8-7f4d9c0e5b26` |
+
+Fix the client first. To keep the rule and leave out one address, add your own list, for example
+`contracts/allowlists/known_egress.yml`:
+
+```yaml
+entries:
+  - "203.0.113.7/32"
+```
+
+and name it in **both** selections of the rule (`failed_auth` and `failed_auth_status`):
+
+```yaml
+    src_endpoint.ip: {not_in: known_egress}
+```
+
+The rule then sees nothing from that address, a real attack included. To switch a rule off for a whole tenant,
+list its id under `disabled_rules` ([tenant files](../../contracts/tenants/README.md)).
+
 ## The console
 
 After `make up` the console is at `http://localhost:8080` (React 18 and Vite; the previous

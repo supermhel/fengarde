@@ -196,6 +196,14 @@ def test_netdevice_rule_cases():
     check(not fired(events), "802.1X port failures alone must raise nothing")
     # a rejected OPC UA certificate: test_opcua_certificate_errors
 
+    # OCSF's own form (activity 1, status Failure). No Siemens parser writes it today, so a real parsed
+    # failed logon is rewritten to it: only the rule's second selection can count this.
+    raw = _SIEMENS_HDR + "Console: User mallory failed to log in."
+    for status, want in (("Failure", True), ("Success", False)):
+        events = [{**e, "activity_id": 1, "type_uid": 300201, "status": status}
+                  for e in lines("siemens_netsyslog", [raw] * 5)]
+        check((NETDEVICE in fired(events)) is want, f"activity 1 with status {status}: burst rule fired is not {want}")
+
 
 # -- every parser ----------------------------------------------------------------------------------
 

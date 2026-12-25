@@ -20,8 +20,9 @@ logsource:
   category: authentication
 detection:
   # A line with no syslog hostname (and no meta.host) has no device and is not counted here.
-  # A failed logon is written two ways: activity 4, or activity 1 (Logon) with status Failure
-  # (CloudTrail, n8n, OPC UA; also how OCSF 1.10.0 writes it). Both count.
+  # A failed logon can be written two ways: activity 4, or activity 1 (Logon) with status Failure
+  # (how OCSF 1.10.0 writes it). Neither Siemens parser writes the second form today: both write
+  # activity 4. The second selection keeps the rule counting if one of them moves to OCSF's form.
   failed_device_logon:
     class_uid: 3002
     activity_id: 4
