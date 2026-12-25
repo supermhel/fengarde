@@ -90,10 +90,10 @@ with tempfile.TemporaryDirectory() as td:
             del vite[vite.index("--outDir"):vite.index("--outDir") + 2]
         run("npx", *(a for a in vite if a != "--emptyOutDir"), "--outDir", str(out), "--emptyOutDir")
         check(ccb.source_maps(out) == [], f"`npm run {script}` makes no source map")
-        check("function DemoBar(" not in scripts(out), f"`npm run {script}` is minified")
+        check("function App(" not in scripts(out), f"`npm run {script}` is minified")
     if command:
         run("npx", *command[1].replace("dist-readable", str(readable)).split())
-        check("function DemoBar(" in scripts(readable), "the readable build keeps the names of functions")
+        check("function App(" in scripts(readable), "the readable build keeps the names of functions")
         maps = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in (readable / "assets").glob("*.js.map")}
         check({p.name + ".map" for p in (readable / "assets").glob("*.js")} == set(maps) and maps,
               f"each script has its map ({sorted(maps)})")
@@ -101,14 +101,14 @@ with tempfile.TemporaryDirectory() as td:
                    for s, text in zip(m["sources"], m["sourcesContent"], strict=True)}
         check(sources.get("src/App.tsx") == (APP / "src/App.tsx").read_text(encoding="utf-8"),
               "the maps carry the source text, App.tsx word for word")
-        bar = next((p for p in (readable / "assets").glob("*.js") if "function DemoBar(" in p.read_text(encoding="utf-8")))
-        line = bar.read_text(encoding="utf-8").split("function DemoBar(")[0].count("\n")
+        script = next((p for p in (readable / "assets").glob("*.js") if "function App(" in p.read_text(encoding="utf-8")))
+        line = script.read_text(encoding="utf-8").split("function App(")[0].count("\n")
         origin = run("node", "-e", "const {SourceMap}=require('module');const fs=require('fs');"
                      "const e=new SourceMap(JSON.parse(fs.readFileSync(process.argv[1],'utf8'))).findEntry(+process.argv[2],0);"
-                     "console.log(e.originalSource+':'+(e.originalLine+1))", str(bar) + ".map", str(line)).strip()
+                     "console.log(e.originalSource+':'+(e.originalLine+1))", str(script) + ".map", str(line)).strip()
         where = origin.rpartition(":")
-        text = (APP / "src/demo/DemoBar.tsx").read_text(encoding="utf-8").splitlines()
-        check(where[0].endswith("src/demo/DemoBar.tsx") and "function DemoBar(" in text[int(where[2]) - 1],
+        text = (APP / "src/App.tsx").read_text(encoding="utf-8").splitlines()
+        check(where[0].endswith("src/App.tsx") and "function App(" in text[int(where[2]) - 1],
               f"a line of the built script leads to its line in the source ({origin})")
         check(len(ccb.source_maps(readable)) >= 2 * len(maps), "the readable build would be refused as a published one")
 
