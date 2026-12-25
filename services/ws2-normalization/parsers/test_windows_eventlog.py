@@ -283,6 +283,36 @@ class TestWindowsLogonKeys(unittest.TestCase):
         ev = self._ev(dict(REC_4624, TargetUserName="-", SubjectUserName="jdoe"))
         self.assertEqual(ev["actor"]["user"]["name"], "jdoe")
 
+    def test_missing_subject_never_blames_the_target(self):
+        """A record whose Subject is "-" (or absent) has no known actor: not the Target, not the Target's name with the
+        Subject's SID."""
+        target = {"TargetUserName": "victim", "TargetDomainName": "CORP", "TargetUserSid": "S-1-5-21-9"}
+        dashes = {"SubjectUserName": "-", "SubjectDomainName": "-", "SubjectUserSid": "S-1-5-18"}
+        for eid in (4720, 4722, 4726, 4728, 4732, 4688, 4689, 4672, 4697):
+            for subject in (dashes, {}):
+                with self.subTest(eventid=eid, subject=bool(subject)):
+                    ev = self._ev({"EventID": eid, "TimeCreated": 1750000000000, "Computer": "dc01",
+                                   "NewProcessName": r"C:\x.exe", "ProcessName": r"C:\x.exe", **target, **subject})
+                    self.assertNotIn("user", ev.get("actor", {}))
+                    self.assertNotIn("(by victim)", ev["message"])
+                    if eid in (4720, 4722, 4726, 4728, 4732):
+                        self.assertTrue(ev["message"].endswith(": victim (by ?)"), ev["message"])
+                        self.assertEqual(ev["unmapped"]["target_user"],
+                                         {"name": "victim", "domain": "CORP", "uid": "S-1-5-21-9"})
+
+    def test_name_domain_and_sid_come_from_one_side(self):
+        subject = {"SubjectUserName": "SVC$", "SubjectDomainName": "CORP", "SubjectUserSid": "S-1-5-18"}
+        for eid in (4624, 4634, 4647):
+            with self.subTest(eventid=eid):
+                rec = {"EventID": eid, "TimeCreated": 1750000000000, "Computer": "dc01", **subject}
+                ev = self._ev(dict(rec, TargetUserName="jdoe", TargetDomainName="-"))
+                self.assertEqual(ev["actor"]["user"], {"name": "jdoe"})
+                ev = self._ev(dict(rec, TargetUserName="-", TargetDomainName="OTHER", TargetUserSid="S-1-0-0"))
+                self.assertEqual(ev["actor"]["user"], {"name": "SVC$", "domain": "CORP", "uid": "S-1-5-18"})
+        ev = self._ev({"EventID": 4720, "TimeCreated": 1750000000000, "Computer": "dc01", "SubjectUserName": "admin",
+                       "TargetUserName": "victim", "TargetDomainName": "CORP", "TargetUserSid": "S-1-5-21-9"})
+        self.assertEqual(ev["actor"]["user"], {"name": "admin"})
+
     def test_4688_sets_no_process_uid_and_no_session(self):
         ev = self._ev(dict(REC_4688, SubjectLogonId="0xCE96D", NewProcessId="0x4d2",
                            ProcessId="0x10", Computer="wks-jdoe"))

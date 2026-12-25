@@ -209,6 +209,14 @@ class TestActiveDirectoryLogonKey(unittest.TestCase):
             self.assertNotIn("session", ev.get("actor", {}), eid)
             self.assertNotIn("key_scope", ev["siem"], eid)
 
+    def test_name_domain_and_sid_come_from_one_side(self):
+        rec = {"EventID": 4634, "TimeCreated": 1750000000000, "Computer": "dc01", "SubjectUserName": "svc",
+               "SubjectDomainName": "CORP", "SubjectUserSid": "S-1-5-21-7", "TargetDomainName": "OTHER", "TargetUserSid": "S-1-5-21-9"}
+        self.assertEqual(PARSER.parse(_raw(dict(rec, TargetUserName="-")))["actor"]["user"],
+                         {"name": "svc", "domain": "CORP", "uid": "S-1-5-21-7"})
+        self.assertEqual(PARSER.parse(_raw(dict(rec, TargetUserName="jdoe", TargetDomainName="-")))["actor"]["user"],
+                         {"name": "jdoe", "uid": "S-1-5-21-9"})
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -228,20 +228,15 @@ class WindowsEventLogParser(Parser):
 
         time_ms = to_epoch_ms(rec.get("TimeCreated")) or self._epoch_ms(meta.get("received_at"))
 
-        # Subject = the account performing the action; Target = affected account
-        # (4624/4672 carry both; logon classes prefer Target identity).
-        if event_id == 4648:
-            user = _value(rec.get("SubjectUserName"))
-            domain = _value(rec.get("SubjectDomainName"))
-            user_sid = rec.get("SubjectUserSid")
-        elif class_uid == _CLS_AUTH:
-            user = _value(rec.get("TargetUserName")) or _value(rec.get("SubjectUserName"))
-            domain = _value(rec.get("TargetDomainName")) or _value(rec.get("SubjectDomainName"))
-            user_sid = rec.get("TargetUserSid") or rec.get("SubjectUserSid")
-        else:
-            user = _value(rec.get("SubjectUserName")) or _value(rec.get("TargetUserName"))
-            domain = _value(rec.get("SubjectDomainName")) or _value(rec.get("TargetDomainName"))
-            user_sid = rec.get("SubjectUserSid") or rec.get("TargetUserSid")
+        # Subject = the account performing the action; Target = the account it was done to, for a logon the one that
+        # logged on. Name, domain and SID always come from the same side: half of each would name nobody. Only a logon
+        # may use either side; everywhere else a missing Subject means "unknown", never that the Target did it.
+        side = "Subject"
+        if class_uid == _CLS_AUTH and event_id != 4648 and _value(rec.get("TargetUserName")):
+            side = "Target"
+        user = _value(rec.get(f"{side}UserName"))
+        domain = _value(rec.get(f"{side}DomainName"))
+        user_sid = rec.get(f"{side}UserSid")
 
         ip = valid_ip(rec.get("IpAddress") or meta.get("ip"))
         src_host = _value(rec.get("WorkstationName"))     # origin workstation (logon source)
