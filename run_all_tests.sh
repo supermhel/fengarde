@@ -883,6 +883,10 @@ echo "== infra/preflight.sh: Git Bash/MSYS/Cygwin recognised, unknown OS still f
 $PY tools/test_preflight_os.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
 echo
+echo "== infra/preflight.sh: port check (netstat/ss/lsof formats, busy ports found, failing tool fails) =="; LAST_HEADER="== infra/preflight.sh: port check (netstat/ss/lsof formats, busy ports found, failing tool fails) =="
+$PY tools/test_preflight_ports.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+
+echo
 echo "== React console: typecheck + unit tests (services/ws7-dashboard/app) =="; LAST_HEADER="== React console: typecheck + unit tests (services/ws7-dashboard/app) =="
 # node is required: a console that cannot be typechecked must not pass the gate silently (R4-#69 stance).
 if command -v npm >/dev/null 2>&1; then
