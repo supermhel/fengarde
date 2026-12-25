@@ -7,8 +7,6 @@ on:
   schedule:
     - cron: '20 1 * * 0'
   workflow_dispatch:
-  push:
-    branches: [test/claims-under-gate]  # until these jobs are on main: to see each pass once
 
 permissions:
   contents: read

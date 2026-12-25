@@ -2965,9 +2965,9 @@ claims:
     machine: GitHub-hosted ubuntu-latest (4 vCPU, 16 GB, shared)
     passed: not yet
     marks:
-      cases: {relay: 7, recipes: 13}
-    covers: relay bindings, host field and the recipe checks; the Pi-hole log is a committed sample the gate parses
-
+      cases: {relay: 7, recipes: 1}
+    covers: relay bindings, host field and Vector's unit filter; the Pi-hole log is a committed sample the gate
+      parses. Narrowed after the first run, which also ran recipes this row does not name.
 - id: shipping-network-gear
   area: parsers
   claim: "Forwarded sshd lines from Proxmox, OPNsense and pfSense reach linux_ssh; filterlog arrives as generic_syslog, with no firewall parser."
