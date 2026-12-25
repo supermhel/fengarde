@@ -1,0 +1,23 @@
+2026-12-24T11:28:42Z fgsc base
+up_exit=0
+provision 2026-12-24T11:29:55.65177369Z to 0001-01-01T00:00:00Z
+75s without a policy: alerts-2025.06.15,entities-2026.12.24,reports-2026.12.24
+90s without a policy: alerts-2025.06.15,entities-2026.12.24,events-common-2025.06.15,events-common-2026.12.24,reports-2026.12.24,seal-receipts-2026.12.24
+105s without a policy: alerts-2025.06.15,entities-2026.12.24,events-common-2025.06.15,events-common-2026.12.24,reports-2026.12.24,seal-receipts-2026.12.24
+121s without a policy: alerts-2025.06.15,entities-2026.12.24,events-common-2025.06.15,events-common-2026.12.24,reports-2026.12.24,seal-receipts-2026.12.24
+136s without a policy: alerts-2025.06.15,entities-2026.12.24,events-common-2025.06.15,events-common-2026.12.24,reports-2026.12.24,seal-receipts-2026.12.24
+151s without a policy: alerts-2025.06.15,entities-2026.12.24,events-common-2025.06.15,events-common-2026.12.24,reports-2026.12.24,seal-receipts-2026.12.24
+166s without a policy: alerts-2025.06.15,entities-2026.12.24,events-common-2025.06.15,events-common-2026.12.24,reports-2026.12.24,seal-receipts-2026.12.24
+181s without a policy: alerts-2025.06.15,entities-2026.12.24,events-common-2025.06.15,events-common-2026.12.24,reports-2026.12.24,seal-receipts-2026.12.24
+196s without a policy: alerts-2025.06.15,entities-2026.12.24,events-common-2025.06.15,events-common-2026.12.24,reports-2026.12.24,seal-receipts-2026.12.24
+212s without a policy: alerts-2025.06.15,entities-2026.12.24,events-common-2025.06.15,events-common-2026.12.24,reports-2026.12.24,seal-receipts-2026.12.24
+227s without a policy: alerts-2025.06.15,entities-2026.12.24,events-common-2025.06.15,events-common-2026.12.24,reports-2026.12.24,seal-receipts-2026.12.24
+242s without a policy: alerts-2025.06.15,entities-2026.12.24,events-common-2025.06.15,events-common-2026.12.24,reports-2026.12.24,seal-receipts-2026.12.24
+reports-2026.12.24          2026-12-24T11:29:56.826Z
+entities-2026.12.24         2026-12-24T11:29:57.006Z
+alerts-2025.06.15           2026-12-24T11:29:57.331Z
+events-common-2025.06.15    2026-12-24T11:29:57.481Z
+events-common-2026.12.24    2026-12-24T11:29:57.595Z
+seal-receipts-2026.12.24    2026-12-24T11:30:00.670Z
+seal-checkpoints-2026.12.24 2026-12-24T11:31:01.234Z
+done

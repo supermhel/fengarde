@@ -39,5 +39,6 @@ never touches the bus, and no backend service depends on it.
 | 9 | `services/ws9-resolver` | Deterministic entity resolution (`entity.updates`) |
 | 10 | `services/ws10-sealer` | Evidence sealing: signed Merkle checkpoints over stored events and alerts (ADR-013) |
 
-For current status and the forward roadmap, see **[SSOT.md](../../SSOT.md)** (read that first).
+For current status, see **[SSOT.md](../../SSOT.md)** (read that first). The plan for the next 12 months is in
+[ROADMAP.md](../../ROADMAP.md).
 For historical design context: [`docs/archive/PHASE0_README.md`](../archive/PHASE0_README.md).

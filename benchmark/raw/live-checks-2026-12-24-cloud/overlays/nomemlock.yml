@@ -1,0 +1,6 @@
+# cloud-session only: this container may not raise RLIMIT_MEMLOCK (no CAP_SYS_RESOURCE). The host has no swap.
+services:
+  opensearch:
+    environment: ["bootstrap.memory_lock=false"]
+    ulimits: !override
+      memlock: { soft: 8388608, hard: 8388608 }

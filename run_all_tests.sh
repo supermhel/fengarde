@@ -60,7 +60,7 @@ echo "== CHANGELOG fragments (changelog.d/ names and format, release fold, CI gu
 $PY tools/changelog.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_changelog.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
-echo "== SSOT split: SSOT.md headings, append-only status log (docs/status/log/), caps report-only until M4 =="; LAST_HEADER="== SSOT split: SSOT.md + status log =="
+echo "== SSOT split: SSOT.md headings, append-only status log (docs/status/log/), size limits =="; LAST_HEADER="== SSOT split: SSOT.md + status log =="
 $PY tools/ssot.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_ssot.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -411,6 +411,8 @@ echo "== ws3 sealing (ADR-013 WP-3: seal.leaves after the write and before the a
 $PY services/ws3-indexer/test_seal.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws3 evidence package v2 + fengarde-verify v2 (ADR-013 WP-4: proofs from the tile store, Ed25519 checkpoint with a pinned key, tamper cases fail, superseded, mutants) =="; LAST_HEADER="== ws3 evidence package v2 (ADR-013 WP-4) =="
 $PY services/ws3-indexer/test_evidence_v2.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws3 seal status (roadmap C4: sealed only after the proof and the signature were checked; forged receipts, changed checkpoints, damaged tiles, no key) =="; LAST_HEADER="== ws3 seal status (roadmap C4) =="
+$PY services/ws3-indexer/test_seal_status.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
 echo "== shared bus trim_acked (P0-5: acked-stream reaper; RedisBus half is opt-in via make test-live) =="; LAST_HEADER="== shared bus trim_acked (P0-5: acked-stream reaper; RedisBus half is opt-in via make test-live) =="
 $PY services/shared/test_bus_trim_acked.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -593,6 +595,9 @@ echo
 echo "== ws2 registry routing (P0.4: non-shadowing content-sniff) =="; LAST_HEADER="== ws2 registry routing (P0.4: non-shadowing content-sniff) =="
 $PY services/ws2-normalization/parsers/test_registry_routing.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws2 log type from the syslog header (the writing program decides) =="; LAST_HEADER="== ws2 log type from the syslog header (the writing program decides) =="
+$PY services/ws2-normalization/parsers/test_log_type_from_header.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws2 live UDP syslog routing (generic_syslog label -> content-sniffed specific parser; sshd burst -> brute-force alert) =="; LAST_HEADER="== ws2 live UDP syslog routing (generic_syslog label -> content-sniffed specific parser; sshd burst -> brute-force alert) =="
 $PY services/ws2-normalization/test_syslog_udp_routing.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws2-normalization/test_siemens_syslog_e2e.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -750,6 +755,8 @@ $PY tools/integration_e2e.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== acceptance e2e (brute-force -> alert, idempotent) =="; LAST_HEADER="== acceptance e2e (brute-force -> alert, idempotent) =="
 $PY tools/demo_e2e.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== demo feeder (current burst, one alert, fixed dates on request) =="; LAST_HEADER="== demo feeder =="
+$PY services/devkit-feeder/test_feed.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== R2 one-minute path (raw -> incident -> verified evidence -> NIS2 DE+EN; every stage required) =="; LAST_HEADER="== R2 one-minute path =="
 $PY tools/fengarde_demo.py > /dev/null || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -882,6 +889,10 @@ $PY tools/test_chaos_query.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== infra/preflight.sh: Git Bash/MSYS/Cygwin recognised, unknown OS still fails closed =="; LAST_HEADER="== infra/preflight.sh: Git Bash/MSYS/Cygwin recognised, unknown OS still fails closed =="
 $PY tools/test_preflight_os.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+
+echo
+echo "== infra/preflight.sh: port check (netstat/ss/lsof formats, busy ports found, failing tool fails) =="; LAST_HEADER="== infra/preflight.sh: port check (netstat/ss/lsof formats, busy ports found, failing tool fails) =="
+$PY tools/test_preflight_ports.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
 echo
 echo "== React console: typecheck + unit tests (services/ws7-dashboard/app) =="; LAST_HEADER="== React console: typecheck + unit tests (services/ws7-dashboard/app) =="

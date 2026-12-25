@@ -1,0 +1,45 @@
+
+### 08:11:57Z corrected: up -d --build
+exit 0
+infra-ws1-collectors-1 infra-ws1-collectors Up 10 seconds (healthy)
+infra-ws10-sealer-1 ec76c2412256 Up 53 seconds (healthy)
+infra-ws2-normalization-1 infra-ws2-normalization Up 11 seconds (healthy)
+infra-ws3-indexer-1 infra-ws3-indexer Up 10 seconds (healthy)
+infra-ws4-detection-1 infra-ws4-detection Up 12 seconds (healthy)
+infra-ws5-ai-1 infra-ws5-ai Up 11 seconds (healthy)
+infra-ws6-inventory-1 infra-ws6-inventory Up 11 seconds (healthy)
+infra-ws7-dashboard-1 infra-ws7-dashboard Up 6 seconds (healthy)
+infra-ws8-correlation-1 infra-ws8-correlation Up 12 seconds (healthy)
+infra-ws9-resolver-1 infra-ws9-resolver Up 12 seconds (healthy)
+siem-bus redis:7-alpine Up About a minute (healthy)
+siem-dashboards opensearchproject/opensearch-dashboards:2.13.0 Up 40 seconds
+siem-store opensearchproject/opensearch:2.13.0 Up About a minute (healthy)
+ws3 image: sha256:021ebb515b9118c1f06013c94a4346ff37e24091e471fa5be57e383c8f4f709e created 2026-12-24T08:12:04.054323021Z
+ws6 store has the MAC rewrite: 2
+
+### 08:12:28Z read after the upgrade
+login admin 200 | logins: {'before': 200, 'after': 401, 'rolled': 401, 'restored': 401}
+assets 200 [('AA:BB:CC:00:00:01', 'host-before', '10.0.0.31'), ('AA:BB:CC:00:11:01', 'core-switch-01', '10.0.0.1'), ('AA:BB:CC:00:11:02', 'edge-router-02', '10.0.0.2')]
+console alerts 200 ['198.51.100.23', '203.0.113.31']
+events in OpenSearch per phase {'before': 12, 'after': 0, 'rolled': 0, 'restored': 0}
+health {'ws1': 200, 'ws2': 200, 'ws3': 200, 'ws4': 200, 'ws5': 200, 'ws8': 200}
+
+### 08:12:31Z write data after the upgrade
+login admin 200
+create user (201, {'username': 'viewer-after', 'role': 'read_only', 'tenant_id': 'default', 'created_at': 1798099951, 'last_login_at': None, 'mfa_active': False, 'disabled': False})
+asset aa:bb:cc:00:00:02 exit 0 
+burst 203.0.113.32: alerts in OpenSearch 1 after 0.6 s
+login admin 200 | logins: {'before': 200, 'after': 200, 'rolled': 401, 'restored': 401}
+assets 200 [('AA:BB:CC:00:00:01', 'host-before', '10.0.0.31'), ('AA:BB:CC:00:00:02', 'host-after', '10.0.0.32'), ('AA:BB:CC:00:11:01', 'core-switch-01', '10.0.0.1'), ('AA:BB:CC:00:11:02', 'edge-router-02', '10.0.0.2')]
+console alerts 200 ['198.51.100.23', '203.0.113.31', '203.0.113.32']
+events in OpenSearch per phase {'before': 12, 'after': 12, 'rolled': 0, 'restored': 0}
+health {'ws1': 200, 'ws2': 200, 'ws3': 200, 'ws4': 200, 'ws5': 200, 'ws8': 200}
+
+### 08:12:37Z indices
+alerts-2025.06.15          4
+alerts-2026.12.24          4
+entities-2026.12.24        4
+events-common-2025.06.15  12
+events-common-2026.12.24  30
+reports-2026.12.24         0
+seal-receipts-2026.12.24  61

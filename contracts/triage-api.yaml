@@ -373,7 +373,7 @@ paths:
       summary: "Evidence package of one incident, built and hash-checked on each call (format: services/ws3-indexer/INTERFACE.md)"
       parameters: [ { name: incident_id, in: path, required: true, schema: { type: string } } ]
       responses:
-        "200": { description: the evidence package }
+        "200": { content: { application/json: { schema: { $ref: "#/components/schemas/EvidencePackage" } } } }
         "401": { description: unauthorized }
         "404": { description: "not found, or not visible to the caller's tenant" }
         "409": { description: "the package failed verification; `failures` names the blocks and no package is served" }
@@ -385,7 +385,7 @@ paths:
         - { name: lang, in: query, schema: { type: string, enum: [de, en], default: de },
             description: "An unknown value falls back to 'de' (unlike POST /alerts/{alert_id}/report, which answers 400)." }
       responses:
-        "200": { description: the generated report document }
+        "200": { content: { application/json: { schema: { $ref: "#/components/schemas/IncidentReport" } } } }
         "401": { description: unauthorized }
         "404": { description: "not found, or not visible to the caller's tenant or role" }
         "409": { description: "the evidence package failed verification; no report is stored" }
@@ -534,6 +534,64 @@ components:
         status: { type: string, enum: [new, triaged, closed, false_positive, true_positive] }
         note: { type: string }
         updated_at: { type: integer, nullable: true, description: epoch milliseconds }
+    EvidencePackage:
+      type: object
+      description: >
+        The package as `fengarde-verify` reads it (services/ws3-indexer/INTERFACE.md). Listed here: the parts
+        that say what is proven. A 200 means that the hash chain is intact, not that every seal is proven.
+      properties:
+        schema: { type: string }
+        package_id: { type: string }
+        incident_id: { type: string }
+        blocks:
+          type: array
+          items:
+            type: object
+            properties:
+              type: { type: string, enum: [incident, alert, event, graph, manifest] }
+              block_id: { type: string }
+              seal:
+                type: object
+                description: alert and event blocks only
+                properties:
+                  status: { type: string, enum: [sealed, unverified, invalid, superseded, pending, unsealed, mismatch] }
+                  reason: { type: string, description: why a block is not sealed }
+        missing_events:
+          type: object
+          description: events the alerts cite that the package does not hold, and alerts that cite none
+        missing_alerts:
+          type: array
+          items: { type: string }
+          description: alerts the incident names that the package does not hold; absent when there is none
+    IncidentReport:
+      type: object
+      properties:
+        report_id: { type: string }
+        incident_id: { type: string }
+        body: { type: string, description: Markdown draft }
+        status: { type: string, enum: [draft] }
+        evidence_verified: { type: boolean, description: "chain intact, package complete (nothing missing, incident not cut) and every block sealed" }
+        evidence_chain_intact: { type: boolean }
+        evidence_seals:
+          type: object
+          description: alerts and events per seal status
+          additionalProperties: { type: integer }
+        evidence_complete: { type: boolean, description: "nothing missing (evidence_gaps) and no cap cut the incident (evidence_cut)" }
+        evidence_cut:
+          type: object
+          description: what a cap left out of the incident; a cut is not a loss, which evidence_gaps names
+          properties:
+            member_cap_reached: { type: boolean, description: "WS-8's member cap: older alerts are no longer named" }
+            older_alerts_missing: { type: boolean, description: "a tactic has no listed alert, or the incident spans 24 h or more and no listed alert has its first_seen; a guess that cannot notice every loss (WS-3 does not know WS-8's horizon)" }
+            alerts_kept: { type: integer }
+            uncited_events: { type: integer, description: "events the alerts did not cite (WS-4's per-alert cap)" }
+        evidence_gaps:
+          type: object
+          properties:
+            alerts: { type: array, items: { type: string } }
+            events: { type: array, items: { type: string } }
+            alerts_without_events: { type: array, items: { type: string } }
+        evidence_package_id: { type: string }
     RuleSummary:
       type: object
       description: Everything about a rule EXCEPT its detection.condition (see security note above).
