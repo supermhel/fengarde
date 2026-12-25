@@ -44,8 +44,15 @@
 # (WS6_INVENTORY_KEY, "" in the zero-config demo -> header omitted). Session
 # browsers hold no key, so nginx supplies it AFTER auth_request has accepted
 # the session. The key never reaches the browser.
+# Roadmap C11: with the shared session store (FENGARDE_SESSION_BACKEND=redis) ws6
+# reads the same session cookie and applies the user's own role and customer. The
+# server-side key would hide the user from ws6, so then it is NOT sent.
+map "${FENGARDE_SESSION_BACKEND}" $ws6_server_key {
+    default          "${WS6_INVENTORY_KEY}";
+    "~*^\s*redis\s*$" "";
+}
 map $http_x_api_key $ws6_inventory_key {
-    ""      "${WS6_INVENTORY_KEY}";
+    ""      $ws6_server_key;
     default $http_x_api_key;
 }
 
@@ -371,8 +378,9 @@ server {
         # whenever ws6 auth was on. Gate with ws3 key-OR-session like the other
         # auth-less upstreams, then send the server-side inventory key
         # upstream (WS6_INVENTORY_KEY; empty keeps the zero-config demo open).
-        # NOT tenant-scoped: ws6 scopes by its own key, so every session sees
-        # what that key sees (SECURITY.md, "Dashboard session gate").
+        # With that key it is NOT tenant-scoped: every session sees what the key
+        # sees. With the shared session store ws6 judges the session itself, role
+        # and customer included (SECURITY.md, "Dashboard session gate").
         auth_request /api/auth/check;
         resolver 127.0.0.11 ipv6=off valid=30s;
         set $ws6_inventory "http://ws6-inventory:8000";

@@ -98,7 +98,6 @@ compared verbatim (see test_route_decomposition.py).
 """
 from __future__ import annotations
 
-import hmac
 import json
 import os
 import re
@@ -120,6 +119,7 @@ from shared.authz import check_api_key, warn_if_disabled  # noqa: E402
 from shared.ip_utils import valid_ip  # noqa: E402
 from shared.log import get_logger  # noqa: E402
 from shared.rbac import role_at_least, can_access_tenant, LoginRateLimiter  # noqa: E402
+from shared import session_http  # noqa: E402
 from shared.sessions import SessionStore, make_session_store  # noqa: E402
 
 _LOG = get_logger("ws3-indexer-triage")  # noqa: E402 - module-level handler logger
@@ -141,12 +141,8 @@ _MAX_BODY_BYTES = 4096  # a triage update is a status enum + a short note.
 _MAX_NOTE_CHARS = 2000
 _STATUSES = {"new", "triaged", "closed", "false_positive", "true_positive"}
 _CAS_MAX_RETRIES = 5  # optimistic-concurrency retry bound (see route_post_triage)
-_SESSION_COOKIE = "fengarde_session"
-
-
-def _admin_mfa_required() -> bool:
-    """S3b (c): FENGARDE_REQUIRE_ADMIN_MFA=true forces TOTP on every admin account."""
-    return os.getenv("FENGARDE_REQUIRE_ADMIN_MFA", "").strip().lower() in ("1", "true", "yes")
+_SESSION_COOKIE = session_http.SESSION_COOKIE
+_admin_mfa_required = session_http.admin_mfa_required
 
 
 def mfa_setup_pending(deps, session) -> bool:
@@ -178,9 +174,7 @@ def _totp_state(deps, username: str) -> bool | None:
         return None
 
 
-_MFA_SETUP_BODY = {"error": "mfa_setup_required",
-                   "detail": "this admin account must enable two-factor authentication (POST /auth/mfa/enable, "
-                             "then /auth/mfa/verify) before anything else"}
+_MFA_SETUP_BODY = session_http.MFA_SETUP_BODY
 _FAMILIES = {"bank", "dc", "common"}
 _DEFAULT_LIST_LIMIT = 50
 _MAX_LIST_LIMIT = 200
@@ -829,6 +823,15 @@ def route_auth_login(self):
     # S3b (c): the session records whether THIS login presented a second factor.
     token = self.deps.sessions.create(row["username"], row["role"], row["tenant_id"], mfa=second_factor)
     new_session = self.deps.sessions.resolve(token)
+    # The account may have been disabled or given another role while the password was checked. That change ended
+    # the sessions it found, so read the account once more: this session is either seen there or refused here.
+    # WS-3 would refuse it on the next request anyway; WS-6 has no user store and relies on the session's end.
+    now = self.deps.users_db.get_user(row["username"])
+    if new_session is None or now is None or now["disabled"] or now["role"] != row["role"]:
+        self.deps.sessions.invalidate(token)
+        self._audit("login_failure", actor=username,
+                    detail={"reason": "account_changed", "username": username})
+        return self._send(401, {"error": "invalid credentials"})
     csrf_token = new_session.csrf_token
     # An admin without a second factor gets an enrolment-only session (see the module docstring).
     mfa_setup_required = mfa_setup_pending(self.deps, new_session)
@@ -1262,13 +1265,7 @@ class Handler(BaseHTTPRequestHandler):
     # -- M4.2 session helpers (no-ops when RBAC is off) ----------------------
 
     def _session_token(self) -> str:
-        raw = self.headers.get("Cookie")
-        if not raw:
-            return ""
-        jar = SimpleCookie()
-        jar.load(raw)
-        morsel = jar.get(_SESSION_COOKIE)
-        return morsel.value if morsel else ""
+        return session_http.session_token(self.headers)
 
     def _current_session(self):
         if not self.deps.rbac_enabled:
@@ -1396,8 +1393,7 @@ class Handler(BaseHTTPRequestHandler):
         session = self._current_session()
         if session is None:
             return True
-        token = self.headers.get("X-CSRF-Token", "")
-        if not hmac.compare_digest(token, session.csrf_token):
+        if not session_http.csrf_ok(self.headers, session):
             self._send(403, {"error": "missing or invalid CSRF token"})
             return False
         return True

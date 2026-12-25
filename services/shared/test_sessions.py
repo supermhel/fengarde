@@ -14,7 +14,10 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import subprocess
 import sys
+import tempfile
+import types
 import uuid
 from pathlib import Path
 from typing import Any, Callable
@@ -24,7 +27,7 @@ sys.path.insert(0, str(HERE.parent))
 
 from shared.sessions import SessionStore, RedisSessionStore, make_session_store  # noqa: E402
 from shared import sessions as _sessions_mod  # noqa: E402
-from shared.testkit_redis import FakeSessionRedis  # noqa: E402
+from shared.testkit_redis import FakeSessionRedis, install_fake_redis  # noqa: E402
 
 FAILS: list[str] = []
 
@@ -253,6 +256,9 @@ def _test_make_session_store_factory():
     os.environ["FENGARDE_SESSION_BACKEND"] = "memory"
     check(isinstance(make_session_store(), SessionStore),
           "explicit 'memory' must be SessionStore")
+    os.environ["FENGARDE_SESSION_BACKEND"] = ""
+    check(isinstance(make_session_store(), SessionStore),
+          "an empty value (an unset variable passed on by Compose) must be the default, not an error")
     os.environ["FENGARDE_SESSION_BACKEND"] = "bogus"
     try:
         make_session_store()
@@ -263,8 +269,62 @@ def _test_make_session_store_factory():
         os.environ.pop("FENGARDE_SESSION_BACKEND", None)
 
 
+def _test_sentinel_master_is_used():
+    """HA profile (BUS_BACKEND=redis-sentinel): the store asks the Sentinels, never REDIS_URL."""
+    saved = {k: os.environ.get(k) for k in ("BUS_BACKEND", "REDIS_SENTINEL_HOSTS", "REDIS_SENTINEL_MASTER", "REDIS_PASSWORD",
+                                            "REDIS_URL", "FENGARDE_SESSION_SECRET")}
+    modules = {k: sys.modules.get(k) for k in ("redis", "redis.sentinel")}
+    asked: list = []
+    fake = FakeSessionRedis()
+
+    class Sentinel:
+        def __init__(self, hosts, **kw):
+            asked.append((hosts, kw.get("password")))
+
+        def master_for(self, name, **kw):
+            asked.append(name)
+            return fake
+    try:
+        install_fake_redis(FakeSessionRedis())
+        sys.modules["redis.sentinel"] = types.SimpleNamespace(Sentinel=Sentinel)  # type: ignore[assignment]
+        os.environ.update({"BUS_BACKEND": "redis-sentinel", "REDIS_SENTINEL_HOSTS": "s1:26379, s2", "REDIS_PASSWORD": "pw",
+                           "REDIS_SENTINEL_MASTER": "m", "REDIS_URL": "redis://redis:6379/0", "FENGARDE_SESSION_SECRET": "x" * 32})
+        store = RedisSessionStore()
+        check(store.r is fake and asked == [([("s1", 26379), ("s2", 26379)], "pw"), "m"], f"sentinel wiring: {asked}")
+        check(store.resolve(store.create("u", "analyst", "acme")) is not None, "a session round-trips over the master")
+        os.environ["REDIS_SENTINEL_HOSTS"] = ""
+        try:
+            RedisSessionStore()
+            check(False, "redis-sentinel without hosts must raise, not fall back to REDIS_URL")
+        except RuntimeError:
+            pass
+    finally:
+        for target, old in ((os.environ, saved), (sys.modules, modules)):
+            for k, v in old.items():
+                if v is None:
+                    target.pop(k, None)  # type: ignore[attr-defined]
+                else:
+                    target[k] = v  # type: ignore[index]
+
+
+def _test_redis_is_loaded_before_any_thread():
+    """Importing sessions.py with the redis backend loads the whole client library, so no two threads race for it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "redis").mkdir()
+        for name in ("__init__", "sentinel"):
+            (Path(tmp) / "redis" / f"{name}.py").write_text("", encoding="utf-8")
+        code = "import sys, shared.sessions; print('redis.sentinel' in sys.modules)"
+        for backend, expected in (("redis", "True"), ("", "False")):
+            r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, env={
+                **os.environ, "FENGARDE_SESSION_BACKEND": backend,
+                "PYTHONPATH": os.pathsep.join((tmp, str(Path(__file__).resolve().parents[1])))})
+            check(r.stdout.strip() == expected, f"backend {backend!r}: {r.stdout!r} {r.stderr[-200:]!r}")
+
+
 def main():
     _test_make_session_store_factory()
+    _test_redis_is_loaded_before_any_thread()
+    _test_sentinel_master_is_used()
     for name, body in [
         ("test_create_resolve_roundtrip", _body_create_resolve_roundtrip),
         ("test_unknown_token_resolves_none", _body_unknown_token_resolves_none),

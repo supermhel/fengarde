@@ -9,6 +9,7 @@ servers:
   - url: http://inventory:8000
 security:
   - ApiKeyAuth: []
+  - SessionCookie: []
 components:
   securitySchemes:
     # R3-#46 (2026-08-27): the tenant-key auth this service actually enforces.
@@ -24,91 +25,25 @@ components:
         key; empty keystore = open default. Read routes are tenant-narrowed by the
         key's scope; write routes validate the key; failed attempts are rate-limited
         per source IP (429).
-paths:
-  /assets:
-    get:
-      summary: List / search assets
-      parameters:
-        - { name: ip, in: query, schema: { type: string } }
-        - { name: mac, in: query, schema: { type: string } }
-        - { name: sector, in: query, schema: { type: string, enum: [bank, datacenter, common] } }
-        - { name: status, in: query, schema: { type: string, enum: [active, inactive] } }
-        - { name: limit, in: query, schema: { type: integer, default: 50 } }
-        - { name: tenant_id, in: query, schema: { type: string, default: "default" },
-            description: "F1 (2026-07-29 audit): scopes the search to one tenant's assets. Omitted -> 'default', the single-tenant behavior every deployment had before this field existed." }
-      responses:
-        "200":
-          description: matching assets
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: "#/components/schemas/Asset" }
-  /keys:
-    get:
-      summary: >
-        Key metadata (2026-08-20) -- id, tenant, scope, source, created/last-used
-        timestamps, NEVER key material. Tenant-narrowed like every other GET here:
-        the unrestricted '*' admin key (or an unauthenticated request when auth is
-        disabled) sees every tenant's keys; a tenant-scoped key sees only its own.
-        Existed in TenantKeyStore.list_keys() since the keystore shipped but had no
-        HTTP route (CLI-only, manage_keys.py) until the dashboard needed it.
-      responses:
-        "200":
-          description: key metadata visible to the caller's own scope
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  keys:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        key_id: { type: string }
-                        tenant_id: { type: string }
-                        scope: { type: string, enum: [read_only, read_write] }
-                        source: { type: string }
-                        created_at: { type: string }
-                        last_used_at: { type: [string, "null"] }
-  /assets/resolve:
-    get:
-      summary: Resolve which MAC held an IP at a given time (historically correct)
-      parameters:
-        - { name: ip, in: query, required: true, schema: { type: string } }
-        - { name: at, in: query, required: true, schema: { type: string, format: date-time } }
-        - { name: tenant_id, in: query, schema: { type: string, default: "default" } }
-      responses:
-        "200":
-          description: the asset that owned the IP at that instant
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Asset" }
-        "404": { description: no asset held that IP at that time }
-  /assets/{mac}:
-    get:
-      summary: Get one asset by MAC
-      parameters:
-        - { name: mac, in: path, required: true, schema: { type: string } }
-        - { name: tenant_id, in: query, schema: { type: string, default: "default" } }
-      responses:
-        "200":
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Asset" }
-        "404": { description: not found }
-  /assets/upsert:
-    post:
-      summary: Upsert from an observation (bus consumer also calls this internally)
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/Observation" }
-      responses:
-        "200": { description: upserted, returns the asset, content: { application/json: { schema: { $ref: "#/components/schemas/Asset" } } } }
-components:
+    # Roadmap C11: only with FENGARDE_SESSION_BACKEND=redis (WS-6 then reads the session WS-3 made at login).
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: fengarde_session
+      description: >
+        The console's login session. Accepted only with FENGARDE_SESSION_BACKEND=redis; then an empty keystore no
+        longer means open. A request with X-Api-Key is judged by the key alone. Every role reads the devices of its own
+        customer (another tenant_id is overridden without a word); admin reads every customer. POST /assets/upsert
+        needs role admin and the session's token in X-CSRF-Token.
+  responses:
+    Unauthorized: { description: "no valid key or session (only when auth is on)" }
+    Forbidden:
+      description: >
+        read-only key; or a session whose role is too low, whose X-CSRF-Token is missing or wrong, which names another
+        customer it may not write for, or which is an admin's without the second factor while
+        FENGARDE_REQUIRE_ADMIN_MFA is on (error: mfa_setup_required)
+    TooMany: { description: "too many failed attempts from this address" }
+    StoreAway: { description: "the shared session store does not answer: no access by session, keys still work" }
   schemas:
     IpInterval:
       type: object
@@ -150,3 +85,110 @@ components:
         hostname: { type: string }
         protocol: { type: string }
         seen_at: { type: string, format: date-time }
+paths:
+  /assets:
+    get:
+      summary: List / search assets
+      parameters:
+        - { name: ip, in: query, schema: { type: string } }
+        - { name: mac, in: query, schema: { type: string } }
+        - { name: sector, in: query, schema: { type: string, enum: [bank, datacenter, common] } }
+        - { name: status, in: query, schema: { type: string, enum: [active, inactive] } }
+        - { name: limit, in: query, schema: { type: integer, default: 50 } }
+        - { name: tenant_id, in: query, schema: { type: string, default: "default" },
+            description: "F1 (2026-07-29 audit): scopes the search to one tenant's assets. Omitted -> 'default', the single-tenant behavior every deployment had before this field existed." }
+      responses:
+        "200":
+          description: matching assets
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Asset" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooMany" }
+        "503": { $ref: "#/components/responses/StoreAway" }
+  /keys:
+    get:
+      summary: >
+        Key metadata (2026-08-20) -- id, tenant, scope, source, created/last-used
+        timestamps, NEVER key material. Tenant-narrowed like every other GET here:
+        the unrestricted '*' admin key (or an unauthenticated request when auth is
+        disabled) sees every tenant's keys; a tenant-scoped key sees only its own.
+        Existed in TenantKeyStore.list_keys() since the keystore shipped but had no
+        HTTP route (CLI-only, manage_keys.py) until the dashboard needed it.
+      responses:
+        "200":
+          description: key metadata visible to the caller's own scope
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  keys:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key_id: { type: string }
+                        tenant_id: { type: string }
+                        scope: { type: string, enum: [read_only, read_write] }
+                        source: { type: string }
+                        created_at: { type: string }
+                        last_used_at: { type: [string, "null"] }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooMany" }
+        "503": { $ref: "#/components/responses/StoreAway" }
+  /assets/resolve:
+    get:
+      summary: Resolve which MAC held an IP at a given time (historically correct)
+      parameters:
+        - { name: ip, in: query, required: true, schema: { type: string } }
+        - { name: at, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: tenant_id, in: query, schema: { type: string, default: "default" } }
+      responses:
+        "200":
+          description: the asset that owned the IP at that instant
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Asset" }
+        "404": { description: no asset held that IP at that time }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooMany" }
+        "503": { $ref: "#/components/responses/StoreAway" }
+  /assets/{mac}:
+    get:
+      summary: Get one asset by MAC
+      parameters:
+        - { name: mac, in: path, required: true, schema: { type: string } }
+        - { name: tenant_id, in: query, schema: { type: string, default: "default" } }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Asset" }
+        "404": { description: not found }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooMany" }
+        "503": { $ref: "#/components/responses/StoreAway" }
+  /assets/upsert:
+    post:
+      summary: Upsert from an observation (bus consumer also calls this internally)
+      parameters:
+        - { name: X-CSRF-Token, in: header, required: false, schema: { type: string },
+            description: "required with a login session, not with an API key" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Observation" }
+      responses:
+        "200": { description: upserted, returns the asset, content: { application/json: { schema: { $ref: "#/components/schemas/Asset" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooMany" }
+        "503": { $ref: "#/components/responses/StoreAway" }

@@ -15,6 +15,8 @@ FENGARDE_RBAC_DB=/path/to/users.sqlite       # role-based access ON (refusal wit
 FENGARDE_ADMIN_PASSWORD=<non-default, ≥ 12>  # OR FENGARDE_FIRST_BOOT_FILE (below)
 REDIS_PASSWORD=<random, ≥ 16 chars>           # required when BUS_BACKEND=redis or redis-sentinel (16 is enforced)
 REDIS_URL=redis://:<same password>@redis:6379/0   # plain redis bus: must carry the SAME password
+FENGARDE_SESSION_BACKEND=redis               # ws6 refuses to start without it: one login for ws3 and ws6 (below)
+FENGARDE_SESSION_SECRET=<random, ≥ 32 chars> # same value for ws3 and ws6, not the Redis password or the API key
 ```
 
 `FENGARDE_PROFILE` accepts exactly `prod`, `dev` or `demo` (case-insensitive;
@@ -40,6 +42,10 @@ by key). So `FENGARDE_PROFILE=prod ... docker compose up` really arms the gate;
 the `ws3-indexer-data` volume (`/app/ws3-indexer/data/rbac.sqlite`) so it
 survives a recreate.
 
+It also forwards `FENGARDE_SESSION_BACKEND`, `FENGARDE_SESSION_SECRET` and
+`FENGARDE_REQUIRE_ADMIN_MFA` to ws3 and ws6, and the first one to the console
+(ws7), so setting them once in `infra/.env` reaches all three.
+
 Every failing gate prints, e.g.:
 
 ```
@@ -52,6 +58,42 @@ FENGARDE_PROFILE=prod but the secure surface is incomplete:
 and exits 1. Known-default credentials (`admin`, `password`, `changeme`,
 `fengarde`, `admin123`, ...) are REFUSED — a known admin password with RBAC
 on is still default-open.
+
+## One login for the triage API and the inventory API
+
+By default the inventory API (ws6) knows API keys only, and the console reads it
+with one key of the server, so every user sees the same devices. With RBAC on, set
+
+```
+FENGARDE_SESSION_BACKEND=redis
+FENGARDE_SESSION_SECRET=<openssl rand -hex 32>
+```
+
+and ws6 reads the login session that ws3 made, from the same Redis. Then:
+
+- `read_only` and `analyst` users read the devices of their own customer, an
+  `admin` those of every customer (`?tenant_id=`). Only an `admin` may write
+  (`POST /assets/upsert`, with the `csrf_token` of the login in `X-CSRF-Token`).
+- API keys keep working; a request with `X-Api-Key` is judged by the key alone.
+- A logout, a disabled account and a new role end the session in both services.
+- Redis away means no access by session (ws6 answers 503), also when no key was
+  ever provisioned. Redis away at the start, or no secret: ws6 does not start.
+- Set `FENGARDE_REQUIRE_ADMIN_MFA` the same for both; compose passes it to both.
+- In the HA profile the store asks the Sentinels for the current Redis master.
+  Replication is asynchronous: a logout in the last moment before a failover can
+  be lost, and that session then lives until it expires (8 h).
+
+An existing `prod` install must add the two variables before it upgrades. Everybody
+signs in again once, because the sessions move from the memory of ws3 to Redis.
+
+Try it, with the user's name and password in place of the examples:
+
+```sh
+curl -s -c jar -H 'Content-Type: application/json' -d '{"username":"ana","password":"..."}' \
+  http://localhost:8080/api/auth/login
+curl -s -b jar http://localhost:8000/assets          # the inventory API, directly
+curl -s -b jar http://localhost:8080/api/inventory/assets
+```
 
 ## First-boot admin password into a FILE (not a log)
 
@@ -128,7 +170,7 @@ Safety rails:
 | Service | Gate | Why |
 |---|---|---|
 | ws3-indexer daemon (`main.py`) and triage API `serve()` | full surface (API key, RBAC DB, admin credential, Redis password) | authenticated write/RBAC surface |
-| ws6-inventory `serve()` | prod needs at least one provisioned per-tenant key (else it serves open writes) + Redis password | own hashed keystore, no RBAC DB / admin password |
+| ws6-inventory `serve()` | prod needs at least one provisioned per-tenant key (else it serves open writes), the shared session store with its secret + Redis password | own hashed keystore; users and roles come from ws3's sessions |
 | ws1, ws2, ws4, ws5, ws8, ws9 `main` | Redis-bus password only | bus consumers/producers with a health port, no authenticated API |
 | ws1 HTTP ingest | not the prod gate: it already refuses to start without `FENGARDE_INGEST_TOKEN` | own token |
 | ws7 dashboard | not wired: nginx image, no Python entrypoint (basic-auth via its own template) | out of scope |
@@ -171,6 +213,8 @@ services:
       FENGARDE_API_KEY: ${FENGARDE_API_KEY:?set it}
       FENGARDE_RBAC_DB: /app/ws3-indexer/data/rbac.sqlite   # inside the ws3-indexer-data volume
       FENGARDE_FIRST_BOOT_FILE: /secrets/admin-password.txt
+      FENGARDE_SESSION_BACKEND: redis                       # the same two for ws6-inventory
+      FENGARDE_SESSION_SECRET: ${FENGARDE_SESSION_SECRET:?set it}
     volumes:
       - ./secrets:/secrets        # chown 10001:10001 ./secrets (mode 0700) or a tmpfs/secret mount
 ```

@@ -44,7 +44,7 @@ nginx (WS-7) serves the static console and forwards these paths; everything else
 |---|---|---|
 | `/api/alerts`, `/api/events`, `/api/ai-triage` | WS-3 `/dashboard/…` | WS-3 |
 | `/api/auth/…`, `/api/triage/…`, `/api/rules`, `/api/incidents…`, `/api/entities/…`, `/api/audit` | WS-3 | WS-3; `/api/triage/…` reaches every WS-3 route |
-| `/api/inventory/…` (`GET`, `HEAD`) | WS-6, with the server-side key unless the caller sends its own | nginx asks WS-3 `/auth/check` first; **not separated by the tenant of the user** |
+| `/api/inventory/…` (`GET`, `HEAD`) | WS-6, with the server-side key unless the caller sends its own | nginx asks WS-3 `/auth/check` first; **not separated by the tenant of the user**. With `FENGARDE_SESSION_BACKEND=redis` (hardened) no server-side key is sent, and WS-6 applies the role and tenant of the session |
 | `/api/ops/ws1` to `ws5`, `ws8`; `/api/prom/api/v1/targets` and `query` | service metrics, Prometheus | nginx asks WS-3 `/auth/check-admin` first |
 
 ## Network: out of the stack

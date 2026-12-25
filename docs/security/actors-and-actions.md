@@ -29,7 +29,7 @@ users at all.
 |---|---|---|---|
 | Anyone who reaches the console or WS-3, no RBAC, no key | none | **demo** | read all alerts, incidents, events, rules and the audit list; set triage states and notes; create reports; through the console also read the inventory and the service metrics |
 | Anyone who reaches WS-3, no RBAC, key set | `FENGARDE_API_KEY` in `X-Api-Key`; one shared key, no person behind it | off | the same as above, with the key |
-| `read_only` user | session cookie after password login; own tenant only, **except the inventory** (below) | hardened | read alerts, incidents, evidence packages, entities, events, rules, triage states and reports; read the inventory |
+| `read_only` user | session cookie after password login; own tenant only (the inventory: see below) | hardened | read alerts, incidents, evidence packages, entities, events, rules, triage states and reports; read the inventory |
 | `analyst` user | the same | hardened | also: set triage state and note, create alert and incident reports |
 | `admin` user | the same, plus a TOTP code when enrolled; TOTP is mandatory with `FENGARDE_REQUIRE_ADMIN_MFA` (hardened) | hardened | also: read every tenant (the inventory as below), manage users, switch rules on and off per tenant, add an inventory device, list webhooks (without secrets), read the audit list, reset another user's TOTP, read service metrics through the console |
 | Operator | none by FENGARDE: shell or Docker access to the host | always | everything: code, configuration, secrets, volumes, the sealing key |
@@ -40,10 +40,11 @@ What holds for sessions: 8 hours, cookie `HttpOnly` and `SameSite=Strict`, `Secu
 need a CSRF token; 5 wrong logins lock a user name for 5 minutes (counted in memory); passwords are stored as
 scrypt hashes. A role that is too low gets 404, a missing login 401.
 
-**The inventory is not separated by the tenant of the user.** For `/api/inventory/` the console only asks whether there
-is a valid session or key. It then calls WS-6 with one key of the server, so every session, whatever its role and tenant,
-sees what that key sees. With the default key that is tenant `default`
-([SECURITY.md](../../SECURITY.md) "Dashboard session gate").
+**The inventory and the tenant of the user.** With `FENGARDE_SESSION_BACKEND=redis` (hardened profile; required by
+`FENGARDE_PROFILE=prod`) WS-6 reads the login session itself: every role reads the devices of its own tenant, `admin` of
+every tenant. Without it, the inventory is **not** separated by the tenant of the user: the console only asks whether there
+is a valid session or key and then calls WS-6 with one key of the server, so every session sees what that key sees. With
+the default key that is tenant `default` ([SECURITY.md](../../SECURITY.md) "Dashboard session gate").
 
 **What `FENGARDE_API_KEY` alone opens, with RBAC on:**
 
@@ -68,6 +69,17 @@ the code (`services/ws3-indexer/test_route_contract.py`).
 | List webhooks, read the audit list | `GET /webhooks`, `GET /audit` | `admin` |
 | Add an inventory device; it is stored under the tenant of the server's inventory key, if that key belongs to one | `POST /inventory/assets` | `admin` |
 | Enrol or confirm TOTP | `POST /auth/mfa/enable`, `/auth/mfa/verify` | any user for the own account, `admin` for others; the caller's password is needed |
+
+### Actions on the WS-6 inventory API by role
+
+Only with the shared session store (above); a request with an API key is judged by the key. The rights are in
+`services/ws6-inventory/session_access.py`; `test_session_roles.py` there tests each route.
+
+| Action | Route | Smallest role |
+|---|---|---|
+| Read the devices and the key list (no key material) of the own tenant | `GET /assets`, `/assets/{mac}`, `/assets/resolve`, `/keys` | `read_only` |
+| Read another tenant's | the same, with `tenant_id` | `admin` |
+| Add or change a device; under another tenant | `POST /assets/upsert`, not through the console's `/api/inventory/` | `admin` |
 
 ## Senders
 

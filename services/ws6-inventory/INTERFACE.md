@@ -68,12 +68,30 @@ The same gate, list, variables and order as ws3-indexer and ws4-detection
   current credential keeps working unchanged after upgrading. `manage_keys.py`
   CLI for provisioning/rotation/revocation — a raw key is shown exactly once,
   never logged or stored. `app.py::_check_auth` is a single
-  `TenantKeyStore.verify()` call. **Deliberately not built**: no cookie-session
-  RBAC (login flow, roles, CSRF) — this is a headless service with no
-  browser client; a static per-tenant secret was judged the right-sized
-  control. See `SSOT.md`'s "WS-6 inventory: keystore hardened" rows for the
+  `TenantKeyStore.verify()` call for a key. See `SSOT.md`'s "WS-6 inventory: keystore hardened" rows for the
   full security history (this is the 3rd iteration after two earlier ones
   were found insufficient by independent review).
+
+### Login sessions (roadmap C11, `session_access.py`, on only with `FENGARDE_SESSION_BACKEND=redis`)
+- WS-6 has no login of its own. It reads the session that WS-3 wrote at login from the shared Redis store
+  (`shared/sessions.py`, signed with `FENGARDE_SESSION_SECRET`), so one login counts for both services, and a
+  session that ends in WS-3 (logout, disabled account, new role) is refused here on the next request.
+- A request with `X-Api-Key` is judged by the key alone, as before. Without it, the cookie `fengarde_session` is judged.
+  With sessions on, an empty keystore no longer means open.
+- Rights (the table `RIGHTS`), with the existing roles:
+
+  | Right | Routes | Smallest role | Which customer |
+  |---|---|---|---|
+  | read devices and key metadata | every `GET` | `read_only` | the own one; `admin`: any |
+  | change a device | `POST /assets/upsert` | `admin` | the own one |
+  | write a device under another customer | the same, with another `tenant_id` | `admin` | any |
+
+  A read that names another customer is answered for the own one, as with a key; a write is refused (403). No route moves
+  a stored device from one customer to another: the store's key is `(tenant_id, mac)`.
+- 401 no valid session; 403 role too low, wrong `X-CSRF-Token` on a write, another customer's device, or an admin without
+  the second factor while `FENGARDE_REQUIRE_ADMIN_MFA` is on; **503 when the session store does not answer** (never open).
+- At start, `redis` without a usable store or without the secret ends the process with one sentence.
+- Tests: `test_session_roles.py`, `tools/test_shared_login.py` (WS-3 and WS-6 together).
 
 ## MFA — MOVED OUT of this service (2026-08-11)
 - The stdlib-only RFC 6238 TOTP primitive now lives at `services/shared/mfa.py`.
@@ -172,6 +190,9 @@ The same gate, list, variables and order as ws3-indexer and ws4-detection
   restarts it.
 - `FENGARDE_API_KEY` / `FENGARDE_API_KEYS` / `FENGARDE_API_KEY_PEPPER` — auth;
   `FENGARDE_API_KEYS` is the per-tenant map (`tenant:key,...`, `*:key` admin).
+- `FENGARDE_SESSION_BACKEND` (`redis` = accept WS-3's login sessions; unset or `memory` = keys only),
+  `FENGARDE_SESSION_SECRET`, `FENGARDE_REQUIRE_ADMIN_MFA` — the same values as WS-3. `FENGARDE_PROFILE=prod` requires
+  `redis` and a secret of 32 characters or more.
 - `FENGARDE_REQUIRE_AUTH` (`1`/`true`/`yes`) — fail-loud boot guard (`authz.py`, `require_auth_or_die`):
   with an empty keystore (no key ever provisioned) WS-6 exits 1 instead of serving every
   request unauthenticated. Honored independently of WS-3's check of the same variable.

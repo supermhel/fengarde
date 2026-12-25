@@ -345,7 +345,8 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   - `GET /users`, `POST /users {username,password,role,tenant_id?}`,
     `PATCH /users/{name} {role?,password?,disabled?}` — password min. 12
     characters (`shared/users.py password_problem`); a role change, reset or
-    disable ends that user's live sessions; the last active admin cannot be
+    disable ends that user's live sessions, in WS-6 too when the store is shared (503 if they could not be
+    ended: send the same change again); the last active admin cannot be
     demoted or disabled (409); `password_hash`/`totp_secret` never leave the
     store; the audit entry names the changed fields, never a password.
   - `GET /webhooks` — `contracts/webhooks/*.yml` reduced to scheme + host,
@@ -447,7 +448,7 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
 - `FENGARDE_SESSION_BACKEND` (memory|redis) and `FENGARDE_SESSION_SECRET`
   (required non-empty for the redis session backend — signing). A session's
   Redis key is `fengarde:session:` + SHA-256 of its token; Redis never gets the
-  token.
+  token. WS-6 reads the same store, so one login counts for both (roadmap C11).
 - `INVENTORY_URL` (default `http://ws6-inventory:8000`), `INVENTORY_API_KEY` —
   target of the admin add-device route (`inventory_write.py`).
 - Startup pre-creates today's `reports-*` index so the first report on a fresh

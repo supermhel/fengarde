@@ -14,7 +14,10 @@ Two backends, selected by ``make_session_store()`` via
   single replica.
 - ``redis``: one Redis hash per token with a native ``EXPIRE`` TTL, so
   every WS-3 replica sees the same sessions and logout/expiry is global.
-  Uses the stack's existing ``REDIS_URL``.
+  WS-6 (the inventory API) reads the same store, so one login counts for
+  both services. Uses the stack's existing ``REDIS_URL``; with
+  ``BUS_BACKEND=redis-sentinel`` (the HA profile) the current master is
+  asked from the Sentinels, as the bus does.
 
 **Fail-loud, deliberately.** If ``redis`` is requested and unreachable,
 ``make_session_store()`` raises at startup instead of falling back to
@@ -219,9 +222,24 @@ class RedisSessionStore:
                 "doesn't hold this secret) cannot forge an authenticated "
                 "session. Refusing to start without it.")
         self.ttl_s = ttl_s
-        self.r = redis.Redis.from_url(
-            url or os.getenv("REDIS_URL") or "redis://localhost:6379/0",
-            decode_responses=True, socket_connect_timeout=2)
+        # socket_timeout: a Redis that hangs must end in "no access", not in a request that never returns.
+        timeouts = {"socket_connect_timeout": 2, "socket_timeout": 5}
+        if url is None and os.getenv("BUS_BACKEND", "").strip().lower() == "redis-sentinel":
+            # The HA profile has no host behind REDIS_URL. master_for asks the Sentinels again on every new
+            # connection, so a failover needs no restart.
+            from redis.sentinel import Sentinel
+            from shared.bus import sentinel_hosts
+            hosts = sentinel_hosts()
+            if not hosts:
+                raise RuntimeError("BUS_BACKEND=redis-sentinel with FENGARDE_SESSION_BACKEND=redis needs "
+                                   "REDIS_SENTINEL_HOSTS (host:port[,host:port...])")
+            password = os.getenv("REDIS_PASSWORD") or None
+            self.r = Sentinel(hosts, password=password, **timeouts).master_for(
+                os.getenv("REDIS_SENTINEL_MASTER", "mymaster"), decode_responses=True)
+        else:
+            self.r = redis.Redis.from_url(
+                url or os.getenv("REDIS_URL") or "redis://localhost:6379/0",
+                decode_responses=True, **timeouts)
         self.r.ping()  # fail-loud at construction, not on first request
 
     def create(self, username: str, role: str, tenant_id: str, mfa: bool = False) -> str:
@@ -328,13 +346,18 @@ class RedisSessionStore:
         return n
 
 
+def session_backend() -> str:
+    """The configured backend name. Empty counts as unset: Compose passes an unset variable as ""."""
+    return os.getenv("FENGARDE_SESSION_BACKEND", "").strip().lower() or "memory"
+
+
 def make_session_store(ttl_s: int = DEFAULT_SESSION_TTL_S):
     """Backend factory: FENGARDE_SESSION_BACKEND = memory (default) | redis.
 
     Unknown values and an unreachable Redis both raise -- see the module
     docstring for why there is no silent fallback here.
     """
-    backend = os.getenv("FENGARDE_SESSION_BACKEND", "memory").strip().lower()
+    backend = session_backend()
     if backend == "memory":
         return SessionStore(ttl_s=ttl_s)
     if backend == "redis":
@@ -342,3 +365,14 @@ def make_session_store(ttl_s: int = DEFAULT_SESSION_TTL_S):
     raise ValueError(
         f"FENGARDE_SESSION_BACKEND={backend!r} is not a session backend "
         "(expected 'memory' or 'redis')")
+
+
+# Load the client library NOW, on the thread that imports this module (the main one, before a service starts any
+# other). WS-3 and WS-6 build the bus and the session store on two threads: importing `redis` and `redis.sentinel`
+# at the same moment there ended in "partially initialized module 'redis.client'" and a service that did not start
+# (seen live, 2026-12-25). A missing package is reported when the store is built.
+if session_backend() == "redis":
+    try:
+        import redis.sentinel  # noqa: F401
+    except ImportError:
+        pass

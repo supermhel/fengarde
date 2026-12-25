@@ -23,10 +23,15 @@ if str(_SERVICES_DIR) not in sys.path:
 
 from shared.log import get_logger  # noqa: E402
 from shared.prodcheck import prod_active, prod_or_die  # noqa: E402
+from shared.sessions import session_backend  # noqa: E402
 
 
-def warn_if_disabled(service: str, keystore) -> None:
-    if keystore.count() == 0:
+def warn_if_disabled(service: str, keystore, sessions: bool = False) -> None:
+    if keystore.count() == 0 and sessions:
+        get_logger(service).warn(
+            "no API keys provisioned: only login sessions are accepted, so WS-3's add-device route and "
+            "scripts get 401 until FENGARDE_API_KEY / FENGARDE_API_KEYS / manage_keys.py adds one")
+    elif keystore.count() == 0:
         get_logger(service).warn(
             "auth disabled: no keys provisioned (FENGARDE_API_KEY / "
             "FENGARDE_API_KEYS / manage_keys.py never configured)"
@@ -51,12 +56,20 @@ def require_auth_or_die(service: str, keystore) -> None:
     WP-3.2: FENGARDE_PROFILE=prod implies the requirement. ws6 has its own
     keystore (no RBAC DB / admin password), so the prod gate runs with
     rbac=False: Redis-bus password plus "at least one provisioned key".
+
+    C11: prod also needs the shared session store. prod WS-3 always has users
+    (FENGARDE_RBAC_DB is required there); without the store WS-6 cannot see who
+    asks, and the console would show every user what the server's one key sees.
     """
     extra: tuple = ()
     if prod_active() and keystore.count() == 0:
         extra = ("no per-tenant API keys provisioned (ws6 would serve open "
                  "writes): set FENGARDE_API_KEY / FENGARDE_API_KEYS or run "
                  "manage_keys.py",)
+    if prod_active() and session_backend() != "redis":
+        extra += ("FENGARDE_SESSION_BACKEND is not redis (the inventory API could not tell users and customers "
+                  "apart): set FENGARDE_SESSION_BACKEND=redis and FENGARDE_SESSION_SECRET to the same values "
+                  "for WS-3 and WS-6",)
     prod_or_die(service, rbac=False, extra=extra)
     if os.getenv("FENGARDE_REQUIRE_AUTH", "").strip().lower() not in ("1", "true", "yes"):
         return

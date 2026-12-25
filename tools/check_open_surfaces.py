@@ -86,6 +86,7 @@ COOKIE_MIN = 32  # the security plugin refuses a shorter cookie password
 # (services/shared/sender_auth.py, which treats a key under 32 characters as no key).
 SENDER_AUTH_KEY = "FENGARDE_SENDER_AUTH_KEY"
 SENDER_AUTH_KEY_MIN = 32
+SESSION_SECRET_MIN = 32  # services/shared/prodcheck.py SESSION_SECRET_MIN
 SENDER_AUTH_KEY_MIN_DISTINCT = 8  # shared/sender_auth.py MIN_KEY_DISTINCT
 # S3b (b): named volumes that hold data, and the one-shot guard that must approve them first.
 VOLUME_GUARD = "hardened-volume-guard"
@@ -107,7 +108,7 @@ PORT_REASONS = {
     "dashboards": "OpenSearch Dashboards (see dashboards-security)",
     "ws1-collectors": ("ingest: syslog UDP (see syslog-udp), syslog TCP unauthenticated, HTTP (see http-ingest-auth), "
                        "client-certificate HTTPS and syslog over TLS (see client-cert-ingest)"),
-    "ws6-inventory": "inventory API (see inventory-api-auth)",
+    "ws6-inventory": "inventory API (see inventory-api-auth, inventory-user-scope)",
     "ws7-dashboard": "console over plain HTTP (see console-login, tls-edge)",
     "prometheus": "metrics UI, unauthenticated by design (see metrics-endpoints)",
     "grafana": "Grafana (see grafana-default-credential)",
@@ -503,6 +504,33 @@ def _entrypoint_text(svc: dict) -> str:
     return " ".join(ep) if isinstance(ep, list) else str(ep or "")
 
 
+def _inventory_users(ws3: dict, ws6: dict, ws7: dict, rbac: bool) -> tuple[str, str, str, str]:
+    """Roadmap C11: does the inventory API tell the console's users apart (shared session store)?"""
+    surface, section = "inventory-user-scope", "2"
+    if not rbac:
+        return "INFO", surface, section, "no users (RBAC off): the inventory API knows keys only"
+
+    def shared(env: dict) -> bool:
+        return env.get("FENGARDE_SESSION_BACKEND", "").strip().lower() == "redis"
+
+    secret = ws6.get("FENGARDE_SESSION_SECRET", "")
+    problems = [f"FENGARDE_SESSION_BACKEND is not redis for {name}"
+                for name, env in (("ws3-indexer", ws3), ("ws6-inventory", ws6), ("ws7-dashboard", ws7)) if not shared(env)]
+    if len(secret) < SESSION_SECRET_MIN:
+        problems.append(f"FENGARDE_SESSION_SECRET has under {SESSION_SECRET_MIN} characters")
+    elif secret != ws3.get("FENGARDE_SESSION_SECRET", ""):
+        problems.append("ws3-indexer and ws6-inventory have different FENGARDE_SESSION_SECRET values: WS-6 refuses every login")
+    elif secret in (ws6.get("REDIS_PASSWORD"), ws6.get("FENGARDE_API_KEY")):
+        problems.append("FENGARDE_SESSION_SECRET repeats REDIS_PASSWORD or FENGARDE_API_KEY")
+    mfa = [e.get("FENGARDE_REQUIRE_ADMIN_MFA", "").strip().lower() in ("1", "true", "yes") for e in (ws3, ws6)]
+    if mfa == [True, False]:
+        problems.append("FENGARDE_REQUIRE_ADMIN_MFA is on for ws3-indexer only: an admin without a code reaches the inventory")
+    if problems:
+        return "OPEN", surface, section, "the inventory is not separated by user: " + "; ".join(problems)
+    return ("CLOSED", surface, section,
+            "the inventory API takes the console login and applies the user's role and customer (shared session store)")
+
+
 def evaluate(cfg: dict) -> list[Finding]:
     svcs = cfg["services"]
     found: list[Finding] = []
@@ -694,6 +722,7 @@ def evaluate(cfg: dict) -> list[Finding]:
             add("CLOSED", "inventory-api-auth", "2", "inventory API needs a key")
         else:
             add("OPEN", "inventory-api-auth", "2", "inventory API (POST /assets/upsert) without a key")
+        add(*_inventory_users(ws3, ws6, _env(cfg, "ws7-dashboard"), bool(rbac)))
         if ws6.get("FENGARDE_API_KEY_PEPPER"):
             add("CLOSED", "api-key-pepper", "10", "API key pepper set")
         else:

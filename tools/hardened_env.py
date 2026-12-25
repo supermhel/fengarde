@@ -65,6 +65,7 @@ SECRETS = {
     "REDIS_PASSWORD": (32, False, "bus AUTH (prod gate: 16+)"),
     "FENGARDE_API_KEY": (40, False, "machine key for the WS-3 and WS-6 APIs (prod gate: 24+)"),
     "FENGARDE_API_KEY_PEPPER": (48, False, "HMAC pepper for stored WS-6 keys (SECURITY.md section 10)"),
+    "FENGARDE_SESSION_SECRET": (48, False, "key that signs login sessions in Redis; WS-3 and WS-6 only (prod gate: 32+)"),
     "FENGARDE_ADMIN_PASSWORD": (24, True, "first console admin, used only while the RBAC store is empty (prod gate: 12+)"),
     "OPENSEARCH_ADMIN_PASSWORD": (32, True, "OpenSearch superuser `admin` (provisioning, operators)"),
     "OPENSEARCH_DASHBOARDS_PASSWORD": (32, True, "OpenSearch Dashboards server user `kibanaserver`"),

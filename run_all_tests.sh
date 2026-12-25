@@ -263,6 +263,10 @@ echo "== v0.4 (S1): opt-in API-key auth (ws3 triage, ws6 inventory) =="; LAST_HE
 $PY services/ws3-indexer/test_auth.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws6-inventory/test_auth.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws6 login sessions (C11): role and customer per route, shared login with ws3 =="; LAST_HEADER="== ws6 login sessions (C11): role and customer per route, shared login with ws3 =="
+$PY services/ws6-inventory/test_session_roles.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_shared_login.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+
 echo "== ws6 tenant isolation (F1, 2026-07-29 audit): schema/route/migration scoping =="; LAST_HEADER="== ws6 tenant isolation (F1, 2026-07-29 audit): schema/route/migration scoping =="
 $PY services/ws6-inventory/test_tenant_isolation.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo

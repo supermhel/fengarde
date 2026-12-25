@@ -122,12 +122,27 @@ def route_update_user(self, raw_name: str):
     if not found:
         return self._send(404, {"error": "no such user"})
     row = self.deps.users_db.get_user(name)
-    detail = {"username": name, "changed": sorted(body)}  # field names only, never the password
+    detail: dict = {"username": name, "changed": sorted(body)}  # field names only, never the password
     if "role" in body:
         detail["role"] = role
     if "disabled" in body:
         detail["disabled"] = disabled
+    # A session carries the role it was made with. WS-3 compares it with the account on every request, but WS-6
+    # (shared session store) has no user store, so a new role or a disabled account must END the sessions.
+    # An admin whose own account comes out unchanged keeps the session they are using.
+    ended: int | None = None
+    if "role" in body or "disabled" in body:
+        same = name == session.username and row["role"] == session.role and not row["disabled"]
+        try:
+            ended = int(self.deps.sessions.invalidate_user(name, keep=self._session_token() if same else ""))
+        except Exception as e:  # noqa: BLE001 - reported below, never swallowed
+            _LOG.error("sessions of a changed account could not be ended", username=name, error=type(e).__name__)
+            ended = -1
+        detail["sessions_ended"] = ended
     self._audit("user_update", actor=self._audit_actor(session), tenant_id=row["tenant_id"], detail=detail)
+    if ended == -1:
+        return self._send(503, {"error": "the account is changed, but its open sessions could not be ended "
+                                         "(session store unavailable): send the same change again"})
     return self._send(200, _user_view(row))
 
 

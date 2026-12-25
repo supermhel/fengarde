@@ -1026,6 +1026,18 @@ class _RedisBus:
             return 0
 
 
+def sentinel_hosts() -> list[tuple[str, int]]:
+    """REDIS_SENTINEL_HOSTS as (host, port) pairs; also read by the session store (shared/sessions.py)."""
+    hosts = []
+    for part in os.getenv("REDIS_SENTINEL_HOSTS", "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        host, _, port = part.partition(":")
+        hosts.append((host.strip(), int(port.strip()) if port else 26379))
+    return hosts
+
+
 def _sentinel_master_url(password: str, host: str, port: int) -> str:
     """Build the ``redis://`` URL for a Sentinel-discovered master,
     URL-encoding the password (R3-#63, 2026-08-27). A password containing
@@ -1051,15 +1063,9 @@ class _RedisSentinelBus:
     def __init__(self, url: str) -> None:
         self._url = url
         self._password = os.getenv("REDIS_PASSWORD", "")
-        sentinel_hosts = []
-        for part in os.getenv("REDIS_SENTINEL_HOSTS", "").split(","):
-            part = part.strip()
-            if not part:
-                continue
-            host, _, port = part.partition(":")
-            sentinel_hosts.append((host.strip(), int(port.strip()) if port else 26379))
+        hosts = sentinel_hosts()
         self._master_name = os.getenv("REDIS_SENTINEL_MASTER", "mymaster")
-        if not sentinel_hosts:
+        if not hosts:
             # Gap-hunt #51 (2026-08-26): fail LOUDLY. Before, an empty
             # REDIS_SENTINEL_HOSTS silently left _sentinel=None and this class
             # degraded to a plain non-HA _RedisBus pinned to REDIS_URL -- zero
@@ -1074,7 +1080,7 @@ class _RedisSentinelBus:
                 "BUS_BACKEND=redis instead.")
         from redis.sentinel import Sentinel  # type: ignore
         self._sentinel = Sentinel(
-            sentinel_hosts, password=self._password or None,
+            hosts, password=self._password or None,
             socket_timeout=1, decode_responses=True,
         )
         # Probe master discovery NOW (gap-hunt #51): a Sentinel that can't

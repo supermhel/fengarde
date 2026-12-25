@@ -25,7 +25,7 @@ TEMPLATE = HERE / "templates" / "default.conf.template"
 NGINX = "nginx:alpine@sha256:4a73073bd557c65b759505da037898b61f1be6cbcc3c2c3aeac22d2a470c1752"
 PY = "python:3.12-slim@sha256:57cd7c3a7a273101a6485ba99423ee568157882804b1124b4dd04266317710de"
 ENV = {"DASHBOARD_AUTH_REALM": "off", "WS3_TRIAGE_PORT": "8013", "OPENSEARCH_HOST": "opensearch:9200",
-       "WS6_INVENTORY_KEY": "server-inv-key"}
+       "WS6_INVENTORY_KEY": "server-inv-key", "FENGARDE_SESSION_BACKEND": ""}
 
 # One stub serves every upstream: echoes who it is and the path it received.
 # /auth/check-admin: 200 admin key, 403 analyst key, 401 otherwise.
@@ -44,7 +44,7 @@ class H(BaseHTTPRequestHandler):
         elif self.path.startswith("/auth/check"):
             ok = key in ("admin-key", "analyst-key", "machine-key") or "fg_session=ok" in (self.headers.get("Cookie") or "")
             code = 200 if ok else 401
-        body = json.dumps({"stub": NAME, "path": self.path, "key": key}).encode()
+        body = json.dumps({"stub": NAME, "path": self.path, "key": key, "cookie": self.headers.get("Cookie")}).encode()
         self.send_response(code); self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def log_message(self, *a): pass
@@ -157,6 +157,26 @@ def main() -> None:
         code, body = get(port, inv, "machine-key")
         check(code == 200 and stub_of(body).get("key") == "machine-key",
               f"/api/inventory machine client's own key must be forwarded unchanged: {code} {body[:160]}")
+        # Roadmap C11: with the shared session store ws6 gets the cookie and NOT the server's key
+        for value, expected in (("redis", None), (" Redis ", None), ("memory", "server-inv-key")):
+            env2 = [x for k, v in {**ENV, "FENGARDE_SESSION_BACKEND": value}.items() for x in ("-e", f"{k}={v}")]
+            cid = docker("run", "-d", "--rm", "--network", net, "-p", "127.0.0.1::80", "-v", mount, *env2, NGINX)
+            containers.append(cid)
+            port2 = int(docker("port", cid, "80/tcp").splitlines()[0].rsplit(":", 1)[1])
+            for _ in range(50):
+                try:
+                    get(port2, "/")
+                    break
+                except OSError:
+                    time.sleep(0.2)
+            code, body = get(port2, inv, cookie="fg_session=ok")
+            got = stub_of(body)
+            check(code == 200 and got.get("key") == expected and got.get("cookie") == "fg_session=ok",
+                  f"/api/inventory with FENGARDE_SESSION_BACKEND={value!r}: {code} {body[:160]}")
+            code, body = get(port2, inv, "machine-key")
+            check(code == 200 and stub_of(body).get("key") == "machine-key",
+                  f"/api/inventory with FENGARDE_SESSION_BACKEND={value!r}: a caller's own key must pass: {code} {body[:160]}")
+            check(get(port2, inv)[0] == 401, f"/api/inventory anonymous with FENGARDE_SESSION_BACKEND={value!r} must be 401")
     finally:
         for c in containers:
             docker("rm", "-f", c, check_rc=False)

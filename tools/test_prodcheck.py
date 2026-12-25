@@ -474,9 +474,17 @@ def test_every_entrypoint_refuses_in_prod():
                     "KEYSTORE.provision('acme', 'a-real-key-123'); "
                     "authz.require_auth_or_die('ws6-inventory', KEYSTORE); print('ok')"],
                    svc / "ws6-inventory",
-                   {"FENGARDE_PROFILE": "prod", "INVENTORY_DB": ":memory:",
-                    "INVENTORY_KEYSTORE_DB": ":memory:"})
-    check(r.returncode == 0 and "ok" in r.stdout, f"ws6 with a key must pass: {r.stderr[-300:]!r}")
+                   {"FENGARDE_PROFILE": "prod", "INVENTORY_DB": ":memory:", "INVENTORY_KEYSTORE_DB": ":memory:",
+                    "FENGARDE_SESSION_BACKEND": "redis", "FENGARDE_SESSION_SECRET": "s" * 32})
+    check(r.returncode == 0 and "ok" in r.stdout,
+          f"ws6 with a key and the shared session store must pass: {r.stderr[-300:]!r}")
+    # C11, without it: refused (every case is in services/ws6-inventory/test_session_roles.py)
+    r = _run_entry(["-c", "import authz; from app import KEYSTORE; KEYSTORE.provision('acme', 'a-real-key-123'); "
+                    "authz.require_auth_or_die('ws6-inventory', KEYSTORE); print('ok')"],
+                   svc / "ws6-inventory",
+                   {"FENGARDE_PROFILE": "prod", "INVENTORY_DB": ":memory:", "INVENTORY_KEYSTORE_DB": ":memory:"})
+    check(r.returncode == 1 and "FENGARDE_SESSION_BACKEND is not redis" in r.stderr,
+          f"ws6 with a key only must refuse prod: rc={r.returncode} err={r.stderr[-300:]!r}")
 
 
 def test_authz_integration_demo_unchanged():

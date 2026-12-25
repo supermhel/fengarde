@@ -328,6 +328,7 @@ Sections refer to [SECURITY.md](../../SECURITY.md) "Threat boundary".
 | 1 | Volumes a demo run filled | n/a | refused: `hardened-volume-guard` stops the start ("Volumes from another profile" above) |
 | 1, 10 | Grafana (observability profile) | `admin`/`admin` | a start-up guard refuses an empty, `admin` or shorter-than-12 password; anonymous access and sign-up off |
 | 2 | Console login (C1) | none: no RBAC store | **on**: `FENGARDE_RBAC_DB` in the persistent ws3 volume, first admin from `FENGARDE_ADMIN_PASSWORD` (required); the console shows its login page and the session cookie is `Secure` (`FENGARDE_COOKIE_SECURE`). TOTP is required for admins (`FENGARDE_REQUIRE_ADMIN_MFA`): an admin without it gets an enrolment-only session. |
+| 2 | Inventory API by user (WS-6) | keys only, no users | **on**: WS-6 takes the console login from the shared session store in Redis (`FENGARDE_SESSION_BACKEND=redis`, `FENGARDE_SESSION_SECRET` required) and applies the user's role and customer; the console sends no server-side key |
 | 2 | Prod start-up gate | not armed | `FENGARDE_PROFILE=prod` on all eight gated services |
 | 2 | Redis `AUTH` | off | required (`REDIS_PASSWORD`), and Redis is not published |
 | 2 | HTTP ingest (WS-1) | listener refuses to start without a token | `FENGARDE_INGEST_TOKEN` required (`:?`); reached only through `https://ingest.internal` |
@@ -423,7 +424,8 @@ If the final `docker compose up -d` fails (exit 4), the services and the env fil
 values, but compose creates every container before it starts any, so services may be left
 stopped: the tool says so and prints the command to run once the error is fixed (seen live,
 below). By default it also rotates
-`REDIS_PASSWORD` (and `OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD` when the file has it);
+`REDIS_PASSWORD` (and `OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD` and `FENGARDE_SESSION_SECRET` when the
+file has them; a new session secret signs everybody out);
 `FENGARDE_API_KEY` and `FENGARDE_INGEST_TOKEN` only with `--only`, because callers outside the
 stack hold them. `FENGARDE_SENDER_AUTH_KEY` is also rotated only with `--only`: there is no
 old-and-new key window, so events ws1 signed with the old key that are still queued on the bus read
@@ -463,9 +465,10 @@ system-index pattern, and fails when an index WS-3 writes matches none of the ro
   resets their TOTP, the password alone lets someone log in and enrol: whoever verifies first owns
   the second factor, and the other party's sessions end. Enrol right after the install and after
   creating or resetting each admin, and check the audit trail for `mfa_verify_success`.
-- **Session rows are signed over their fields, not their key.** Whoever can write to the bus Redis
-  can copy a full admin's session row under another token. Redis is password-protected and not
-  published; this predates S3b. Binding the token into the signature is a follow-up.
+- **Sessions live in Redis, signed.** Each row is signed with `FENGARDE_SESSION_SECRET` over its fields
+  and its key, and the key holds only a hash of the token: whoever reads or writes the bus Redis can
+  neither use nor forge a login, but can delete sessions. Whoever holds the secret (WS-3, WS-6 and
+  `infra/hardened.env`) can make a session for any user. Rotating it signs everybody out.
 - **Code guesses have two budgets.** Wrong codes at login count per user name, and wrong codes at
   enable or verify count per account in a separate namespace. Someone holding the password
   therefore gets two lockout windows' worth of guesses (5 + 5 in 5 minutes), still far from the
@@ -540,6 +543,10 @@ system-index pattern, and fails when an index WS-3 writes matches none of the ro
   overwrites, so add the line yourself, for example
   `echo "FENGARDE_SENDER_AUTH_KEY=$(openssl rand -hex 24)" >> infra/hardened.env` (48 hex characters).
   Nothing is stored with it: the next start uses it.
+- **Upgrading an existing `infra/hardened.env` (2026-12-25).** A file written before this change has no
+  `FENGARDE_SESSION_SECRET` either, and the profile refuses to render without it. Add it the same way:
+  `echo "FENGARDE_SESSION_SECRET=$(openssl rand -hex 32)" >> infra/hardened.env`. Everybody signs in
+  again once, because sessions move from the memory of WS-3 to Redis.
 - **Grafana is guarded at start-up, not by compose.** See "Start" for why.
 - **The live boot runs in CI, on Linux only.** CI job `hardened-boot` boots the profile on every PR
   (ubuntu-latest, fresh volumes, secrets generated for the run) and checks it from outside with

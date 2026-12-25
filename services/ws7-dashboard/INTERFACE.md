@@ -57,8 +57,9 @@
   allowlist) uses the same admin-only gate.
 - `/api/inventory/` (GET/HEAD) → WS-6, behind the same `auth_request /api/auth/check`
   gate; nginx sends the server-side `WS6_INVENTORY_KEY` upstream when the caller
-  presents no `X-Api-Key` (empty by default = zero-config demo). Session-gated,
-  not tenant-scoped (SECURITY.md, "Dashboard session gate").
+  presents no `X-Api-Key` (empty by default = zero-config demo). Then it is session-gated,
+  not tenant-scoped. With `FENGARDE_SESSION_BACKEND=redis` nginx does not send that key, and WS-6 applies the
+  role and the customer of the session (SECURITY.md, "Dashboard session gate").
 - `/api/events` → WS-3 `GET /dashboard/events` (newest 100, `?gte=`) and
   `/api/ai-triage` → WS-3 `GET /dashboard/ai-triage` (newest 200 alert docs with
   `alert_id` prefix `ai-`) (WP-6.2; were OpenSearch directly). Same body shape, so

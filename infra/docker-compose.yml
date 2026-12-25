@@ -269,6 +269,12 @@ services:
       - FENGARDE_RBAC_DB=${FENGARDE_RBAC_DB:-}
       - FENGARDE_ADMIN_PASSWORD=${FENGARDE_ADMIN_PASSWORD:-}
       - FENGARDE_FIRST_BOOT_FILE=${FENGARDE_FIRST_BOOT_FILE:-}
+      # One login for WS-3 and WS-6 (roadmap C11): with RBAC on, set the backend to redis and a random secret of
+      # 32+ characters; ws6-inventory and the console below get the same variables. Empty = sessions in this
+      # process, inventory API with keys only. FENGARDE_PROFILE=prod requires both.
+      - FENGARDE_SESSION_BACKEND=${FENGARDE_SESSION_BACKEND:-}
+      - FENGARDE_SESSION_SECRET=${FENGARDE_SESSION_SECRET:-}
+      - FENGARDE_REQUIRE_ADMIN_MFA=${FENGARDE_REQUIRE_ADMIN_MFA:-}
       # ADR-013 WP-4: the evidence package reads inclusion proofs from ws10's tile store
       # (leaves.bin, nodes.bin: hashes only, no key), mounted READ-ONLY below. Unset = no
       # proofs: every alert and event block of a package reads "unsealed".
@@ -454,6 +460,10 @@ services:
       - FENGARDE_PROFILE=${FENGARDE_PROFILE:-}
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
       - REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0
+      # Shared login sessions, same variables and values as ws3-indexer (roadmap C11).
+      - FENGARDE_SESSION_BACKEND=${FENGARDE_SESSION_BACKEND:-}
+      - FENGARDE_SESSION_SECRET=${FENGARDE_SESSION_SECRET:-}
+      - FENGARDE_REQUIRE_ADMIN_MFA=${FENGARDE_REQUIRE_ADMIN_MFA:-}
       # M7 Track Y: per-tenant baseline window. Devices first seen inside this
       # window after a tenant appears are treated as pre-existing inventory
       # (populate, don't alert), so standing the service up against an existing
@@ -513,6 +523,8 @@ services:
       - OPENSEARCH_HOST=${OPENSEARCH_HOST:-opensearch:9200}
       # Server-side key nginx sends to ws6 on /api/inventory/ (same value ws6 uses).
       - WS6_INVENTORY_KEY=${INVENTORY_API_KEY:-${FENGARDE_API_KEY:-}}
+      # redis = ws6 judges the user's own session, so nginx does not send the server-side key (roadmap C11).
+      - FENGARDE_SESSION_BACKEND=${FENGARDE_SESSION_BACKEND:-}
     # v0.4 Track S2: dashboard basic-auth is opt-in via a compose OVERRIDE file
     # (infra/docker-compose.auth.yml), not baked in here -- a conditional bind
     # mount of a possibly-missing host file would break the zero-friction

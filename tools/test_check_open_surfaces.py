@@ -58,7 +58,8 @@ import hardened_env  # noqa: E402
 FAILS: list[str] = []
 REQUIRED = ("REDIS_PASSWORD", "FENGARDE_API_KEY", "FENGARDE_API_KEY_PEPPER", "OPENSEARCH_ADMIN_PASSWORD",
             "OPENSEARCH_DASHBOARDS_PASSWORD", "OPENSEARCH_INDEXER_PASSWORD", "FENGARDE_ADMIN_PASSWORD",
-            "FENGARDE_INGEST_TOKEN", "OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD", "FENGARDE_SENDER_AUTH_KEY")
+            "FENGARDE_INGEST_TOKEN", "OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD", "FENGARDE_SENDER_AUTH_KEY",
+            "FENGARDE_SESSION_SECRET")
 DEMO_OPEN = {"published-on-all-interfaces", "syslog-udp", "opensearch-security", "dashboards-security",
              "console-login", "triage-api-auth", "prod-gate", "redis-auth", "inventory-api-auth",
              "api-key-pepper", "tls-edge", "grafana-default-credential"}
@@ -134,7 +135,7 @@ def test_hardened() -> None:
     opened = [s for s, x in f.items() if x.status == "OPEN"]
     check(not opened, f"hardened profile must have no OPEN surface, got {opened}")
     for s in ("opensearch-security", "dashboards-security", "console-login", "triage-api-auth", "prod-gate",
-              "redis-auth", "inventory-api-auth", "api-key-pepper", "tls-edge", "syslog-udp",
+              "redis-auth", "inventory-api-auth", "inventory-user-scope", "api-key-pepper", "tls-edge", "syslog-udp",
               "grafana-default-credential", "published-on-all-interfaces", "session-cookie-secure", "console-mfa",
               "dashboards-cookie-password", "dashboards-password-option", "volumes-from-demo"):
         check(f[s].status == "CLOSED", f"hardened {s} should be CLOSED, got {f[s].status}: {f[s].detail}")
@@ -498,6 +499,21 @@ def test_mutations() -> None:
                               "tls-edge"),
         "cookie not Secure": (lambda c: env_of(c, "ws3-indexer").pop("FENGARDE_COOKIE_SECURE"), "session-cookie-secure"),
         "admin MFA not enforced": (lambda c: env_of(c, "ws3-indexer").pop("FENGARDE_REQUIRE_ADMIN_MFA"), "console-mfa"),
+        # C11: the inventory API must see the console's users
+        "WS-6 keys only": (lambda c: env_of(c, "ws6-inventory").pop("FENGARDE_SESSION_BACKEND"), "inventory-user-scope"),
+        "WS-3 sessions in memory": (lambda c: env_of(c, "ws3-indexer").pop("FENGARDE_SESSION_BACKEND"),
+                                    "inventory-user-scope"),
+        "console still sends the server key": (lambda c: env_of(c, "ws7-dashboard").pop("FENGARDE_SESSION_BACKEND"),
+                                               "inventory-user-scope"),
+        "two session secrets": (lambda c: env_of(c, "ws6-inventory").__setitem__("FENGARDE_SESSION_SECRET", "o" * 48),
+                                "inventory-user-scope"),
+        "short session secret": (lambda c: [env_of(c, s).update(FENGARDE_SESSION_SECRET="short")
+                                            for s in ("ws3-indexer", "ws6-inventory")], "inventory-user-scope"),
+        "session secret is the Redis password": (lambda c: [env_of(c, s).update(
+            FENGARDE_SESSION_SECRET=env_of(c, s)["REDIS_PASSWORD"]) for s in ("ws3-indexer", "ws6-inventory")],
+            "inventory-user-scope"),
+        "admin MFA for WS-3 only": (lambda c: env_of(c, "ws6-inventory").pop("FENGARDE_REQUIRE_ADMIN_MFA"),
+                                    "inventory-user-scope"),
         "ingest dev loopback": (lambda c: env_of(c, "ws1-collectors").update(
             {"FENGARDE_INGEST_TOKEN": "", "FENGARDE_INGEST_DEV_LOOPBACK": "1"}), "http-ingest-auth"),
         "unknown service on loopback": (lambda c: c["services"].__setitem__(

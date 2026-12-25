@@ -218,6 +218,9 @@ services:
       # S3b (c): TOTP is mandatory for admins. An admin without it gets an enrolment-only session:
       # the console opens the Account page, and every other route answers 403 until the code is verified.
       FENGARDE_REQUIRE_ADMIN_MFA: "true"
+      # Roadmap C11: sessions in Redis, shared with ws6-inventory, signed with a key only these two hold.
+      FENGARDE_SESSION_BACKEND: redis
+      FENGARDE_SESSION_SECRET: "${FENGARDE_SESSION_SECRET:?hardened profile: set FENGARDE_SESSION_SECRET (tools/hardened_env.py)}"
       OPENSEARCH_USERNAME: fengarde_indexer
       OPENSEARCH_PASSWORD: "${OPENSEARCH_INDEXER_PASSWORD:?hardened profile: set OPENSEARCH_INDEXER_PASSWORD}"
     volumes:
@@ -236,6 +239,15 @@ services:
       FENGARDE_API_KEY: "${FENGARDE_API_KEY:?hardened profile: set FENGARDE_API_KEY}"
       # SECURITY.md section 10: without a pepper a leaked keys table can be brute-forced offline.
       FENGARDE_API_KEY_PEPPER: "${FENGARDE_API_KEY_PEPPER:?hardened profile: set FENGARDE_API_KEY_PEPPER (tools/hardened_env.py)}"
+      # Roadmap C11: the console login counts here too, with the role and the customer of the user (as ws3-indexer).
+      FENGARDE_SESSION_BACKEND: redis
+      FENGARDE_SESSION_SECRET: "${FENGARDE_SESSION_SECRET:?hardened profile: set FENGARDE_SESSION_SECRET (tools/hardened_env.py)}"
+      FENGARDE_REQUIRE_ADMIN_MFA: "true"
+
+  # Roadmap C11: ws6 judges the user's session, so nginx must not send the server-side inventory key.
+  ws7-dashboard:
+    environment:
+      FENGARDE_SESSION_BACKEND: redis
 
   # The demo feeder injects a synthetic SSH brute-force burst. It must never run in a real install:
   # a profile nobody enables keeps it out (live run 2026-12-02 showed it running otherwise).

@@ -451,6 +451,7 @@ paths:
         "403": { description: missing or wrong X-CSRF-Token }
         "404": { description: "no such user, or caller role below admin" }
         "409": { description: the last active admin cannot be demoted or disabled }
+        "503": { description: "the account is changed, but its open sessions could not be ended (session store away): send the same change again" }
   /api/v1/webhooks:
     get:
       x-rbac-only: true

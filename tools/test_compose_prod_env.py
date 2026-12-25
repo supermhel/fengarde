@@ -57,6 +57,30 @@ def rendered_env(service: dict, environ: dict) -> dict:
     return out
 
 
+def session_vars_reach_every_stack() -> None:
+    """Roadmap C11: with the base file alone and with each overlay on top of it, WS-3 and WS-6 get the same session
+    backend, secret and second-factor rule, and the console gets the backend. Unset stays empty in the base file."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import check_open_surfaces as cos
+
+    given = {"FENGARDE_SESSION_BACKEND": "redis", "FENGARDE_SESSION_SECRET": "s" * 32, "FENGARDE_REQUIRE_ADMIN_MFA": "true"}
+    base = yaml.load(COMPOSE.read_text(encoding="utf-8"), Loader=cos._Loader)["services"]
+    overlays = sorted(p for p in (ROOT / "infra").glob("docker-compose.*.yml"))
+    check(len(overlays) >= 8, f"compose overlays not found: {overlays}")
+    for overlay in [None, *overlays]:
+        top = {} if overlay is None else yaml.load(overlay.read_text(encoding="utf-8"), Loader=cos._Loader).get("services") or {}
+        name = overlay.name if overlay else COMPOSE.name
+        for svc, wanted in (("ws3-indexer", tuple(given)), ("ws6-inventory", tuple(given)),
+                            ("ws7-dashboard", ("FENGARDE_SESSION_BACKEND",))):
+            merged = cos._merge(base[svc], top.get(svc) or {})
+            env = {k: re.sub(r"\$\{(\w+):\?[^}]*\}", lambda m: given.get(m.group(1), "x"), v)
+                   for k, v in cos._env_map(cos._untag(merged)["environment"]).items()}  # type: ignore[index]
+            for var in wanted:
+                check(interpolate(env.get(var, ""), given) == given[var], f"{name}: {var} does not reach {svc}: {env.get(var)!r}")
+                if overlay is None:
+                    check(interpolate(env.get(var, "?"), {}) == "", f"{name}: unset {var} must render empty for {svc}")
+
+
 def main() -> int:
     services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
     prod_env = {"FENGARDE_PROFILE": "prod", "FENGARDE_RBAC_DB": "/app/ws3-indexer/data/rbac.sqlite",
@@ -87,6 +111,7 @@ def main() -> int:
     ha_text = HA.read_text(encoding="utf-8")
     for var in ("FENGARDE_PROFILE", "FENGARDE_RBAC_DB", "FENGARDE_FIRST_BOOT_FILE", "FENGARDE_ADMIN_PASSWORD"):
         check(var not in ha_text, f"docker-compose.ha.yml must not redefine {var} (inherits from the base file)")
+    session_vars_reach_every_stack()
     if FAILS:
         print(f"[FAIL] compose prod env: {len(FAILS)} problem(s)")
         for f in FAILS[:20]:

@@ -17,7 +17,8 @@ alone changes nothing there; this tool changes them in the service first, then i
   GF_SECURITY_ADMIN_PASSWORD       Grafana admin           Grafana HTTP API (only if Grafana runs)
 
 Others live only in the environment and take effect when the containers are recreated:
-REDIS_PASSWORD and OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD (when the file has it) by default;
+REDIS_PASSWORD, OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD and FENGARDE_SESSION_SECRET (when the file has them) by
+default (a new session secret ends every console login);
 FENGARDE_API_KEY and FENGARDE_INGEST_TOKEN only with --only, because callers outside the stack
 (shippers, scripts) hold them and must be updated too. FENGARDE_SENDER_AUTH_KEY also only with --only:
 there is no old-and-new key window, so events ws1 signed with the old key and still queued on the bus
@@ -124,7 +125,7 @@ OS_USERS = {
     "OPENSEARCH_INDEXER_PASSWORD": "fengarde_indexer",
 }
 GRAFANA = "GF_SECURITY_ADMIN_PASSWORD"
-ENV_ONLY_DEFAULT = ("REDIS_PASSWORD", "OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD")
+ENV_ONLY_DEFAULT = ("REDIS_PASSWORD", "OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD", "FENGARDE_SESSION_SECRET")
 OPT_IN = ("FENGARDE_API_KEY", "FENGARDE_INGEST_TOKEN", "FENGARDE_SENDER_AUTH_KEY")
 REFUSED = {
     "FENGARDE_API_KEY_PEPPER": "stored WS-6 key hashes depend on it; a new pepper invalidates every key",

@@ -151,7 +151,18 @@ with actual per-user identity and roles:
   backend does not need it. Generate a high-entropy value and keep it
   identical across every replica sharing the Redis session store — a
   mismatched secret across replicas makes every replica reject every other
-  replica's sessions as forged.
+  replica's sessions as forged. Whoever holds it can make a valid session for
+  any user: only WS-3 and WS-6 get it, and it must be a value of its own.
+- **One login for WS-3 and WS-6** (`FENGARDE_SESSION_BACKEND=redis`,
+  `services/ws6-inventory/session_access.py`) — the inventory API then takes the
+  console's session cookie next to its API keys and applies the user's role and
+  customer: every role reads the devices of its own customer, only `admin`
+  writes (with the CSRF token) or reaches another customer. A logout, a disabled
+  account or a new role ends the session in both. If Redis does not answer,
+  requests by session are refused (503), never let through. Limit: WS-6 has no
+  user store, so an account changed directly in the RBAC file, not through
+  WS-3, keeps its session in WS-6 until it expires (8 h) or the user's next
+  request to WS-3. Setup: `docs/guides/secure-defaults.md`.
 - **MFA/TOTP** (`services/shared/mfa.py`, opt-in per user) — stdlib-only
   RFC 6238. `POST /auth/mfa/enable` provisions a secret (pending), `POST
   /auth/mfa/verify` confirms a code to activate it; once active, `/auth/login`
@@ -208,8 +219,9 @@ boundary only), session sharing between replicas by default (sessions live in
 the WS-3 process; several replicas need `FENGARDE_SESSION_BACKEND=redis` and
 `FENGARDE_SESSION_SECRET`, above; CI tests that session store against a real
 Redis, `services/shared/test_sessions.py`), or
-coverage of the WS-6 inventory API (RBAC is wired into WS-3's triage/report
-routes only this pass — WS-6 stays `FENGARDE_API_KEY`-only). If you need
+coverage of the WS-6 inventory API by default (WS-6 takes keys only, until
+`FENGARDE_SESSION_BACKEND=redis` makes it read the same login sessions, above).
+If you need
 TLS or don't yet need real per-user accounts, `FENGARDE_API_KEY` behind a
 reverse proxy/VPN you control remains the right minimum for a trusted LAN.
 
@@ -778,7 +790,7 @@ Read the limits before exposing port 8080:
   anonymous; 403 for any other role. With RBAC on and the key unset an anonymous
   caller gets 401 (same fail-closed rule as `GET /auth/check`, fixed in review
   of PR #165). `GET /auth/check` (any valid credential) still exists and only
-  `/api/inventory/` uses it (see below; session-gated, not tenant-scoped).
+  `/api/inventory/` uses it (see below).
 - **RBAC off.** With RBAC off and no key (zero-config demo) the new routes are
   open and unscoped, as before; with RBAC off and a key set they need the key.
 - **What still holds.** OpenSearch itself has no authentication
@@ -798,6 +810,9 @@ Read the limits before exposing port 8080:
   gate). ws6 IS tenant-aware, but it scopes by the key it receives, so every
   session reads what that one key sees: the route is session-gated, NOT
   tenant-scoped. The key stays inside nginx and is never sent to the browser.
+  **With `FENGARDE_SESSION_BACKEND=redis`** (hardened profile, required by
+  `FENGARDE_PROFILE=prod`) nginx sends no key of its own, ws6 judges the session
+  cookie, and the route IS scoped to the user's customer.
 - **Legacy `ai-*` documents (WP-6.2 upgrade note).** AI-triage documents
   (`alert_id` prefix `ai-`) written before the ws5 tenant fix carry no
   `tenant_id`, so every scoped read treats them as tenant `default`: a `default`

@@ -68,6 +68,7 @@ DEFAULT_PASSWORDS = frozenset({
 # Documented minimums (docs/guides/secure-defaults.md states the same numbers).
 API_KEY_MIN = 24
 REDIS_PASSWORD_MIN = 16
+SESSION_SECRET_MIN = 32
 # Exact documented profile values (case-insensitive); unset/empty is the demo too.
 KNOWN_PROFILES = ("prod", "dev", "demo")
 
@@ -144,6 +145,24 @@ def _redis_problems() -> list[str]:
     return problems
 
 
+def _session_problems() -> list[str]:
+    """Obligations of the shared session store, for a service that has it switched on. Constant messages."""
+    if os.getenv("FENGARDE_SESSION_BACKEND", "").strip().lower() != "redis":
+        return []
+    secret = os.getenv("FENGARDE_SESSION_SECRET", "")
+    if not secret:
+        return ["FENGARDE_SESSION_SECRET is not set (it signs the login sessions in Redis; "
+                "WS-3 and WS-6 need the same value)"]
+    problems: list[str] = []
+    if len(secret) < SESSION_SECRET_MIN:
+        problems.append(f"FENGARDE_SESSION_SECRET is shorter than the {SESSION_SECRET_MIN}-character minimum")
+    # Every service on the bus holds the Redis password; as the signing key it would let each of them write a login.
+    if any(other and hmac.compare_digest(secret.encode(), other.encode())
+           for other in (os.getenv("REDIS_PASSWORD", ""), os.getenv("FENGARDE_API_KEY", ""))):
+        problems.append("FENGARDE_SESSION_SECRET repeats REDIS_PASSWORD or FENGARDE_API_KEY; it must be a value of its own")
+    return problems
+
+
 def _is_windows() -> bool:
     return os.name == "nt"
 
@@ -185,7 +204,7 @@ def prod_problems(rbac: bool = True) -> list[str]:
     credential) for services with their own auth store (ws6 keystore).
     """
     problems = _rbac_problems() if rbac else []
-    return problems + _redis_problems()
+    return problems + _redis_problems() + _session_problems()
 
 
 def prod_or_die(service: str, rbac: bool = True, extra: tuple = ()) -> None:

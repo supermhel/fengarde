@@ -49,3 +49,27 @@ class FakeSessionRedis:
             return 0
         row.update({"mfa": "1", "sig": new_sig})
         return 1
+
+    # -- being the `redis` module: what RedisSessionStore.__init__ needs --
+    down = False        # True = every command fails, like a Redis that is away
+
+    def ping(self):
+        return True
+
+    def __getattribute__(self, name):
+        if name in ("hset", "hgetall", "hget", "delete", "expire", "scan_iter", "eval", "ping", "execute") \
+                and object.__getattribute__(self, "down"):
+            raise ConnectionError("Error 111 connecting to redis:6379. Connection refused.")
+        return object.__getattribute__(self, name)
+
+
+def install_fake_redis(server: FakeSessionRedis | None = None) -> FakeSessionRedis:
+    """Make `import redis` give a module whose every client is `server`: two stores built by
+    make_session_store() then share one Redis, like WS-3 and WS-6 do."""
+    import sys
+    import types
+    fake = server or FakeSessionRedis()
+    module = types.ModuleType("redis")
+    module.Redis = types.SimpleNamespace(from_url=lambda url, **kw: fake)  # type: ignore[attr-defined]
+    sys.modules["redis"] = module
+    return fake
