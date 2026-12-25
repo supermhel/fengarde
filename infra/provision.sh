@@ -9,8 +9,32 @@
 # the `provision` compose service intentionally stays a minimal curl-only
 # image (curlimages/curl) with no Python, so it can't invoke that tool
 # directly; this script is still what `docker compose up` runs automatically.
+#
+# ws3-indexer starts only after this job has succeeded (`depends_on` in the compose files): an index
+# that exists before its template keeps wrong field types, and evidence exports fail for that day. So
+# this script must not wait forever (every curl call has a --max-time), must not give up at the first
+# hiccup of a cluster that has only just started, and must say what a failure means.
 set -eu
 OS="${OPENSEARCH_URL:-http://opensearch:9200}"
+WAIT_S="${PROVISION_WAIT_S:-300}"   # seconds to wait for OpenSearch to answer
+TRIES=5                             # attempts for each policy and template, 3 s apart
+
+fail() {
+  echo "provision: FAILED: $1" >&2
+  echo "provision: ws3-indexer starts only after this job has succeeded. Unless it is already running, no event" >&2
+  echo "provision: or alert is stored; they wait on the bus. Fix the cause, then run the same 'up -d' again." >&2
+  exit 1
+}
+
+# retry <what> <command...>: run the command until it succeeds; after TRIES attempts fail with its last output.
+retry() {
+  what="$1"; shift; n=1
+  until out=$("$@" 2>&1); do
+    [ "$n" -lt "$TRIES" ] || fail "$what: $(printf '%s' "$out" | head -c 2000)"
+    n=$((n + 1))
+    sleep 3
+  done
+}
 
 # S3 hardened profile: with the OpenSearch security plugin on, every call carries the admin
 # credential. It goes through a curl config file (mode 600, removed on exit) so the password is
@@ -29,8 +53,7 @@ if [ -n "${OPENSEARCH_USERNAME:-}" ] || [ -n "${OPENSEARCH_CA_FILE:-}" ]; then
   fi
   if [ -n "${OPENSEARCH_CA_FILE:-}" ]; then
     if [ ! -s "$OPENSEARCH_CA_FILE" ]; then
-      echo "provision: OPENSEARCH_CA_FILE $OPENSEARCH_CA_FILE is missing or empty" >&2
-      exit 1
+      fail "OPENSEARCH_CA_FILE $OPENSEARCH_CA_FILE is missing or empty"
     fi
     printf 'cacert = "%s"\n' "$OPENSEARCH_CA_FILE" >> "$CFG"
   fi
@@ -38,7 +61,11 @@ if [ -n "${OPENSEARCH_USERNAME:-}" ] || [ -n "${OPENSEARCH_CA_FILE:-}" ]; then
 fi
 
 echo "Waiting for OpenSearch at $OS ..."
-until curl $AUTH -sf "$OS/_cluster/health" >/dev/null; do sleep 2; done
+start=$(date +%s)
+until out=$(curl $AUTH -sSf --max-time 10 -o /dev/null "$OS/_cluster/health" 2>&1); do
+  [ $(($(date +%s) - start)) -lt "$WAIT_S" ] || fail "no answer from OpenSearch at $OS within $WAIT_S s: $out"
+  sleep 2
+done
 
 echo "Installing ISM retention policies ..."
 # Real ISM (Index State Management) policies in OpenSearch's own schema
@@ -49,25 +76,21 @@ echo "Installing ISM retention policies ..."
 # Idempotent: create-PUT first; if the policy already exists, re-PUT with
 # the stored _seq_no/_primary_term (ISM's required update handshake). The
 # seq/primary parse uses sed because the provision container is curl-only.
+install_policy() {
+  first=$(curl $AUTH -sS --max-time 60 --fail-with-body -X PUT "$OS/_plugins/_ism/policies/$1" \
+    -H 'Content-Type: application/json' \
+    --data-binary "@/mappings/ism-$1.json" 2>&1) && return 0
+  meta=$(curl $AUTH -sf --max-time 60 "$OS/_plugins/_ism/policies/$1") || { echo "$first"; return 1; }
+  seq=$(printf '%s' "$meta" | sed -n 's/.*"_seq_no":\([0-9][0-9]*\).*/\1/p')
+  prim=$(printf '%s' "$meta" | sed -n 's/.*"_primary_term":\([0-9][0-9]*\).*/\1/p')
+  [ -n "$seq" ] && [ -n "$prim" ] || { echo "no _seq_no/_primary_term in: $meta"; return 1; }
+  curl $AUTH -sS --max-time 60 --fail-with-body -X PUT "$OS/_plugins/_ism/policies/$1?if_seq_no=$seq&if_primary_term=$prim" \
+    -H 'Content-Type: application/json' \
+    --data-binary "@/mappings/ism-$1.json"
+}
 for pol in events-common-90d events-90d events-400d-pci alerts-365d reports-365d incidents-365d incident-graphs-365d entities-365d seal-400d; do
-  if curl $AUTH -sf -X PUT "$OS/_plugins/_ism/policies/$pol" \
-       -H 'Content-Type: application/json' \
-       --data-binary "@/mappings/ism-$pol.json" >/dev/null 2>&1; then
-    echo " - policy $pol installed"
-  else
-    meta=$(curl $AUTH -sf "$OS/_plugins/_ism/policies/$pol" || true)
-    seq=$(printf '%s' "$meta" | sed -n 's/.*"_seq_no":\([0-9][0-9]*\).*/\1/p')
-    prim=$(printf '%s' "$meta" | sed -n 's/.*"_primary_term":\([0-9][0-9]*\).*/\1/p')
-    if [ -n "$seq" ] && [ -n "$prim" ] && \
-       curl $AUTH -sf -X PUT "$OS/_plugins/_ism/policies/$pol?if_seq_no=$seq&if_primary_term=$prim" \
-         -H 'Content-Type: application/json' \
-         --data-binary "@/mappings/ism-$pol.json" >/dev/null 2>&1; then
-      echo " - policy $pol updated (already existed)"
-    else
-      echo " - policy $pol FAILED to install/update" >&2
-      exit 1
-    fi
-  fi
+  retry "policy $pol" install_policy "$pol"
+  echo " - policy $pol installed"
 done
 
 echo "Installing index templates ..."
@@ -79,19 +102,16 @@ echo "Installing index templates ..."
 # Fail loudly instead: curl's exit status catches transport + HTTP >=400
 # (-f), and the response BODY is additionally grepped for OpenSearch's
 # "acknowledged":true so a 200-with-error-body can't slip through as success.
-for tmpl in events-common events-bank events-dc assets alerts reports incidents entities incident-graphs seal-checkpoints seal-receipts; do
-  echo " - template $tmpl"
-  body=$(curl $AUTH -fsS -X PUT "$OS/_index_template/$tmpl" \
+install_template() {
+  body=$(curl $AUTH -sS --max-time 60 --fail-with-body -X PUT "$OS/_index_template/$1" \
     -H 'Content-Type: application/json' \
-    --data-binary "@/mappings/$tmpl.json") || {
-      echo "   FAILED: template $tmpl rejected by OpenSearch at $OS (curl exit $?)" >&2
-      exit 1
-  }
-  if ! printf '%s' "$body" | grep -q '"acknowledged"[[:space:]]*:[[:space:]]*true'; then
-    echo "   FAILED: OpenSearch did not acknowledge template $tmpl: $(printf '%s' "$body" | head -c 500)" >&2
-    exit 1
-  fi
-  echo "   ok"
+    --data-binary "@/mappings/$1.json") || { echo "rejected by OpenSearch at $OS: $body"; return 1; }
+  printf '%s' "$body" | grep -q '"acknowledged"[[:space:]]*:[[:space:]]*true' ||
+    { echo "not acknowledged by OpenSearch: $body"; return 1; }
+}
+for tmpl in events-common events-bank events-dc assets alerts reports incidents entities incident-graphs seal-checkpoints seal-receipts; do
+  retry "template $tmpl" install_template "$tmpl"
+  echo " - template $tmpl ok"
 done
 
 echo "Provisioning complete."

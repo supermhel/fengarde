@@ -37,6 +37,7 @@ echo "== Phase 0: contract validator =="; LAST_HEADER="== Phase 0: contract vali
 $PY tools/validate_contract.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_validate_contract.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_homelab_compose.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_indexer_waits_for_setup.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== S6: OCSF profile (metadata.version 1.10.0, declared class/activity pairs, deviations recomputed from captions, doc wording) =="; LAST_HEADER="== S6: OCSF profile =="
 $PY tools/test_ocsf_profile.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

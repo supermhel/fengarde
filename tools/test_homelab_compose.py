@@ -76,9 +76,8 @@ for b in branches:
         check(flag in b, f"redis override dropped base flag {flag}")
 check(sum("--requirepass" in b for b in branches) == 1, "exactly the auth branch must carry --requirepass")
 
-# 3. ISM policies attach at index creation: ws3-indexer (the only index creator) waits for the one-shot provision.
-check(hs["ws3-indexer"]["depends_on"]["provision"]["condition"] == "service_completed_successfully",
-      "ws3-indexer must wait for provision to complete")
+# 3. ISM policies attach at index creation: ws3-indexer (the only index creator) waits for the one-shot provision. The
+#    base file says so; tools/test_indexer_waits_for_setup.py checks it in the merged homelab stack.
 check(str(bs["provision"].get("restart")) == "no", "provision must be one-shot (restart: no) or the dependency never resolves")
 
 # 4. Every published port in the override is loopback by default.

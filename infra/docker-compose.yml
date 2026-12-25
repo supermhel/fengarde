@@ -92,6 +92,9 @@ services:
     volumes:
       - ../contracts/opensearch-mappings:/mappings:ro
       - ./provision.sh:/provision.sh:ro
+    environment:
+      # Seconds the job waits for OpenSearch to answer before it fails (docs/guides/ops-lifecycle.md).
+      PROVISION_WAIT_S: "${PROVISION_WAIT_S:-300}"
     entrypoint: ["sh", "/provision.sh"]
     restart: "no"
 
@@ -294,6 +297,12 @@ services:
       redis: { condition: service_healthy }
       opensearch: { condition: service_healthy }
       ws3-indexer-init: { condition: service_completed_successfully }
+      # Index templates and retention policies apply only to an index created after them, and ws3 is
+      # the only service that creates indexes. Starting beside `provision` it won that race on a fast
+      # machine: seal-receipts-* got `text` ids and every evidence export of that day answered 409.
+      # If provision fails, ws3 is not started and `docker compose logs provision` says why
+      # (docs/guides/ops-lifecycle.md). Gate: tools/test_indexer_waits_for_setup.py.
+      provision: { condition: service_completed_successfully }
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8003/health', timeout=3)"]
       interval: 20s

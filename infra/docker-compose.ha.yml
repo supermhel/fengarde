@@ -396,6 +396,7 @@ services:
     restart: "no"
     environment:
       - OPENSEARCH_URL=http://opensearch-1:9200
+      - PROVISION_WAIT_S=${PROVISION_WAIT_S:-300}
     depends_on:
       opensearch-1: {condition: service_healthy}
 
@@ -487,7 +488,8 @@ services:
     # ws3-indexer-init re-listed here: the base file's depends_on (which includes
     # it for the audit/RBAC-volume chown ordering) is fully replaced by !override
     # under the HA profile, so without this the volume might mount root:root with
-    # no prior chown. Same convention as ws1-spool-init above.
+    # no prior chown. Same convention as ws1-spool-init above. The base file's wait
+    # for `provision` is replaced too: here `provision-ha` installs the templates.
     depends_on: !override
       redis-1: {condition: service_healthy}
       redis-sentinel-1: {condition: service_healthy}
@@ -495,6 +497,7 @@ services:
       opensearch-2: {condition: service_healthy}
       opensearch-3: {condition: service_healthy}
       ws3-indexer-init: {condition: service_completed_successfully}
+      provision-ha: {condition: service_completed_successfully}
     networks: [default, ha]
 
   ws4-detection:
