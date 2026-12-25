@@ -40,12 +40,17 @@ NO_TIME = 0
 def receipt_ms(meta) -> int:
     """``meta.received_at`` (stamped by WS-1) in epoch ms: the event time of a record whose own time is absent or
     unreadable. ``NO_TIME`` when it is absent or no date after 1970, never the current time (module docstring)."""
-    received = to_epoch_ms(meta.get("received_at")) if isinstance(meta, dict) else None
-    return received if received is not None and 0 < received <= _LAST_DATE_MS else NO_TIME
+    return (to_epoch_ms(meta.get("received_at")) if isinstance(meta, dict) else None) or NO_TIME
 
 
 def to_epoch_ms(value) -> Optional[int]:
-    """Best-effort convert a record time field to epoch milliseconds, or None."""
+    """Best-effort convert a record time field to epoch milliseconds, or None: also for a date up to 1970 (the year 1
+    of an unset clock) or after the year 9999, which no log record can have."""
+    ms = _convert(value)
+    return ms if ms is not None and 0 < ms <= _LAST_DATE_MS else None
+
+
+def _convert(value) -> Optional[int]:
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
@@ -78,7 +83,7 @@ def _iso_to_epoch_ms(s: str) -> Optional[int]:
     except ValueError:
         # Some sources emit a bare epoch as a string ("1751500000000").
         try:
-            return to_epoch_ms(float(s))
+            return _convert(float(s))
         except (ValueError, TypeError):
             return None
     if dt.tzinfo is None:

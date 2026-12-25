@@ -93,7 +93,7 @@ def variants(raw):
             yield DATE_5424.sub(iso, DATE_3164.sub(old, raw))
         return
     for path in leaf_paths(raw):
-        for value in ("2026-02-30T12:00:00Z", "no date"):
+        for value in ("2026-02-30T12:00:00Z", "0001-01-01T00:00:00Z", "no date"):
             changed = copy.deepcopy(raw)
             set_path(changed, path, value)
             yield changed
@@ -120,7 +120,7 @@ class TestNoClock(unittest.TestCase):
         events = refused = 0
         for source_type, sample in samples():
             for raw in variants(sample):
-                for meta in ({"received_at": RECEIVED}, {"received_at": "soon"}, {}):
+                for meta in ({"received_at": RECEIVED}, {"received_at": "soon"}, {"received_at": "0001-01-01T00:00:00Z"}, {}):
                     payload = {"raw": raw, "meta": {**meta, "ingest_id": "i-1", "trace_id": "t-1"}}
                     if source_type is not None:
                         payload["source_type"] = source_type
@@ -130,7 +130,8 @@ class TestNoClock(unittest.TestCase):
                         self.assertNotEqual(errors, NO_TIME, payload)
                     if event is not None:
                         events += 1
-                        self.assertNotEqual(event["time"], 0, payload)
+                        self.assertGreater(event["time"], 0, payload)
+                        self.assertGreater(event["siem"].get("received_ms", 1), 0, payload)
                     elif errors == NO_TIME:
                         refused += 1
         self.assertGreater(events, 1000)
