@@ -164,3 +164,7 @@ record through today's parsers and rules. After the freeze no case, label, reaso
      only, service accounts more often in false alarms (7 against 4).
    - The price: a title of an earlier alert alone can no longer help. `context` can only help through the counted values
      and through what an earlier alert means together with the event.
+   - **Result, measured once on commit `f1daddb9`: no limit is broken.** Highest: 74 of 120 cases and 22 of 60 pairs (the
+     two-question tree). The counter that broke the limit before gets 59 and 7. Read the low rows with care: in a set
+     balanced this exactly, leaving a pair or rule out tips a counter towards the wrong side, so it can fall below a
+     coin. The counters trained on the development pairs do not have this effect; they get 65 to 67 cases.

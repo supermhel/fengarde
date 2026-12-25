@@ -1,7 +1,8 @@
 # Window set: does more context in `ai.requests` help the model?
 
-**Status, 2026-12-24: draft, not frozen, stopped before any model.** A baseline without AI broke its limit, so by the
-protocol the set is too easy as it stands. No model has seen a case. Nothing here supports a claim.
+**Status, 2026-12-25: draft, not frozen, waiting for an outside review.** The first version was too easy for word
+counting (85 of 120 cases); after the one rewrite the owner allowed, every baseline is within its limit. No model has
+seen a case. Nothing here supports a claim.
 
 | File | What it is |
 |---|---|
