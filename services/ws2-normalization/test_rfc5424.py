@@ -197,13 +197,12 @@ class TestParsers(unittest.TestCase):
             return ev["activity_id"], ev["actor"]["user"]["name"], ev["src_endpoint"]["ip"]
 
         for when, pri, host, (tag, body), app in itertools.product(
-                times, ("<38>", ""), ("web01 ", ""), tags.items(), ("sshd", "cron", "-")):
+                times, ("<38>", ""), ("web01 ", ""), tags.items(), ("sshd", "fluent-bit", "cron", "-")):
             raw = line(f"{pri}{when} {host}{tag} {body}", app=app)
             want = (4, "admin", "203.0.113.5")
             self.assertEqual(read(raw, "linux_ssh"), want, raw)
-            # from the plain syslog listeners: as before, only APP sshd or one of the two sniffed tags
-            if app == "sshd" or "sshd[" in raw or "pam_unix(sshd:" in raw:
-                self.assertEqual(read(raw, "generic_syslog"), want, raw)
+            # from the plain syslog listeners the same, unless APP names another program
+            self.assertEqual(read(raw, "generic_syslog"), None if app == "cron" else want, raw)
 
     def test_a_header_without_a_tag_is_not_skipped(self):
         for head in ("Dec 23 10:00:00 web01 ", "<38>Dec 23 10:00:00 ", "2026-12-23T10:00:00Z web01 ",

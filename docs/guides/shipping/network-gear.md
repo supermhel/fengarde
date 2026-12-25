@@ -87,14 +87,27 @@ with documentation-range IPs and invented values; the sshd line is modelled on t
 ## One port per product (declared source type)
 
 The main ports label every line `generic_syslog` and WS-2 picks the parser from the line's content. That works when a
-line carries a product marker (`sshd[`, `%ASA-`, `CEF:`, dnsmasq `query[`). When it does not, or when you want the
-product fixed by configuration rather than guessed, give that product a port of its own and declare what arrives there:
+line carries a product marker (`sshd[`, `%ASA-`, `CEF:`, dnsmasq `query[`) where the writing program puts it: at the
+start of the line, or right after the syslog header, a relay's header or a log forwarder's tag. A marker further on in
+the message does not count. A `CEF:` record is the exception: it is read whenever it is the whole message, whichever
+program's tag stands in front of it, because forwarders send CEF that way. When a line has none, when WS-2 does not know
+the form of its header (list below), or when you want the product fixed by configuration rather than guessed, give that
+product a port of its own and declare what arrives there:
 
 ```sh
 # ws1 environment: every line on 5516/udp is cisco_asa, every frame on 5517/tcp is linux_ssh
 SYSLOG_EXTRA_LISTENERS=5516/udp=cisco_asa,5517/tcp=linux_ssh
 ```
 
+- **Header forms that are not read on the main ports.** Declare the port for these: a date with slashes or dots
+  (`2026/12/24`), a full month name in English (`December`) or one in a language other than English, German, French,
+  Spanish, Italian, Portuguese, Dutch, Polish, Swedish and Danish, kernel uptime (`[   12.3]`), a file path in front of
+  the line, a host named like a log level (`info`, `error`) and, in a line without a timestamp, a host name that is one
+  plain word (`gateway`; `gw1`, `gw-1` and `gw.example.net` are read). Behind a relay's or forwarder's own header, only
+  English and German month names are read, without a German weekday and without the year in front.
+- **Lines that name no program.** A message without a program tag cannot be told from a header: in `user1 sshd[7]: ...`
+  the first word is read as the host, and after a timestamp any first word is. If an application sends such lines and
+  its text can hold what others typed, give it a port of its own, or let its sender add a tag.
 - **By port, not by sender address.** Behind a relay (this page's rsyslog/syslog-ng relays, a NAT, a published Docker
   port) every line arrives from the relay's address, so the port is the only thing that still says which product sent
   it. On the relay, route each appliance to its own FENGARDE port, for example in rsyslog:
@@ -165,8 +178,11 @@ one of the rsyslog / syslog-ng relays above. Keep two things intact on the way:
 
 ws1 labels every syslog line `generic_syslog`; WS-2 then routes a Siemens line to the parser
 `services/ws2-normalization/parsers/siemens_netsyslog.py` by its content. The SCALANCE firewall record, the RUGGEDCOM
-`login failed,` record and its session line have shapes no other source writes, so a full parse is enough. A plain
-SCALANCE sentence such as `Console: User <u> logged in.` is claimed only if all three hold: the parser fully parses
+`login failed,` record and its session line have shapes no other source writes, but the line must also come from the
+device itself: a SCALANCE line names no program, and a RUGGEDCOM line names none, `confd` or `rmfmgr`, on facility
+auth, authpriv or daemon. (The two names are those of this repository's synthetic lines; if your device writes
+another one, declare the port as `siemens_netsyslog`.) A plain SCALANCE sentence such as `Console: User <u> logged in.`
+is claimed only if all four hold: the line names no program, the parser fully parses
 it, its PRI facility is local0, and its interface word is one the documented templates use (Console, WBM, UDP, TCP,
 Telnet, SSH, PNIO, PB, OPC). Anything else stays a generic event. The parser reads the event messages listed in
 Siemens Industry Online Support doc 109805218 ("Syslog Security Events - SCALANCE & RUGGEDCOM Network components",
