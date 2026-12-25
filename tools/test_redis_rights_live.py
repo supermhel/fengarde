@@ -340,6 +340,7 @@ def a_stream_at_its_last_id(port: int, env: dict[str, str]) -> None:
         admin.delete(stream)
     list(ws8.consume("alerts", group="cg-correlate", block_ms=1)), list(ws9.consume("alerts", group="cg-entity", block_ms=1))
     ws4.produce("alerts", "k", {"n": 1})
+    unread = ws8.pending_count("alerts", "cg-correlate")
     early = [m.payload["n"] for m in ws8.consume("alerts", group="cg-correlate", block_ms=1)]
     top = "18446744073709551615"
     ws5.r.xadd("alerts", {"key": "k", "payload": '{"n": 2}'}, id=f"{top}-0")            # one after which others still fit
@@ -352,15 +353,25 @@ def a_stream_at_its_last_id(port: int, env: dict[str, str]) -> None:
     except redis.exceptions.RedisError as exc:
         waits = as_unavailable(exc)
         check(waits is not None and waits.everything, f"a stream at its last id must make messages wait: {exc!r}")
-    said = admin.eval(redis_admin.REPAIR_LUA, 1, "alerts")
+    said = admin.eval(redis_admin.REPAIR_LUA, 2, "alerts", redis_admin.REPAIR_COPY)
     check(str(said).startswith("repaired: 3 entries"), f"repair said {said!r}")
     ws4.produce("alerts", "k", {"n": 5})
+    check(ws8.pending_count("alerts", "cg-correlate") == unread + 1, "what a group has read and not acknowledged was lost")
     late8 = [m.payload["n"] for m in ws8.consume("alerts", group="cg-correlate", block_ms=1)]
     all9 = [m.payload["n"] for m in ws9.consume("alerts", group="cg-entity", block_ms=1)]
     check(set(early + late8) == {1, 2, 3, 4, 5} and early == [1, 2, 3, 4] and late8 == [2, 3, 4, 5],
           f"the group that had read the highest id got {early}, then {late8}")
     check(all9 == [1, 2, 3, 4, 5], f"the group that had read nothing got {all9}")
-    check(str(admin.eval(redis_admin.REPAIR_LUA, 1, "alerts")).startswith("nothing to repair"), "a second repair changes something")
+    again = str(admin.eval(redis_admin.REPAIR_LUA, 2, "alerts", redis_admin.REPAIR_COPY))
+    check(again.startswith("nothing to repair"), "a second repair changes something")
+    check(not admin.exists(redis_admin.REPAIR_COPY), "the repair leaves its copy behind")
+    # an empty stream, and one whose blocking entry somebody has already deleted by hand
+    admin.delete("alerts")
+    admin.xadd("alerts", {"payload": "{}"}, id=f"{top}-{top}")
+    admin.xdel("alerts", f"{top}-{top}")
+    emptied = str(admin.eval(redis_admin.REPAIR_LUA, 2, "alerts", redis_admin.REPAIR_COPY))
+    check(emptied.startswith("repaired: 0 entries"), f"a stream without the entry: {emptied}")
+    ws4.produce("alerts", "k", {"n": 6})
 
 
 def no_endless_script(port: int, env: dict[str, str]) -> None:

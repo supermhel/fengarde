@@ -533,7 +533,8 @@ def test_redis_failures_inside_a_handler():
         got = as_unavailable(exc)
         check(got is not None and got.everything is want, f"{exc!r}: {got!r}")
         check(got is not None and "10.0.0.5" not in got.what, f"the reason names an address: {got}")
-    for own in (e.ResponseError("WRONGTYPE"), e.ResponseError("BUSYGROUP Consumer Group name already exists"), e.DataError("x"), ValueError("x"),
+    for own in (e.ResponseError("WRONGTYPE"), e.ResponseError("BUSYGROUP Consumer Group name already exists"), e.DataError("x"),
+                ValueError("x"),
                 ConnectionError("x"), RuntimeError()):
         check(as_unavailable(own) is None, f"{own!r} is not known to be a dependency's failure")
 

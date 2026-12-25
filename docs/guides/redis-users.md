@@ -164,8 +164,10 @@ docker exec siem-bus sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user adm
 python tools/redis_admin.py repair-stream siem-bus alerts        # HA: the node that is master, for example siem-bus-ha-1
 ```
 
-The command gives such entries a new id and sets the stream and the consumer groups that had read them back. No entry is
-deleted or skipped; a group that had read them gets them a second time. The stream may also be a `.deadletter` one.
+The command copies the stream in one step, gives such entries a new id, and puts the copy in place of the old stream; if
+Redis refuses any part, nothing has changed. No entry is deleted or skipped; a group that had read one of these entries gets
+it a second time. The stream may also be a `.deadletter` one. Redis stands still while it copies, and needs the memory for
+the copy. Do not delete the entry with `XDEL` and use `XSETID`: Redis 7.4 refuses that.
 
 ### Redis answers BUSY
 

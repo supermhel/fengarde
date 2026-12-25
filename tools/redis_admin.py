@@ -19,36 +19,73 @@ import sys
 from typing import Any
 
 NODES = ("siem-bus-ha-1", "siem-bus-ha-2", "siem-bus-ha-3", "siem-bus")
-# In one step: take the entries with the highest possible time out, set the stream back to its last ordinary id, and add
-# them again behind it (one of them blocked the stream; the others may be real messages that came after a similar one).
-# A group that has read one of them would never be given a new entry again, so it is set back too. It had read every
-# ordinary entry before, and gets the ones added again a second time, which every service copes with.
+# In one step, copy the stream without its highest ids and put the copy in its place. Redis (7.4) never lets a stream go
+# below an id it once held and deleted, so the stream itself cannot be set back. Until the last line the old one is not
+# touched: whatever goes wrong before, nothing has changed.
+# - Ordinary entries keep their ids; each group keeps its place and what it has read and not acknowledged.
+# - Entries with the highest possible time get a new id: one of them blocked the stream, the others may be real messages
+#   that came after a similar one. A group that had read one had read every ordinary entry before. It is set back, and
+#   gets those entries a second time, which every service copes with.
 REPAIR_LUA = """
 local TOP = '18446744073709551615'
-local high = redis.call('XRANGE', KEYS[1], TOP .. '-0', '+')
-local info = redis.call('XINFO', 'STREAM', KEYS[1])
-local last
-for i = 1, #info, 2 do if info[i] == 'last-generated-id' then last = info[i + 1] end end
-if string.sub(last, 1, #TOP) ~= TOP then return 'nothing to repair: the last id of the stream is ' .. last end
-for _, e in ipairs(high) do redis.call('XDEL', KEYS[1], e[1]) end
-local rest = redis.call('XREVRANGE', KEYS[1], '+', '-', 'COUNT', 1)
-local now = redis.call('TIME')
-local base = rest[1] and rest[1][1] or string.format('%d%03d-0', now[1], math.floor(now[2] / 1000))
-redis.call('XSETID', KEYS[1], base)
-for _, e in ipairs(high) do redis.call('XADD', KEYS[1], '*', unpack(e[2])) end
-local groups = 0
-for _, g in ipairs(redis.call('XINFO', 'GROUPS', KEYS[1])) do
-  local name, seen
-  for i = 1, #g, 2 do
-    if g[i] == 'name' then name = g[i + 1] elseif g[i] == 'last-delivered-id' then seen = g[i + 1] end
+local key, copy, call = KEYS[1], KEYS[2], redis.call
+local function field(list, name)
+  for i = 1, #list, 2 do if list[i] == name then return list[i + 1] end end
+end
+local function high(id) return string.sub(id, 1, #TOP) == TOP end
+local function later(a, b)      -- of two ordinary ids
+  local am, as = string.match(a, '(%d+)-(%d+)')
+  local bm, bs = string.match(b, '(%d+)-(%d+)')
+  if tonumber(am) ~= tonumber(bm) then return tonumber(am) > tonumber(bm) and a or b end
+  return tonumber(as) > tonumber(bs) and a or b
+end
+local last = field(call('XINFO', 'STREAM', key), 'last-generated-id')
+if not high(last) then return 'nothing to repair: the last id of the stream is ' .. last end
+if call('EXISTS', copy) == 1 then call('DEL', copy) end     -- only then: after any write a full Redis no longer says no
+call('XGROUP', 'CREATE', copy, 'x', '0', 'MKSTREAM')
+call('XGROUP', 'DESTROY', copy, 'x')
+local floor, from, moved = '0-0', '-', {}
+while true do
+  local page = call('XRANGE', key, from, '+', 'COUNT', 500)
+  for _, e in ipairs(page) do
+    if high(e[1]) then
+      moved[#moved + 1] = e[2]
+    else
+      call('XADD', copy, e[1], unpack(e[2]))
+      floor = e[1]
+    end
   end
-  if string.sub(seen, 1, #TOP) == TOP then
-    redis.call('XGROUP', 'SETID', KEYS[1], name, base)
-    groups = groups + 1
+  if #page < 500 then break end
+  from = '(' .. page[#page][1]
+end
+local groups = call('XINFO', 'GROUPS', key)
+for _, g in ipairs(groups) do
+  local seen = field(g, 'last-delivered-id')
+  if not high(seen) then floor = later(seen, floor) end
+end
+if floor ~= '0-0' then call('XSETID', copy, floor) end
+for _, fields in ipairs(moved) do call('XADD', copy, '*', unpack(fields)) end
+local back = 0
+for _, g in ipairs(groups) do
+  local name, seen = field(g, 'name'), field(g, 'last-delivered-id')
+  if high(seen) then seen, back = floor, back + 1 end
+  call('XGROUP', 'CREATE', copy, name, seen)
+  from = '-'
+  while true do
+    local page = call('XPENDING', key, name, from, '+', 500)
+    for _, p in ipairs(page) do
+      if not high(p[1]) then
+        call('XCLAIM', copy, name, p[2], 0, p[1], 'IDLE', p[3], 'RETRYCOUNT', p[4], 'FORCE', 'JUSTID')
+      end
+    end
+    if #page < 500 then break end
+    from = '(' .. page[#page][1]
   end
 end
-return 'repaired: ' .. #high .. ' entries got a new id, ' .. groups .. ' group(s) set back to ' .. base
+call('RENAME', copy, key)
+return 'repaired: ' .. #moved .. ' entries got a new id, ' .. back .. ' group(s) set back to ' .. floor
 """
+REPAIR_COPY = "fengarde:repair-copy"
 SENTINEL_MASTER = os.getenv("REDIS_SENTINEL_MASTER", "mymaster")
 
 
@@ -102,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("container", help="the Redis container, in HA the one that is master")
     ap.add_argument("stream")
     args = ap.parse_args(argv)
-    r = redis_cli(args.container, "eval", REPAIR_LUA, "1", args.stream)
+    r = redis_cli(args.container, "eval", REPAIR_LUA, "2", args.stream, REPAIR_COPY)
     print(r.stdout.strip() or r.stderr.strip())
     return 0 if r.stdout.startswith(("repaired", "nothing to repair")) else 1
 
