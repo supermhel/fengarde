@@ -26,6 +26,7 @@ recipe `docker_name` is the first 12 hex of the container id, not the human cont
 ```ini fluent-bit-docker.conf
 # Fluent Bit (Docker host) json-file logs -> FENGARDE HTTP ingest. Linted and run live on Linux containers 2026-11-05 (README Verification log).
 # WARNING: Authorization: Bearer goes over plain http:// -- cleartext on the wire; use the TLS front from docs/guides/deployment.md or keep it on a trusted segment.
+# Until 2026-12-24 DB and storage.type stood under [FILTER], and Fluent Bit did not start ("lua: unknown configuration property 'db'").
 # Outage handling (measured 2026-11-11, README 'Delivery guarantees'): Retry_Limit no_limits + filesystem storage + a tail DB. Create /var/lib/fluent-bit and make it writable by the Fluent Bit user first.
 [SERVICE]
     storage.path  /var/lib/fluent-bit/storage/
@@ -38,6 +39,8 @@ recipe `docker_name` is the first 12 hex of the container id, not the human cont
     Path_Key    path
     Parser      docker_keep_time
     Tag         docker.*
+    DB            /var/lib/fluent-bit/docker.db
+    storage.type  filesystem
 
 # The adapter needs docker_id / docker_name. This derives them from the file path
 # (name = first 12 hex of the id). Container NAMES are not in the path.
@@ -46,8 +49,6 @@ recipe `docker_name` is the first 12 hex of the container id, not the human cont
     Match     docker.*
     script    docker_ids.lua
     call      add_ids
-    DB            /var/lib/fluent-bit/docker.db
-    storage.type  filesystem
 
 [OUTPUT]
     Name             http
