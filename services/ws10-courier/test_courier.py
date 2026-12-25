@@ -60,6 +60,7 @@ os.environ["BUS_BACKEND"] = "memory"
 import bucket as storage  # noqa: E402
 import courier as cr  # noqa: E402
 import main as entry  # noqa: E402
+import newest  # noqa: E402
 from shared import seal_state, seal_tiles, sealing  # noqa: E402
 from shared.ed25519_trust import TrustedKeys  # noqa: E402
 
@@ -107,6 +108,7 @@ class S3Server:
         self.mode = "ok"
         self.lock_answer: tuple[int, bytes] = (200, DAY_LOCK)
         self.conditional = True                            # knows If-None-Match
+        self.may_list = True                               # else 403 for a name that is not there, as S3
         self.bad: list[str] = []                           # requests that are not as S3 wants them
         server = self
 
@@ -163,7 +165,7 @@ class S3Server:
                     return self.answer(*server.lock_answer)
                 if self.command == "GET":
                     if name not in server.objects:
-                        return self.error(404, "NoSuchKey")
+                        return self.error(404, "NoSuchKey") if server.may_list else self.error(403, "AccessDenied")
                     if server.mode == "cut":
                         return self.answer(200, server.objects[name][-1][:50], cut=True)
                     return self.answer(200, server.objects[name][-1])
@@ -870,7 +872,7 @@ def test_own_volume_full(tmp: Path) -> None:
     def full(*_a) -> None:
         raise OSError(28, "No space left on device")
 
-    with mock.patch.object(cr, "_write", full):
+    with mock.patch.object(cr, "write_file", full):
         c = w.courier()
         check(c.run_once() == {"acme": "behind"} and w.names()[-1] in w.server.objects, "the newest one is there all the same")
     check(w.courier().run_once() == {"acme": "ok"} and all(len(v) == 1 for v in w.server.objects.values()), "then the rest")
@@ -1029,6 +1031,236 @@ def test_loop(tmp: Path) -> None:
     w.close()
 
 
+def test_newest_object(tmp: Path) -> None:
+    """Once an hour: is the newest object of each tenant still there, as it was sent?"""
+    w = World(tmp)
+    clock = [1000.0]
+
+    def checker(prefix: str = "") -> newest.Checker:
+        """A new one is a restart."""
+        return newest.Checker(w.outside, w.bucket(timeout=0.3), prefix=prefix, clock=lambda: w.now[0], now=lambda: clock[0])
+
+    def tick(k: newest.Checker, later: float = 3600.0) -> str:
+        """What it logs."""
+        clock[0] += later
+        with logged() as out:
+            k.tick()
+        check(SECRET not in out.getvalue() and KEY_ID not in out.getvalue(), "no secret")
+        return out.getvalue()
+
+    k = checker()
+    check(tick(k) == "" and k.state() == "nothing sent" and not w.server.requests, "nothing sent: nothing to ask")
+    w.seal()
+    w.seal()
+    w.seal("beta")
+    c = w.courier()
+    c.run_once()
+    gone = w.names()[-1]
+    note = w.outside / seal_tiles.tenant_dir_name("acme") / "newest-lost.json"
+    noted = json.loads((note.parent / "sent.json").read_bytes())["newest"]
+    check(noted == {"line": 2, "object": gone}, f"the newest one is noted, though the older one went after it: {noted}")
+    k.tick(ask=False)
+    check(k.state() == "not checked", "before the first check: not ok")
+    w.server.requests.clear()
+    tick(k, 0)
+    check(k.state() == "ok" and k.counts()["ok"] == 2 and {m for m, _ in w.server.requests} == {"GET"}
+          and sorted(p.removeprefix("/seals/") for _, p in w.server.requests) == sorted([gone, w.names("beta")[-1]]),
+          f"there: only the newest one of each is asked for: {w.server.requests}")
+    w.server.requests.clear()
+    tick(k, 3599)
+    check(not w.server.requests, "not before the hour is over")
+    # an older one that is gone is not seen: that is what --outside is for
+    old = w.server.objects.pop(w.names()[0])
+    tick(k, 1)
+    check(len(w.server.requests) == 2 and k.state() == "ok", "it says nothing about older ones")
+    w.server.objects[w.names()[0]] = old
+
+    # gone, other content: said once with tenant, object and what to do; nothing is sent
+    good = w.server.objects[gone]
+    for what, versions, words in (("missing", None, "NOT IN THE BUCKET"), ("different", [*good, b"{}"], "OTHER CONTENT")):
+        if versions is None:
+            del w.server.objects[gone]
+        else:
+            w.server.objects[gone] = versions
+        w.server.arrived.clear()
+        said = tick(k)
+        line: dict = next((json.loads(x) for x in said.splitlines() if words in x), {})
+        check(k.state() == what and k.counts() == {"missing": 0, "different": 0, "not checked": 0, "ok": 1, what: 1},
+              f"{what}: {k.counts()}")
+        check(line.get("tenant") == "acme" and line.get("object", "").endswith(gone) and line.get("level") == "error"
+              and "If the storage loses objects" in line["msg"], f"{what}: {said}")
+        check(tick(k) == "" and k.state() == what, f"{what}: said once, and it stays")
+        # a restart, and no answer: neither ends it
+        k = checker("some/prefix")
+        with logged() as out:
+            k.tick(ask=False)
+        check(k.state() == what and words in out.getvalue() and f'"some/prefix/{gone}"' in out.getvalue(),
+              f"{what}: after a restart")
+        for mode in ("500", "refuse", "slow"):
+            w.server.mode = mode
+            tick(k)
+            check(k.state() == what and k.counts()["not checked"] == 1,
+                  f"{what}, then {mode}: it stays, the other tenant is not known")
+        w.server.mode = "ok"
+        # newer checkpoints do not bring it back
+        w.seal()
+        c.run_once()
+        check(c.states["acme"] == "ok" and gone not in w.server.arrived, "the courier goes on and sends it not again")
+        tick(k)
+        check(k.state() == what and note.is_file(), f"{what}: the next checkpoint does not hide it")
+        w.server.objects[gone] = good
+        said = tick(k)
+        check(k.state() == "ok" and "is there again" in said and not note.exists(), f"{what}: found again: {said}")
+        check(checker().state() == "nothing sent", "a new one knows nothing before it has read")
+        gone = w.names()[-1]
+        good = w.server.objects[gone]
+    # sent.json that cannot be read for a moment does not end a finding
+    del w.server.objects[gone]
+    tick(k)
+    with mock.patch.object(Path, "read_bytes", side_effect=PermissionError(13, "x")), logged():
+        k.tick()
+    check(k.state() == "missing", "a file that cannot be read is no good news")
+    # the documented way back: empty the volume, start again
+    shutil.rmtree(note.parent)
+    w.server.arrived.clear()
+    c = w.courier()
+    c.run_once()
+    k = checker()
+    tick(k, 0)
+    check(w.server.arrived == [gone] and k.state() == "ok", f"offered again, only the lost one was missing: {w.server.arrived}")
+
+    # no answer is no verdict
+    k = checker()
+    del w.server.objects[gone]
+    for mode in ("500", "503", "refuse", "redirect", "slow", "drip"):
+        k = checker()
+        w.server.mode = mode
+        w.server.requests.clear()
+        said = tick(k)
+        check(k.state() == "not checked" and k.counts()["not checked"] == 2 and "NOT CHECKED" in said and "NOT IN" not in said
+              and not note.exists(), f"{mode}: {k.counts()} {said}")
+        if mode not in ("refuse", "redirect"):
+            check(len(w.server.requests) == 1, f"{mode}: one question, not one for every tenant: {w.server.requests}")
+        check("NOT CHECKED" not in tick(k, 1), f"{mode}: said once")
+    w.server.mode, w.server.may_list = "ok", False
+    said = tick(k)
+    check(k.counts() == {"missing": 0, "different": 0, "not checked": 1, "ok": 1} and "s3:ListBucket" in said,
+          f"without the right to list, S3 does not say that it is gone: {k.counts()} {said}")
+    w.server.may_list = True
+    tick(k, 299)
+    check(k.counts()["not checked"] == 1, "it waits a little before it asks again")
+    tick(k, 1)
+    check(k.state() == "missing", "five minutes later, not an hour")
+    w.server.objects[gone] = good
+    w.server.mode = "ok"
+    tick(k)
+    w.server.mode = "cut"
+    tick(k)
+    check(k.state() == "not checked", "a cut answer is not other content")
+    w.server.mode = "ok"
+    tick(k)
+    for answer in ((404, b"<html>not here</html>"), (404, b""), (301, b"")):
+        with mock.patch.object(k.bucket, "_call", lambda *_a, _answer=answer, **_k: _answer):
+            tick(k)
+        check(k.state() == "not checked", f"{answer}: not the storage's word that it is gone")
+    with mock.patch.object(k.bucket, "_call", lambda *_a, **_k: (404, b"<Error><Code>NoSuchBucket</Code></Error>")):
+        tick(k)
+    check(k.state() == "missing", "no bucket, no object")
+    tick(k)
+    check(k.state() == "ok", "and back")
+    clock[0] += 2 * 3600 + 301
+    check(k.state() == "not checked", "an old answer is not the present one, also if the thread hangs")
+    # a store that was replaced: the finding about the first history stays
+    del w.server.objects[gone]
+    tick(k)
+    w.sealer.close()
+    shutil.rmtree(w.store)
+    w.sealer = w.open()
+    w.seal(word="other-")
+    with logged():
+        w.courier().run_once()
+    tick(k)
+    check(k.counts()["missing"] == 1 and json.loads(note.read_bytes())["object"] == gone, "a conflict does not hide it")
+    check(not w.server.bad, f"every request is as S3 wants it: {w.server.bad[:3]}")
+    w.close()
+
+
+def test_newest_object_in_the_service(tmp: Path) -> None:
+    """/health and /metrics, the setting, and that a check holds up nothing."""
+    w = World(tmp)
+    w.seal()
+    b = w.bucket()
+    k = newest.Checker(w.outside, b, clock=lambda: w.now[0])
+    lp = entry.Loop(w.courier(b), b, k)
+
+    def shown() -> tuple:
+        m = lp.metrics()
+        return (lp.state(), lp.health_info()["newest_object"], m["newest_there"], m["newest_missing"], m["newest_different"],
+                m["newest_not_checked"])
+
+    lp.step()
+    k.tick(ask=False)
+    check(shown() == ("not checked", "not checked", 0, 0, 0, 1), f"sent, not checked yet: {shown()}")
+    k.tick()
+    check(shown() == ("ok", "ok", 1, 0, 0, 0) and lp.metrics()["newest_check_interval_s"] == 3600, f"there: {shown()}")
+    name = w.names()[-1]
+    for versions, want in (([b"x"], ("different", "different", 0, 0, 1, 0)), (None, ("missing", "missing", 0, 1, 0, 0))):
+        w.server.objects.pop(name)
+        if versions:
+            w.server.objects[name] = versions
+        next(iter(k._logs.values())).due = 0.0
+        k.tick()
+        check(shown() == want and lp.health() is None, f"{want[0]}: {shown()}")
+    check("acme" not in json.dumps(lp.health_info()) + json.dumps(lp.metrics()), "no tenant names")
+    lp.courier.states["acme"] = "conflict"
+    check(lp.state() == "conflict" and lp.health_info()["newest_object"] == "missing", "a conflict comes first, both are shown")
+    lp.checker = None
+    lp.courier.states["acme"] = "ok"
+    check(shown() == ("ok", "off", 0, 0, 0, 0) and lp.metrics()["newest_check_interval_s"] == 0, f"switched off: {shown()}")
+    for text, value in (("", 3600), (" ", 3600), ("0", 0), ("10", 10), ("604800", 604800)):
+        check(entry.check_interval(text) == value, f"{text!r}")
+    for text in ("9", "-1", "1h", "3600.0", "604801", "9" * 5000, "\u0663\u0663"):
+        try:
+            entry.check_interval(text)
+            check(False, f"{text[:10]!r} must be refused")
+        except entry.StartupRefused:
+            pass
+    # a check that hangs does not hold up a delivery
+    asked, go = threading.Event(), threading.Event()
+
+    def hangs(_name: str, _sha: str) -> str:
+        asked.set()
+        go.wait(20)
+        return "ok"
+
+    stop = threading.Event()
+    k = newest.Checker(w.outside, SimpleNamespace(look=hangs), clock=lambda: w.now[0])
+    t = threading.Thread(target=k.run, args=(stop, lambda: True), daemon=True)
+    t.start()
+    check(asked.wait(5), "it asks")
+    w.seal()
+    count = len(w.server.arrived)
+    check(w.courier().run_once() == {"acme": "ok"} and len(w.server.arrived) == count + 1 and t.is_alive(), "delivered meanwhile")
+    stop.set()
+    go.set()
+    t.join(5)
+    check(not t.is_alive(), "it stops when it is told to")
+    # nothing is asked before the bucket has answered the question about its lock; an error does not end the thread
+    asked.clear()
+    stop = threading.Event()
+    with mock.patch.object(newest, "TICK_S", 0.01), logged() as out:
+        t = threading.Thread(target=k.run, args=(stop, lambda: False), daemon=True)
+        t.start()
+        time.sleep(0.1)
+        check(not asked.is_set(), "not yet")
+        with mock.patch.object(k, "tick", side_effect=RuntimeError("x")):
+            time.sleep(0.1)
+        check(t.is_alive() and "check of the newest objects failed" in out.getvalue(), "an error does not end it")
+        stop.set()
+        t.join(5)
+    w.close()
+
+
 def _certificate(tmp: Path) -> tuple[Path, Path]:
     import datetime
     import ipaddress
@@ -1102,6 +1334,7 @@ def test_service(tmp: Path) -> None:
         ("no public key", 2, "no public key", {"SEAL_TRUSTED_KEYS_FILE": str(empty)}),
         ("no key file", 2, "cannot be read", {"SEAL_TRUSTED_KEYS_FILE": str(conf / "none")}),
         ("no volume of its own", 2, "SEAL_OUTSIDE_DIR", {"SEAL_OUTSIDE_DIR": str(conf / "none")}),
+        ("a check interval that is none", 2, "FENGARDE_SEAL_OBJECT_CHECK_S", {"FENGARDE_SEAL_OBJECT_CHECK_S": "1h"}),
         ("an unusable CA file", 2, "CA_FILE", {"FENGARDE_SEAL_OBJECT_CA_FILE": str(junk)}),
         ("credentials that are none", 2, "[default]", {"FENGARDE_SEAL_OBJECT_CREDENTIALS_FILE": str(junk), "FENGARDE_PROFILE": ""}),
     ]
@@ -1131,7 +1364,7 @@ def test_service(tmp: Path) -> None:
         time.sleep(0.05)
     check(port and sorted(w.server.objects) == sorted(w.names()), f"both checkpoints arrive over https: {lines[-5:]}")
     if port:
-        for path, words in (("/health", ('"outside": "ok"', '"bucket_lock": "on"')),
+        for path, words in (("/health", ('"outside": "ok"', '"bucket_lock": "on"', '"newest_object": "ok"')),
                             ("/metrics", ('"objects_sent": 2', '"bucket_lock_confirmed": 1')), ("/metrics/prom", ("objects_sent",))):
             text = ""
             while time.monotonic() < until and not all(x in text for x in words):
@@ -1170,7 +1403,7 @@ def test_needs_no_bus_client() -> None:
     p = subprocess.run([sys.executable, "-c", code], cwd=HERE, env={**os.environ, "PYTHONPATH": f"{HERE}{os.pathsep}{SERVICES}"},
                        capture_output=True, text=True, timeout=60, check=False)
     check(p.stdout.strip() == "OK []", f"{p.stdout} {p.stderr[-300:]}")
-    sources = [p.read_text(encoding="utf-8") for p in (HERE / "main.py", HERE / "courier.py", HERE / "bucket.py")]
+    sources = [p.read_text(encoding="utf-8") for p in (HERE / "main.py", HERE / "courier.py", HERE / "bucket.py", HERE / "newest.py")]
     check(not any("Ed25519PrivateKey" in s or ".sign(" in s for s in sources), "nothing here signs a checkpoint")
 
 
@@ -1202,7 +1435,7 @@ def main() -> int:
             print("  -", f[:700])
         return 1
     print("[OK] ws10 courier: every counted checkpoint goes to the bucket once, newest first; stopped at every call nothing is "
-          "missing or doubled; conflict, outages and the bucket's lock are shown; no secret in any output")
+          "missing or doubled; conflict, outages, the bucket's lock and a lost newest object are shown; no secret in any output")
     return 0
 
 

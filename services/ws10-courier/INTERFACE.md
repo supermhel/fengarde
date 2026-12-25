@@ -13,7 +13,7 @@ It repairs nothing and prevents nothing on the host. Without the overlay nothing
 |---|---|
 | the sealer's store, mounted read-only | the signing key (it refuses to start with `SEAL_KEY_FILE`) |
 | the public keys that checkpoints may be signed with | Redis, OpenSearch (it refuses to start with their variables) |
-| credentials that write and read objects in one bucket | credentials that delete, change a retention or bypass it |
+| credentials that write, read and list objects in one bucket | credentials that delete, change a retention or bypass it |
 | its own volume `seal-outside` | a published port, or any request from WS-10: the sealer does not know of it |
 
 ## Setting it up
@@ -29,9 +29,10 @@ It repairs nothing and prevents nothing on the host. Without the overlay nothing
    ```
    400 days are as long as receipts are kept. With fewer the courier warns.
 2. **Credentials for the courier:** `s3:PutObject` and `s3:GetObject` on the objects, and
-   `s3:GetBucketObjectLockConfiguration` on the bucket. Nothing else: no delete, no `PutObjectRetention`, no
-   `BypassGovernanceRetention`, no change of the bucket's configuration or lifecycle. A storage that does not know
-   conditional writes (`If-None-Match`) needs `s3:ListBucket` too, or it answers 403 instead of 404 for a new name.
+   `s3:GetBucketObjectLockConfiguration` and `s3:ListBucket` on the bucket. Nothing else: no delete, no `PutObjectRetention`, no
+   `BypassGovernanceRetention`, no change of the bucket's configuration or lifecycle. The courier lists nothing, but
+   without `s3:ListBucket` S3 answers 403 instead of 404 for an object that is not there. Then a lost object is only `not
+   checked`, never `missing`, and a storage that does not know conditional writes (`If-None-Match`) takes nothing.
    **Other credentials for the auditor:** `s3:ListBucketVersions`, `s3:GetObjectVersion`.
 3. **A directory on the host,** mounted read-only, readable by uid 10001:
 
@@ -57,6 +58,7 @@ It repairs nothing and prevents nothing on the host. Without the overlay nothing
 | `FENGARDE_SEAL_OBJECT_CA_FILE` | the system's CAs | Only this CA is then trusted |
 | `SEAL_TRUSTED_KEYS_FILE` | `/run/fengarde/seal-outside/trusted-keys` | |
 | `SEAL_STORE_DIR`, `SEAL_OUTSIDE_DIR` | `/var/lib/fengarde/seal`, `/var/lib/fengarde/seal-outside` | |
+| `FENGARDE_SEAL_OBJECT_CHECK_S` | 3600 | How often it asks whether the newest object is still there: 10 to 604800 seconds, 0 = never |
 | `PORT` | 8011 | `/health`, `/metrics` |
 
 The overlay always sets `FENGARDE_PROFILE=prod`. Exit codes: 1 prod gate, 2 refused at start.
@@ -99,7 +101,8 @@ tenant go in one pass, so that a long backlog does not hold up the others.
 
 ## States
 
-`/health` gives the worst state of all tenants, `/metrics` the numbers, the log the tenants and reasons. Neither
+`/health` gives the worst state of all tenants (`outside`; in this order: `conflict`, `missing`, `different`, `behind`,
+`not checked`, `ok`), `/metrics` the numbers, the log the tenants and reasons. Neither
 endpoint names a tenant: they have no login. Until the storage has answered once, `/health` says `behind`, also without
 any tenant, and the log says why.
 
@@ -107,6 +110,8 @@ any tenant, and the log says why.
 |---|---|---|
 | `ok` | Everything that the record counts is outside | - |
 | `behind` | Something is not there yet: storage down or refusing, store or tail record not readable, a line that cannot be sent (its reason is in the log) | Look at the reason. Sealing goes on; nothing is lost, it is sent later |
+| `missing`, `different` | The newest object of a tenant is no longer there, or has other content | "If the storage loses objects" |
+| `not checked` | Everything was sent, but whether the newest object is still there is not known (yet) | The reason is in the log |
 | `conflict` | The newest record it has sent under is **not an earlier state of the store**: it was put back or replaced, or the tenant's log is gone | Below |
 
 An outage is not unhealthy (HTTP 200, `behind`): a restart does not help against it. Only a loop that gives no sign of
@@ -119,10 +124,33 @@ signed records. If nobody of yours put an old copy of the store back, treat it a
 documents that the log has lost. A damaged `sent.json` gives a conflict too, because without it nobody can tell; a
 missing one does not, and everything is offered again under the same names.
 
-**If the storage loses objects,** the courier does not notice: it remembers what it sent and does not ask again, so it
-stays `ok`. `--outside` shows it ("cannot be checked"). Stop the courier, empty `seal-outside` and start it: it offers
-everything again under the same names. Keep a copy of the volume first, because the comparison with the last record
-sent starts anew.
+### If the storage loses objects
+
+The courier remembers what it sent and does not send it again. So once an hour (`FENGARDE_SEAL_OBJECT_CHECK_S`), and at
+every start, it reads back the newest object that it sent for each tenant and compares it with the SHA-256 in its name:
+
+| `newest_object` | Means |
+|---|---|
+| `ok` | The newest object of every tenant was there, as it was sent, at the last check |
+| `missing` | The storage says that it has no such object (deleted, or hidden by a delete marker), or no such bucket |
+| `different` | The newest version under that name has other content. If the bucket locked it, the one that was sent is still there as an older version |
+| `not checked` | No answer, not allowed, an answer that is not understood, or not asked yet. Neither `missing` nor `ok`; the log has the reason. It asks again after five minutes |
+| `nothing sent`, `off` | No tenant has an object yet; the interval is 0 |
+
+**What `ok` proves:** that one object per tenant was there. Not the older ones, not the lock, not that nothing was added.
+`fengarde-verify --outside` over a full download is the full check.
+
+`missing` and `different` stay, also over a restart and when newer checkpoints arrive, until a later check finds **that**
+object again, as it was sent. The log names the tenant and the object. The check has its own thread and sends nothing:
+deliveries go on, and nothing is uploaded again by itself. What to do:
+
+1. Ask the storage's admin what happened. With object lock nobody without a bypass can delete a version. If only a delete
+   marker or another version lies on top, have that removed: the next check finds the object.
+2. If the objects are gone: stop the courier, keep a copy of the volume `seal-outside`, because the comparison with the
+   last record sent starts anew, empty it, and start the courier. It offers everything again under the same names. The
+   arrival times are then new.
+3. An object of a history that is no longer in the store cannot be sent again. When you have looked into it, stop the
+   courier, remove `newest-lost.json` in the tenant's directory on `seal-outside`, and start it.
 
 **A new installation, or a store that you deleted on purpose, needs a new prefix in the bucket** and an empty
 `seal-outside` volume. Under the old prefix both histories would lie side by side, and `--outside` would report two
@@ -134,9 +162,11 @@ histories for as long as the bucket keeps the old one. `make down` deletes the v
 | `behind_s` | how long the tenant that waits longest has been behind; survives a restart |
 | `objects_sent`, `bucket_failures_in_a_row` | since the start |
 | `bucket_lock_confirmed` | 1 only if the bucket itself said in the last five minutes that it locks new objects |
+| `newest_there`, `newest_missing`, `newest_different`, `newest_not_checked` | tenants by what the last check of their newest object said |
+| `newest_check_interval_s` | 0 if the check is off; then the four above are 0 |
 | `bucket_retention_days` | its default retention, 0 if not known or not fresh |
 
-Alert on `tenants_conflict > 0`, `bucket_lock_confirmed == 0` and a `behind_s` that is too long for you. Prometheus:
+Alert on `tenants_conflict > 0`, `newest_missing + newest_different > 0`, a `newest_not_checked` that stays above 0, `bucket_lock_confirmed == 0` and a `behind_s` that is too long for you. Prometheus:
 add `ws10-courier:8011` to the targets in `infra/prometheus.yml`. It is not there by default, because without the
 overlay it would read DOWN.
 
@@ -232,13 +262,15 @@ more; only somebody who has looked at the copies can.
 
 ## The live run
 
-Two runs on 2026-12-24 against MinIO (`bitnamilegacy/minio:2025.7.23-debian-12-r5`, digest `sha256:6dabb4a2...1467fb20`,
+Two runs on 2026-12-24 and one on 2026-12-25 against MinIO (`bitnamilegacy/minio:2025.7.23-debian-12-r5`, digest `sha256:6dabb4a2...1467fb20`,
 server build 2025-07-23T15-54-02Z), by hand, not in the gate. The courier's image was built from its Dockerfile and
 started with the hardened profile's files plus the overlay; of the stack only the volume guard, Redis, the key and volume
 helpers and `ws10-sealer` ran. TLS came from a private CA (`ca.pem`), and courier and auditor had only the rights listed
 above. The storage ran on the **same machine**, so the run shows the protocol and the lock, not the distance.
 The second run repeated the first with the names that hold the SHA-256 of the object, and added the rows marked (2). The
 store with 1000 checkpoints was made by the sealer's code, without its container.
+The third run, rows marked (3), was only for the check of the newest object, with an interval of 20 s: the built courier
+image and MinIO, without the stack, on a store with two tenants made by the sealer's code.
 
 | Tried | Seen |
 |---|---|
@@ -249,7 +281,7 @@ store with 1000 checkpoints was made by the sealer's code, without its container
 | Storage stopped for 4 minutes while 3 more were sealed | sealer healthy; `behind` with its age; after the storage came back 5 objects with 1 version each |
 | `kill -9`, and the volume `seal-outside` emptied | everything offered again, still 5 objects with 1 version each |
 | Delete by version id, a shorter retention | refused for the courier and for the storage's admin without a bypass |
-| Bypass, the bucket's retention, a list, with the courier's credentials; a put with the auditor's | access denied |
+| Bypass, the bucket's retention, a list, with the courier's credentials; a put with the auditor's | access denied (the list, too: these credentials were still without `s3:ListBucket`) |
 | Other bytes put under a name of the courier by the storage's admin | a second version, locked too; after the volume was emptied again the courier logged it as an error and put its own object as the newest version |
 | The sealer's store deleted and sealed anew with the same key, with the courier running and with it stopped | `conflict` both times; the old copies stayed |
 | The auditor's commands above, then `--outside`, with packages and a store that `tools/test_verify_outside.py` makes | three packages "also found", exit 0, with arrival times from the list; another history signed with the same key put next to them: "two histories lie outside", exit 1; nothing downloaded: "cannot be checked", exit 3 |
@@ -257,7 +289,11 @@ store with 1000 checkpoints was made by the sealer's code, without its container
 | (2) 1000 checkpoints waiting; courier killed (`kill -9`) at 351 objects, storage killed at 703 | 1000 objects with 1 version each; the same after the volume `seal-outside` was emptied and everything was offered again |
 | (2) A damaged object of the same size put under a genuine name | `--outside` names it, exit 3; the rest checked as described above: exit 0. Deleting it: refused while locked. After a delete with a bypass, in place of the end of the lock: the full download passes |
 | (2) One file damaged after the download | named, "cannot be checked", exit 3 |
-| (2) The **storage** lost its data volume; the bucket was made again, empty | "the bucket NO LONGER locks" within a minute, `on` again with the new bucket. The courier did **not** notice that its objects were gone and said `ok`; after `seal-outside` was emptied and it was started again, all 1000 were there |
+| (2) The **storage** lost its data volume; the bucket was made again, empty | "the bucket NO LONGER locks" within a minute, `on` again with the new bucket. The courier did **not** notice that its objects were gone and said `ok`; after `seal-outside` was emptied and it was started again, all 1000 were there. The check that notices it was built after this run |
+| (3) Every object deleted by the admin with a bypass | `missing` for both tenants with the next check; it stayed while a newer checkpoint arrived, over a restart and while the storage was down. After `seal-outside` was emptied and the courier started: `ok`, 8 objects with 1 version each |
+| (3) A delete marker on the newest object; other content on top of it | `missing`; `different`; `ok` after the marker or the version was removed |
+| (3) Storage stopped | `not checked`, never `missing`; `ok` after it came back |
+| (3) Credentials without `s3:ListBucket` | MinIO says all the same that the object is missing. AWS S3 is documented to answer 403 **[UNVERIFIED]**; that is `not checked` |
 | The logs of courier and sealer searched for the three passwords | none |
 
 MinIO answers for a bucket that does not exist as for one without a lock, so the courier then refuses with "no object lock".

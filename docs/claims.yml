@@ -2200,11 +2200,12 @@ claims:
     line arrives, the newest first, an uncounted one never; stopped at every call and run again nothing is missing or
     doubled; a store put back or replaced gives conflict and sending goes on; a server that is down, slow, refusing or
     cut off gives behind while WS-10 goes on; a bucket that says it has no lock or no default retention stops the start;
-    no secret in any output. Two runs by hand on 2026-12-24 with the built image, the overlay on the hardened files (only
-    the sealer's part of the stack) and MinIO 2025-07-23, recorded in services/ws10-courier/INTERFACE.md, The live run:
+    no secret in any output. Three runs by hand on 2026-12-24 and 2026-12-25 with the built image, two of them with the
+    overlay on the hardened files (only the sealer's part of the stack), and MinIO 2025-07-23, recorded in services/ws10-courier/INTERFACE.md, The live run:
     lock, conditional writes, limited credentials, outage, replaced store, download and --outside, a stop in the middle of
-    1000 checkpoints, a lost volume and a damaged object. The courier does not notice that the storage lost objects;
-    --outside does (path: ask for the newest object now and then). Not shown, each with
+    1000 checkpoints, a lost volume, a damaged object, and objects deleted in the bucket. Once an hour the courier asks for the newest object
+    of each tenant: gone, changed and not checked are states of their own; that says nothing about older objects, which
+    is what --outside is for. Not shown, each with
     its path: (1) any other product, AWS S3 included (path: the same run with it); (2) the whole stack with the overlay
     and a bucket on another host (path: the first deployment that uses it); (3) that the bucket is out of
     reach of the host's admin, which no software can see; (4) a history changed before the first copy or since the last

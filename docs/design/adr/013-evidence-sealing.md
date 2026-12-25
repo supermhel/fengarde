@@ -1940,6 +1940,12 @@ signs it.
 the newest one it has sent is not an earlier state of the store, it reports `conflict` **and goes on sending:** the
 second history then lies next to the first, where the auditor finds it.
 
+**If the storage loses objects** (added after the live run, owner's decision of 2026-12-25): once an hour the courier
+reads back the newest object of each tenant. Gone or changed is a state of its own, which stays until that object is found
+again; without an answer it is "not checked". It sends nothing again by itself, and it says nothing about older objects:
+`--outside` does. For this the courier's credentials also need the right to list the bucket, or S3 does not say that an
+object is gone.
+
 #### B3. What leaves the deployment
 
 | | Seen by the other side, besides the sender's address | Not sent |

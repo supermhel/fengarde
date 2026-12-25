@@ -78,6 +78,7 @@ class Lock(NamedTuple):
 
 
 ON, OFF, UNKNOWN = "on", "off", "unknown"
+THERE, MISSING, DIFFERENT = "ok", "missing", "different"      # what `look` finds
 
 
 class Credentials(NamedTuple):
@@ -293,6 +294,22 @@ class S3Bucket:
             raise BucketError("something lies under this name already and cannot be compared: "
                               + self._refused("GET", status, data))
         return data
+
+    def look(self, name: str, sha256: str) -> str:
+        """THERE if the newest version of this object has this SHA-256, DIFFERENT if it
+        has another one, MISSING only if the storage itself says that there is no such
+        object (or no such bucket). BucketError for everything else."""
+        status, data = self._call("GET", name)
+        if status == 200:
+            return THERE if hashlib.sha256(data).hexdigest() == sha256 else DIFFERENT
+        code = self._code(data)
+        if status == 404 and code in ("NoSuchKey", "NoSuchBucket"):
+            return MISSING
+        why = self._refused("question whether an object is there", status, data)
+        if status == 403:
+            why += ("; without s3:ListBucket on the bucket S3 answers like this also for an object that is gone, so these "
+                    "credentials cannot tell")
+        raise BucketError(why)
 
     def lock(self) -> Lock:
         """Whether the bucket itself locks what is put into it. OFF only if it says

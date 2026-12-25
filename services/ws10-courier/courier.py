@@ -25,8 +25,8 @@ else. :class:`Courier` puts each checkpoint that WS-10 has signed into a
   auditor finds it.
 
 State per tenant under `seal-outside/<tenant directory>/`: `sent.json` (the
-record of the last sending, signed by WS-10, and the numbers of the lines that
-are there), and one `conflict-*.json` per conflict found.
+record of the last sending, signed by WS-10, the numbers of the lines that are
+there, and the name of the newest object), and one `conflict-*.json` per conflict found.
 """
 from __future__ import annotations
 
@@ -158,7 +158,7 @@ def _on_disk(path: Path) -> None:
         os.close(fd)
 
 
-def _write(path: Path, obj: Any) -> None:
+def write_file(path: Path, obj: Any) -> None:
     """Replace a file as a whole: after a crash it is the old one or the new one."""
     tmp = path.with_name(path.name + ".tmp")
     with open(tmp, "wb") as f:
@@ -216,6 +216,7 @@ class Sent(NamedTuple):
     raw: bytes = b""                         # its slot
     lines: list[list[int]] = []              # noqa: RUF012 -- never changed in place
     behind_since_ms: int | None = None
+    newest: tuple[int, str] | None = None    # the highest line that has an object, and its name (`newest.Checker`)
 
 
 class _Tenant:
@@ -392,7 +393,7 @@ class Courier:
         digest = hashlib.sha256(t.sent.raw).hexdigest()[:16]
         path = t.dir / f"conflict-{digest}.json"
         if not path.exists():
-            _write(path, {"v": 1, "tenant_id": t.tenant_id, "found_ms": self.clock(), "reason": why,
+            write_file(path, {"v": 1, "tenant_id": t.tenant_id, "found_ms": self.clock(), "reason": why,
                           "sent_under": _text(t.sent.raw), "in_the_store": _text(now) if now is not None else None})
             _log.error("CONFLICT: the newest checkpoint outside is not an earlier state of this store. Entries may have "
                        "been removed or replaced. Sending goes on, so both histories are in the bucket. Compare them "
@@ -479,7 +480,10 @@ class Courier:
         new = prev is None or prev["tree_size"] != size or not self._repeats(t.reader, number, line, size)
         if new:
             body = sealing.canonical_json(checkpoint_message(cp, prev, t.reader))
-            self.bucket.put(object_name(t.tenant_id, size, body), body)
+            name = object_name(t.tenant_id, size, body)
+            self.bucket.put(name, body)
+            if t.sent.newest is None or number > t.sent.newest[0]:
+                t.sent = t.sent._replace(newest=(number, name))
             self.sent_objects += 1
         t.sent = t.sent._replace(record=t.record, raw=t.raw, lines=merge(t.sent.lines, number, number))
         self._save(t)
@@ -568,6 +572,10 @@ class Courier:
                 raise ValueError("behind_since_ms is not a time")
             if any(type(n) is not int for pair in lines for n in pair) or not _apart(lines):
                 raise ValueError("its line numbers make no sense")
+            noted = obj.get("newest")
+            newest = (noted["line"], noted["object"]) if noted is not None else None
+            if newest is not None and (type(newest[0]) is not int or type(newest[1]) is not str):
+                raise ValueError("newest is not a line and a name")
             if text is None:
                 if lines:
                     raise ValueError("it names lines, but no record")
@@ -584,12 +592,13 @@ class Courier:
                        tenant=t.tenant_id, reason=f"{type(exc).__name__}: {str(exc)[:200]}", note=note.name)
             return Sent()
         tail_record.check(slot, t.tenant_id, STORE_KIND, self.verify)
-        return Sent(slot.record, raw, lines, since)
+        return Sent(slot.record, raw, lines, since, newest)
 
     def _save(self, t: _Tenant) -> None:
         t.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        _write(t.dir / SENT, {"v": 1, "tenant_id": t.tenant_id, "sent_under": _text(t.sent.raw) if t.sent.record else None,
-                              "lines": t.sent.lines, "behind_since_ms": t.sent.behind_since_ms})
+        write_file(t.dir / SENT, {"v": 1, "tenant_id": t.tenant_id, "sent_under": _text(t.sent.raw) if t.sent.record else None,
+                              "lines": t.sent.lines, "behind_since_ms": t.sent.behind_since_ms,
+                              "newest": {"line": t.sent.newest[0], "object": t.sent.newest[1]} if t.sent.newest else None})
 
 
 def _text(raw: bytes) -> str:

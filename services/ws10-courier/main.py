@@ -23,6 +23,9 @@ the metrics, and goes on. If there is no answer, nothing is sent until there is
 one. After that it asks every minute; a lock that went away is shown and logged,
 and sending goes on, because stopping would only leave less outside.
 
+A second thread asks once an hour whether the newest object of each tenant is
+still there (`newest.py`, `FENGARDE_SEAL_OBJECT_CHECK_S`).
+
 Exit codes: 1 prod gate, 2 startup refused.
 """
 from __future__ import annotations
@@ -44,6 +47,7 @@ from shared.ed25519_trust import TrustedKeys  # noqa: E402
 from shared.log import get_logger  # noqa: E402
 
 import bucket as storage  # noqa: E402
+import newest  # noqa: E402
 from courier import BEHIND, CONFLICT, OK, Courier, next_wait  # noqa: E402
 
 SERVICE = "ws10-courier"
@@ -52,6 +56,7 @@ DEFAULT_OUTSIDE_DIR = "/var/lib/fengarde/seal-outside"
 DEFAULT_CREDENTIALS_FILE = "/run/fengarde/seal-outside/credentials"
 DEFAULT_KEYS_FILE = "/run/fengarde/seal-outside/trusted-keys"
 DEFAULT_PORT = 8011
+MIN_CHECK_S, MAX_CHECK_S = 10, 7 * 86_400
 LOCK_NAME = ".lock"
 LOCK_RECHECK_S = 60.0
 LOCK_FRESH_S = 300.0             # an older answer about the lock is not reported as the present one
@@ -120,10 +125,20 @@ def load_trusted(path: Path) -> TrustedKeys:
     return trusted
 
 
+def check_interval(text: str) -> int:
+    """FENGARDE_SEAL_OBJECT_CHECK_S: seconds, 0 for never."""
+    text = text.strip() or str(newest.DEFAULT_INTERVAL_S)
+    if not (text.isascii() and text.isdigit() and len(text) < 9) or not (int(text) == 0 or MIN_CHECK_S <= int(text) <= MAX_CHECK_S):
+        raise StartupRefused(f"FENGARDE_SEAL_OBJECT_CHECK_S must be 0 (never) or a number of seconds from {MIN_CHECK_S} to "
+                             f"{MAX_CHECK_S}")
+    return int(text)
+
+
 class Loop:
     """The service's thread: a pass, then a wait."""
 
-    def __init__(self, courier: Courier, bucket: storage.S3Bucket):
+    def __init__(self, courier: Courier, bucket: storage.S3Bucket, checker: newest.Checker | None = None):
+        self.checker = checker               # with a thread of its own, None if it is switched off
         self.courier = courier
         self.bucket = bucket
         self.lock: storage.Lock | None = None
@@ -222,8 +237,19 @@ class Loop:
 
     def state(self) -> str:
         """The worst of all tenants. Never `ok` before the storage has answered once:
-        a wrong address would otherwise stay unseen until the first checkpoint."""
-        return CONFLICT if self._count(CONFLICT) else BEHIND if self._count(BEHIND) or self.lock is None else OK
+        a wrong address would otherwise stay unseen until the first checkpoint. Nor if
+        the newest object is gone, or if nobody could check that."""
+        there = self.newest_state()
+        if self._count(CONFLICT):
+            return CONFLICT
+        if there in (storage.MISSING, storage.DIFFERENT):
+            return there
+        if self._count(BEHIND) or self.lock is None:
+            return BEHIND
+        return there if there == newest.NOT_CHECKED else OK
+
+    def newest_state(self) -> str:
+        return self.checker.state() if self.checker else newest.OFF
 
     def health(self) -> str | None:
         """Only a stuck loop is unhealthy. An outage of the storage is not: a restart
@@ -233,16 +259,22 @@ class Loop:
     def health_info(self) -> dict:
         return {"outside": self.state(), "tenants_behind": self._count(BEHIND), "tenants_conflict": self._count(CONFLICT),
                 "behind_s": self.courier.behind_ms() // 1000,
-                "bucket_lock": self.lock_now().state if self.lock else "not asked yet"}
+                "bucket_lock": self.lock_now().state if self.lock else "not asked yet",
+                "newest_object": self.newest_state()}
 
     def metrics(self) -> dict:
         lock = self.lock_now()
+        there = self.checker.counts() if self.checker else {}
         return {"tenants": len(self.courier.states), "tenants_behind": self._count(BEHIND),
                 "tenants_conflict": self._count(CONFLICT), "behind_s": self.courier.behind_ms() // 1000,
                 "objects_sent": self.courier.sent_objects,
                 "bucket_failures_in_a_row": max(self.courier.failures, self.lock_failures),
                 # 1 only if the bucket itself said so in the last LOCK_FRESH_S seconds
-                "bucket_lock_confirmed": int(lock.state == storage.ON), "bucket_retention_days": lock.days}
+                "bucket_lock_confirmed": int(lock.state == storage.ON), "bucket_retention_days": lock.days,
+                # tenants whose newest object is there, gone, another one, or not checked; interval 0: never asked
+                "newest_there": there.get(storage.THERE, 0), "newest_missing": there.get(storage.MISSING, 0),
+                "newest_different": there.get(storage.DIFFERENT, 0), "newest_not_checked": there.get(newest.NOT_CHECKED, 0),
+                "newest_check_interval_s": int(self.checker.interval) if self.checker else 0}
 
 
 def take_lock(outside: Path) -> int:
@@ -268,6 +300,7 @@ def build(env: dict[str, str]) -> Loop:
     credentials_file = Path(env.get("FENGARDE_SEAL_OBJECT_CREDENTIALS_FILE") or DEFAULT_CREDENTIALS_FILE)
     ca_file = env.get("FENGARDE_SEAL_OBJECT_CA_FILE") or None
     outside = Path(env.get("SEAL_OUTSIDE_DIR") or DEFAULT_OUTSIDE_DIR)
+    interval = check_interval(env.get("FENGARDE_SEAL_OBJECT_CHECK_S", ""))
     try:
         target = storage.parse_url(env.get("FENGARDE_SEAL_OBJECT_URL", ""))
         storage.read_credentials(credentials_file)
@@ -286,7 +319,8 @@ def build(env: dict[str, str]) -> Loop:
     courier = Courier(Path(env.get("SEAL_STORE_DIR") or DEFAULT_STORE_DIR), outside, bucket, trusted.verify,
                       clock=lambda: int(time.time() * 1000))
     _log.info("courier started", storage=f"{target.scheme}://{target.host}/{target.bucket}", trusted_keys=trusted.key_ids())
-    loop = Loop(courier, bucket)
+    checker = newest.Checker(outside, bucket, interval=interval, prefix=target.prefix, clock=courier.clock) if interval else None
+    loop = Loop(courier, bucket, checker)
     loop.lock_fd = lock                      # held until the process ends
     return loop
 
@@ -308,6 +342,9 @@ def main() -> int:
     shutdown = threading.Event()
     worker = threading.Thread(target=loop.run, args=(shutdown,), name="courier", daemon=True)
     worker.start()
+    checker = loop.checker
+    if checker is not None:                  # not before the bucket was asked for its lock: until then nothing is sent
+        threading.Thread(target=checker.run, args=(shutdown, lambda: loop.lock is not None), name="newest", daemon=True).start()
     try:
         # No topic and no bus: the runner gives /health, /metrics and the signal handling only.
         serve({}, health_port=int(env.get("PORT") or DEFAULT_PORT), shutdown=shutdown, service_name=SERVICE,
