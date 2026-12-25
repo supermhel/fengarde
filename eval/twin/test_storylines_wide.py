@@ -94,11 +94,25 @@ def test_registry_discovery() -> None:
     _check("(a) the real registry has unique names", len(names) == len(set(names)))
 
 
+#: The answer keys written before oracle_provenance existed: no digest was taken when they were authored, and one taken
+#: today would not say what their author read. A new key must carry its pins.
+UNPINNED_KEYS = {"oracle.yaml", "oracle_infra_takeover.yaml", "oracle_it_intrusion.yaml"}
+
+
 # --------------------------------------------------------------------------
 def test_provenance() -> None:
     oracle = reg.load_oracle(SD)
     _check("(b) POSITIVE: phishing_bec's oracle still matches the rule text it was authored from",
            prov.check(oracle) == [], str(prov.check(oracle)))
+    # Every answer key, not only the ones a storyline's own test names: two keys carried an outdated digest of
+    # common_impossible_travel from 2026-10-20 to 2026-12-25 because nothing checked them.
+    keys = {p.name: yaml.safe_load(p.read_text(encoding="utf-8")) for p in sorted(TWIN.glob("oracle*.yaml"))}
+    stale = {n: probs for n, o in keys.items() if (probs := prov.check(o))}
+    _check(f"(b) every answer key matches the text of the rules it was authored from ({len(keys)} keys)",
+           not stale, str(stale))
+    unpinned = {n for n, o in keys.items() if prov.check(o) is None}
+    _check("(b) only the three answer keys older than provenance (2026-10-03) carry no pins",
+           unpinned == UNPINNED_KEYS, str(sorted(unpinned ^ UNPINNED_KEYS)))
     _check("(b) an oracle with no provenance block has nothing to check (None, not a pass)",
            prov.check({"detection_points": {}}) is None)
     tmp = Path(tempfile.mkdtemp(prefix="provrules_"))

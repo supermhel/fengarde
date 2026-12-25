@@ -32,7 +32,7 @@ provenance:
     common_bruteforce: "328238076a23d9ecdd0ea5b6869e935cca2ce9885dce663770fb8f68377a9e24"
     common_bruteforce_by_account: "b6490f0cad4505be402ac2ef0091b34715450f3b523e3198d883980bd7699955"
     common_password_spray: "f10d93553fb61ab4ee17e5ac8eb9e0bbbed1aba38ea68c669f854ef0ec0e2b87"
-    common_impossible_travel: "78864cbe016a52317b8a4d00ce78ac1d8d83d90f5fb9d4c975f13f86e6b97bbb"
+    common_impossible_travel: "10385cf60b19c0d186499f25c119f1e60a7247e41f9b6f36ce7821786e0cb27c"   # re-read + re-pinned 2026-12-25: 307edb46 (2026-10-20) changed status and description only; detection/siem unchanged
     common_after_hours_admin: "86e9e88065420ea32c6cd361466709802d0583515ae6c22296a474ffe23df529"
     common_lateral_movement: "2f010d5cf5adb6de7df93f6a30da3ed32029626dccc912f118af9813d0d4c8ae"   # re-read + re-pinned 2026-10-20: description only (AD parser now maps dst_endpoint, R4-136); detection/siem unchanged
     common_lateral_movement_by_source: "5c97a629f62aef6211d2b9ab47826dcc90a49ea8c0eb3bf9dd74dd0009fc2f14"
