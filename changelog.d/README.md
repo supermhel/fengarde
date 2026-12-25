@@ -33,6 +33,13 @@ This runs in the gate (`run_all_tests.sh`) with the other documentation checks.
 
 ## Release
 
+**First, in a pull request of its own:** renew
+[docs/security/threat-assessment.md](../docs/security/threat-assessment.md) for the state you release (its last section
+says how), and set the new date and commit at its top. It cannot go into the release PR, because the guard below allows
+nothing else there. No check enforces this step.
+
+Then fold the fragments:
+
 ```sh
 python tools/changelog.py --build 0.13.0
 ```

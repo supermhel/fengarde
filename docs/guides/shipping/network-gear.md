@@ -173,7 +173,13 @@ Siemens Industry Online Support doc 109805218 ("Syslog Security Events - SCALANC
 V1.0, 12/2021). `services/ws2-normalization/test_siemens_syslog_e2e.py` proves the whole path in-process: lines
 handed to ws1's syslog dispatcher come out of WS-4 as alerts from both rules.
 
-HTTP ingest does not accept `source_type=siemens_netsyslog` (400): send these devices' syslog to a syslog port. A
+Since 2026-12-24 an account lockout (`User <u> account is locked for <n> minutes after <m> unsuccessful login attempts.`)
+is Authentication (3002), activity Other (99) named `Lockout`, and `Device configuration changed.` is Device Config
+State Change (5019). Which device family writes these two, and with which `<iface>:` prefix, is not recorded here: both
+forms are read, and from the syslog listener only with a documented interface word on local0.
+
+These devices send syslog; a relay that can only post JSON can hand the same lines to
+[HTTP ingest](../ingest-http.md) with `source_type=siemens_netsyslog`, syslog header included. On the syslog side, a
 device on a facility other than local0, or one that writes another interface word, is not claimed by the content
 sniff. Give it a port of its own declared `siemens_netsyslog`
 ([One port per product](#one-port-per-product-declared-source-type)), for example
@@ -192,24 +198,46 @@ UDP (port 514 by default) to up to five remote syslog servers, all of it on ONE 
 LOCAL0..LOCAL7; LOCAL7 by default). Configure it under Administration » Configure Syslog » Configure Remote Syslog
 Server and point it at ws1's syslog listener (UDP 5514), directly or through a relay that keeps the hostname. Keep the
 server's severity at DEBUGGING (the default) or INFORMATIONAL: the login and logout messages are Info level, and a
-stricter setting drops them.
+stricter setting drops them. If a relay re-sends the lines with an RFC 5424 header, the parser reads them only when
+the relay leaves APP-NAME nil (`-`) and does not leave the old header inside MSG. This was not run with a relay.
 
 WS-2 routes a ROS line to `services/ws2-normalization/parsers/ruggedcom_ros.py` by its content, whatever the
-facility: the documented templates carry a quoted account next to ROS wording (`logged in with admin level`,
-`Failed SSH user '<u>' login attempt <ip>`, `cmd: Logged out`, `Passwords Admin Password - MODIFIED`), and the
-line is claimed only when the parser fully parses it. A port of its own declared `ruggedcom_ros` also works
-(`SYSLOG_EXTRA_LISTENERS=5519/udp=ruggedcom_ros`). HTTP ingest refuses `source_type=ruggedcom_ros` (400).
+facility: most documented templates carry a quoted account next to ROS wording (`logged in with admin level`,
+`Failed SSH user '<u>' login attempt <ip>`, `cmd: Logged out`, `Passwords Admin Password - MODIFIED`), the two
+802.1X ones say `port <n> authorized addr` or `auth failed, addr`, and a line is claimed only when the parser fully
+parses it. `Configuration changed` is claimed only
+behind ROS's own level and temperature (`WARN 37C`). A port of its own declared `ruggedcom_ros` also works
+(`SYSLOG_EXTRA_LISTENERS=5519/udp=ruggedcom_ros`). [HTTP ingest](../ingest-http.md) accepts
+`source_type=ruggedcom_ros` too, for a relay that posts the lines as JSON with their header.
 
 What is mapped: console and network logons (password or SSH public key), failed logons and logouts, manual or
 timed out (Authentication, 3002; ROS prints the console session-locked-after-inactivity entry with the logout's own
 text, so it maps as a logout), password changes per access level and an account deleted by emptying its user name
-(Account Change, 3003). The brute-force lockout (`Excessive failed ... service locked.`), `closing connection`, 802.1X,
-RADIUS, `clearlogs`,
-configuration, firmware and backup messages are not mapped yet: no class in `contracts/ocsf-classes.md` fits them.
+(Account Change, 3003). Since 2026-12-24 also the two 802.1X port-security messages, port authorized and
+authentication failed (Authentication, 3002): they name no account, the client's MAC is `src_endpoint.mac`, and the
+port and VLAN are in `unmapped.siemens`. The manual prints `port 1` and `{VLAN ID}` where these go, so reading both
+as plain numbers is inferred, not proven. A locked login service (`Excessive failed <proto> access/login attempts,
+service locked.`) is Authentication (3002), activity Other (99) named `Lockout`, with no account and no address. `Configuration
+changed` is Device Config State Change (5019): it says neither who changed nor what, and the event carries the switch as
+`device`. No rule in `contracts/rules/` fires on either.
+OCSF 5019 requires `device`: it is the line's hostname, else the sender's address (`meta.ip`; behind a relay that is
+the relay's). A line with neither gives a 5019 event with no `device`, so it lacks that required attribute. The same holds
+for `Device configuration changed.` above.
+
+What is dropped, and why:
+
+| ROS message | Why it is not mapped |
+|---|---|
+| Factory defaults, `... - MODIFIED` on a setting | Their exact wording is not recorded in this repository; only `Configuration changed` is read. |
+| `Secure port <n> learned addr` | Written next to `authorized addr` for the same admission; counting both would count one device twice. |
+| User rename, `'<level>' level password changed` | No activity fits a rename; the second line repeats a password change and names no acting user. |
+| `closing connection`, RADIUS unreachable, `clearlogs`, firmware signature, backups | No class in the table fits them. |
+
 The device's hostname goes to `unmapped.siemens.device` like the SCALANCE lines. Since 2026-12-16
 `ot_netdevice_failed_logon_burst` counts ROS failed logons on that key too (5 in 300 s on one device, console
-attempts included); `ot_netdevice_default_credential_logon` still selects `siemens_netsyslog` only. ROS failures that
-carry a source address are also counted by `common_bruteforce`.
+attempts included) and leaves 802.1X port failures out, since a refused device on a switch port is not a login to
+the switch; no rule in `contracts/rules/` fires on the 802.1X events. `ot_netdevice_default_credential_logon` still
+selects `siemens_netsyslog` only. ROS failures that carry a source address are also counted by `common_bruteforce`.
 
 The templates come from the public "RUGGEDCOM ROS v5.5 Configuration Manual" (C79000-G8976-1472-01, 10/2020,
 section 1.3 "Logged Security Events"; remote logging in section 4.6.4). The manual prints no concrete date or time
@@ -218,13 +246,14 @@ parser accepts the message with or without that prefix.
 
 **Not verified:** no ROS device was available. The parser and its routing are tested on synthetic lines written from
 the manual's templates (`parsers/test_ruggedcom_ros.py`, `test_contract.py`, and `test_ruggedcom_ros_e2e.py` for
-ws1's syslog dispatcher -> WS-2 -> WS-4 with `common_bruteforce` firing), not on real firmware output.
+ws1's syslog dispatcher -> WS-2 -> WS-4: `common_bruteforce` fires on logon failures, 802.1X failures raise no
+alert), not on real firmware output.
 
 ## Not covered
 
 - Firewall rule/connection semantics: `filterlog` is stored as a generic event; no detection rule reads its fields.
 - Proxmox GUI/API auth (`pvedaemon`, `pveproxy`) and cluster/VM events.
-- RFC 5424 structured data from the appliance (whatever the generic path does with it is unchanged by this recipe).
+- RFC 5424 structured data from the appliance is not parsed: a generic event keeps it as text ([RFC 5424 headers](../syslog-tcp.md#rfc-5424-headers)). This recipe was not run with an RFC 5424 sender.
 - TLS syslog (ws1 has an opt-in listener, this recipe does not set it up); authenticated relay (the hardening note above is address binding and firewalling only).
 
 ## Surviving a ws1 outage (measured, not in the committed configs)

@@ -1,0 +1,14 @@
+{
+ "file": "unseen_cases.json",
+ "sha256": "689b78c03725cfe1b8d2b2a8be6e22e00c9eb2e154c953792d3f73900895a310",
+ "sha256_note": "over the file with LF line ends",
+ "frozen_on": "2026-12-24",
+ "counts": {
+  "n": 112,
+  "pairs": 56,
+  "true_positive": 56,
+  "false_positive": 56,
+  "arguable": 17,
+  "reach_llm_tier_in_prod": 80
+ }
+}

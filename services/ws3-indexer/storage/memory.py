@@ -149,7 +149,7 @@ class MemoryStore(StorageAdapter):
                     return index, doc
             return None
 
-    def find_alerts(self, alert_ids) -> list[dict]:
+    def find_alerts(self, alert_ids, *, tenant_id: str | None = None) -> list[dict]:
         """Bulk cross-index lookup by id across all alerts-* indices
         (review-fix, 2026-09-04) -- single locked pass instead of one
         find_alert() call (and one lock acquisition) per id. Same lock
@@ -163,7 +163,7 @@ class MemoryStore(StorageAdapter):
         (which always returns at most one doc per id). Keeps the FIRST
         copy encountered per id, in the same `self._indices` iteration
         order `find_alert()` itself scans in -- same "first match wins"
-        contract, just batched."""
+        contract, just batched. `tenant_id` filters before the dedup."""
         wanted = set(alert_ids)
         if not wanted:
             return []
@@ -174,7 +174,8 @@ class MemoryStore(StorageAdapter):
                 if not index.startswith("alerts-"):
                     continue
                 for doc_id, doc in bucket.items():
-                    if doc_id in wanted and doc_id not in seen:
+                    if doc_id in wanted and doc_id not in seen \
+                            and tenant_id in (None, doc.get("tenant_id") or "default"):
                         seen.add(doc_id)
                         found.append(doc)
         return found

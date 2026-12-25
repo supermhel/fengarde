@@ -2,7 +2,7 @@
 
 Point rsyslog, syslog-ng, or any stream-capable sender at ws1's TCP listener.
 Every decoded frame goes through the same dispatcher as the UDP listener. With UDP running, the two transports share one
-rate cap, one set of event counters and per-source metrics (the unprefixed ones), and one spool (`SYSLOG_SPOOL_PATH`, drained
+rate cap, one set of event counters and sender metrics (the unprefixed ones), and one spool (`SYSLOG_SPOOL_PATH`, drained
 by the UDP loop); `SYSLOG_TCP_SPOOL_PATH` and `SYSLOG_TCP_MAX_EVENTS_PER_SEC` apply only when TCP runs alone. The `tcp_syslog_*`
 counters are the transport-specific ones.
 
@@ -68,6 +68,29 @@ ingest_id, trace_id, tenant_id}}` with the frame's peer IP as the partition
 key — WS-2 content-routes `generic_syslog` exactly as described in
 `services/ws1-collectors/INTERFACE.md`.
 
+## RFC 5424 headers
+
+WS-2 reads `<PRI>1 TIMESTAMP HOST APP PROCID MSGID SD MSG` (the format of syslog-ng's `syslog()` driver) for
+`generic_syslog`, `linux_ssh` (APP `sshd` / `sshd-<x>`, or an `sshd[pid]:` tag in MSG) and `cef`. `cisco_asa`,
+`dns_query` and `siemens_netsyslog` already read their part of such a line. `cisco_asa` and `dns_query` search
+the whole line, so their pattern inside the structured data still picks them, as before. HOST is the sender's
+claim, not a proven sender.
+`generic_syslog` keeps facility, the timestamp as sent, PROCID, MSGID and the structured data (unparsed text) under
+`unmapped.syslog`.
+
+A header that is not complete and valid (field lengths of RFC 5424, up to 9 fraction digits in the timestamp,
+structured data up to 8192 characters with `"`, `\` and `]` escaped inside values) is not guessed at: the line is
+handled as before. `linux_ssh` keeps using receipt time. `generic_syslog` uses the header's timestamp when it is at
+most 7 days before and 1 day after receipt, else receipt time: the index is named after the event time, so a sender
+must not be able to pick any date. A timestamp outside that window is still recorded as `siem.clock_skew_ms`.
+
+Tested with lines in this format through the TCP listener's framing code and WS-2 in process
+(`services/ws2-normalization/test_rfc5424.py`), **not with a running syslog-ng** and not on the compose stack.
+`ruggedcom_ros` reads such a line too when APP is nil (`-`): the ROS documents describe RFC 3164 only, so this is
+the case of a relay that re-frames the message. A line with a program name, or with an RFC 3164 header left inside
+MSG, is not read as ROS. Lines passed on by a
+relay that fills in APP-NAME itself were not tried. Tested with synthetic lines, with no ROS device and no relay.
+
 ## Verified against the compose stack
 
 Produced on 2026-11-04 against `infra-ws1-collectors-1` built from the
@@ -119,4 +142,5 @@ octet-counting framing. Tested without infrastructure only. Setup:
 | `SYSLOG_TCP_MAX_EVENTS_PER_SEC` | `2000` | per-source token bucket (shared dispatch) |
 | `SYSLOG_TCP_SPOOL_PATH` | unset | bounded on-disk JSONL fallback when the bus is down |
 | `SYSLOG_TCP_SPOOL_MAX_BYTES` | spool default | spool cap |
+| `SYSLOG_METRICS_PER_SOURCE` | off | `1` adds the counters by sender address to `/metrics`, which has no login; without it `/metrics` says only how many senders there are, the largest one's share and how many are rate-limited |
 | `SYSLOG_EXTRA_LISTENERS` | unset | extra UDP/TCP ports with a declared text-line `source_type`, e.g. `5516/udp=cisco_asa,5517/tcp=linux_ssh` ([network-gear.md](shipping/network-gear.md#one-port-per-product-declared-source-type)) |

@@ -1,0 +1,100 @@
+# Network capture lab: one isolated network, no internet, no published port, mounts only from this folder.
+# Use start.py / remove.py; they set the variables. Project name: fengarde-fblab-net.
+name: fengarde-fblab-net
+
+x-common: &common
+  pull_policy: never
+  restart: "no"
+  labels:
+    org.fengarde.lab: network-capture
+
+x-client: &client
+  <<: *common
+  image: ${NETSHOOT_IMAGE}
+  cap_drop: [ALL]
+  working_dir: /lab
+  entrypoint: ["python3", "-u", "-B", "client.py"]
+  volumes: ["./traffic:/lab:ro"]
+  profiles: [traffic]
+
+x-dns: &dns
+  <<: *common
+  image: ${BIND9_IMAGE}
+  network_mode: "service:recorder"
+  entrypoint: ["named"]
+  volumes: ["./dns:/etc/fblab:ro"]
+
+services:
+  recorder:
+    # Owns the network namespace of both DNS servers, so it sees every packet of every client.
+    <<: *common
+    image: ${NETSHOOT_IMAGE}
+    cap_add: [NET_ADMIN, NET_RAW]
+    stop_signal: SIGINT
+    entrypoint: ["sh", "-c"]
+    # Not IGMP: the host's own bridge reports its multicast group (224.0.0.106) when it comes up, and the strict packet
+    # reader refuses a file with any packet that is neither TCP nor UDP. Everything else foreign is still recorded.
+    command:
+      - ip addr add 10.213.53.54/24 dev eth0 && exec tcpdump -i eth0 -n -s 0 -B 16384 -U -Z root -w /raw/capture.pcap ip and not igmp 2>/raw/tcpdump.log
+    volumes: ["./runs/${RUN_ID:-none}/raw:/raw"]
+    networks:
+      lab: {ipv4_address: 10.213.53.53}
+
+  dns1:
+    <<: *dns
+    command: ["-g", "-c", "/etc/fblab/named1.conf"]
+
+  dns2:
+    <<: *dns
+    command: ["-g", "-c", "/etc/fblab/named2.conf"]
+
+  n1:
+    <<: *client
+    environment: {ROLE: n1, MODE: "${MODE:-trial}", T0: "${T0:-0}"}
+    networks:
+      lab: {ipv4_address: 10.213.53.11}
+
+  n2:
+    <<: *client
+    environment: {ROLE: n2, MODE: "${MODE:-trial}", T0: "${T0:-0}"}
+    networks:
+      lab: {ipv4_address: 10.213.53.12}
+
+  n3:
+    <<: *client
+    environment: {ROLE: n3, MODE: "${MODE:-trial}", T0: "${T0:-0}"}
+    networks:
+      lab: {ipv4_address: 10.213.53.13}
+
+  background:
+    <<: *client
+    environment: {ROLE: background, MODE: "${MODE:-trial}", T0: "${T0:-0}"}
+    networks:
+      lab: {ipv4_address: 10.213.53.99}
+
+  zeek:
+    <<: *common
+    image: ${ZEEK_IMAGE}
+    network_mode: none
+    profiles: [sensors]
+    working_dir: /out
+    entrypoint: ["zeek", "-C", "-r", "/raw/capture.pcap", "LogAscii::use_json=T", "local"]
+    volumes: ["./runs/${RUN_ID:-none}/raw:/raw:ro", "./runs/${RUN_ID:-none}/sensors/${PASS:-1}/zeek:/out"]
+
+  suricata:
+    <<: *common
+    image: ${SURICATA_IMAGE}
+    network_mode: none
+    profiles: [sensors]
+    # No signatures (-S /dev/null): the note's plan, both sensors then give the same links.
+    entrypoint: ["suricata", "-r", "/raw/capture.pcap", "-S", "/dev/null", "-k", "none", "-l", "/out"]
+    volumes: ["./runs/${RUN_ID:-none}/raw:/raw:ro", "./runs/${RUN_ID:-none}/sensors/${PASS:-1}/suricata:/out"]
+
+networks:
+  lab:
+    internal: true
+    labels:
+      org.fengarde.lab: network-capture
+    ipam:
+      config:
+        - subnet: 10.213.53.0/24

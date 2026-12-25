@@ -394,6 +394,62 @@ def test_short_pieces_are_named() -> None:
     check(not stats["unknown"] and b"annazed" not in payload, f"no row runs across a pseudonym: {stats['unknown']}")
 
 
+def _words_of(*records: dict) -> list[str]:
+    return [w for _, w in sc.scrub_capture(shapes.as_capture(list(records)), sc.Scrubber())[1]["unknown"]]
+
+
+def test_a_text_first_seen_too_deep_is_judged_again() -> None:
+    verify = sys.modules["scrub_verify"]
+    public = verify.PublicWords(verify.Verifier())
+    text = "%61%6e%6e%61%7a%65%64"
+    public.unknown(text, 4)   # too deep to decode
+    check("annazed" in public.unknown(text), f"cached without its depth: {public.unknown(text)}")
+
+
+def test_joined_values_are_listed_whole() -> None:
+    verify = sys.modules["scrub_verify"]
+    public = verify.PublicWords(verify.Verifier())
+    values = ["Zq7/xk+Ab-9_w", "correct+Zq9x", "svc_zq/system", "-Ab/cd+Ef", "system32-zqx+"]
+    run = base64.b64encode(b"zed>>>??? quillmann~~~").decode()   # decodes, so it is listed with what it says
+    check(bool(set("+/") & set(run)), "the sample needs a sign")
+    values.append(run)
+    rng = random.Random(350)
+    for length in (16, 24, 32):
+        values += ("".join(rng.choices(string.ascii_letters + string.digits + "+/-_", k=length)) for _ in range(1000))
+    switch = re.compile(r"(?:--?|//?)?[A-Za-z]+/?")   # one word behind a switch sign: the word itself is listed
+    lost = [v for v in values if not switch.fullmatch(v) and v not in public.unknown(f"echo {v}")]
+    check(not lost, f"{len(lost)} of {len(values)} joined values are not listed as a whole, the first: {lost[:4]}")
+    for plain in ("x -NoProfile /all", "x C:/Windows/System32/cmd.exe"):
+        check(not public.unknown(plain), f"{plain!r}: only public words, nothing to list: {public.unknown(plain)}")
+
+
+def test_unusual_signs_one_per_line_or_field_and_variation_signs() -> None:
+    def need(label: str, word: str, *records: dict) -> None:
+        found = _words_of(*records)
+        check(word in found, f"{label}: {ascii(word)} must be named: {ascii(found)}")
+
+    for sign in ("\u25a0", "\u25a1", "\u25cf"):
+        text = sign.join("Peter")
+        need(f"letters joined by {ascii(sign)}", text, shapes.cmd("echo " + text))
+    need("parts joined by a black square", "Zedqu\u25a0illm", shapes.cmd("echo Zedqu\u25a0illm"))
+    letters = list("peter")
+    need("one letter per Message line", "p e t e r", shapes.sysev(7023, ["x1"], "\r\n".join(letters)))
+    need("one letter per field", "p e t e r", shapes.rec("System", 10016, {f"param{i}": c for i, c in enumerate(letters, 1)}))
+    need("one letter per field, gaps between", "p e t r",
+         shapes.rec("System", 10016, {f"param{i}": c for i, c in enumerate(["p", "-", "e", "t", "r"], 1)}))
+    verify = sys.modules["scrub_verify"]   # no event this tool reads has four free inserts, so the record is judged alone
+    inserts = list(verify.PublicWords(verify.Verifier()).of_record({"StringInserts": letters}))
+    check(("StringInserts", "p e t e r") in inserts, f"one letter per insert: {inserts}")
+    three = _words_of(shapes.rec("System", 10016, {"param1": "1", "param2": "2", "param3": "3"}))
+    check(not three, f"three short values are no row: {three}")
+    for vs in ("\ufe00", "\ufe0f", "\U000e0100", "\U000e01ef", "\u180b", "\u00ad", "\u200b"):
+        need(f"a name broken by {ascii(vs)}", "annazed", shapes.cmd(f"echo ann{vs}azed"))
+        written, out = scrubbed([shapes.u("annazed"), shapes.cmd(f"dir D:\\ann{vs}azed")])
+        check(not written or vs not in out, f"a known name broken by {ascii(vs)} must stop the run")
+    kanji = "\u845b\U000e0100\u57ce"
+    need("kanji with a variation selector", kanji, shapes.cmd("echo " + kanji))
+
+
 def test_long_values_are_listed_as_written() -> None:
     """A card number, an id or a key that happens to decode as base64 or hex must not vanish behind what it decodes to."""
     verify = sys.modules["scrub_verify"]
@@ -760,6 +816,8 @@ def main() -> int:
             test(Path(d))
     for plain in (test_shapes_that_once_got_through, test_checks_share_nothing_with_the_detection, test_ordinary_commands_pass,
                   test_words_to_review, test_short_pieces_are_named, test_long_values_are_listed_as_written,
+                  test_a_text_first_seen_too_deep_is_judged_again, test_joined_values_are_listed_whole,
+                  test_unusual_signs_one_per_line_or_field_and_variation_signs,
                   test_limits_are_the_same_everywhere, test_names_that_are_ordinary_words,
                   test_one_account_one_pseudonym, test_result_does_not_depend_on_the_key, test_secrets_are_replaced_everywhere):
         plain()

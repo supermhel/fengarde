@@ -13,6 +13,28 @@ undocumented. `services/ws6-inventory/` now has 7 substantive modules
   path stays dependency-free.
 - Contract C (this service IS the implementation).
 
+## Tenant allow-list (`shared/tenant_gate.py`)
+The same gate, list, variables and order as ws3-indexer and ws4-detection
+(`FENGARDE_TENANTS`, else `FENGARDE_TENANTS_FILE`, default
+`contracts/tenants/allowed-tenants.txt`), applied to `assets.updates`.
+- **Enforced only when a list is configured.** With neither variable nor file every tenant is stored, as
+  before (one warning at start, `tenant_allow_list_enforced` = 0). `TENANT_ID` alone enforces nothing.
+- Enforced, an observation is judged by `tenant_id or "default"`. An unlisted, malformed or non-string
+  tenant is neither stored nor announced on `raw.events`: it goes to `assets.updates.deadletter` as
+  `{topic, group, reason, payload}`, is acked, counted (`unknown_tenant_deadlettered`) and logged (at most
+  10 lines a minute). After listing the tenant, `tools/dlq_peek.py --requeue assets.updates.deadletter`
+  replays it. Entries above `FENGARDE_TENANT_DEADLETTER_MAX` (default 10,000) or 16 KiB are dropped and
+  counted (`services/ws3-indexer/INTERFACE.md` has the sizes).
+- **WS-1's observations carry no `tenant_id`**, so they are `default`: a list without `default` refuses
+  all of them.
+- The list file is re-read on change; a file that goes away keeps the previous list while running. A
+  configured file that is missing, or an unusable, empty or malformed one, refuses the start (exit 2, only
+  with `BUS_BACKEND` set).
+- **The HTTP API is not checked against the list**, as the WS-3 triage API's writes are not: a `*` admin
+  key (or auth off) can `POST /assets/upsert` any well-formed `tenant_id`, and a key bound to a tenant
+  writes into that tenant whether or not it is listed. Revoke the keys of a tenant you remove.
+- Devices already on file for a tenant that is not listed stay, and stay readable.
+
 ## Produces
 - HTTP API (Contract C): `GET /assets`, `GET /assets/resolve`, `GET /assets/{mac}`,
   `POST /assets/upsert`, `GET /keys` (2026-08-20: key metadata — id/tenant/scope/
@@ -88,6 +110,9 @@ undocumented. `services/ws6-inventory/` now has 7 substantive modules
 - `python test_keystore.py`, `test_auth.py` — auth/keystore scenarios
 - `python test_tenant_isolation.py`, `test_new_device_diff.py` — tenant
   scoping and the baseline-gated new-device signal
+- `python test_tenant_allowlist_gate.py` — the allow-list on the bus consumer
+- `python test_bus_supervisor.py`, `python test_bus_stall.py` — restart of a dead consumer, and
+  detection of a hung one
 - `python test_bus_consumer.py` — zero-infra round-trip of the
   `assets.updates` → `raw.events` producer path
 
@@ -126,6 +151,27 @@ undocumented. `services/ws6-inventory/` now has 7 substantive modules
   invalid value (non-numeric, `inf`, `nan`, negative, or a fraction for the
   count) is logged and replaced by the default; a cap below 1 s is raised
   to 1 s.
+- `INVENTORY_BUS_STALL_S` (default `120`, `0` = off, a smaller value is raised to 10) — detection of a
+  consumer that **hangs** (D4): its worker is alive but blocked in a call that never returns. **Noticed:**
+  a stuck lock, a write to a stalled disk or log pipe inside a message, a read with no timeout. **Not
+  noticed:** anything that keeps returning, even with an error. A Redis that accepts connections and never
+  answers is such a case: the calls time out after 5 s, and `/health` changes between 200 and 503 while
+  the process stays up. The
+  worker's bus calls are a progress stamp; an idle consumer makes them every second or two and a batch
+  makes them between two messages. After this many seconds without one, `/health` (8006) is 503; after
+  twice that, WS-6 exits with code 1 so the restart policy restarts the container. No second consumer is
+  started beside the hung one, and unacked messages are reclaimed after the restart. With
+  `INVENTORY_BUS_MAX_RESTARTS=0` the process is never exited: `/health` stays 503. With either setting at `0`, a stalled log
+  reader (a full output pipe) can stop the consumer for good, with nothing to end the process; with
+  `INVENTORY_BUS_MAX_RESTARTS=0` each restart then also leaves one blocked thread. The exit also stops
+  the HTTP API until the restart. A kill between publishing a new-device notification and committing the
+  row publishes it again on redelivery. `/metrics` carries `ws6_inventory.bus_consumer_progress_age_s`.
+  A single message or bus call that legitimately takes longer than twice the setting would be restarted
+  over and over: raise the value then. While Redis takes no writes (full, for example), the consumer pauses up to 30 s
+  between two tries (`shared/dependency.py`), without a bus call: with a value under 30 `/health` can answer 503 in such
+  a pause, with one under 15 the process can exit. The exit needs two looks in a row past the limit, so a process
+  that was paused (`docker pause`) normally gets to work again first; it may still exit once, which only
+  restarts it.
 - `FENGARDE_API_KEY` / `FENGARDE_API_KEYS` / `FENGARDE_API_KEY_PEPPER` — auth;
   `FENGARDE_API_KEYS` is the per-tenant map (`tenant:key,...`, `*:key` admin).
 - `FENGARDE_REQUIRE_AUTH` (`1`/`true`/`yes`) — fail-loud boot guard (`authz.py`, `require_auth_or_die`):

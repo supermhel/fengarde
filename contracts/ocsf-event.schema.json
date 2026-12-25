@@ -38,12 +38,12 @@
     "class_uid": {
       "type": "integer",
       "description": "OCSF class. See ocsf-classes.md.",
-      "enum": [3002, 3003, 4001, 4002, 4009, 6003, 6005, 1001, 1002]
+      "enum": [3002, 3003, 4001, 4002, 4009, 5019, 6003, 6005, 1001, 1002]
     },
     "category_uid": {
       "type": "integer",
       "description": "OCSF category (class_uid / 1000, floored).",
-      "enum": [1, 3, 4, 6]
+      "enum": [1, 3, 4, 5, 6]
     },
     "activity_id": {
       "type": "integer",
@@ -63,6 +63,16 @@
     "time": { "type": "integer", "description": "epoch ms of the event" },
     "message": { "type": "string" },
     "status": { "type": "string", "enum": ["Success", "Failure", "Unknown"] },
+    "activity_name": { "type": "string", "description": "Name of the activity; required reading when activity_id is 99 (Other)." },
+    "device": {
+      "type": "object",
+      "description": "OCSF device: the device an event is about (class 5019).",
+      "properties": {
+        "type_id": { "type": "integer", "description": "0 Unknown" },
+        "hostname": { "type": "string" },
+        "ip": { "type": "string" }
+      }
+    },
     "src_endpoint": { "$ref": "#/$defs/endpoint" },
     "dst_endpoint": { "$ref": "#/$defs/endpoint" },
     "actor": {
@@ -124,7 +134,7 @@
         "clock_skew_ms": { "type": "integer", "description": "F4 (2026-10-14, additive, flag only): record time minus meta.received_at, set by WS-2 ONLY when |skew| > 300000 ms. Absent = within tolerance or not measurable. Nothing changes behaviour on it; it makes a forged or drifting record clock visible." },
         "key_scope": {
           "type": "object",
-          "description": "ADR-012 (additive): the uniqueness scope a causal evidence key is valid in, so a key on host A can never match one on host B. `boot` stays absent until a boot-epoch source exists.",
+          "description": "ADR-012 (additive): the uniqueness scope a causal evidence key is valid in, so a key on host A does not match one on host B. The host is the name the record reports: two machines under one name are told apart only by a per-sender credential. `boot` stays absent until a boot-epoch source exists.",
           "properties": {
             "host": { "type": "string" },
             "sensor": { "type": "string" },

@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR cancels that PR's older run; runs on main, schedules and manual runs are never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Secret-scanning gate: fail the build if any credential/secret is committed.
   # Uses the official gitleaks action. Public OSS repo => no GITLEAKS_LICENSE needed.
@@ -466,6 +471,11 @@ jobs:
           BUS_BACKEND: redis
           REDIS_URL: redis://localhost:6379/0
         run: python services/shared/test_ack_batching.py
+      - name: Acknowledgement through serve() on real Redis (pending list read back)
+        env:
+          BUS_BACKEND: redis
+          REDIS_URL: redis://localhost:6379/0
+        run: python services/shared/test_ack_daemon_path.py
       # FIX M16 (2026-08-06): Redis session + window backends against a REAL
       # broker -- test_sessions.py's Redis path is gated on SESSION_TEST_REDIS=1
       # (skipped in the zero-infra gate), and test_window.py runs the window

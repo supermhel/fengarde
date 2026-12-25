@@ -13,6 +13,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
 os.environ["BUS_BACKEND"] = "memory"
+# The tenant allow-list is enforced for the whole run: the deployment's tenant is
+# `acme` and `default` is not listed, so anything of acme that lost its tenant on
+# the way would be refused and fail the run.
+os.environ["TENANT_ID"] = "acme"
+os.environ["FENGARDE_TENANTS"] = "acme"
 
 # shared lib
 sys.path.insert(0, str(SERVICES))
@@ -42,14 +47,17 @@ def main():
 
     # WS-1: produce raw.events from mocks. Spy on produce() so we know the
     # EXACT seed set (the mock corpus deliberately includes sources WS-2 has
-    # no parser for -- snmp/netflow_ipfix -- and RFC 5424 syslog lines that
-    # the RFC 3164-only generic_syslog catch-all dead-letters; those seeds
+    # no parser for -- snmp/netflow_ipfix -- and one syslog line with no
+    # header at all, which generic_syslog dead-letters; those seeds
     # are legitimately unsupported by the current pipeline and must not be
     # counted against it, but they MUST be reported, not hidden in a pass).
     produced_raw: list[dict] = []
     _orig_produce = bus.produce
 
+    produced: dict[str, int] = {}
+
     def _spy_produce(topic, key=None, payload=None):
+        produced[topic] = produced.get(topic, 0) + 1
         if topic == "raw.events":
             produced_raw.append(payload)
         return _orig_produce(topic, key=key, payload=payload)
@@ -59,6 +67,14 @@ def main():
     ws1 = _import("ws1-collectors")
     c1 = ws1.run_once(bus)
     assert c1["raw.events"] > 0
+    # A burst of failed SSH logins on top of the mocks, so that there are alerts,
+    # AI requests, incidents and entities for WS-3's tenant gate to be tried on.
+    for i in range(12):
+        bus.produce("raw.events", key="203.0.113.45", payload={
+            "source_type": "linux_ssh",
+            "raw": (f"Jun 10 13:55:{i:02d} db01 sshd[2154]: "
+                    "Failed password for invalid user admin from 203.0.113.45 port 51000 ssh2"),
+            "meta": {"received_at": 1750000000 + i, "ingest_id": f"ssh-burst-{i}"}})
 
     # WS-2: raw.events -> normalized.events (fresh import w/ correct sys.path)
     for m in ("main", "parsers"):
@@ -89,14 +105,37 @@ def main():
         sys.modules.pop(m, None)
     ws4 = _import("ws4-detection")
     det = ws4.Detector()
-    c4 = ws4.run(bus, det)
+    from shared.tenant_gate import TenantGate
+    gate = TenantGate("e2e")
+    c4 = ws4.run(bus, det, gate)
+
+    # WS-5, WS-8, WS-9: their real output goes through WS-3's gate below.
+    for m in ("main",):
+        sys.modules.pop(m, None)
+    ws5 = _import("ws5-ai")
+    ws5.run(bus, ws5.AiWorker())
+    for m in ("main",):
+        sys.modules.pop(m, None)
+    ws8 = _import("ws8-correlation")
+    correlate = ws8.make_handler(bus, ws8.make_correlator())
+    for m in ("main",):
+        sys.modules.pop(m, None)
+    ws9 = _import("ws9-resolver")
+    resolve = ws9.make_handler(bus, ws9.make_resolver())
+    alerts = [msg.payload for msg in bus.consume("alerts", group="cg-e2e")]
+    # a second tactic on the same entities, so that WS-8 promotes incidents
+    second = [dict(a, alert_id=f"{a['alert_id']}-2", mitre={"tactic": "TA0040", "technique": "T1485"})
+              for a in alerts if a.get("mitre")]
+    for alert in alerts + second:
+        correlate(alert)
+        resolve(alert)
 
     # WS-3: index scored.events + alerts
     for m in ("main", "router"):
         sys.modules.pop(m, None)
     ws3 = _import("ws3-indexer")
     store = ws3.make_store()
-    c3 = ws3.run(bus, store)  # also publishes seal.leaves (WS3_SEAL_LEAVES, default on)
+    c3 = ws3.run(bus, store, gate=gate)  # also publishes seal.leaves (WS3_SEAL_LEAVES, default on)
 
     # ADR-013 WP-3: WS-3 published one seal.leaves message per event/alert it
     # stored. WS-10 (its real service, an Ed25519 key, a temp store) seals them
@@ -126,6 +165,14 @@ def main():
     print(f"support: {c2['normalized']}/{supported} supported seeds survived "
           f"WS-2 ({c2['normalized'] / supported:.0%})" if supported else
           "support: 0 supported seeds in the mock corpus")
+
+    print("allow-list: " + " ".join(f"{t}={produced.get(t, 0)}" for t in ws3.TOPICS)
+          + f" refused={gate.deadlettered + gate.dropped + gate.dropped_oversize}")
+    if not gate.enforcing or gate.deadlettered or gate.dropped or gate.dropped_oversize:
+        fails.append(f"a message of the listed tenant was refused: {gate.metrics()}")
+    for topic in ("scored.events", "alerts", "ai.results", "incidents", "entity.updates", "incident.graph"):
+        if not produced.get(topic):
+            fails.append(f"nothing on {topic}: the allow-list was not tried against a real message of it")
 
     if supported == 0:
         fails.append("WS-1's seed corpus contains no event supported by WS-2's "

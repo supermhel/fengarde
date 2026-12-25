@@ -146,7 +146,8 @@ def run_chain(skip: frozenset[str] | set[str] = frozenset(), tamper: bool = Fals
     if "nis2" not in skip and pkg is not None and res.get("verified") is True:
         # Same discipline as POST /incidents/{id}/report: never render from an unverified package.
         import nis2_template
-        res["nis2"] = {lang: nis2_template.build_incident_report(pkg, verified=True, lang=lang, requested_at=BASE_S + 3600)
+        res["nis2"] = {lang: nis2_template.build_incident_report(pkg, chain_intact=True, lang=lang,
+                                                                requested_at=BASE_S + 3600)
                        for lang in ("de", "en")}
     return res
 
@@ -184,9 +185,9 @@ def check(res: dict) -> list[str]:
     if res.get("verified") is not True:
         errs.append(f"[evidence_verify] package not verified: {res.get('verify_failures', 'verify did not run')}")
     drafts = res.get("nis2") or {}
-    for lang, marker in (("de", "Meldung"), ("en", "notification")):
+    for lang, marker, chain in (("de", "Meldung", "Hash-Kette: intakt"), ("en", "notification", "Hash chain: intact")):
         body = (drafts.get(lang) or {}).get("body") or ""
-        if marker.lower() not in body.lower() or ATTACKER_IP not in body or "✓" not in body:
+        if marker.lower() not in body.lower() or ATTACKER_IP not in body or chain not in body:
             errs.append(f"[nis2] no verified {lang.upper()} incident draft for {ATTACKER_IP}")
     return errs
 

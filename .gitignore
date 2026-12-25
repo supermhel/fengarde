@@ -138,3 +138,6 @@ infra/hardened.env
 infra/hardened.env.rotating
 # .lock is held while a run rewrites hardened.env (tools/hardened_env.py env_lock).
 infra/hardened.env.lock
+
+# network capture lab: captures stay local
+lab/network/runs/

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +26,7 @@ from shared import sealing  # noqa: E402
 import ed25519_signer as ed  # noqa: E402
 import log_store  # noqa: E402
 import sealer as sl  # noqa: E402
+from fault_disk import temp_store  # noqa: E402
 
 FAILS: list[str] = []
 
@@ -137,7 +137,7 @@ dup._raw[v.key_id] = b"" * 32                 # simulate a different key with a
 check(raises(ValueError, dup.add, PUB), "a different key under an existing key id is refused, not silently replaced")
 
 # --- the sealer on the real signer, no test flag ------------------------------
-with tempfile.TemporaryDirectory() as td:
+with temp_store() as td:
     root = Path(td)
     keys = sl.KeyMap(v, trust.verify)
     s = sl.Sealer(root, keys)                     # no allow_test_signer: the guard lets a real signer through

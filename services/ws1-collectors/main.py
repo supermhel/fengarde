@@ -254,7 +254,19 @@ def _start_syslog_liveness_producer(bus, log, shutdown, *, interval_s: float = 5
     return t
 
 
-def _syslog_metrics(udp, http=None, tcp=None, extras=(), cert_listeners=()) -> dict:
+def _per_source_metrics_enabled(log) -> bool:
+    """SYSLOG_METRICS_PER_SOURCE: on only for 1/true/yes/on. /metrics asks for no login, so the senders' addresses
+    are not on it unless the operator says so; an unrecognised value stays off and is reported."""
+    v = os.getenv("SYSLOG_METRICS_PER_SOURCE", "").strip().lower()
+    if v in ("1", "true", "yes", "on"):
+        log.warn("SYSLOG_METRICS_PER_SOURCE is on: /metrics shows the senders' addresses without login")
+        return True
+    if v not in ("", "0", "false", "no", "off"):
+        log.warn("unrecognised SYSLOG_METRICS_PER_SOURCE value; sender addresses stay off /metrics", value=v)
+    return False
+
+
+def _syslog_metrics(udp, http=None, tcp=None, extras=(), cert_listeners=(), per_source=False) -> dict:
     """WS-1's ingest-edge metrics, FLAT (gap-hunt #71/#76).
 
     /metrics/prom (shared.runner.render_prometheus) only renders top-level
@@ -262,8 +274,8 @@ def _syslog_metrics(udp, http=None, tcp=None, extras=(), cert_listeners=()) -> d
     wrapper made every ingest-edge gauge invisible to Prometheus scraping while
     the scrape looked structurally valid and simply empty. Return the counters
     at the top level so events_produced/dropped/shed/spooled/lost/queue_full
-    and the new events_empty/recv_oserror_total all render as real gauges. The
-    per-source breakdown stays a (JSON-only) dict leaf, as intended.
+    and the new events_empty/recv_oserror_total all render as real gauges.
+    ``per_source`` adds the breakdown by sender address, a (JSON-only) dict leaf.
     """
     m: dict = {}
     if udp is not None:
@@ -276,13 +288,13 @@ def _syslog_metrics(udp, http=None, tcp=None, extras=(), cert_listeners=()) -> d
             "events_queue_full": udp.events_queue_full,
             "events_empty": udp.events_empty,          # gap-hunt #81 (distinct from dropped)
             "recv_oserror_total": udp.recv_oserror_total,  # gap-hunt #79
-            # FENGARDE E6: bounded per-source breakdown {ip: {produced, dropped,
-            # shed, empty}} -- a dict with a capped (LRU-evicted) map, so /metrics
-            # can show which peer IPs are flooding/shedding without the map itself
-            # growing without bound. Aggregates above stay authoritative (and
-            # lossless); this is a visibility partition (JSON-only in /metrics/prom).
-            "per_source": udp.per_source_metrics(),
+            # One loud sender shows here without its address (/metrics asks for no login).
+            **udp.sender_load_metrics(),
         })
+        if per_source:
+            # FENGARDE E6: {ip: {produced, dropped, shed, empty, spooled, throttled}}, a capped (LRU-evicted) map;
+            # the aggregates above stay authoritative.
+            m["per_source"] = udp.per_source_metrics()
         # P0-4: the kernel-level drop counter (RcvbufErrors) -- the loss class
         # that reads as a healthy events_shed=0/events_dropped=0 at the app
         # layer alone (live-proven). None off-Linux / procfs unavailable;
@@ -460,6 +472,22 @@ def _seed_mock_enabled(log=None) -> bool:
     return True
 
 
+def _seed_mock(bus, log) -> None:
+    """Seed the bundled mock events once, if switched on. A bus that refuses the write must not end the daemon: the
+    seed is demo data, and the listeners behind it are not open yet. After a full restart of the HA profile Redis can
+    be read-only for seconds; ws1 then exited here again and again, and Docker's growing restart delay kept syslog
+    closed for longer than Redis was (docs/reports/ha-recovery-2026-12-24.md)."""
+    if not _seed_mock_enabled(log):
+        log.info("mock seed disabled", env="WS1_SEED_MOCK")
+        return
+    try:
+        counts = run_once(bus)
+    except Exception as exc:  # noqa: BLE001 -- whatever the bus client raises
+        log.error("mock seed failed, starting without it", error=str(exc))
+        return
+    log.info("seeded", raw_events=counts["raw.events"], asset_updates=counts["assets.updates"])
+
+
 def main() -> None:
     from shared.prodcheck import prod_or_die  # noqa: E402
     prod_or_die("ws1-collectors", rbac=False)  # WP-3.2: prod needs the Redis bus password
@@ -483,12 +511,7 @@ def main() -> None:
     bus = Bus()
     # WS1_SEED_MOCK=0 skips the bundled mock events/assets (a real install must not get a fake cisco_asa deny per restart).
     # Default on: the demo, the e2e tests and the quick-start rely on the seed.
-    if not _seed_mock_enabled(log):
-        log.info("mock seed disabled", env="WS1_SEED_MOCK")
-    else:
-        counts = run_once(bus)
-        log.info("seeded", raw_events=counts["raw.events"],
-                 asset_updates=counts["assets.updates"])
+    _seed_mock(bus, log)
 
     # Live syslog ingestion (env-configurable; 5514 avoids privileged 514).
     syslog_host = os.getenv("SYSLOG_UDP_HOST", DEFAULT_HOST)
@@ -670,6 +693,7 @@ def main() -> None:
                     "max_connections_per_peer": _int_env("SYSLOG_TCP_MAX_CONN_PER_PEER", 16, log),
                     "max_events_per_sec": max_events_per_sec})
 
+    per_source = _per_source_metrics_enabled(log)
     shutdown = threading.Event()
     depth_thread = _start_depth_watchdog(bus, log, shutdown)
     silence_thread = _start_ingest_silence_watchdog(udp, log, shutdown)
@@ -681,7 +705,7 @@ def main() -> None:
         serve(build_health_handlers(udp, http, tcp, extras, cert_listeners),
               health_port=_int_env("PORT", 8001, log, crash_on_bad=True),
               service_name="ws1-collectors", shutdown=shutdown,
-              metrics_provider=lambda: _syslog_metrics(udp, http, tcp, extras, cert_listeners),
+              metrics_provider=lambda: _syslog_metrics(udp, http, tcp, extras, cert_listeners, per_source),
               bus_factory=lambda: bus,
               health_check=listener_health_check(udp, http, tcp, extras, cert_listeners))
     finally:

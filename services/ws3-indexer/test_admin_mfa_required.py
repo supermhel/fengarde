@@ -45,6 +45,7 @@ import triage_api  # noqa: E402
 import mfa  # noqa: E402
 import sessions as sessions_mod  # noqa: E402
 from storage.memory import MemoryStore  # noqa: E402
+from shared.testkit_redis import FakeSessionRedis  # noqa: E402
 from shared.users import UserStore  # noqa: E402
 
 FAILS: list[str] = []
@@ -429,48 +430,7 @@ def test_code_bucket_keyed_by_target() -> None:
         os.environ.pop(ENV, None)
 
 
-class _FakeRedis:
-    """Just the calls RedisSessionStore makes (no fakeredis dependency)."""
-
-    def __init__(self):
-        self.h: dict[str, dict[str, str]] = {}
-
-    def hset(self, key, mapping):
-        self.h.setdefault(key, {}).update({k: str(v) for k, v in mapping.items()})
-
-    def hgetall(self, key):
-        return dict(self.h.get(key, {}))
-
-    def hget(self, key, field):
-        return self.h.get(key, {}).get(field)
-
-    def delete(self, key):
-        self.h.pop(key, None)
-
-    def expire(self, key, ttl):
-        return True
-
-    def scan_iter(self, match="*", count=100):
-        prefix = match.rstrip("*")
-        return [k for k in list(self.h) if k.startswith(prefix)]
-
-    def pipeline(self):
-        return self
-
-    def execute(self):
-        return []
-
-    def eval(self, script, numkeys, key, old_sig, new_sig):
-        """Only mark_mfa's compare-and-set (sessions._MARK_MFA_LUA), run as one step like Redis does."""
-        assert script == sessions_mod._MARK_MFA_LUA and numkeys == 1
-        row = self.h.get(key)
-        if row is None or row.get("sig") != old_sig:
-            return 0
-        row.update({"mfa": "1", "sig": new_sig})
-        return 1
-
-
-class _DeletedMidway(_FakeRedis):
+class _DeletedMidway(FakeSessionRedis):
     """A logout or invalidate_user lands between mark_mfa's read and its write."""
 
     def hgetall(self, key):
@@ -484,7 +444,7 @@ def test_redis_store_flag() -> None:
     os.environ["FENGARDE_SESSION_SECRET"] = "test-only-session-secret"
     try:
         st = object.__new__(sessions_mod.RedisSessionStore)
-        st.ttl_s, st.r = 3600, _FakeRedis()
+        st.ttl_s, st.r = 3600, FakeSessionRedis()
         a = st.create("root", "admin", "default")
         b = st.create("root", "admin", "default", mfa=True)
         c = st.create("alice", "analyst", "acme")
@@ -495,13 +455,14 @@ def test_redis_store_flag() -> None:
         gone = race.create("root", "admin", "default")
         check(not race.mark_mfa(gone) and not race.r.h,
               "redis: a row deleted while mark_mfa runs is not brought back (N1)")
-        key = sessions_mod._REDIS_KEY_PREFIX + c
+        key = sessions_mod._redis_key(c)
         st.r.h[key]["mfa"] = "1"
         check(st.resolve(c) is None, "redis: a flag written without the key does not resolve")
-        legacy = {k: v for k, v in st.r.h[sessions_mod._REDIS_KEY_PREFIX + b].items() if k not in ("mfa", "sig")}
-        legacy["sig"] = sessions_mod._sign(legacy)
-        st.r.h[sessions_mod._REDIS_KEY_PREFIX + "legacy"] = legacy
-        check(st.resolve("legacy").mfa is False, "redis: a row from before the flag is password-only")
+        legacy = {k: v for k, v in st.r.h[sessions_mod._redis_key(b)].items() if k not in ("mfa", "sig")}
+        legacy_key = sessions_mod._redis_key("legacy")
+        legacy["sig"] = sessions_mod._sign(legacy, legacy_key)
+        st.r.h[legacy_key] = legacy
+        check(st.resolve("legacy").mfa is False, "redis: a row without the flag is password-only")
         n = st.invalidate_user("root", keep=a)
         check(n == 2 and st.resolve(a) is not None and st.resolve(b) is None and st.resolve("legacy") is None,
               f"redis: invalidate_user ends the others, keeps one (ended {n})")

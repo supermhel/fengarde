@@ -201,7 +201,6 @@ _ROS_MAPPED = [
 ]
 # Documented but deliberately unmapped (see the module docstring), malformed and partial lines: all None.
 _ROS_NONE = [
-    _ROS_HDR + "WARN 37C Excessive failed SSH access/login attempts, service locked.",   # lockout: no class fits
     _ROS_HDR + _ROS_PFX + "'admin' level password changed",                          # companion line, no actor
     _ROS_HDR + _ROS_PFX + "HTTPS user tech1 198.51.100.7, Passwords Guest Username, old: guest, new: viewer - "
     "MODIFIED.",                                                                       # rename: no activity fits
@@ -213,9 +212,26 @@ _ROS_NONE = [
     _ROS_HDR + _ROS_PFX + "SSH user 'tech1' logged in with root level 198.51.100.7",  # not a ROS access level
     _ROS_HDR + _ROS_PFX + "SSH user 'tech1' logged in with admin level 198.51.100.7 extra",  # trailing junk
     _ROS_HDR + _ROS_PFX,                                                               # prefix only
+    _ROS_HDR + _ROS_PFX + "Secure port 1 learned addr 00-0A-DC-12-30-00, 1",       # companion of "authorized"
     "",
     "   ",
     "x" * 5000,                                                                        # over the line cap
+]
+# 802.1X port security: (line, activity_id, event). No account and no address; the client is a MAC.
+_ROS_PORT = [
+    (_ROS_HDR + _ROS_PFX + "802.1X port 1 authorized addr 00-0A-DC-12-30-00, 1", 1, "port_authorized"),
+    (_ROS_HDR + "2026-12-15 10:00:00WARN 43C 802.1X port 1 auth failed, addr 00-0A-DC-12-30-00, 1", 4,
+     "port_auth_failed"),
+]
+
+
+# Lockout and configuration change: (source_type, line, class_uid, activity_id)
+_SIEMENS_STATE = [
+    ("ruggedcom_ros", _ROS_HDR + "WARN 37C Excessive failed SSH access/login attempts, service locked.", 3002, 99),
+    ("ruggedcom_ros", _ROS_HDR + _ROS_PFX + "Configuration changed", 5019, 1),
+    ("siemens_netsyslog", "<134>Dec  8 10:00:00 sw-cell3 WBM: User svc account is locked for 30 minutes after 5 "
+     "unsuccessful login attempts.", 3002, 99),
+    ("siemens_netsyslog", "<134>Dec  8 10:00:00 sw-cell3 Console: Device configuration changed.", 5019, 1),
 ]
 
 
@@ -237,6 +253,21 @@ def run_ruggedcom_ros():
         check((ev.get("src_endpoint") or {}).get("ip") == ip, f"ruggedcom_ros: src {ev.get('src_endpoint')} for {line!r}")
         if line.startswith(_ROS_HDR):
             check(ev["unmapped"]["siemens"].get("device") == "rsg-cell2", f"ruggedcom_ros: device lost for {line!r}")
+    for line, act, event in _ROS_PORT:
+        ev, errs = ws2.normalize_one({"source_type": "generic_syslog", "raw": line, "meta": {}})
+        check(not errs and ev is not None and validate(ev) == [], f"ruggedcom_ros: {line!r} rejected: {errs}")
+        if ev is None:
+            continue
+        check((ev["siem"]["source_type"], ev["class_uid"], ev["activity_id"], ev["unmapped"]["siemens"]["event"])
+              == ("ruggedcom_ros", 3002, act, event), f"ruggedcom_ros: {line!r} -> {ev['unmapped']}")
+        check(ev.get("src_endpoint") == {"mac": "00:0A:DC:12:30:00"} and "actor" not in ev,
+              f"ruggedcom_ros: MAC only, no account, for {line!r}: {ev.get('src_endpoint')} {ev.get('actor')}")
+    for source, line, cls, act in _SIEMENS_STATE:
+        ev, errs = ws2.normalize_one({"source_type": "generic_syslog", "raw": line, "meta": {}})
+        check(not errs and ev is not None and validate(ev) == [], f"{source}: {line!r} rejected: {errs}")
+        if ev is not None:
+            check((ev["siem"]["source_type"], ev["class_uid"], ev["activity_id"]) == (source, cls, act),
+                  f"{source}: {line!r} -> {ev['siem']['source_type']} {ev['type_uid']}")
     for line in _ROS_NONE:
         ev = parser.parse({"source_type": "ruggedcom_ros", "raw": line, "meta": {}})
         check(ev is None, f"ruggedcom_ros: must return None for {line[:90]!r}, got {ev and ev['type_uid']}")
@@ -251,9 +282,30 @@ def run_ruggedcom_ros():
           f"ruggedcom_ros: look-alike claimed: {ev and ev['siem']['source_type']}")
 
 
+# RFC 5424 headers (parsers/rfc5424.py); the detailed cases are in test_rfc5424.py
+_HDR_5424 = "<38>1 2026-12-23T10:00:00.123456Z web01 "
+_RFC5424_SAMPLES = [
+    ("linux_ssh", 3002, _HDR_5424 + "sshd 2154 - - Failed password for root from 203.0.113.5 port 51000 ssh2"),
+    ("generic_syslog", 1002, _HDR_5424 + "sudo - - - alice : USER=root ; COMMAND=/bin/ls"),
+    ("cef", 3002, _HDR_5424 + "- - - - CEF:0|Acme|FW|1|100|Login failed|5|src=203.0.113.5 suser=bob outcome=failure"),
+]
+
+
+def run_rfc5424():
+    for source_type, cls, line in _RFC5424_SAMPLES:
+        ev = get_parser(source_type).parse({"source_type": source_type, "raw": line, "meta": {}})
+        check(ev is not None, f"{source_type}: RFC 5424 line not parsed")
+        if ev is None:
+            continue
+        check(validate(ev) == [], f"{source_type}: invalid OCSF from RFC 5424: {validate(ev)}")
+        check(ev["class_uid"] == cls, f"{source_type}: RFC 5424 class_uid {ev['class_uid']} != {cls}")
+        check(ev["type_uid"] == cls * 100 + ev["activity_id"], f"{source_type}: RFC 5424 type_uid not derived")
+
+
 def main():
     run()
     run_ruggedcom_ros()
+    run_rfc5424()
     if FAILS:
         print(f"[FAIL] WS-2: {len(FAILS)} problem(s)")
         for f in FAILS:

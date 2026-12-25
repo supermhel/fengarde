@@ -169,8 +169,8 @@ framing only: a newline-framed sender's first line closes the connection). rsysl
 `StreamDriver="gtls"`, `StreamDriverMode="1"`, `StreamDriverAuthMode="x509/name"` and
 `TCP_Framing="octet-counted"` (its default is newline framing). syslog-ng: the `syslog()` destination
 driver with `transport("tls")`, which frames by octet count (the `network()` driver does not). That
-driver sends RFC 5424 headers, which `generic_syslog` does not read (RFC 3164 only): lines that no other
-parser recognises are dead-lettered.
+driver sends RFC 5424 headers, which WS-2 reads ([RFC 5424 headers](syslog-tcp.md#rfc-5424-headers); tested with
+lines in this format, not with a running syslog-ng).
 Not tested with either shipper yet. Both require a
 client certificate chained to `client-ca.pem`; the certificate's CN is the sender id
 (`siem.sender.auth = {method: mtls | syslog_tls, id: <CN>}`), signed with `FENGARDE_SENDER_AUTH_KEY`
@@ -229,9 +229,13 @@ certificate from ws1 (a proxy-verified certificate, `proxy_mtls`, is not built).
 per stored event and alert version (ADR-013 WP-3, `WS3_SEAL_LEAVES`, on by default here); see
 `services/ws10-sealer/INTERFACE.md`.
 
+- **A store from before the signed tail (ADR-013 Amendment 3) needs one command after the upgrade.** Until then the
+  sealer refuses to start and nothing is sealed. Build the new image before you run it: an older one ignores the command
+  and starts the old service. The steps are at the top of `services/ws10-sealer/INTERFACE.md`.
 - **Its disk and start time grow with event volume; its memory does not.** The sealer keeps its tree on
-  disk: about 130 bytes per event on the `seal-log` volume, and after every start it re-verifies every leaf
-  in the background (3.5 to 5.3 s per million, measured) before it signs again; it takes leaves meanwhile. Its memory is about 20 MiB per tenant; this profile sets no memory limit on it. Size it
+  disk: about 1 KB per event or more on the `seal-log` volume, and after every start it re-verifies every leaf
+  in the background before it signs a checkpoint again (about 240 s of CPU per million leaves at 100,000 leaves on a development
+  laptop, more for a larger log: at 10 events/s at least 1.75 days after a year **[estimate]**); it takes leaves meanwhile. Its memory is about 20 MiB per tenant; this profile sets no memory limit on it. Size it
   from `docs/guides/sizing.md` ("Sealing") and watch `leaves_total`.
 
 - **The signing key is a file, written once.** The one-shot `ws10-seal-keygen` (the sealer's image, no
@@ -239,6 +243,13 @@ per stored event and alert version (ADR-013 WP-3, `WS3_SEAL_LEAVES`, on by defau
   never overwrites one that exists. The sealer mounts that volume read-only. The key is never in the env file
   or any container's environment and is never logged; keygen prints only its key id and public key.
   `ws10-seal-init` (busybox, no network) first gives both sealer volumes to uid 10001 with mode 0700.
+- **Give WS-3 the public key.** Copy the value after `public_key=` from the log of `ws10-seal-keygen` into
+  `WS3_SEAL_TRUSTED_KEYS` in the env file and recreate `ws3-indexer`. Until then the evidence API reports
+  `unverified` instead of `sealed`, because it cannot check who signed the checkpoint. Keep the same value outside
+  this host: `fengarde-verify --trusted-key` needs it.
+- **Before you change the signing key, add the new public key first.** Put it into `WS3_SEAL_TRUSTED_KEYS` next to
+  the old one, separated by a comma, and recreate `ws3-indexer`; only then let the sealer sign with the new key. In the
+  other order the evidence API reports `invalid` and logs an error for genuine checkpoints until the key is listed.
 - **The sealer has no OpenSearch access** (ADR-013 decision 1). In prod it refuses to start with any
   `OPENSEARCH*` variable in its environment, or with a key file that has any permission for group or others.
 - **The logs live on the named volume `seal-log`.** That store is local, not write-once: it detects changes

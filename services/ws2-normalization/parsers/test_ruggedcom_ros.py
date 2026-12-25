@@ -128,6 +128,115 @@ class TestAccountChange(_Base):
         self.assertIsNone(_parse(HDR + PFX + "'admin' level password changed"))
 
 
+PORT_PFX = "2026-12-15 10:00:00 WARN 43C "
+MAC = "00-0A-DC-12-30-00"
+
+
+class TestPortSecurity(unittest.TestCase):
+    """802.1X port security: no account and no address, the client is a MAC on a switch port."""
+
+    def assertPort(self, line, act, status, event, port="1", vlan="1"):
+        ev = _parse(line)
+        self.assertIsNotNone(ev, line)
+        self.assertEqual(validate(ev), [], line)
+        self.assertEqual((ev["class_uid"], ev["activity_id"], ev["type_uid"], ev["status"]),
+                         (3002, act, 300200 + act, status), line)
+        siemens = ev["unmapped"]["siemens"]
+        self.assertEqual((siemens["family"], siemens["event"], siemens["protocol"], siemens["switch_port"],
+                          siemens["vlan"]), ("ruggedcom_ros", event, "802.1X", port, vlan), line)
+        self.assertEqual(ev["src_endpoint"], {"mac": "00:0A:DC:12:30:00"}, line)   # one canonical MAC form
+        self.assertNotIn("actor", ev)
+        return ev
+
+    def test_auth_failed(self):
+        ev = self.assertPort(HDR + PORT_PFX + f"802.1X port 1 auth failed, addr {MAC}, 1", 4, "Failure",
+                             "port_auth_failed")
+        self.assertEqual(ev["dst_endpoint"], {"hostname": "rsg-cell2"})
+        self.assertEqual((ev["unmapped"]["siemens"]["device"], ev["unmapped"]["siemens"]["ros_level"]),
+                         ("rsg-cell2", "WARN"))
+        self.assertEqual(ev["severity_id"], 3)                                    # the manual says Warning
+
+    def test_authorized(self):
+        ev = self.assertPort(HDR + PFX + f"802.1X port 1 authorized addr {MAC}, 1", 1, "Success", "port_authorized")
+        self.assertEqual(ev["severity_id"], 1)
+
+    def test_variants(self):
+        # the manual runs time and level together ("{time}WARN"); colons and lower case are the same device
+        self.assertPort(HDR + "2026-12-15 10:00:00WARN 43C 802.1X port 24 auth failed, addr 00:0a:dc:12:30:00, 4094",
+                        4, "Failure", "port_auth_failed", port="24", vlan="4094")
+        ev = self.assertPort(f"802.1X port 1 authorized addr {MAC}, 1", 1, "Success", "port_authorized")
+        self.assertNotIn("dst_endpoint", ev)                                      # no header, so no device
+
+    def test_what_is_not_read(self):
+        for body in (
+            f"Secure port 1 learned addr {MAC}, 1",                  # companion line of the same admission
+            f"SSH port 1 authorized addr {MAC}, 1",                  # only 802.1X is read
+            f"802.1X port 1/1 authorized addr {MAC}, 1",             # port and VLAN are plain numbers
+            f"802.1X port 1 authorized addr {MAC}, VLAN 1",
+            f"802.1X port 1 authorized addr {MAC}",
+            "802.1X port 1 auth failed, addr 00-0A-DC:12-30-00, 1",  # mixed separators
+            "802.1X port 1 auth failed, addr 00-0A-DC-12-30, 1",     # five octets
+            f"802.1X port 1 auth failed addr {MAC}, 1",              # the template has a comma
+            f"802.1X port 1 auth failed, addr {MAC}, 1 extra",
+        ):
+            self.assertIsNone(_parse(HDR + PORT_PFX + body), body)
+
+    def test_routing(self):
+        body = f"802.1X port 1 auth failed, addr {MAC}, 1"
+        for st in ("generic_syslog", ""):
+            self.assertEqual(_routed(HDR + PORT_PFX + body, source_type=st), "ruggedcom_ros")
+        self.assertEqual(_routed(HDR + "app[7]: " + body), "generic_syslog")
+        self.assertEqual(_routed(HDR + PORT_PFX + f"Secure port 1 learned addr {MAC}, 1"), "generic_syslog")
+
+
+class TestDeviceState(unittest.TestCase):
+    """The lockout and the configuration change: no account, no address."""
+
+    LOCK = HDR + "2026-12-15 10:00:00 WARN 37C Excessive failed SSH access/login attempts, service locked."
+    CHANGE = HDR + PFX + "Configuration changed"
+
+    def test_lockout(self):
+        ev = _parse(self.LOCK)
+        self.assertEqual(validate(ev), [])
+        self.assertEqual((ev["class_uid"], ev["activity_id"], ev["type_uid"], ev["activity_name"], ev["status"]),
+                         (3002, 99, 300299, "Lockout", "Failure"))
+        self.assertEqual(ev["unmapped"]["siemens"]["event"], "service_locked")
+        self.assertEqual(ev["unmapped"]["siemens"]["protocol"], "SSH")
+        self.assertEqual(ev["dst_endpoint"], {"hostname": "rsg-cell2"})
+        for absent in ("actor", "src_endpoint", "device"):
+            self.assertNotIn(absent, ev)
+
+    def test_configuration_changed(self):
+        ev = _parse(self.CHANGE)
+        self.assertEqual(validate(ev), [])
+        self.assertEqual((ev["class_uid"], ev["category_uid"], ev["activity_id"], ev["type_uid"]), (5019, 5, 1, 501901))
+        self.assertEqual((ev["activity_name"], ev["status"]), ("Log", "Success"))
+        self.assertEqual(ev["device"], {"type_id": 0, "hostname": "rsg-cell2"})
+        for absent in ("actor", "src_endpoint", "dst_endpoint"):
+            self.assertNotIn(absent, ev)
+        by_ip = _parse("<190>Dec 15 10:00:00 192.0.2.10 " + PFX + "Configuration changed.")
+        self.assertEqual(by_ip["device"], {"type_id": 0, "ip": "192.0.2.10"})
+
+    def test_change_without_hostname(self):
+        ev = _parse(PFX + "Configuration changed", {"ip": "192.0.2.9"})
+        self.assertEqual(ev["device"], {"type_id": 0, "ip": "192.0.2.9"})
+        self.assertNotIn("device", ev["unmapped"]["siemens"])  # a sender address is not the name rules group on
+        self.assertEqual(_parse(self.CHANGE, {"ip": "192.0.2.9"})["device"], {"type_id": 0, "hostname": "rsg-cell2"})
+        self.assertNotIn("device", _parse(PFX + "Configuration changed"))
+
+    def test_routing(self):
+        self.assertEqual(_routed(self.LOCK), "ruggedcom_ros")
+        self.assertEqual(_routed(self.CHANGE), "ruggedcom_ros")
+        # without ROS's level and temperature, two ordinary words stay generic
+        self.assertEqual(_routed("<190>Dec 15 10:00:00 app01 Configuration changed"), "generic_syslog")
+        self.assertEqual(_routed(HDR + PFX + "Configuration changed by deploy job"), "generic_syslog")
+
+    def test_wider_wording_is_not_read(self):
+        for line in (HDR + PFX + "Configuration changed by admin",
+                     HDR + PFX + "Excessive failed SSH access/login attempts, service locked. extra"):
+            self.assertIsNone(_parse(line), line)
+
+
 class TestFraming(_Base):
 
     def test_prefix_variants(self):
@@ -186,11 +295,76 @@ class TestFraming(_Base):
         self.assertEqual(ev["siem"]["ingest_id"], "ros-1")
 
 
+HDR5424 = "<190>1 2026-12-15T10:00:00Z rsg-cell2 - - - - "   # a relay's RFC 5424 re-framing, nil APP-NAME
+
+
+class TestRfc5424(_Base):
+
+    def test_every_mapped_kind_reads_like_the_rfc3164_line(self):
+        messages = [
+            "Console user 'tech1' logged in with admin level",
+            "SSH user 'tech1' logged in with guest level 198.51.100.7",
+            "SSH user tech1 (pub id 3 fingerprint:aa:bb) logged in with operator access 198.51.100.7",
+            "Failed SSH user 'tech1' login attempt 198.51.100.7",
+            "Console user 'tech1', cmd: Logged out",
+            "SSH user 'tech1' logged out (IP:198.51.100.7).",
+            "HTTPS user 'tech1' (198.51.100.7) Passwords Guest Password - MODIFIED.",
+            "SSH user tech1 198.51.100.7, Passwords Guest Username, old: visitor, new: - MODIFIED.",
+            "802.1X port 1 authorized addr 00-0A-DC-12-30-00, 1",
+            "802.1X port 1 auth failed, addr 00-0A-DC-12-30-00, 1",
+        ]
+        meta = {"ingest_id": "i-1", "trace_id": "t-1", "received_at": 1_790_000_000.0}
+        for message in messages:
+            new, old = _parse(HDR5424 + PFX + message, meta), _parse(HDR + PFX + message, meta)
+            self.assertIsNotNone(old, message)
+            self.assertIsNotNone(new, message)
+            self.assertEqual(validate(new), [], message)
+            self.assertEqual(new, old, message)
+
+    def test_header_variants(self):
+        body = "Failed SSH user 'tech1' login attempt 198.51.100.7"
+        for head in ('<190>1 2026-12-15T10:00:00.123+01:00 rsg-cell2 - - - [a@1 k="v \\] x"] ',
+                     "<190>1 - rsg-cell2 - 7 ID1 - \ufeff", "  " + HDR5424):
+            ev = self.assertEvent(head + body, 3002, 4, "Failure", "tech1", "198.51.100.7")
+            self.assertEqual((ev["unmapped"]["siemens"]["device"], ev["unmapped"]["siemens"]["facility"]),
+                             ("rsg-cell2", 23), head)
+
+    def test_extra_blanks_before_msg_keep_the_ros_prefix(self):
+        ev = _parse(HDR5424 + "  " + PFX + "Console user 'tech1' logged in with admin level")
+        self.assertEqual(ev["unmapped"]["siemens"]["ros_level"], "INFO")
+
+    def test_nil_host_takes_meta_host(self):
+        line = "<134>1 - - - - - - " + "Console user 'tech1' logged in with admin level"
+        ev = self.assertEvent(line, 3002, 1, "Success", "tech1", meta={"host": "sw9"})
+        self.assertEqual((ev["unmapped"]["siemens"]["device"], ev["unmapped"]["siemens"]["facility"]), ("sw9", 16))
+        self.assertNotIn("dst_endpoint", self.assertEvent(line, 3002, 1, "Success", "tech1"))
+
+    def test_event_time_is_receipt_time_not_the_header(self):
+        ev = _parse("<190>1 2001-01-01T00:00:00Z sw1 - - - - Console user 'a' logged in with admin level",
+                    {"received_at": 1_790_000_000.0})
+        self.assertEqual(ev["time"], 1_790_000_000_000)
+
+    def test_what_is_not_read(self):
+        body = "Failed SSH user 'tech1' login attempt 198.51.100.7"
+        for line in ("<190>1 - app01 myapp - - - " + body,              # a named program is another product
+                     "<190>1 - sw1 ruggedcom - - - " + body,
+                     "<190>1 - sw1 - - - [a@1 k=\"" + body + "\"] up",    # structured data is never the message
+                     "<190>1 - sw1 - - - - note: " + body,               # the template starts MSG
+                     HDR5424 + HDR + body,                               # an RFC 3164 header left inside MSG
+                     "<190>1 - sw1 - - - " + body,                       # a header field is missing
+                     "<190>2 - sw1 - - - - " + body):                    # not version 1
+            self.assertIsNone(_parse(line), line)
+
+    def test_routing(self):
+        body = "Failed SSH user 'sshd[1' login attempt 198.51.100.7"
+        self.assertEqual(_routed(HDR5424 + body), "ruggedcom_ros")
+        self.assertEqual(_routed("<190>1 - app01 myapp - - - " + body), "generic_syslog")
+
+
 class TestRejects(unittest.TestCase):
 
     def test_malformed_and_partial(self):
         for line in (
-            HDR + "WARN 37C Excessive failed SSH access/login attempts, service locked.",
             HDR + PFX + "Failed SSH user 'mallory' login attempt",            # network form without its address
             HDR + PFX + "Failed Console user 'mallory' login attempt 203.0.113.66",   # console form with one
             HDR + PFX + "Failed SSH user 'mallory' login",

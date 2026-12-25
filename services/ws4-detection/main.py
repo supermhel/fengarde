@@ -27,6 +27,8 @@ sys.path.insert(0, str(SERVICES))
 
 from shared.bus import Bus  # noqa: E402
 from shared.envelope import valid_tenant_id  # noqa: E402
+from shared.tenant_gate import TenantGate  # noqa: E402
+from shared.tenant_allowlist import TenantListError  # noqa: E402
 import engine as _engine  # noqa: E402
 from engine import evidence_window_key, load_rules  # noqa: E402
 from causal_alert import build_causal_keys  # noqa: E402
@@ -50,12 +52,15 @@ SCORING_YAML = _CONTRACTS / "scoring.yaml"
 TENANTS_DIR = _CONTRACTS / "tenants"
 ALLOWLISTS_DIR = _CONTRACTS / "allowlists"
 OT_POINTS_DIR = _CONTRACTS / "ot-points"  # Phase 5, 2026-09-04
+LINEAGE_LOSS_LOG_S = 600.0  # at most one warning per period about token-less hosts that lost their lineage slot
 
 
 class Detector:
     # ADR-012 S13 class defaults: a Detector built without __init__ (tests use __new__) has lineage OFF.
     lineage = None
     lineage_status = "lineage tracker not initialised"
+    _lineage_loss_seen = 0          # tokenless_lost_total at the last warning about it (_note_tokenless_loss)
+    _lineage_loss_next = 0.0        # time.monotonic() before which no further one is logged
 
     def __init__(self, tenants_dir: Path | None = None,
                  rules_dir: Path | None = None,
@@ -310,12 +315,31 @@ class Detector:
         event is not a process start). Read-only; call after ``process(event)``."""
         return self.lineage.alert_lineage(event) if self.lineage is not None else None
 
+    def _note_tokenless_loss(self) -> None:
+        """Warn that hosts of senders without a verified token lost their place in the lineage tracker while verified
+        senders hold slots (SECURITY.md section 13): at most one line per LINEAGE_LOSS_LOG_S, with the count since the
+        last one. Numbers only: an address or a host name in such a record is whatever its sender wrote."""
+        now = time.monotonic()
+        if self.lineage is None or now < self._lineage_loss_next:
+            return
+        from shared.log import get_logger
+        m = self.lineage.metrics()
+        get_logger("ws4-detection").warn(
+            "lineage: hosts of senders without a verified token were refused or pushed out while verified senders hold "
+            "slots, so alerts on those hosts can name no ancestors. Give their forwarder a per-sender token and a "
+            "reservation (SECURITY.md section 13)", lost=m["tokenless_lost_total"] - self._lineage_loss_seen,
+            tokenless_hosts=m["tokenless_hosts"], hosts=m["hosts"], next_line_after_s=int(LINEAGE_LOSS_LOG_S))
+        self._lineage_loss_seen = m["tokenless_lost_total"]
+        self._lineage_loss_next = now + LINEAGE_LOSS_LOG_S
+
     def process(self, event: dict):
         """Return (scored_event, matched_rules, action)."""
         if self.lineage is not None and isinstance(event, dict):
             # ADR-012 S13: every process start / exit updates the lineage state BEFORE rule evaluation, so an
             # alert on this very event can already name its own process and its verified ancestors.
             self.lineage.observe(event)
+            if self.lineage.stats["tokenless_lost_total"] != self._lineage_loss_seen:
+                self._note_tokenless_loss()
         if self._force_linear_scan:
             # Measurement-only path (see __init__ docstring): every rule,
             # no bucket index -- the pre-B1 linear scan.
@@ -762,7 +786,19 @@ def make_alert(event, rule, score, lineage=None):
     return alert
 
 
-def detect_one(bus, detector: "Detector", event: dict) -> None:
+def _event_tenant(event):
+    """What the tenant gate judges: ``siem.tenant``. ``tenants.tenant_of`` (rule
+    selection) prefers a top-level ``tenant_id``, so an event naming two different
+    tenants gets a value no list holds, and is refused while one is enforced."""
+    siem = event.get("siem") if isinstance(event, dict) else None
+    tenant = siem.get("tenant") if isinstance(siem, dict) else None
+    if isinstance(event, dict) and "tenant_id" in event:
+        if (event["tenant_id"] or "default") != (tenant or "default"):
+            return ("siem.tenant and tenant_id differ",)
+    return tenant
+
+
+def detect_one(bus, detector: "Detector", event: dict, gate: TenantGate | None = None) -> None:
     """Process a single normalized event and emit its derived records.
 
     Backs the shared-runner handler (daemon). Raises on any failure so the
@@ -772,15 +808,27 @@ def detect_one(bus, detector: "Detector", event: dict) -> None:
     ordering fix, BOTH entry points delegate to Detector._emit(), the single
     emission path -- the "two parallel copies that must be changed together"
     era is over (the old copies had already drifted into the
-    cooldown-before-produce bug once; that class of defect cannot recur)."""
+    cooldown-before-produce bug once; that class of defect cannot recur).
+
+    ``gate`` (``main()`` always passes one): the tenant allow-list, applied before
+    anything is scored, kept or published for the event."""
+    if gate is not None:
+        event = gate.admit(bus, "normalized.events", "cg-detect", event, _event_tenant)
+        if event is None:
+            return
     event, matched, action = detector.process(event)
     detector._emit(bus, event, matched, action)
 
 
-def run(bus, detector: "Detector") -> dict:
+def run(bus, detector: "Detector", gate: TenantGate | None = None) -> dict:
     stats = {"scored": 0, "alerts": 0, "ai_enqueued": 0, "classifier_enqueued": 0}
     for msg in bus.consume("normalized.events", group="cg-detect"):
-        event, matched, action = detector.process(msg.payload)
+        payload = msg.payload
+        if gate is not None:
+            payload = gate.admit(bus, "normalized.events", "cg-detect", payload, _event_tenant)
+            if payload is None:
+                continue
+        event, matched, action = detector.process(payload)
         # _emit also bumps detector.stats (the daemon-side counters, gap-hunt
         # 2026-08-26); the local `stats` stays the per-run() view the batch
         # harnesses assert on.
@@ -798,6 +846,12 @@ def main():
     import threading  # noqa: E402
     from shared.runner import serve, start_depth_watchdog  # noqa: E402  (lazy: keeps run() import-light)
     from shared.log import get_logger  # noqa: E402
+
+    try:
+        gate = TenantGate("ws4-detection")
+    except TenantListError as exc:
+        get_logger("ws4-detection").error("the tenant allow-list is not usable; not starting", error=str(exc))
+        sys.exit(2)
 
     detector = Detector()
 
@@ -876,7 +930,7 @@ def main():
     handler_bus = Bus()
 
     def handler(payload: dict) -> None:
-        detect_one(handler_bus, detector, payload)
+        detect_one(handler_bus, detector, payload, gate)
 
     # P2.4: watch WS-4's own output topics for backpressure buildup (signal-only;
     # see start_depth_watchdog's docstring for why internal topics aren't trimmed).
@@ -922,7 +976,7 @@ def main():
               # per-rule gauges only. detector.metrics() adds the emit-path
               # counters (scored/alerts/ai_enqueued) that used to exist only
               # in run(), the batch path the daemon never calls.
-              metrics_provider=detector.metrics,
+              metrics_provider=lambda: {**detector.metrics(), **gate.metrics()},
               bus_factory=bus_factory)
     finally:
         if watchdog is not None:

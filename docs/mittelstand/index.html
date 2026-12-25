@@ -5,11 +5,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="mi_title">For Mittelstand IT and OT · FENGARDE</title>
-<meta name="description" data-i18n-attr="content:mi_desc" content="One self-hosted pipeline for office IT and the plant floor, with NIS2 drafts in German and English and AI triage that stays on your network.">
+<meta name="description" data-i18n-attr="content:mi_desc" content="One self-hosted pipeline for office IT and the plant floor, with NIS2 drafts in German and English and an optional AI triage helper that stays on your network; its quality is not proven.">
 <meta name="color-scheme" content="light dark">
 <meta property="og:type" content="website">
 <meta property="og:title" content="For Mittelstand IT and OT · FENGARDE">
-<meta property="og:description" content="One self-hosted pipeline for office IT and the plant floor, with NIS2 drafts in German and English and AI triage that stays on your network.">
+<meta property="og:description" content="One self-hosted pipeline for office IT and the plant floor, with NIS2 drafts in German and English and an optional AI triage helper that stays on your network; its quality is not proven.">
 <meta property="og:url" content="https://supermhel.github.io/fengarde/mittelstand/">
 <meta property="og:image" content="https://supermhel.github.io/fengarde/img/og.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -72,17 +72,17 @@
       </div>
       <div class="row">
         <h3 class="cond" data-i18n="mi_p3_t">Stays on your network</h3>
-        <div><p data-i18n="mi_p3_p">Self-hosted. AI triage runs on a local Ollama model, or a labelled stub answers; nothing leaves unless you configure it. The verdict quality of the two models measured so far does not clear the project&#x27;s own bar, and the register says so.</p>
+        <div><p data-i18n="mi_p3_p">Self-hosted. AI triage is an optional helper: a local Ollama model answers, or a labelled stub; nothing leaves unless you configure it. Its quality is not proven: all four models measured so far miss the project&#x27;s own bar, and the register says so.</p>
           <div class="chips">
             <a class="claim" data-claim="why-ai-local" href="../claims/#why-ai-local"><span class="badge s-pass">PASS</span><span class="ct">AI triage never leaves your network: local Ollama when OLLAMA_URL is set, otherwise a labelled offline stub; the console names the engine.</span><span class="cid">why-ai-local</span></a>
-            <a class="claim" data-claim="cap-ai-triage" href="../claims/#cap-ai-triage"><span class="badge s-fail">FAIL</span><span class="ct">AI triage (local Ollama): wired and local-only; verdict quality poor in the three models measured.</span><span class="cid">cap-ai-triage</span></a>
+            <a class="claim" data-claim="cap-ai-triage" href="../claims/#cap-ai-triage"><span class="badge s-fail">FAIL</span><span class="ct">AI triage (local Ollama): optional helper, wired and local-only; quality not proven, all four models measured miss the bar.</span><span class="cid">cap-ai-triage</span></a>
           </div></div>
       </div>
       <div class="row">
         <h3 class="cond" data-i18n="mi_p4_t">Connect a device</h3>
-        <div><p data-i18n="mi_p4_p">Point rsyslog or a forwarding device at UDP 5514 and the console confirms the first event. Plaintext TCP on 5515 (RFC 6587 framing) also ships. Both are unauthenticated: trusted network or VPN only. Syslog over TLS (RFC 5425) is opt-in, needs a client certificate for every sender and has not been run on a live stack yet. RFC 5424 is planned.</p>
+        <div><p data-i18n="mi_p4_p">Point rsyslog or a forwarding device at UDP 5514 and the console confirms the first event. Plaintext TCP on 5515 (RFC 6587 framing) also ships. Both are unauthenticated: trusted network or VPN only. Syslog over TLS (RFC 5425) is opt-in, needs a client certificate for every sender and has not been run on a live stack yet. RFC 5424 headers are parsed, but not yet run with a real sender.</p>
           <div class="chips">
-            <a class="claim" data-claim="cap-live-syslog" href="../claims/#cap-live-syslog"><span class="badge s-pass">PASS</span><span class="ct">Forwarded sshd, Cisco ASA or CEF syslog lines reach their own parser; proven by a real UDP burst.</span><span class="cid">cap-live-syslog</span></a><a class="claim" data-claim="notdone-syslog" href="../claims/#notdone-syslog"><span class="badge s-pass">PASS</span><span class="ct">RFC 5424 syslog is planned: it is not verified on any live ws1 listener; UDP is RFC 3164 only. Plaintext TCP syslog (RFC 6587, port 5515) ships.</span><span class="cid">notdone-syslog</span></a>
+            <a class="claim" data-claim="cap-live-syslog" href="../claims/#cap-live-syslog"><span class="badge s-pass">PASS</span><span class="ct">Forwarded sshd, Cisco ASA or CEF syslog lines reach their own parser; proven by a real UDP burst.</span><span class="cid">cap-live-syslog</span></a><a class="claim" data-claim="notdone-syslog" href="../claims/#notdone-syslog"><span class="badge s-pass">PASS</span><span class="ct">RFC 5424 syslog headers are read by WS-2 and tested with lines in this format in process; not run with a real sender or on a live ws1 listener. Plaintext TCP syslog (RFC 6587, port 5515) ships.</span><span class="cid">notdone-syslog</span></a>
           </div></div>
       </div>
     </div>

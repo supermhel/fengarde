@@ -52,7 +52,7 @@ from collectors.extra_listeners import (  # noqa: E402
     ENV_VAR, MAX_EXTRA_LISTENERS, ListenerSpec, build_listener, parse_extra_listeners)
 from collectors.adapter_mirror import ADAPTER_SOURCE_TYPES, ws2_adapts  # noqa: E402
 from collectors.http_json_collector import (  # noqa: E402
-    MAX_REPORTED_ERRORS, MAX_TEXT_LINE_BYTES, NOT_HTTP_SOURCE_TYPES, HttpJsonCollector, REGISTERED_SOURCE_TYPES,
+    MAX_REPORTED_ERRORS, MAX_TEXT_LINE_BYTES, HttpJsonCollector, REGISTERED_SOURCE_TYPES,
     text_line_errors, text_line_raw)
 from collectors.syslog_dispatch import SyslogDispatcher  # noqa: E402
 from collectors.syslog_tcp_server import SyslogTCPServer  # noqa: E402
@@ -128,10 +128,10 @@ def _tcp_send(port, line):
         s.sendall(line.encode() + b"\n")
 
 
-def _post(hostport, path, body: bytes):
+def _post(hostport, path, body: bytes, token: str = TOKEN):
     conn = http.client.HTTPConnection(hostport, timeout=10)
     try:
-        conn.request("POST", path, body=body, headers={"Authorization": f"Bearer {TOKEN}"})
+        conn.request("POST", path, body=body, headers={"Authorization": f"Bearer {token}"})
         resp = conn.getresponse()
         data = resp.read()
         return resp.status, (json.loads(data) if data else {})
@@ -183,10 +183,9 @@ def test_allowlist_matches_ws2():
     check(set(TEXT_LINE_SOURCE_TYPES) == ws2_text,
           f"ws1 TEXT_LINE_SOURCE_TYPES drifted from ws2: only-ws1={sorted(set(TEXT_LINE_SOURCE_TYPES) - ws2_text)} "
           f"only-ws2={sorted(ws2_text - set(TEXT_LINE_SOURCE_TYPES))}")
-    # Every text-line type is either an HTTP type (the text-line unwrap applies) or deliberately syslog-only.
-    check(set(TEXT_LINE_SOURCE_TYPES) - set(NOT_HTTP_SOURCE_TYPES) <= set(REGISTERED_SOURCE_TYPES),
-          "every text-line type must be a registered HTTP source type or listed in NOT_HTTP_SOURCE_TYPES")
-    check(not set(NOT_HTTP_SOURCE_TYPES) & set(REGISTERED_SOURCE_TYPES), "a type cannot be both HTTP and NOT_HTTP")
+    # What a syslog port can be declared as, HTTP ingest accepts too.
+    check(set(TEXT_LINE_SOURCE_TYPES) <= set(REGISTERED_SOURCE_TYPES),
+          f"text-line types refused over HTTP: {sorted(set(TEXT_LINE_SOURCE_TYPES) - set(REGISTERED_SOURCE_TYPES))}")
     for st in sorted(ws2_text):
         p = ws2_parsers.get_parser(st)
         # TEXT_LINE is honest: a JSON object in raw is not this parser's input
@@ -670,10 +669,9 @@ def test_end_to_end():
 
 def test_siemens_declared_port():
     """PR #304 + #309: a SCALANCE sentence on facility local3 is not claimed by the content sniff (it needs local0), but
-    on a port declared siemens_netsyslog it reaches the Siemens parser; HTTP still refuses that type."""
+    on a port declared siemens_netsyslog it reaches the Siemens parser."""
     line = "<155>Dec  8 10:00:09 sw-cell3 WBM: User guess1 failed to log in from 203.0.113.66."  # local3.err
     check("siemens_netsyslog" in TEXT_LINE_SOURCE_TYPES, "siemens_netsyslog must be declarable on a port")
-    check("siemens_netsyslog" not in REGISTERED_SOURCE_TYPES, "siemens_netsyslog must stay off HTTP (NOT_HTTP)")
     bus = Bus()
     main_udp = SyslogUDPServer(bus, host="127.0.0.1", port=0)
     extra = build_listener(bus, ListenerSpec(0, "udp", "siemens_netsyslog"),
@@ -698,20 +696,87 @@ def test_siemens_declared_port():
         ev, err = ws2.normalize_one(raws["generic_syslog"])
         check(ev is not None and ev.get("metadata", {}).get("product", {}).get("name") != siemens_name,
               f"control: a local3 SCALANCE line on the main port must not be claimed by the sniff: {ev and ev.get('metadata')}")
-    c = HttpJsonCollector(Bus(), ingest_token=TOKEN, host="127.0.0.1", port=0)
+
+
+# Synthetic lines from the Siemens templates (parsers/siemens_netsyslog.py, parsers/ruggedcom_ros.py); no capture.
+SCALANCE_FAIL = "<131>Dec  8 10:00:09 sw-cell3 WBM: User guess1 failed to log in from 203.0.113.66."
+ROS_FAIL = ("<188>Dec 15 10:00:00 rsg-cell2 2026-12-15 10:00:00 WARN 37C Failed SSH user 'mallory' login attempt "
+            "203.0.113.66")
+SIEMENS_HTTP = (("siemens_netsyslog", SCALANCE_FAIL, "sw-cell3"), ("ruggedcom_ros", ROS_FAIL, "rsg-cell2"))
+
+
+def test_http_siemens_types():
+    """Roadmap E13: HTTP ingest accepts the two Siemens types. Same tenant and sender stamping as any other type
+    (linux_ssh is the yardstick), a near-miss type name or a record without a line is still refused, and the line,
+    body and rate caps apply to them unchanged."""
+    key = "ws1-test-sender-auth-key-0123456789-abcdef"
+    sender_token = "per-sender-token-host-a-0001-abcdef0123456789"
+    old_tenant = os.environ.get("TENANT_ID")
+    os.environ["TENANT_ID"] = "plant-7"
+    bus = Bus()
+    c = HttpJsonCollector(bus, ingest_token=TOKEN, sender_tokens={"plant-a": sender_token}, sender_auth_key=key,
+                          host="127.0.0.1", port=0)
     c.start()
+    hp = f"127.0.0.1:{c.port}"
     try:
-        status, _ = _post(f"127.0.0.1:{c.port}", "/v1/ingest?source_type=siemens_netsyslog", json.dumps(line).encode())
-        check(status == 400, f"HTTP must refuse siemens_netsyslog, got {status}")
+        for st, line, _ in (*SIEMENS_HTTP, ("linux_ssh", SSH_FAIL, "bastion01")):
+            # a bare string and the object a shipper sends; the object's other fields decide nothing
+            body = "\n".join((json.dumps(line), json.dumps({"message": line + "\n", "tenant_id": "other-tenant"})))
+            status, out = _post(hp, f"/v1/ingest?source_type={st}&source=relay-1", body.encode(), token=sender_token)
+            check(status == 200 and out.get("accepted") == 2, f"{st} must be accepted over HTTP: {status} {out}")
+        got = [m.payload for m in bus.drain("raw.events")]
+        yardstick = {frozenset(e["meta"]) for e in got if e["source_type"] == "linux_ssh"}
+        for st, line, device in SIEMENS_HTTP:
+            mine = [e for e in got if e["source_type"] == st]
+            check([e["raw"] for e in mine] == [line, line], f"{st}: raw must be the line: {[e['raw'] for e in mine]}")
+            check({frozenset(e["meta"]) for e in mine} == yardstick, f"{st}: meta differs from linux_ssh's")
+            for e in mine:
+                check(e["meta"]["tenant_id"] == "plant-7", f"{st}: tenant from the deployment only: {e['meta']}")
+                check(sender_auth.verified_sender_auth(key.encode(), e) == ("token", "plant-a"),
+                      f"{st}: the per-sender identity must be signed: {e['meta'].get('sender_auth')}")
+                ev, err = ws2.normalize_one(e)
+                check(ev is not None and not err and ev["metadata"]["product"]["vendor_name"] == "Siemens"
+                      and ev["class_uid"] == 3002 and ev["activity_id"] == 4 and ev["siem"]["tenant"] == "plant-7"
+                      and ev["unmapped"]["siemens"]["device"] == device,
+                      f"{st}: HTTP line must reach its Siemens parser: {err} {ev}")
+        # wrong type: a near-miss name is refused, nothing reaches the bus (drain keeps what nothing consumed)
+        published = len(bus.drain("raw.events"))
+        for bad in ("siemens", "scalance", "ruggedcom", "SIEMENS_NETSYSLOG", "siemens_netsyslog_x"):
+            status, out = _post(hp, f"/v1/ingest?source_type={bad}", json.dumps(SCALANCE_FAIL).encode())
+            check(status == 400 and "registered" in json.dumps(out), f"{bad!r} must 400, got {status}")
+        # wrong record for the type: no text line (a Windows event, a journald object nothing will rewrite)
+        for st, line, _ in SIEMENS_HTTP:
+            for record in ({"EventID": 4625}, {"MESSAGE": line, "_HOSTNAME": "relay01"}):
+                status, out = _post(hp, f"/v1/ingest?source_type={st}", json.dumps(record).encode())
+                check(status == 422, f"{st}: {sorted(record)} must 422, got {status} {out}")
+            status, out = _post(hp, f"/v1/ingest?source_type={st}",
+                                json.dumps("x" * (MAX_TEXT_LINE_BYTES + 1)).encode())
+            check(status == 422, f"{st}: an over-long line must 422, got {status}")
+        check(len(bus.drain("raw.events")) == published, "a refused request must publish nothing")
     finally:
         c.stop()
+        if old_tenant is None:
+            os.environ.pop("TENANT_ID", None)
+        else:
+            os.environ["TENANT_ID"] = old_tenant
+    for st, line, _ in SIEMENS_HTTP:
+        for kwargs, records, want in (({"max_body_bytes": 256}, [line + "x" * 512], 413),
+                                      ({"max_events_per_sec": 1}, [line] * 3, 429)):
+            capped = HttpJsonCollector(Bus(), ingest_token=TOKEN, host="127.0.0.1", port=0, **kwargs)
+            capped.start()
+            try:
+                status, out = _post(f"127.0.0.1:{capped.port}", f"/v1/ingest?source_type={st}",
+                                    "\n".join(json.dumps(r) for r in records).encode())
+                check(status == want, f"{st}: {kwargs} must answer {want}, got {status} {out}")
+            finally:
+                capped.stop()
 
 
 def main():
     t0 = time.time()
     for fn in (test_env_parsing, test_allowlist_matches_ws2, test_stamping_and_shared_dispatch, test_main_wiring,
                test_ws2_fallback, test_adapter_mirror_drift, test_http_text_lines, test_end_to_end,
-               test_siemens_declared_port):
+               test_siemens_declared_port, test_http_siemens_types):
         try:
             fn()
         except Exception as exc:  # noqa: BLE001

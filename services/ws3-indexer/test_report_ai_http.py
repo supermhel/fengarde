@@ -84,7 +84,7 @@ def test_post_report_joins_separate_ai_doc():
 
 def test_failing_lookup_falls_back_to_no_verdict():
     class Boom(MemoryStore):
-        def find_alerts(self, alert_ids):
+        def find_alerts(self, alert_ids, *, tenant_id=None):
             raise RuntimeError("opensearch down")
 
     code, rep, _ = _report(_fill(Boom(), {"verdict": "malicious", "engine": "stub"}))

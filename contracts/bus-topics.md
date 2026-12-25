@@ -26,7 +26,7 @@ nothing here should be read as "Kafka already works."
 | `seal.checkpoints` | WS-10 Sealer (ADR-013 WP-2b, `services/ws10-sealer/service.py`) | WS-3 (`cg-index`, ADR-013 WP-3: stored create-only in `seal-checkpoints[-{tenant}]-*`) | `{v: 1, tenant_id, kind, tree_size, root_hash, time_ms, key_id, signature, prev_tree_size, consistency_proof, store}`, plus `map_root, map_size, map_from` on a v2 checkpoint (ADR-013 Amendment 1) | `tenant_id` |
 | `seal.catchup`     | WS-3's one-shot catch-up command (ADR-013 Amendment 1, `services/ws3-indexer/seal_catchup.py`) | WS-10 Sealer (`cg-seal-catchup`) | `{v: 1, tenant_id, leaf_index, doc_type, doc_id, doc_sha256}` (one stored receipt below WS-10's index start; hash only) | `tenant_id` |
 | `seal.receipts`    | WS-10 Sealer (ADR-013 WP-2b, `services/ws10-sealer/service.py`) | WS-3 (`cg-index`, ADR-013 WP-3: one document per leaf in `seal-receipts[-{tenant}]-*`) | `{v: 1, tenant_id, tree_size, leaves: [{leaf_kind, doc_type, id, sha256, leaf_index}…]}` (<= 1,000 leaves per message; `doc_type` added in WP-2b) | `tenant_id` |
-| `<topic>.deadletter` | any consumer (`services/shared/runner.py`'s generic redelivery-cap logic), plus `raw.events.deadletter` produced directly by WS-2 on unparseable input, and `seal.leaves.deadletter` produced directly by WS-10 for a message that fails validation or whose `tenant_id` is not on the deployment's tenant allow-list (`{topic, group, reason, payload}`, acked) | operator (`tools/dlq_peek.py`) | `{topic, group, id, delivery_count, payload}` | inherits the original message's key |
+| `<topic>.deadletter` | any consumer (`services/shared/runner.py`'s generic redelivery-cap logic), plus `raw.events.deadletter` produced directly by WS-2 on unparseable input, WS-3 (not on `seal.*`), WS-4 and WS-6 for a tenant not on a configured allow-list (`{topic, group, reason, payload}`, acked), and `seal.leaves.deadletter` produced directly by WS-10 for a message that fails validation or whose `tenant_id` is not on the deployment's tenant allow-list (`{topic, group, reason, payload}`, acked) | operator (`tools/dlq_peek.py`) | `{topic, group, id, delivery_count, payload}`. `--requeue` puts such an entry back on `<topic>` as it stands, key included; the runner of every consumer opens it for the one `group` it names and acknowledges it unprocessed for the others (`services/shared/deadletter.py`). `{topic, group, id, parse_error, raw}` (the entry held no JSON) stays | inherits the original message's key |
 
 **WS-3 and WS-7 do not have the same bus relationship.** WS-3 (indexer) is the
 real consumer of `normalized.events`/`scored.events`/`ai.results`/`alerts`/
@@ -171,6 +171,46 @@ spikes, add workers — nothing else changes. The LLM never sits inline on the l
 At-least-once. Consumers must be idempotent on `ingest_id` / `event_id` / `alert_id`.
 Consumer groups are per consuming role, not strictly one per workstream: `cg-normalize` (WS-2), `cg-detect` (WS-4), `cg-ai` (WS-5), `cg-inventory` (WS-6), `cg-index` (WS-3, also on `seal.checkpoints`/`seal.receipts` since ADR-013 WP-3) and `cg-webhook` (both WS-3, the second so a slow webhook receiver cannot delay indexing), `cg-correlate` (WS-8), `cg-entity` and `cg-entity-self` (WS-9), `cg-seal` (WS-10 on `seal.leaves`, ADR-013 WP-2b). Planned: `cg-seal`
 on `raw.events` (WS-10, ADR-013 WP-5).
+
+## Consumer groups the clean-up waits for
+
+WS-3 regularly deletes what every reader of a topic has finished with (`start_stream_reaper`,
+`services/shared/runner.py`). It deletes nothing from a topic until every group in this table is
+registered on it: a new group starts at the beginning of the stream, so what is deleted before it
+registers would be lost to it. The table is also in code (`services/shared/bus_groups.py`);
+`services/shared/test_bus_trim_acked.py` fails when the two differ. A new consumer group needs a row
+here in the same change.
+
+| Topic | Expected groups |
+|---|---|
+| `raw.events` | `cg-normalize` |
+| `normalized.events` | `cg-index`, `cg-detect` |
+| `scored.events` | `cg-index` |
+| `ai.requests` | `cg-ai` |
+| `ai.results` | `cg-index` |
+| `alerts` | `cg-index`, `cg-correlate`, `cg-entity` |
+| `incidents` | `cg-index` |
+| `entity.updates` | `cg-index`, `cg-entity-self` |
+| `incident.graph` | `cg-index` |
+| `assets.updates` | `cg-inventory` |
+| `seal.leaves` | `cg-seal` |
+| `seal.checkpoints` | `cg-index` |
+| `seal.catchup` | `cg-seal-catchup` |
+| `seal.receipts` | `cg-index` |
+
+`cg-webhook` reads `alerts` only where webhooks are configured; WS-3 then adds it itself. A webhook
+configured later starts with the alerts that are still on the stream. `seal.catchup` is not on
+WS-3's clean-up list: it only carries what an operator's catch-up command puts there.
+
+**A service that is switched off keeps its topics.** What it has not read is not deleted, Redis
+grows, and WS-3's clean-up (every 5 minutes) logs a warning that names the topic and the group: from
+its second pass on if the group was never registered; if it ran before and left its group behind,
+once messages are waiting and no consumer of the group has asked for any for an hour. Start the
+service, or name its group in `BUS_GROUPS_OFF` (comma-separated, on WS-3) if it is off on purpose.
+The clean-up then ignores that group, registered or not (it does not delete the group), and WS-3 logs
+the ignored groups as a warning when it starts. Name only groups that are really off: a running
+service whose group is named loses what it has not read yet. A service that comes back later does not
+get what was deleted in the meantime.
 
 ## Dev adapter
 

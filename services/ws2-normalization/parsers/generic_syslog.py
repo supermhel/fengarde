@@ -1,4 +1,4 @@
-"""Generic syslog parser: RFC 3164 syslog lines -> OCSF Kernel/Process (1002).
+"""Generic syslog parser: RFC 3164 and RFC 5424 syslog lines -> OCSF Kernel/Process (1002).
 
 Handles syslog lines that don't match any product-specific parser.
 Supports the two common forms:
@@ -9,6 +9,16 @@ Supports the two common forms:
 The PRI field encodes facility (bits 7-3) and severity (bits 2-0).  When
 present, the syslog severity is mapped to OCSF severity_id.  When absent,
 severity_id defaults to 1 (Informational).
+
+An RFC 5424 line (``<PRI>1 TIMESTAMP HOST APP PROCID MSGID SD MSG``) is read by ``rfc5424.read_header``:
+APP is the program, a numeric PROCID the pid, and facility, PROCID, MSGID and the unparsed structured data
+are kept under ``unmapped.syslog``, with the timestamp as sent. A nil HOST or APP is left out. The header
+timestamp is the event time only within ``_MAX_PAST_MS`` / ``_MAX_FUTURE_MS`` of receipt, else receipt time is.
+
+An RFC 3164 timestamp has no year: the event gets the year of receipt, or last year when that date is closer to
+receipt, or next year when that date is at most one day ahead of receipt. The line cannot say
+that it is older: one from more than a year ago gets a date near receipt, and one from last year that is more than half
+a year old gets this year's date, which is then still to come.
 
 class_uid 1002 (Kernel / Process) is used — it covers "process exec,
 privilege use" and is the closest match for arbitrary system-level syslog
@@ -30,9 +40,19 @@ from __future__ import annotations
 import hashlib
 import re
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from .base import Parser, SEV_INFO, SEV_LOW, SEV_MEDIUM, SEV_HIGH, SEV_CRITICAL, SEV_FATAL
+from .rfc5424 import Header, read_header
+from .timeutil import to_epoch_ms
+
+#: How far an RFC 5424 header timestamp may be from receipt time and still be the event time. WS-3 names the
+#: index after ``time``, so without a limit a sender picks any date and one unauthenticated port can create
+#: thousands of indices. 7 days back keeps the real time of a sender's backlog after a long weekend's outage;
+#: 1 day ahead covers a wrong clock or zone (the value WS-3 allows for its other index dates).
+_MAX_PAST_MS = 7 * 86_400_000
+_MAX_FUTURE_MS = 86_400_000
 
 _CLASS = 1002       # Kernel / Process
 _ACTIVITY = 1       # generic open/create (first-in-class)
@@ -75,18 +95,40 @@ def _sev_from_pri(pri: int) -> int:
     return _SYSLOG_SEV_MAP.get(pri & 0x07, SEV_INFO)
 
 
-def _best_effort_epoch_ms(month_str: str, day: int, hms: str) -> int:
-    """Parse a no-year RFC 3164 timestamp to epoch ms (best-effort; uses current year)."""
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+#: 29 February of last year counts only up to half a year back, as any other day does by being the closer one.
+_HALF_YEAR = timedelta(days=183)
+#: How far ahead of receipt a line may be dated into next year: a fast clock or a zone ahead of UTC (up to 14 hours).
+_MAX_AHEAD = timedelta(milliseconds=_MAX_FUTURE_MS)
+
+
+def _received_ms(meta: dict) -> int:
+    """The time of receipt in epoch ms; the current time only when the record carries none."""
+    stamped = to_epoch_ms(meta.get("received_at"))
+    return stamped if stamped is not None else int(time.time() * 1000)
+
+
+def _best_effort_epoch_ms(month_str: str, day: int, hms: str, received_ms: int) -> int:
+    """Epoch ms of an RFC 3164 timestamp, read as UTC; the module docstring has the rule for the year.
+
+    A date that does not exist (30 February, hour 29) gives ``received_ms`` itself."""
     try:
-        import datetime
-        month = _MONTHS[month_str]
-        h, m, s = (int(x) for x in hms.split(":"))
-        year = datetime.datetime.now(datetime.timezone.utc).year
-        dt = datetime.datetime(year, month, day, h, m, s,
-                               tzinfo=datetime.timezone.utc)
-        return int(dt.timestamp() * 1000)
-    except Exception:
-        return int(time.time() * 1000)
+        received = _EPOCH + timedelta(milliseconds=received_ms)
+    except OverflowError:  # not a time of receipt at all
+        return _best_effort_epoch_ms(month_str, day, hms, int(time.time() * 1000))
+    hour, minute, second = (int(x) for x in hms.split(":"))
+    dates = []
+    for year in (received.year - 1, received.year, received.year + 1):
+        try:
+            date = datetime(year, _MONTHS[month_str], day, hour, minute, second, tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        if year == received.year or -_HALF_YEAR <= date - received <= _MAX_AHEAD:
+            dates.append(date)
+    if not dates:
+        return received_ms
+    return int(min(dates, key=lambda date: abs(date - received)).timestamp() * 1000)
 
 
 def _deterministic_ingest_id(line: str) -> str:
@@ -97,12 +139,18 @@ def _deterministic_ingest_id(line: str) -> str:
 
 
 def _unwrap_syslog_message(line: str) -> str:
-    """The product payload inside an RFC 3164 wrapper, else `line` stripped.
+    """The product payload inside an RFC 3164 or RFC 5424 wrapper, else `line` stripped.
 
     CEF appliances commonly send ``CEF:0|...`` as the program/message part of a
     syslog record (``<134>Oct 11 22:14:15 relay01 CEF:0|Acme|...``), so the
     header parses with prog="CEF" and the payload must be re-joined."""
     text = line.strip()
+    five = read_header(text)
+    if five is not None:
+        # APP "CEF" with the "CEF:" prefix gone: what a relay that read an RFC 3164 CEF line would re-send
+        if (five.app or "").upper() == "CEF" and not five.msg.startswith("CEF:"):
+            return "CEF:" + five.msg
+        return five.msg
     pri_m = _PRI.match(text)
     if pri_m:
         text = text[pri_m.end():]
@@ -130,6 +178,10 @@ class GenericSyslogParser(Parser):
         meta = raw.get("meta") or {}
         text = line.strip()
 
+        five = read_header(text)
+        if five is not None:
+            return self._parse_5424(five, line, meta)
+
         # strip PRI if present
         severity_id = SEV_INFO
         pri_m = _PRI.match(text)
@@ -150,7 +202,7 @@ class GenericSyslogParser(Parser):
         pid_str = hdr.group("pid")
         msg = hdr.group("msg") or ""
 
-        time_ms = _best_effort_epoch_ms(month_str, day, hms)
+        time_ms = _best_effort_epoch_ms(month_str, day, hms, _received_ms(meta))
 
         # ingest_id: from meta, else deterministic from raw line
         ingest_id = meta.get("ingest_id") or _deterministic_ingest_id(line)
@@ -176,4 +228,43 @@ class GenericSyslogParser(Parser):
                 pass
         event["actor"] = actor
 
+        return event
+
+    def _parse_5424(self, five: Header, line: str, meta: dict) -> dict:
+        # the header clock when it is near receipt time; nil or far off -> receipt time
+        stamped = to_epoch_ms(meta.get("received_at"))
+        received = stamped if stamped is not None else int(time.time() * 1000)
+        time_ms, far_off = five.time_ms, None
+        if time_ms is not None and not -_MAX_PAST_MS <= time_ms - received <= _MAX_FUTURE_MS:
+            # ws2's skew stamp compares the event time, so the sender's clock is recorded here
+            far_off = time_ms - stamped if stamped is not None else None
+            time_ms = None
+        if time_ms is None:
+            time_ms = received
+
+        event = self.base_event(
+            class_uid=_CLASS,
+            activity_id=_ACTIVITY,
+            severity_id=_SYSLOG_SEV_MAP[five.severity],
+            time_ms=time_ms,
+            ingest_id=meta.get("ingest_id") or _deterministic_ingest_id(line),
+            meta=meta,
+            sector=self.resolve_sector(meta),
+        )
+        if far_off is not None:
+            event["siem"]["clock_skew_ms"] = far_off
+        event["message"] = five.msg or line
+        if five.host:
+            event["src_endpoint"] = {"hostname": five.host}
+        if five.app:
+            process: dict = {"name": five.app}
+            if five.procid and five.procid.isdigit() and len(five.procid) <= 10:
+                process["pid"] = int(five.procid)
+            event["actor"] = {"process": process}
+        extra: dict = {"facility": five.facility}
+        for key in ("timestamp", "procid", "msgid", "structured_data"):
+            value = getattr(five, key)
+            if value:
+                extra[key] = value
+        event["unmapped"] = {"syslog": extra}
         return event

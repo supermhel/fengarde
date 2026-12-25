@@ -117,6 +117,7 @@ TARGETS: dict[str, tuple[str, list[str], float]] = {
             "test_users_migration.py",
             "test_allowlist.py",
             "test_sealing.py",
+            "test_seal_state.py",
         ],
         42.0,  # re-measured 45% (2026-08-18, down from the 2026-08-06 51%
                # baseline): window.py moved in from ws4-detection (for WS-8

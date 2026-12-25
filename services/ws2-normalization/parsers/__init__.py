@@ -15,8 +15,9 @@ from .base import Parser
 from .cisco_asa import CiscoAsaParser
 from .active_directory import ActiveDirectoryParser
 from .vmware_vsphere import VmwareVsphereParser
-from .linux_ssh import LinuxSshParser
+from .linux_ssh import LinuxSshParser, is_sshd_app
 from .generic_syslog import GenericSyslogParser, _unwrap_syslog_message
+from .rfc5424 import read_header
 from .windows_eventlog import WindowsEventLogParser
 from .db_audit import DbAuditParser
 from .mcp_agent import McpAgentParser
@@ -74,17 +75,29 @@ _SIEMENS_SNIFF_RE = re.compile(
 # stays generic. Plain substring tests, not a regex: this runs on every generic_syslog line, and a lazy
 # "user '...'" regex here cost about 128 steps per character on a line repeating "user '" (PR #326 review r2, #7).
 _ROS_SNIFF_WORDS = ("logged in with", "login attempt", "logged out", "loggd out", "passwords")
+# the two 802.1X port-security templates name no user
+_ROS_PORT_SNIFF_WORDS = ("auth failed, addr ", "authorized addr ")
+
+
+# "Configuration changed" is two ordinary words, so from generic_syslog it is read as ROS only behind ROS's own
+# level and temperature ("WARN 37C Configuration changed").
+_ROS_CONFIG_SNIFF_RE = re.compile(r"(?:info|warn|note|erro)[ \t]{0,4}-?\d{1,3}c[ \t]{0,4}configuration changed")
 
 
 def _ros_sniff(raw: str) -> bool:
     low = raw[:4096].lower()
+    if "access/login attempts" in low or ("configuration changed" in low and _ROS_CONFIG_SNIFF_RE.search(low)):
+        return True
+    if any(word in low for word in _ROS_PORT_SNIFF_WORDS):
+        return True
     return "user" in low and any(word in low for word in _ROS_SNIFF_WORDS)
 
 
 # Pre-filter for the plain SCALANCE sentences: one of the documented interface words, then "User " or
 # "Default user ". Only a pre-filter; _claimed_scalance_sentence decides.
 _SCALANCE_SENTENCE_RE = re.compile(
-    r"(?:^|[\s>])(?:" + "|".join(sorted(SCALANCE_PREFIXES)) + r"):\s+(?:Default user|User)\s")
+    r"(?:^|[\s>])(?:" + "|".join(sorted(SCALANCE_PREFIXES))
+    + r"):\s+(?:Default user\s|User\s|Device configuration changed)")
 
 # M4.5: external pip packages can register additional parsers (docs/plugin-
 # development.md) via the "fengarde.parsers" entry-point group. Purely
@@ -225,7 +238,8 @@ def _sniffed(raw: str) -> list[Parser]:
     # sshd is checked first: a bare "%ASA" substring (no strict tag) can
     # appear inside attacker-controlled content (e.g. a crafted SSH
     # username) and must never outrank a real sshd marker.
-    if "sshd[" in raw or "pam_unix(sshd:" in raw:
+    five = read_header(raw)
+    if (five is not None and is_sshd_app(five.app)) or "sshd[" in raw or "pam_unix(sshd:" in raw:
         out.append(_REGISTRY["linux_ssh"])
     if _ASA_TAG_RE.search(raw):
         out.append(_REGISTRY["cisco_asa"])

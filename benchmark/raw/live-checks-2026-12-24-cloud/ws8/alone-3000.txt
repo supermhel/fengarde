@@ -1,0 +1,19 @@
+# pass 1 2026-12-24T07:33:22Z
+RESULT_JSON {"mode": "spread", "alerts": 3000, "replicas": 2, "inject_s": 0.5, "until_idle_s": 2.7, "ws8_alerts_per_s": 1092.5, "incident_emissions": 0}
+RESULT_JSON {"mode": "hot", "alerts": 3000, "replicas": 2, "inject_s": 0.5, "until_idle_s": 18.3, "ws8_alerts_per_s": 164.2, "incident_emissions": 2998}
+RESULT_JSON {"mode": "spread", "alerts": 3000, "replicas": 2, "inject_s": 0.5, "until_idle_s": 2.8, "ws8_alerts_per_s": 1063.4, "incident_emissions": 0}
+RESULT_JSON {"mode": "hot", "alerts": 3000, "replicas": 2, "inject_s": 0.5, "until_idle_s": 16.4, "ws8_alerts_per_s": 182.4, "incident_emissions": 3000}
+SUMMARY spread: 1092.5/s (2.7s for 3000); hot: 164.2/s (18.3s for 3000); spread: 1063.4/s (2.8s for 3000); hot: 182.4/s (16.4s for 3000)
+# pass 2 2026-12-24T07:34:06Z
+RESULT_JSON {"mode": "spread", "alerts": 3000, "replicas": 2, "inject_s": 0.5, "until_idle_s": 2.9, "ws8_alerts_per_s": 1045.5, "incident_emissions": 0}
+RESULT_JSON {"mode": "hot", "alerts": 3000, "replicas": 2, "inject_s": 0.5, "until_idle_s": 18.0, "ws8_alerts_per_s": 166.4, "incident_emissions": 3000}
+RESULT_JSON {"mode": "spread", "alerts": 3000, "replicas": 2, "inject_s": 0.5, "until_idle_s": 2.7, "ws8_alerts_per_s": 1122.3, "incident_emissions": 0}
+RESULT_JSON {"mode": "hot", "alerts": 3000, "replicas": 2, "inject_s": 0.4, "until_idle_s": 17.7, "ws8_alerts_per_s": 169.3, "incident_emissions": 3000}
+SUMMARY spread: 1045.5/s (2.9s for 3000); hot: 166.4/s (18.0s for 3000); spread: 1122.3/s (2.7s for 3000); hot: 169.3/s (17.7s for 3000)
+# pass 3 2026-12-24T07:34:52Z
+RESULT_JSON {"mode": "spread", "alerts": 3000, "replicas": 2, "inject_s": 0.4, "until_idle_s": 2.7, "ws8_alerts_per_s": 1105.3, "incident_emissions": 0}
+RESULT_JSON {"mode": "hot", "alerts": 3000, "replicas": 2, "inject_s": 0.4, "until_idle_s": 17.4, "ws8_alerts_per_s": 172.5, "incident_emissions": 2999}
+RESULT_JSON {"mode": "spread", "alerts": 3000, "replicas": 2, "inject_s": 0.5, "until_idle_s": 3.6, "ws8_alerts_per_s": 838.1, "incident_emissions": 0}
+RESULT_JSON {"mode": "hot", "alerts": 3000, "replicas": 2, "inject_s": 0.4, "until_idle_s": 17.4, "ws8_alerts_per_s": 172.4, "incident_emissions": 3000}
+SUMMARY spread: 1105.3/s (2.7s for 3000); hot: 172.5/s (17.4s for 3000); spread: 838.1/s (3.6s for 3000); hot: 172.4/s (17.4s for 3000)
+end 2026-12-24T07:35:38Z

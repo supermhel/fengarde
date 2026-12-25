@@ -42,10 +42,10 @@ run before and after your change.
 
 ## Add a parser (the best first contribution)
 
-21 parsers ship today (Linux SSH, Cisco ASA, Active Directory, VMware vSphere,
+23 parsers ship today (Linux SSH, Cisco ASA, Active Directory, VMware vSphere,
 generic syslog, Windows Event Log, DB audit, MCP/AI-agent, OPC UA/OT, n8n, DNS query log,
 Kubernetes audit, CEF, AWS CloudTrail, Sysmon, Modbus/TCP, inventory-diff OT device,
-mail gateway, M365 audit, Suricata EVE, Zeek JSON). A new
+mail gateway, M365 audit, Suricata EVE, Zeek JSON, Siemens syslog, RuggedCom ROS). A new
 source parser is a self-contained module with a clean extension point — adding one never
 touches an existing parser. Good candidates still open:
 
@@ -134,6 +134,8 @@ In short, for triage purposes:
 - A request to **improve the pipeline, a parser, a rule, the dashboard, AI
   triage, multi-tenancy, RBAC, or the report/NIS2 generator** → all in scope,
   very welcome; these are existing, working subsystems, not future milestones.
+  AI triage is the exception on quality: it runs, but all four models measured
+  miss its bar (`eval/llm_triage/README.md`).
 - The five parsers listed as 🚧 Planned/Deferred in the
   [capability table](docs/guides/capabilities.md#not-done) (SNMP, NetFlow,
   custom JSON, proxy/web-gateway, S7/PROFINET) are the current deferred/"good
@@ -161,6 +163,9 @@ script as **tiers** (`GATE_TIER=<name>`; stanzas are wrapped in `tier_on` blocks
 | `eval-gates` | ratchet check + baseline guard + scorecard check/lint; downloads every artifact above | after all four |
 | `full-gate` | the unmodified `bash run_all_tests.sh` | every push to `main`, and manual runs |
 | `contract-tests` | aggregator and the **required** check name: green only if every tier that should have run is green | always |
+
+A new push to a PR cancels the runs for its previous commit. Runs on `main`, scheduled and manual runs are never
+cancelled (`tools/test_ci_concurrency.py`).
 
 Artifacts move between jobs with `actions/upload-artifact` / `download-artifact`
 (`eval/adversarial/out/`, `eval/twin/out/`, `eval/twin/report.latest.json`); they are stamped with
@@ -232,6 +237,20 @@ off on 2026-12-22; while it is off, an advisory shows only as an alert under Sec
    everything that the `.in` file does not pin. PyYAML and redis are pinned there on purpose, because they must match
    the services: bump them in the `.in` files and all `requirements.txt` files in one PR. Without `-o`, uv only prints
    the result and the lock stays as it was.
+
+   `cryptography` is pinned in `yaml-hypothesis-redis.in` too, at the version ws10-sealer ships, and
+   `tools/check_lane_coverage.py` (A6) fails when a CI lock and a service differ on any package both pin. So a PR
+   that bumps it in ws10-sealer alone is red until the CI lock follows: `--upgrade-package` cannot move a pin that
+   stands in the `.in` file. Edit the version in `yaml-hypothesis-redis.in` and regenerate
+   `services/ws10-sealer/requirements.txt` in the same PR, then relock. The command in that file's header writes
+   the versions out itself (`printf 'cryptography==...\nredis==...\n' | uv pip compile -`), so change
+   `cryptography==` there first, or it resolves the old version again. It has no `-o` and only prints the result:
+   replace the pins below the header with the printed pins and hashes, keep the header (with its new version), and
+   keep redis's two hash lines in the order the header asks for.
+
+   `cffi` and `pycparser` come with `cryptography`. Neither is pinned in the `.in` file or named in that command, so
+   each lock resolves them on its own. When one differs, relock the CI lock with `--upgrade-package cffi` or
+   `--upgrade-package pycparser`, regenerate the ws10-sealer file, and check that both show the same version.
 2. Run `python tools/check_lock_markers.py --relock` (needs [uv](https://docs.astral.sh/uv/) and the network). It runs
    every lock's recorded command, keeps the existing pins where they still resolve, and rewrites `uv-markers.lst`.
 3. Read the diff: apart from the bump, only markers, marked pins and extras uv strips should change. A change to
@@ -275,6 +294,57 @@ files are not uv locks and are not covered.
 - **Security.** If you found a vulnerability, do **not** open a public PR/issue —
   follow [SECURITY.md](SECURITY.md). Remember the detection engine executes rule
   files, so review any contributed rule's `condition` carefully.
+
+---
+
+## Dependencies
+
+State of 2026-12-24. FENGARDE uses few outside packages on purpose: HTTP servers, password hashing, TOTP and webhook
+signatures come from the Python standard library.
+
+**What is used at runtime.** The Python services need `redis` and, where they read YAML, `PyYAML`. WS-10 also needs
+`cryptography` (with `cffi` and `pycparser`). The console needs `react`, `react-dom` and two font packages.
+
+**How a dependency is chosen.** These six rules apply to every new dependency; the owner approved them on 2026-12-24:
+
+1. **Needed.** The standard library or a package already in use cannot do the job. The pull request says why.
+2. **Licence.** It fits Apache-2.0. No GPL or AGPL.
+3. **Maintained.** It had a release in the last 12 months or is clearly stable, and it has no known open vulnerability.
+4. **Small.** The packages it brings along meet the same rules.
+5. **Pinned.** An exact version with hashes. Images and GitHub Actions by digest or commit.
+6. **Tracked.** It is covered by the SBOM (`sbom.json`), by the audit in CI and by Dependabot, or the pull request names
+   the gap.
+
+No automatic check enforces all six: the author and the reviewer of the pull request go through them. Before you add a
+heavy dependency, ask the maintainer first ([docs/design/adr/README.md](docs/design/adr/README.md)).
+
+What was in use before that date was **not** checked against the rules one by one. Known gaps, described below: the
+ready-made images and one GitHub Action are pinned by tag (rule 5), and the SBOM and the audit cover only the Python
+packages of the services (rule 6).
+
+**How it is obtained.**
+
+- Services: `services/*/requirements.txt`, exact versions with hashes, installed with `pip install --require-hashes`.
+- CI tools: uv locks with hashes in `.github/ci-requirements/`.
+- Console: exact versions in `services/ws7-dashboard/app/package.json` and `package-lock.json`, installed with `npm ci`.
+- Service images: base images pinned by digest in each `Dockerfile`. The ready-made images in the Compose files (Redis,
+  OpenSearch, Caddy and others) are pinned by tag only.
+- GitHub Actions: pinned by commit, checked by `tools/verify_action_pins.py`; the one exception is the SLSA generator,
+  which has to be named by tag.
+- `pip install -e .` on your machine takes the newest `PyYAML` that `pyproject.toml` allows, without hashes.
+
+**How it is tracked.**
+
+- `sbom.json` lists the Python runtime packages; CI fails when it is out of date (`tools/generate_sbom.py --check`). The
+  npm packages and the images are not in it.
+- CI runs `pip-audit --strict` over every `services/*/requirements.txt`, so a pinned version with a known vulnerability
+  turns the build red.
+- Dependabot proposes updates each week for the service requirements, `eval/` and GitHub Actions. `PyYAML` and `redis`
+  are left out, because every file must pin the same version (`tools/check_lane_coverage.py`); a maintainer bumps them by
+  hand. For the CI tools see "Dependabot relocks" above.
+- Not covered by any check in CI today: licences, and vulnerabilities in the npm packages and the images. New versions
+  of npm packages and images are not proposed either. A known vulnerability in an npm package can show up as a GitHub
+  Dependabot alert, which only the maintainer sees.
 
 ---
 

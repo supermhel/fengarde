@@ -21,18 +21,21 @@ zero-infra -- with no dependency on `shared` at all, unchanged.
 """
 from __future__ import annotations
 
+import json
 import math
 import os
 import sys
 import threading
 import time
 import traceback
+import uuid
 from dataclasses import dataclass
 from typing import Any, Callable
 
 from shared.bus import Bus
 from shared.ip_utils import canonical_mac
 from shared.log import get_logger
+from shared.tenant_gate import TenantGate
 from store import InventoryStore
 
 log = get_logger("ws6-inventory-bus")
@@ -61,10 +64,39 @@ def build_notification(obs: dict) -> dict:
     }
 
 
-def make_handler(store: InventoryStore, bus: Bus):
-    """A shared.runner.serve()-compatible handler for the assets.updates topic."""
+# Any fixed UUID does; changing it would give an observation in flight during the upgrade a second id.
+_NOTIFICATION_NAMESPACE = uuid.UUID("6f1d5f0e-3c1b-5b8e-9a55-0c2f6c1a7e42")
+
+
+def notification_ingest_id(tenant_id: str, notification: dict) -> str:
+    """The ``ingest_id`` of a new-device notification: the same observation always gets the same id.
+
+    A producer to raw.events has to set one (contracts/bus-topics.md), because ws2 makes up a random id for a
+    message without it, on every delivery. The delivery ws2 could not acknowledge before a Redis failover then came
+    back as a second event with a second alert for the one device (measured: docs/reports/ha-recovery-2026-12-24.md).
+    Derived rather than random, so that announcing the observation again (its write was rolled back after the
+    publish) is absorbed the same way. ``seen_at`` is part of it: a later sighting is another observation.
+    """
+    return str(uuid.uuid5(_NOTIFICATION_NAMESPACE, json.dumps([tenant_id, notification], sort_keys=True, default=str)))
+
+
+def _observation_tenant(obs):
+    """What the tenant gate judges: ``tenant_id``, the value the store files the device under."""
+    return obs.get("tenant_id") if isinstance(obs, dict) else None
+
+
+def make_handler(store: InventoryStore, bus: Bus, gate: TenantGate | None = None):
+    """A shared.runner.serve()-compatible handler for the assets.updates topic.
+
+    ``gate`` (app.py always passes one): the tenant allow-list, applied before
+    anything is stored or published (shared/tenant_gate.py)."""
 
     def handler(payload: dict) -> None:
+        if gate is not None:
+            admitted = gate.admit(bus, "assets.updates", "cg-inventory", payload, _observation_tenant)
+            if admitted is None:
+                return
+            payload = admitted
         mac = payload.get("mac")
         if not mac:
             log.warn("assets.updates observation missing mac, dropped", payload=payload)
@@ -91,8 +123,10 @@ def make_handler(store: InventoryStore, bus: Bus):
                 key=notification["mac"],
                 payload={"source_type": "inventory_diff", "raw": notification,
                          # received_at: this event does not pass WS-1, so WS-6 stamps the receipt
-                         # time WS-2 turns into siem.received_ms (WS-3 picks the index by it).
-                         "meta": {"tenant_id": tenant_id, "received_at": int(time.time())}},
+                         # time WS-2 turns into siem.received_ms (WS-3 picks the index by it). It is
+                         # not part of the ingest_id: the same observation keeps its id.
+                         "meta": {"tenant_id": tenant_id, "received_at": int(time.time()),
+                                  "ingest_id": notification_ingest_id(tenant_id, notification)}},
             )
             log.info(
                 "new device detected, published inventory-diff notification",
@@ -109,7 +143,9 @@ def run_forever(store: InventoryStore, *, health_port: int | None = None,
                 bus_factory: Callable[[], Any] | None = None,
                 health_info: Callable[[], dict] | None = None,
                 on_health_bound: Callable[[int], None] | None = None,
-                claim_idle_ms: int = 60000) -> None:
+                claim_idle_ms: int = 60000,
+                gate: TenantGate | None = None,
+                health_check: Callable[[], str | None] | None = None) -> None:
     """Run ONE consumer attempt: returns when ``shutdown`` is set, raises when
     the consumer fails. ``run_supervised`` below restarts it; app.py's
     __main__ starts that, not this.
@@ -135,7 +171,7 @@ def run_forever(store: InventoryStore, *, health_port: int | None = None,
     if health_port is None:
         health_port = int(os.getenv("INVENTORY_BUS_HEALTH_PORT", "8006"))
     serve(
-        {"assets.updates": ("cg-inventory", make_handler(store, bus))},
+        {"assets.updates": ("cg-inventory", make_handler(store, bus, gate))},
         health_port=health_port,
         service_name="ws6-inventory-bus-consumer",
         # This runs on a background thread inside app.py's process; the HTTP
@@ -147,10 +183,123 @@ def run_forever(store: InventoryStore, *, health_port: int | None = None,
         shutdown=shutdown,
         bus_factory=factory,
         health_info=health_info,
+        health_check=health_check,
         on_health_bound=on_health_bound,
         claim_idle_ms=claim_idle_ms,
         fail_on_worker_death=True,
     )
+
+
+# --- D4: a consumer that hangs -----------------------------------------------
+#
+# A worker blocked for good inside a call (a stuck lock, a read with no timeout) is
+# alive, so serve() and the supervisor below see nothing wrong. The worker's own
+# bus calls are therefore a progress stamp. An idle worker makes them every
+# second or two, and a batch makes them between two messages, so only a call or
+# a message that does not end can make the stamp old.
+#
+# A Python thread cannot be killed, and a second consumer beside one that may
+# wake up again would process the same messages beside it. So nothing is
+# restarted in place: /health turns 503 after INVENTORY_BUS_STALL_S, and after
+# twice that the process exits (Docker restarts an exited container, not an
+# unhealthy one). Unacked messages are then reclaimed, as after any restart.
+
+DEFAULT_STALL_S = 120.0
+EXIT_GRACE_S = 3.0  # what an exit path waits for its log lines
+MIN_STALL_S = 10.0  # an idle Redis read alone blocks for 1 s
+
+
+class Progress:
+    """When the consumer worker last got somewhere. Disarmed (age 0) while no
+    attempt is running, so a restart back-off never counts."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._last: float | None = None
+
+    def beat(self) -> None:
+        self._last = self._clock()
+
+    def disarm(self) -> None:
+        self._last = None
+
+    def age(self) -> float:
+        last = self._last
+        return 0.0 if last is None else self._clock() - last
+
+
+class _WatchedBus:
+    """A bus whose consume, claim, ack and produce calls stamp ``progress``.
+
+    depth() and pel_evicted() are passed through unstamped: /metrics calls them
+    from the health thread, and a scrape is not progress of the worker."""
+
+    def __init__(self, bus: Any, progress: Progress) -> None:
+        self._bus = bus
+        self._progress = progress
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._bus, name)
+
+    def _messages(self, method: Callable, *args: Any, **kwargs: Any):
+        self._progress.beat()
+        for item in method(*args, **kwargs):
+            self._progress.beat()
+            yield item
+            self._progress.beat()  # the message was handled
+        self._progress.beat()
+
+    def consume(self, *args: Any, **kwargs: Any):
+        return self._messages(self._bus.consume, *args, **kwargs)
+
+    def claim_pending(self, *args: Any, **kwargs: Any):
+        return self._messages(self._bus.claim_pending, *args, **kwargs)
+
+    def _call(self, method: Callable, *args: Any, **kwargs: Any) -> Any:
+        self._progress.beat()
+        result = method(*args, **kwargs)
+        self._progress.beat()
+        return result
+
+    def produce(self, *args: Any, **kwargs: Any) -> Any:
+        return self._call(self._bus.produce, *args, **kwargs)
+
+    def ack(self, *args: Any, **kwargs: Any) -> Any:
+        return self._call(self._bus.ack, *args, **kwargs)
+
+    def ack_batch(self, *args: Any, **kwargs: Any) -> Any:
+        return self._call(self._bus.ack_batch, *args, **kwargs)
+
+
+def _log_beside(write: Callable[[], Any]) -> None:
+    """Run ``write`` (log lines of a path nothing watches: a restart, an exit) on
+    a side thread and wait at most EXIT_GRACE_S. With a full output pipe (a
+    stalled log reader) a write never returns, and it must not stop the caller."""
+    writer = threading.Thread(target=write, name="bus-exit-log", daemon=True)
+    writer.start()
+    writer.join(EXIT_GRACE_S)
+
+
+def _watch_progress(progress: Progress, exit_after_s: float, finished: threading.Event,
+                    on_stall: Callable[[], None]) -> None:
+    """Call ``on_stall`` once, when the stamp is older than ``exit_after_s`` at two
+    looks in a row: a process that was paused gets to stamp again first."""
+    old_looks = 0
+    while not finished.wait(min(1.0, exit_after_s / 8)):
+        age = progress.age()
+        old_looks = old_looks + 1 if age > exit_after_s else 0
+        if old_looks == 2:
+            _log_beside(lambda: log.error(
+                "bus consumer hangs: no progress; exiting so the container restarts",
+                seconds=int(age)))
+            on_stall()
+            return
+
+
+def stall_setting() -> float:
+    """INVENTORY_BUS_STALL_S: default 120, 0 = off, never below MIN_STALL_S."""
+    value = _env_float("INVENTORY_BUS_STALL_S", DEFAULT_STALL_S)
+    return 0.0 if value == 0 else max(value, MIN_STALL_S)
 
 
 # --- R3-1: restart supervision ------------------------------------------------
@@ -193,11 +342,19 @@ class SupervisorStatus:
 def _exit_process() -> None:
     """Default give-up: end the whole process so the container restart policy
     acts. os._exit, not sys.exit: this runs on a side thread, where SystemExit
-    would only end that thread and leave the API running -- the wedge again."""
-    log.error("bus consumer keeps failing; exiting so the container restarts")
-    sys.stdout.flush()
-    sys.stderr.flush()
-    os._exit(1)
+    would only end that thread and leave the API running -- the wedge again.
+
+    The timer comes first and needs no output: logging or flushing into a full
+    pipe blocks for good."""
+    timer = threading.Timer(EXIT_GRACE_S, os._exit, args=(1,))
+    timer.daemon = True
+    timer.start()
+    try:
+        log.error("bus consumer cannot recover; exiting the process")
+        sys.stdout.flush()
+        sys.stderr.flush()
+    finally:
+        os._exit(1)
 
 
 def backoff_delay(failures: int, initial_s: float, max_s: float) -> float:
@@ -264,23 +421,33 @@ def supervise(attempt: Callable[[threading.Event], None], *,
             status.consecutive_failures = 0
         status.consecutive_failures += 1
         status.last_error_class = type(error).__name__ if error is not None else "ReturnedEarly"
-        if error is not None:
-            traceback.print_exception(type(error), error, error.__traceback__, file=sys.stderr)
         if max_consecutive_failures and status.consecutive_failures >= max_consecutive_failures:
             status.gave_up = True
-            log.error("bus consumer failed too many times in a row; giving up",
-                      failures=status.consecutive_failures,
-                      error_class=status.last_error_class)
+
+            def _last_words(error: BaseException | None = error) -> None:
+                if error is not None:
+                    traceback.print_exception(type(error), error, error.__traceback__, file=sys.stderr)
+                log.error("bus consumer failed too many times in a row; giving up",
+                          failures=status.consecutive_failures,
+                          error_class=status.last_error_class)
+
+            _log_beside(_last_words)
             on_give_up()
             return
         delay = backoff_delay(status.consecutive_failures, backoff_initial_s, backoff_max_s)
         status.last_backoff_s = delay
         status.restarts += 1
-        # The error class only: an exception text can name the bus host and
-        # port (runner.py HEALTH-N2). The traceback above went to stderr.
-        log.warn("bus consumer died; restarting after back-off",
-                 restart=status.restarts, failures_in_a_row=status.consecutive_failures,
-                 error_class=status.last_error_class, backoff_s=delay)
+
+        def _restart_words(error: BaseException | None = error, delay: float = delay) -> None:
+            if error is not None:
+                traceback.print_exception(type(error), error, error.__traceback__, file=sys.stderr)
+            # The error class only: an exception text can name the bus host and
+            # port (runner.py HEALTH-N2). The traceback went to stderr.
+            log.warn("bus consumer died; restarting after back-off",
+                     restart=status.restarts, failures_in_a_row=status.consecutive_failures,
+                     error_class=status.last_error_class, backoff_s=delay)
+
+        _log_beside(_restart_words)  # nothing watches the supervisor here
         if wait(delay):
             return
 
@@ -306,7 +473,8 @@ def _env_float(name: str, default: float) -> float:
     except ValueError:
         value = math.nan
     if not math.isfinite(value) or value < 0:
-        log.warn("ignoring invalid setting; using the default", name=name, default=default)
+        _log_beside(lambda: log.warn("ignoring invalid setting; using the default",
+                                     name=name, default=default))
         return default
     return value
 
@@ -322,7 +490,8 @@ def _env_int(name: str, default: int) -> int:
     except ValueError:
         value = math.nan
     if not math.isfinite(value) or value < 0 or value != int(value):
-        log.warn("ignoring invalid setting; using the default", name=name, default=default)
+        _log_beside(lambda: log.warn("ignoring invalid setting; using the default",
+                                     name=name, default=default))
         return default
     return int(value)
 
@@ -330,6 +499,9 @@ def _env_int(name: str, default: int) -> int:
 def run_supervised(store: InventoryStore, *, health_port: int | None = None,
                    metrics_provider=None, stop: threading.Event | None = None,
                    status: SupervisorStatus | None = None,
+                   gate: TenantGate | None = None,
+                   stall_s: float | None = None,
+                   on_stall: Callable[[], None] | None = None,
                    **supervise_kwargs) -> None:
     """Entry point for the consumer thread started from app.py's __main__:
     run_forever under ``supervise``.
@@ -337,9 +509,16 @@ def run_supervised(store: InventoryStore, *, health_port: int | None = None,
     Settings (env): INVENTORY_BUS_RESTART_BACKOFF_MAX_S (default 30),
     INVENTORY_BUS_MAX_RESTARTS = failures in a row before the process exits
     (default 10: nine back-offs of 1+2+4+8+16+30+30+30+30 = 151 s; 0 = never
-    exit). Keyword
+    exit);
+    INVENTORY_BUS_STALL_S (default 120, 0 = off) = seconds without progress
+    before /health is 503; after twice that the process exits, unless
+    INVENTORY_BUS_MAX_RESTARTS is 0. Keyword
     arguments override them and also pass test hooks to run_forever:
     bus_factory, on_health_bound, claim_idle_ms.
+
+    ``gate`` is built once by the caller and shared by every attempt: the list
+    in effect survives a consumer restart, and an unusable list refuses the
+    start on the main thread instead of failing here.
     """
     status = status if status is not None else SupervisorStatus()
     attempt_kwargs = {k: supervise_kwargs.pop(k) for k in
@@ -350,15 +529,41 @@ def run_supervised(store: InventoryStore, *, health_port: int | None = None,
     supervise_kwargs.setdefault(
         "max_consecutive_failures", _env_int("INVENTORY_BUS_MAX_RESTARTS", 10))
 
+    stall = stall_setting() if stall_s is None else stall_s
+    progress = Progress()
+
+    def _stalled() -> str | None:
+        age = progress.age()
+        return f"bus consumer made no progress for {int(age)} s" if stall and age > stall else None
+
     def _metrics() -> dict:
         extra = dict(metrics_provider() if metrics_provider is not None else {})
         extra["ws6_inventory.bus_consumer_restarts_total"] = status.restarts
+        extra["ws6_inventory.bus_consumer_progress_age_s"] = round(progress.age(), 1)
+        if gate is not None:
+            extra.update(gate.metrics())
         return extra
 
     def _attempt(attempt_shutdown: threading.Event) -> None:
-        run_forever(store, health_port=health_port, metrics_provider=_metrics,
-                    shutdown=attempt_shutdown,
-                    health_info=lambda: {"bus_consumer_restarts": status.restarts},
-                    **attempt_kwargs)
+        kwargs = dict(attempt_kwargs)
+        factory = kwargs.pop("bus_factory", None) or Bus
+        progress.beat()
+        try:
+            run_forever(store, health_port=health_port, metrics_provider=_metrics,
+                        shutdown=attempt_shutdown, gate=gate, health_check=_stalled,
+                        bus_factory=lambda: _WatchedBus(factory(), progress),
+                        health_info=lambda: {"bus_consumer_restarts": status.restarts},
+                        **kwargs)
+        finally:
+            progress.disarm()
 
-    supervise(_attempt, stop=stop, status=status, **supervise_kwargs)
+    finished = threading.Event()
+    # MAX_RESTARTS=0 means "never exit": then a hang only shows on /health.
+    if stall and supervise_kwargs["max_consecutive_failures"]:
+        threading.Thread(target=_watch_progress,
+                         args=(progress, 2 * stall, finished, on_stall or _exit_process),
+                         name="bus-stall-watch", daemon=True).start()
+    try:
+        supervise(_attempt, stop=stop, status=status, **supervise_kwargs)
+    finally:
+        finished.set()

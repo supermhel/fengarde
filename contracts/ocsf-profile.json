@@ -38,12 +38,13 @@
       "fengarde_name": "Authentication",
       "upstream_name": "Authentication",
       "upstream_equivalent_uid": 3002,
-      "upstream_activities": {"1": "Logon", "2": "Logoff", "3": "Authentication Ticket", "4": "Service Ticket Request", "5": "Service Ticket Renew", "6": "Preauth", "7": "Account Switch"},
+      "upstream_activities": {"1": "Logon", "2": "Logoff", "3": "Authentication Ticket", "4": "Service Ticket Request", "5": "Service Ticket Renew", "6": "Preauth", "7": "Account Switch", "99": "Other"},
       "activities": {
         "1": {"fengarde": "Logon", "emitted_by": "active_directory, cef, cloudtrail, linux_ssh, m365_audit, n8n_audit, opcua_audit, windows_eventlog (4624 / 4648)"},
         "2": {"fengarde": "Logoff", "emitted_by": "active_directory, linux_ssh, n8n_audit, opcua_audit, windows_eventlog"},
         "3": {"fengarde": "Authentication Ticket", "emitted_by": "active_directory 4768"},
-        "4": {"fengarde": "Failure", "emitted_by": "active_directory 4625 / 4771, cef, linux_ssh, m365_audit (upstream, a failed logon is activity 1 with status_id 2)"}
+        "4": {"fengarde": "Failure", "emitted_by": "active_directory 4625 / 4771, cef, linux_ssh, m365_audit (upstream, a failed logon is activity 1 with status_id 2)"},
+        "99": {"fengarde": "Other", "emitted_by": "ruggedcom_ros and siemens_netsyslog lockout (activity_name Lockout)"}
       }
     },
     "3003": {
@@ -94,6 +95,16 @@
         "2": {"fengarde": "Receive", "emitted_by": "mail_gateway inbound"}
       }
     },
+    "5019": {
+      "fengarde_name": "Device Config State Change",
+      "upstream_name": "Device Config State Change",
+      "upstream_equivalent_uid": 5019,
+      "upstream_equivalent_note": "caption and activities as recorded in the WP0 mapping table; not re-read from the 1.10.0 event file",
+      "upstream_activities": {"1": "Log", "2": "Collect"},
+      "activities": {
+        "1": {"fengarde": "Log", "emitted_by": "ruggedcom_ros and siemens_netsyslog configuration change"}
+      }
+    },
     "6003": {
       "fengarde_name": "API Activity",
       "upstream_name": "API Activity",
@@ -114,9 +125,9 @@
       "activities": {
         "1": {"fengarde": "Query", "emitted_by": "db_audit select / query and the default"},
         "2": {"fengarde": "Write", "emitted_by": "db_audit insert / write"},
-        "3": {"fengarde": "Update", "emitted_by": "db_audit update"},
-        "4": {"fengarde": "Delete", "emitted_by": "db_audit drop / delete"},
-        "5": {"fengarde": "Privileged Op", "emitted_by": "db_audit create user / grant / revoke / alter"}
+        "3": {"fengarde": "Update", "emitted_by": "db_audit update, and a change of structure (add or rename a column, create a table or index)"},
+        "4": {"fengarde": "Delete", "emitted_by": "db_audit drop / delete, and ALTER TABLE ... DROP COLUMN"},
+        "5": {"fengarde": "Privileged Op", "emitted_by": "db_audit create user / grant / revoke / set role / alter not read as a plain change of structure"}
       }
     }
   },

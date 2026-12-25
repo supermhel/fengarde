@@ -161,6 +161,8 @@ services:
       - SYSLOG_TCP_HOST=0.0.0.0
       # B2 ingest-edge shedding (default 2000/s; explicit here for visibility).
       - SYSLOG_MAX_EVENTS_PER_SEC=2000
+      # 1 adds the senders' addresses to /metrics, which asks for no login (SECURITY.md §11). Default off.
+      - SYSLOG_METRICS_PER_SOURCE=${SYSLOG_METRICS_PER_SOURCE:-}
       # Zero-loss spool is opt-in and unset by default, same as always -- set
       # SYSLOG_SPOOL_PATH to a FILE inside the named volume mounted below
       # (see SECURITY.md §8) + optional SYSLOG_SPOOL_MAX_BYTES to enable it.
@@ -221,6 +223,18 @@ services:
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
       - REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0
       - STORAGE_BACKEND=opensearch
+      # Tenant allow-list, same variables and order as ws10-sealer (below); ws4-detection gets them too.
+      # Enforced here only when a list is configured (services/ws3-indexer/INTERFACE.md).
+      - FENGARDE_TENANTS=${FENGARDE_TENANTS:-}
+      - FENGARDE_TENANTS_FILE=${FENGARDE_TENANTS_FILE:-}
+      - FENGARDE_TENANT_DEADLETTER_MAX=${FENGARDE_TENANT_DEADLETTER_MAX:-}
+      # Hours after which a message OpenSearch refuses goes to the dead letters although others are
+      # written (empty = 1, 0 = never; services/ws3-indexer/INTERFACE.md).
+      - BUS_REFUSED_MAX_WAIT_HOURS=${BUS_REFUSED_MAX_WAIT_HOURS:-}
+      # Consumer groups this installation does not run on purpose, comma-separated (empty = none).
+      # The clean-up of the bus waits for every group of contracts/bus-topics.md and warns while one
+      # is missing (services/ws3-indexer/INTERFACE.md).
+      - BUS_GROUPS_OFF=${BUS_GROUPS_OFF:-}
       # ADR-013 WP-3: publish a seal.leaves message per stored event/alert for ws10-sealer
       # (1 = on, the default here and in the homelab overlay; 0 = off). ws10 keeps its tree on
       # disk, so its memory stays flat; its disk and its time to vouch after a start grow with the
@@ -261,8 +275,12 @@ services:
       - FENGARDE_FIRST_BOOT_FILE=${FENGARDE_FIRST_BOOT_FILE:-}
       # ADR-013 WP-4: the evidence package reads inclusion proofs from ws10's tile store
       # (leaves.bin, nodes.bin: hashes only, no key), mounted READ-ONLY below. Unset = no
-      # proofs: every receipted block of a package reads "pending", never "sealed".
+      # proofs: every alert and event block of a package reads "unsealed".
       - WS3_SEAL_TILES_DIR=/var/lib/fengarde/seal-tiles
+      # Roadmap C4: the sealing PUBLIC key (64 hex; several separated by commas). WS-3 calls a
+      # block "sealed" only after checking the checkpoint's signature with it; empty = at best
+      # "unverified". Printed at every start: docker compose logs ws10-seal-keygen (public_key=).
+      - WS3_SEAL_TRUSTED_KEYS=${WS3_SEAL_TRUSTED_KEYS:-}
     # Deploy fix (same bug class as ws1's spool volume, live-docker-caught
     # 2026-08-21): a fresh named volume is created root:root, but this service
     # drops to uid 10001 (Dockerfile USER app) -- without a one-shot chown the
@@ -295,7 +313,7 @@ services:
     # reserves lineage host slots for collector tokens, so another sender's burst cannot push them out (ws4 INTERFACE.md).
     build: { context: .., dockerfile: services/ws4-detection/Dockerfile }
     restart: unless-stopped
-    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_PASSWORD=${REDIS_PASSWORD:-}", "REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0", "FENGARDE_OPT_IN_RULES=${FENGARDE_OPT_IN_RULES:-}", "RULES_RELOAD_INTERVAL_S=${RULES_RELOAD_INTERVAL_S:-5}", "FENGARDE_WINDOW_TIME_SOURCE=${FENGARDE_WINDOW_TIME_SOURCE:-clamp}", "FENGARDE_WINDOW_MAX_SKEW_SECONDS=${FENGARDE_WINDOW_MAX_SKEW_SECONDS:-600}", "FENGARDE_LINEAGE_RESERVED_HOSTS=${FENGARDE_LINEAGE_RESERVED_HOSTS:-}"]
+    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_PASSWORD=${REDIS_PASSWORD:-}", "REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0", "FENGARDE_OPT_IN_RULES=${FENGARDE_OPT_IN_RULES:-}", "RULES_RELOAD_INTERVAL_S=${RULES_RELOAD_INTERVAL_S:-5}", "FENGARDE_WINDOW_TIME_SOURCE=${FENGARDE_WINDOW_TIME_SOURCE:-clamp}", "FENGARDE_WINDOW_MAX_SKEW_SECONDS=${FENGARDE_WINDOW_MAX_SKEW_SECONDS:-600}", "FENGARDE_LINEAGE_RESERVED_HOSTS=${FENGARDE_LINEAGE_RESERVED_HOSTS:-}", "FENGARDE_TENANTS=${FENGARDE_TENANTS:-}", "FENGARDE_TENANTS_FILE=${FENGARDE_TENANTS_FILE:-}", "FENGARDE_TENANT_DEADLETTER_MAX=${FENGARDE_TENANT_DEADLETTER_MAX:-}"]
     # Per-tenant disabled_rules, written by ws3-indexer's admin rule toggle; the
     # rule-reload watcher (RULES_RELOAD_INTERVAL_S, default 5s here) re-reads it
     # so a console toggle takes effect without restarting WS-4.
@@ -393,6 +411,9 @@ services:
     # signed for a log until its background full verify passes, and every log is re-checked every
     # SEAL_REVERIFY_S seconds (default one day).
     environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_PASSWORD=${REDIS_PASSWORD:-}", "REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0", "SEAL_STORE_DIR=/var/lib/fengarde/seal", "SEAL_KEY_FILE=/run/fengarde/seal-key/signing-key.pem", "TENANT_ID=${TENANT_ID:-default}", "FENGARDE_TENANTS=${FENGARDE_TENANTS:-}", "FENGARDE_TENANTS_FILE=${FENGARDE_TENANTS_FILE:-}", "SEAL_REVERIFY_S=${SEAL_REVERIFY_S:-86400}"]
+    # One file stays open per tenant log (tail.sig), and an allow-list may name 10,000 tenants (INTERFACE.md, Capacity).
+    ulimits:
+      nofile: { soft: 16384, hard: 16384 }
     volumes: ["seal-log:/var/lib/fengarde/seal", "seal-key:/run/fengarde/seal-key:ro", "tenants-config:/app/contracts/tenants:ro"]
     depends_on:
       redis: { condition: service_healthy }
@@ -412,7 +433,8 @@ services:
     # not be reachable from the LAN out of the box. Publish on 0.0.0.0 explicitly
     # only after setting a key (see SECURITY.md).
     ports: ["127.0.0.1:8000:8000"]
-    volumes: ["inventory-data:/data"]
+    # tenants-config: the tenant allow-list file, read by the bus consumer (below).
+    volumes: ["inventory-data:/data", "tenants-config:/app/contracts/tenants:ro"]
     depends_on: { redis: { condition: service_healthy } }
     # R3-19: bus-consumer health (INVENTORY_BUS_HEALTH_PORT, default 8006) is the
     # live liveness signal -- the consumer daemon thread can die while the HTTP
@@ -445,6 +467,14 @@ services:
       # new-device path end to end, which needs 0 to observe a sighting without
       # waiting out the default hour.
       - INVENTORY_BASELINE_SECONDS=${INVENTORY_BASELINE_SECONDS:-3600}
+      # Seconds without progress before a hung bus consumer shows on /health; the process exits
+      # after twice that (empty = 120, 0 = off).
+      - INVENTORY_BUS_STALL_S=${INVENTORY_BUS_STALL_S:-}
+      # Tenant allow-list for assets.updates, same variables and order as ws3-indexer.
+      # Enforced only when a list is configured (services/ws6-inventory/INTERFACE.md).
+      - FENGARDE_TENANTS=${FENGARDE_TENANTS:-}
+      - FENGARDE_TENANTS_FILE=${FENGARDE_TENANTS_FILE:-}
+      - FENGARDE_TENANT_DEADLETTER_MAX=${FENGARDE_TENANT_DEADLETTER_MAX:-}
 
   ws7-dashboard:
     build: { context: .., dockerfile: services/ws7-dashboard/Dockerfile }
@@ -495,13 +525,15 @@ services:
 
   # DX2-live: one-shot feeder. Injects an SSH brute-force burst into raw.events
   # so a fresh `docker compose up` yields a REAL alert in the dashboard with no
-  # manual step. Exits 0 after producing the burst; idempotent (deterministic ids).
+  # manual step. Exits 0 after producing the burst. The events carry the current time;
+  # FEEDER_BASE_S (epoch seconds) fixes the date for a replay.
   devkit-feeder:
     build: { context: .., dockerfile: services/devkit-feeder/Dockerfile }
     restart: "no"
     environment:
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
       - REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0
+      - FEEDER_BASE_S=${FEEDER_BASE_S:-}
     depends_on:
       redis: { condition: service_healthy }
 

@@ -16,11 +16,15 @@ SERVICES = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(SERVICES))
 
-from router import route  # noqa: E402
+from router import claimed_tenant, route, route_with_tenant  # noqa: E402
 from storage.memory import MemoryStore  # noqa: E402
+from storage.opensearch import SERVER_WAITED  # noqa: E402
+from storage.outage import ItemRejected, judge, judging  # noqa: E402
 from canonical import canonical_base, place, place_many  # noqa: E402
 import seal  # noqa: E402
 from shared.authz import require_auth_or_die  # noqa: E402
+from shared.tenant_gate import UNTENANTED, TenantGate  # noqa: E402
+from shared.tenant_allowlist import TenantListError  # noqa: E402
 
 # ORDER IS LOAD-BEARING for the batch run() path below: `normalized.events`
 # MUST stay ahead of `scored.events`. Both carry the same logical event and
@@ -40,6 +44,8 @@ TOPICS = ["normalized.events", "scored.events", "alerts", "ai.results", "inciden
           # in place (last write wins), day-bucketed by first-seen when first
           # stored (S7b; canonical.py keeps it in that index).
           "entity.updates", "incident.graph"]
+#: Topics on which a message replaces the document an earlier one wrote.
+REPLACING_TOPICS = ("alerts", "incidents", "entity.updates", "incident.graph")
 
 
 def make_store():
@@ -47,6 +53,10 @@ def make_store():
         from storage.opensearch import OpenSearchStore
         return OpenSearchStore()
     return MemoryStore()
+
+
+def _judged(results: list) -> list:
+    return [exc if exc is None else judge(exc) for exc in results]
 
 
 class BatchIndexHandler:
@@ -74,7 +84,9 @@ class BatchIndexHandler:
     that fail with 429/5xx are retried in-process a bounded number of times
     (``WS3_BULK_RETRIES``) before being reported failed, so a transient
     OpenSearch back-pressure blip does not wait out the 60 s claim window. A
-    whole-request failure fails every item that was in that request. Ordering:
+    whole-request failure fails every item that was in that request. A failure
+    that means "OpenSearch did not take it" is reported as DependencyUnavailable
+    (storage/outage.py): the message waits on the bus and is tried again. Ordering:
     bulk applies items in order, so two writes to one id inside a batch land
     in message order, same as sequential PUTs.
     """
@@ -100,7 +112,8 @@ class BatchIndexHandler:
 
     def __call__(self, payload: dict) -> None:
         try:
-            written = index_doc(self.store, payload, create_only=self.create_only, strict=True)
+            with judging():
+                written = index_doc(self.store, payload, create_only=self.create_only, strict=True)
         except ValueError:
             return  # unroutable doc -> drop, matches run()
         if self.leaves is not None and written is not NOT_WRITTEN:
@@ -164,6 +177,7 @@ class BatchIndexHandler:
             except Exception as exc:  # noqa: BLE001 - per-item failure -> unacked
                 for pos in positions:
                     results[pos] = exc
+        results = _judged(results)      # before the leaves: a publish that fails is not OpenSearch's
         if self.leaves is not None:
             self._publish_leaves(self.leaves, list(groups.values()), not_written, results)
         return results
@@ -268,12 +282,11 @@ class BatchIndexHandler:
                     self.stats["cas_conflicts"] += 1
                     fallback.append((positions, index, doc_id, orig))
                     continue
-                if status in self._RETRYABLE and attempt < self.retries:
+                if status in self._RETRYABLE and attempt < self.retries and out.get("error_type") not in SERVER_WAITED:
                     retry.append(item)
                     continue
                 self.stats["failed_items"] += 1
-                err = out.get("exc") or RuntimeError(
-                    f"bulk item rejected: HTTP {status} {out.get('error_type')}")
+                err = out.get("exc") or ItemRejected(status, out.get("error_type"))
                 for pos in positions:
                     results[pos] = err
             pending = retry
@@ -320,7 +333,8 @@ class SealIndexHandler(BatchIndexHandler):
 
     def __call__(self, payload: dict) -> None:
         for index, doc_id, doc in self._expand(payload):
-            self.store.index_if_absent(index, doc_id, doc)
+            with judging():
+                self.store.index_if_absent(index, doc_id, doc)
             self.stats["seal_docs"] += 1
 
     def handle_batch(self, payloads: list) -> list:
@@ -334,14 +348,84 @@ class SealIndexHandler(BatchIndexHandler):
         step = self.docs_per_request
         for k in range(0, len(pending), step):  # create-only: no CAS fallback
             self._flush(pending[k:k + step], results, [])
-        return results
+        return _judged(results)
 
 
 # Topics whose documents are sealed (ADR-013 WP-3: events and alerts).
 SEALED_TOPICS = ("normalized.events", "scored.events", "alerts", "ai.results")
 
 
-def build_handlers(store, group: str = "cg-index", *, leaves: "seal.LeafPublisher | None" = None) -> dict:
+class TenantGatedHandler:
+    """``inner`` behind the tenant allow-list (shared/tenant_gate.py): a message of
+    an unlisted tenant is dead-lettered before anything is stored or published."""
+
+    def __init__(self, inner, gate: TenantGate, bus, topic: str, group: str, tenant_of=claimed_tenant):
+        self.inner, self.gate, self.bus = inner, gate, bus
+        self.topic, self.group, self.tenant_of = topic, group, tenant_of
+
+    def _admit(self, payload):
+        return self.gate.admit(self.bus, self.topic, self.group, payload, self.tenant_of)
+
+    def __call__(self, payload) -> None:
+        admitted = self._admit(payload)
+        if admitted is not None:
+            self.inner(admitted)
+
+
+class TenantGatedBatchHandler(TenantGatedHandler):
+    @property
+    def batch_max(self):
+        return self.inner.batch_max
+
+    def handle_batch(self, payloads: list) -> list:
+        results: list = [None] * len(payloads)
+        positions, admitted = [], []
+        for i, payload in enumerate(payloads):
+            try:
+                kept = self._admit(payload)
+            except Exception as exc:  # noqa: BLE001 - dead-letter write failed -> unacked
+                results[i] = exc
+                continue
+            if kept is not None:
+                positions.append(i)
+                admitted.append(kept)
+        if admitted:
+            try:
+                outcomes = self.inner.handle_batch(admitted)
+                if len(outcomes) != len(admitted):
+                    raise RuntimeError(f"handle_batch returned {len(outcomes)} results for {len(admitted)}")
+            except Exception as exc:  # noqa: BLE001 - the refused ones are dealt with: fail only the rest
+                outcomes = [exc] * len(admitted)
+            for i, outcome in zip(positions, outcomes):
+                results[i] = outcome
+        return results
+
+
+def _gated(handler, gate: TenantGate, bus_factory, topic: str, group: str, tenant_of=claimed_tenant):
+    cls = TenantGatedBatchHandler if hasattr(handler, "handle_batch") else TenantGatedHandler
+    return cls(handler, gate, bus_factory(), topic, group, tenant_of)
+
+
+def _ai_result_tenant(result):
+    """WS-5's ``ai.results`` carry no tenant (contracts/bus-topics.md): without any
+    tenant field the message goes on as before, with one it is judged."""
+    if isinstance(result, dict) and "tenant_id" not in result:
+        siem = result.get("siem")
+        if not (isinstance(siem, dict) and "tenant" in siem):
+            return UNTENANTED
+    return claimed_tenant(result)
+
+
+_TOPIC_TENANT = {"ai.results": _ai_result_tenant}   # every other topic: claimed_tenant
+
+
+def _webhook_tenant(alert):
+    """As webhooks._matches reads it, whatever else the payload looks like."""
+    return alert.get("tenant_id") if isinstance(alert, dict) else None
+
+
+def build_handlers(store, group: str = "cg-index", *, leaves: "seal.LeafPublisher | None" = None,
+                   gate: TenantGate | None = None, bus_factory=None) -> dict:
     """Per-topic ``{topic: (group, handler)}`` map for the live daemon.
 
     Extracted from ``main()`` so the topic->handler wiring is testable on its
@@ -357,10 +441,15 @@ def build_handlers(store, group: str = "cg-index", *, leaves: "seal.LeafPublishe
     ``bulk_write``. ``WS3_BULK=0`` is the kill switch: it wraps each handler
     in a plain per-document callable, which has no ``handle_batch`` and so
     keeps the pre-bulk behavior. ``WS3_BULK_MAX`` (default 500) bounds a batch.
+
+    ``gate`` (``main()`` always passes one) puts the handlers of ``TOPICS`` behind
+    the tenant allow-list; ``bus_factory`` then makes each handler's dead-letter
+    bus. The ``seal.*`` topics are not gated: a tenant taken off the list keeps
+    the receipts and checkpoints of what was already sealed.
     """
     bulk = os.getenv("WS3_BULK", "1").lower() not in ("0", "false", "no") \
         and callable(getattr(store, "bulk_write", None))
-    out = {}
+    out: dict = {}
     for t in TOPICS:
         h = BatchIndexHandler(store, create_only=(t == "normalized.events"),
                               leaves=leaves if t in SEALED_TOPICS else None)
@@ -372,6 +461,12 @@ def build_handlers(store, group: str = "cg-index", *, leaves: "seal.LeafPublishe
         if not bulk:
             h = _single_only(h)
         out[t] = (group, h)
+    if gate is not None:
+        for t in TOPICS:  # not seal.SEAL_TOPICS, see above
+            g, h = out[t]
+            out[t] = (g, _gated(h, gate, bus_factory, t, g, _TOPIC_TENANT.get(t, claimed_tenant)))
+    for t in REPLACING_TOPICS:
+        out[t][1].record_of = record_of     # read by the runner, whatever wraps the handler
     return out
 
 
@@ -381,6 +476,18 @@ def _single_only(h: "BatchIndexHandler"):
     def handler(payload: dict) -> None:
         h(payload)
     return handler
+
+
+def record_of(payload) -> "tuple[str, str] | None":
+    """The document a message of :data:`REPLACING_TOPICS` replaces, for the runner
+    (shared/record_versions.py): an older version that had to wait must not
+    overwrite a newer one. Without the index name: its day can differ between two
+    versions of one document."""
+    try:
+        _index, doc_id, tenant = route_with_tenant(payload)
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return tenant, doc_id
 
 
 _ALERT_CAS_MAX_RETRIES = 5
@@ -532,7 +639,8 @@ def index_doc(store, doc: dict, *, create_only: bool = False,
     return store.index(index, doc_id, doc)
 
 
-def run(bus, store, *, leaves: "seal.LeafPublisher | bool | None" = None) -> dict:
+def run(bus, store, *, leaves: "seal.LeafPublisher | bool | None" = None,
+        gate: TenantGate | None = None) -> dict:
     """Drain every topic and index every message.
 
     P1-4 (2026-07-21 audit): when the store supports batch indexing
@@ -560,6 +668,15 @@ def run(bus, store, *, leaves: "seal.LeafPublisher | bool | None" = None) -> dic
     bulk_index = getattr(store, "bulk_index", None)
     for topic in TOPICS:
         msgs = list(bus.consume(topic, group="cg-index"))
+        if gate is not None:
+            kept = []
+            for msg in msgs:
+                admitted = gate.admit(bus, topic, "cg-index", msg.payload,
+                                      _TOPIC_TENANT.get(topic, claimed_tenant))
+                if admitted is not None:
+                    msg.payload = admitted
+                    kept.append(msg)
+            msgs = kept
         if not msgs:
             continue
         sealed = publisher if topic in SEALED_TOPICS else None
@@ -668,6 +785,13 @@ def main():
     import triage_api  # noqa: E402
     import webhooks  # noqa: E402
 
+    # Before anything starts: an unusable configured tenant list refuses the start.
+    try:
+        gate = TenantGate("ws3-indexer")
+    except TenantListError as exc:
+        get_logger("ws3-indexer").error("the tenant allow-list is not usable; not starting", error=str(exc))
+        sys.exit(2)
+
     store = make_store()
 
     # C1 (v0.3): the triage API runs on its OWN port/thread, alongside the bus
@@ -694,8 +818,10 @@ def main():
     # delay or duplicate indexing (webhooks.py's module docstring).
     webhook_configs = webhooks.load_webhook_configs()
     if webhook_configs:
-        def webhook_handler(payload: dict) -> None:
+        def dispatch(payload: dict) -> None:
             webhooks.dispatch_alert(webhook_configs, payload)
+
+        webhook_handler = _gated(dispatch, gate, Bus, "alerts", "cg-webhook", _webhook_tenant)
 
         webhook_thread = threading.Thread(
             target=serve,
@@ -718,16 +844,18 @@ def main():
     shutdown = threading.Event()
     reap_interval = float(os.getenv("STREAM_REAP_INTERVAL_S", "300"))
     reaper = start_stream_reaper(Bus(), log, shutdown, _ALL_BUS_TOPICS,
-                                 interval_s=reap_interval)
+                                 interval_s=reap_interval,
+                                 also_expected={"alerts": ("cg-webhook",)} if webhook_configs else None)
 
     # ADR-013 WP-3: seal.leaves for every event/alert write (WS3_SEAL_LEAVES=0 = off).
     leaves = seal.LeafPublisher(Bus(), log=log) if seal.leaves_enabled() else None
     log.info("evidence sealing: seal.leaves " + ("on" if leaves else "OFF (WS3_SEAL_LEAVES=0)"))
-    handlers = build_handlers(store, leaves=leaves)
+    handlers = build_handlers(store, leaves=leaves, gate=gate, bus_factory=Bus)
     try:
         def bulk_metrics() -> dict:
-            out = {"bulk": {t: dict(h.stats) for t, (_g, h) in handlers.items()
-                            if isinstance(h, BatchIndexHandler)}}
+            inner = {t: getattr(h, "inner", h) for t, (_g, h) in handlers.items()}
+            out = {"bulk": {t: dict(h.stats) for t, h in inner.items()
+                            if isinstance(h, BatchIndexHandler)}, **gate.metrics()}
             if leaves is not None:
                 out["seal"] = dict(leaves.stats)
             return out

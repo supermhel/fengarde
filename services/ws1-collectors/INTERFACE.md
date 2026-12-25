@@ -47,7 +47,7 @@
     IP: behind a relay every line has the relay's address. Only text-line
     types are declarable (`collectors/text_line_types.py`:
     `cef`, `cisco_asa`, `dns_query`, `generic_syslog`, `linux_ssh`,
-    `siemens_netsyslog`; equal to
+    `ruggedcom_ros`, `siemens_netsyslog`, all accepted by HTTP ingest too; equal to
     ws2's `parsers.TEXT_LINE_SOURCE_TYPES`, cross-checked by
     `test_port_source_type.py`). Grammar `PORT/PROTO=SOURCE_TYPE`, comma
     separated, at most 16; an empty entry, a bad port or protocol, a
@@ -56,7 +56,7 @@
     a failed bind is logged and makes `/health` answer 503 (`extra syslog
     listener <PORT/PROTO> is not running`). The extra listeners share the
     main UDP listener's dispatcher, else the main TCP listener's (token
-    buckets, spool, counters, per-source metrics; only the owner drains the
+    buckets, spool, counters, sender metrics; only the owner drains the
     spool); UDP host/worker knobs and TCP host/framing/limit knobs are the
     main ones'. Caveats: with neither main listener running they get a
     dispatcher of their own with NO spool, and each extra TCP port has its
@@ -155,6 +155,11 @@
   keeps the seed on and logs a warning.
 - Other tuning env vars: `SYSLOG_UDP_WORKERS`, `SYSLOG_UDP_QUEUE_MAXSIZE`,
   `SYSLOG_UDP_SO_RCVBUF`, `PORT` (health server).
+- `/metrics` (on `PORT`, no login) has numbers about the syslog senders and no address: `syslog_senders` (tracked
+  addresses, at most 1024, least recently seen dropped first), `syslog_top_sender_share` (0 to 1: the largest one's
+  share of the events received from them since the start, spooled and shed ones included) and
+  `syslog_senders_throttled` (how many of them have hit the rate limit). `SYSLOG_METRICS_PER_SOURCE=1` (off by default,
+  warned about at start) adds `per_source`, the counters by address, to the JSON `/metrics`.
 - `/health` (on `PORT`) answers 503 `degraded` while the bus is unreachable, and also while a required ingest listener
   is down, with a fixed reason in `error`: syslog UDP always (failed bind, or its receive or a worker thread died),
   syslog TCP always (a failed bind or construction is kept as a failed listener, not as "not configured"), HTTP/JSON

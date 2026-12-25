@@ -148,8 +148,8 @@ indices become read-only after 30 days, so events dated to an existing one would
 - At most `INGEST_HTTP_MAX_CONCURRENT` connections are served at once (default 16); further connections get 503 immediately.
 - `source_type` must be a built-in parser. Parser plugins register their own types inside ws2, which ws1 cannot see: list
   them in `INGEST_HTTP_EXTRA_SOURCE_TYPES` (comma-separated).
-- **Text lines (`generic_syslog`, `linux_ssh`, `cisco_asa`, `dns_query`, `cef`).** These parsers read one syslog line, not
-  a JSON object. Send each line as a JSON string, or as an object with a string `message`, `raw` or `line` (the first one
+- **Text lines (`generic_syslog`, `linux_ssh`, `cisco_asa`, `dns_query`, `cef`, `siemens_netsyslog`, `ruggedcom_ros`).**
+  These parsers read one syslog line, not a JSON object. Send each line as a JSON string, or as an object with a string `message`, `raw` or `line` (the first one
   present is used; a trailing CR/LF is stripped). The object's other fields (`host`, `timestamp`, shipper metadata) are
   dropped: put the device identity in `X-Fengarde-Source` (below). Each record is one line of at most 64 KiB of UTF-8,
   the same cap as the syslog TCP/UDP frames; an embedded line feed in `message`/`raw`/`line` is refused, not split.
@@ -162,8 +162,14 @@ indices become read-only after 30 days, so events dated to an existing one would
   text has no syslog header. If any record is refused, the whole request is a 422 and nothing of it is produced; `errors`
   says why for the first 20 records. (Before this, such a batch was accepted and every record dead-lettered in WS-2.) A
   line the declared parser does not model is normalized as a generic syslog event, not dead-lettered
-  (`declared_text_fallback` on WS-2's `/metrics`). A line with no RFC 3164 header at all still dead-letters in WS-2, as
-  it does on the syslog ports.
+  (`declared_text_fallback` on WS-2's `/metrics`). The generic parser needs a complete RFC 5424 header, or an RFC 3164 header
+  followed by a program name and a colon (`app:`, `app[42]:`). A line with neither dead-letters in WS-2 unless the
+  declared parser or another text parser recognises it (an `sshd[pid]:` or `CEF:` line with no header, for example),
+  as on a syslog port declared for the same type. One difference from an undeclared syslog port: there a header-less
+  SCALANCE sentence such as `Console: User bob logged in.` is still recognised; under a declared type it dead-letters.
+  For `siemens_netsyslog` and `ruggedcom_ros`, send the whole syslog line with its header: the device name the Siemens
+  rule pack groups on is the hostname in the line. `X-Fengarde-Source` labels the sender only, so a line without a
+  hostname is normalized but not counted per device.
 
   ```sh
   printf '%s\n' '{"message":"<38>Dec  9 10:00:00 bastion01 sshd[4242]: Failed password for invalid user admin from 198.51.100.7 port 51000 ssh2"}' |
@@ -235,7 +241,7 @@ HTTP=200
 # Unknown source_type -> 400 (lists the registered parsers)
 $ curl -s -w '\nHTTP=%{http_code}\n' -X POST 'http://127.0.0.1:8554/v1/ingest?source_type=bogus' \
     -H 'Authorization: Bearer <FENGARDE_INGEST_TOKEN>' --data '{"a":1}'
-{"error":"unknown source_type 'bogus'; registered: ['active_directory', 'cef', 'cisco_asa', 'cloudtrail', 'db_audit', 'dns_query', 'generic_syslog', 'inventory_diff', 'k8s_audit', 'linux_ssh', 'm365_audit', 'mail_gateway', 'mcp_agent', 'modbus_anomaly', 'n8n_audit', 'opcua_audit', 'suricata_eve', 'sysmon', 'vmware_vsphere', 'windows_eventlog', 'zeek_json']"}
+{"error":"unknown source_type 'bogus'; registered: ['active_directory', 'cef', 'cisco_asa', 'cloudtrail', 'db_audit', 'dns_query', 'generic_syslog', 'inventory_diff', 'k8s_audit', 'linux_ssh', 'm365_audit', 'mail_gateway', 'mcp_agent', 'modbus_anomaly', 'n8n_audit', 'opcua_audit', 'ruggedcom_ros', 'siemens_netsyslog', 'suricata_eve', 'sysmon', 'vmware_vsphere', 'windows_eventlog', 'zeek_json']"}
 HTTP=400
 
 # No token -> 401; body over the 1 MiB cap -> 413
