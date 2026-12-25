@@ -18,7 +18,10 @@ incident replaces the older document. That is older than this change; `members_r
 
 **Tested** in memory and on a Redis stand-in: replay, a crash before every call, two replicas interleaved at every
 call, open tracks of an older ws8, two tenants with the same alert ids, a ws3 that learns the topic later.
-**Not run:** a live Redis (a CI test is added), OpenSearch, a live stack, an upgrade.
+**Run live on 2026-12-25** (Redis, OpenSearch, three ws8 replicas; alerts put on the bus, not made from raw logs): each
+alert that left had exactly one record, also with a replica killed in the middle of its work, and no incident waited
+for a pause in the alerts: `docs/reports/incident-members-live-2026-12-25.md`.
+**Not run:** an upgrade, the hardened and HA profiles, several ws3 replicas.
 
 **Not built:** reports and evidence packages do not use the records yet (steps 2 and 3 of
 `docs/design/proposals/2026-12-incident-members.md`, accepted by the owner on 2026-12-24).

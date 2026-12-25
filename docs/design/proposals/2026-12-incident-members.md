@@ -4,7 +4,7 @@
 what step 1 does differently and what it costs is under "Step 1 as built". The rest is the proposal as accepted: "today"
 in it means `4399cdaa` (PR #395), before step 1. Its numbers come from a throwaway script that ran the real
 `Correlator`, WS-3's index handler, its in-memory store and the package builder on synthetic alerts. Redis, OpenSearch
-and a live stack were not used.
+and a live stack were not used for them. Step 1 later ran on a live stack: `docs/reports/incident-members-live-2026-12-25.md`.
 
 ## The loss, measured
 
@@ -126,7 +126,11 @@ Cost of an alert that pushes another one out, cap 200, memory backend, one track
 - On the Redis stand-in (cap 20) the round trips are 8 before and after with an incident, and 6 before, 7 after
   without one. The number of member entries read does not change. `test_member_records.py` holds the cost flat.
 - Sending an incident takes one more read on Redis (the counter of the track), none in memory. Replicas that are
-  busy on the same track at the same moment repeat some messages (in the test 1.2 to 1.5 messages per alert).
+  busy on the same track at the same moment repeat some messages. One replica: 1 message per alert and track. Two to
+  five replicas that all work on one track all the time, on the Redis stand-in: 1.2 to 1.8, the most when every alert
+  has an actor and an ip. Three replicas on a live stack: 1.0 at 20 alerts a second, 1.2 at 40, 1.3 to 1.5 with a
+  backlog. There is no fixed limit of one repeat, and there must not be one: a sender that stops after its first
+  repeat can leave an older state behind (`test_repeats_until_no_newer_alert_came_in_between`).
 - An alert that pushes nothing out costs what it did otherwise. An alert has up to three tracks, so up to three records.
 - WS-3 stores one more small document per record. Run time was not compared: this PC was too busy.
 

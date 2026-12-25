@@ -53,6 +53,7 @@ MITRE tactics), not just repeated single-tactic noise.
   redelivery.
 - Topic `incident.members` (2026-12-24): one record per alert that leaves a track, sent before it leaves
   (`Correlator.on_leave`, set by `main.make_handler`; payload in `contracts/bus-topics.md`, "Incident members").
+  Live check with several replicas: `tools/ws8_member_records_live.py`.
 - Topic `incident.graph` (ADR-009, WP-2-C, 2026-08-28) — emitted alongside
   EVERY `incidents` promotion/update via
   `correlator.incident_graph(incident["incident_id"])` (the produce source;

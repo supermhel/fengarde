@@ -460,12 +460,15 @@ system-index pattern, and fails when an index WS-3 writes matches none of the ro
 same way: run the command above with `incident-members-*` as the value, before the new ws3 starts. If the step was skipped:
 
 - OpenSearch refuses every record (403). Everything else is indexed as before, and the container stays healthy.
-- For the first hour (`BUS_REFUSED_MAX_WAIT_HOURS`) the records wait. ws3 logs an error once a minute, `/ready` answers
-  503 after 60 seconds and names `incident.members`, and `incident.members.waiting_s` on `/metrics` rises.
-- After that they go to `incident.members.deadletter`. **The incident shows no sign of it:** it still reads
+- The records wait on the bus until the pattern is there, and the stream `incident.members` grows in Redis. ws3 logs an
+  error once a minute, `/ready` answers 503 after 60 seconds and names `incident.members`, and
+  `incident.members.waiting_s` on `/metrics` rises. **The incident shows no sign of it:** it still reads
   `members_recorded: true`, because ws8 sent the records and does not learn that they were refused.
-- To repair it, add the pattern, then put the records back:
-  `python tools/dlq_peek.py --requeue incident.members.deadletter`.
+- To repair it, add the pattern. ws3 then stores what waited, by itself.
+- Correction (2026-12-25): this page said that the records go to `incident.members.deadletter` after an hour. That
+  happens only to a record that is refused while others get through (`docs/guides/upgrade.md`, "Incident member
+  records"). Seen live with a write block, which answers 403 as well, not with the missing pattern
+  (`docs/reports/incident-members-live-2026-12-25.md`).
 
 ## Known limits (the check prints them as LIMIT)
 
