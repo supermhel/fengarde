@@ -19,9 +19,12 @@ Run: python tools/test_shipping_recipes.py
 """
 from __future__ import annotations
 
+import csv
+import hashlib
 import json
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -33,6 +36,7 @@ sys.path.insert(0, str(SERVICES))
 sys.path.insert(0, str(WS2))
 sys.path.append(str(SERVICES / "ws4-detection"))  # appended: ws2's `main`/`parsers` must win name lookups
 
+import md_tables  # noqa: E402  (tools/)
 from engine import load_rules  # noqa: E402  (ws4 detection engine: evaluates a rule on a normalized event)
 from adapters import ADAPTERS, adapt_record, docker_json, fluentbit_journald, fluentbit_winevtlog, winlogbeat  # noqa: E402
 from main import normalize_one  # noqa: E402
@@ -56,6 +60,17 @@ CASES = [
     ("windows-4688.winlogbeat.json", "windows.md", "windows_eventlog", "winlogbeat", "windows_eventlog", 1002, winlogbeat.FIXTURE),
     ("windows-4624.winlogbeat.json", "windows.md", "windows_eventlog",
      "winlogbeat", "windows_eventlog", 3002, winlogbeat.SECURITY_LOGON_FIXTURE),
+    *[(f"windows-{eid}.{shipper}-capture.json", "windows.md", "windows_eventlog", label, parser, cls, None)
+      for shipper, label in (("fluentbit", "fluentbit-winevtlog"), ("winlogbeat", "winlogbeat"))
+      for eid, parser, cls in (("4624", "windows_eventlog", 3002), ("4625", "active_directory", 3002),
+                               ("4688", "windows_eventlog", 1002))],
+    *[(f"windows-sysmon-{eid}.fluentbit-capture.json", "windows.md", "windows_eventlog", "fluentbit-winevtlog", "sysmon", cls, None)
+      for eid, cls in ((1, 1002), (3, 4001), (5, 1002), (11, 1001))],
+    *[(f"{name}.fluentbit-utc-capture.json", "windows.md", "windows_eventlog", "fluentbit-winevtlog", parser, cls, None)
+      for name, parser, cls in (("windows-4688", "windows_eventlog", 1002), ("windows-4625", "active_directory", 3002),
+                                ("windows-sysmon-1", "sysmon", 1002))],
+    ("windows-7045.fluentbit-capture.json", "windows.md", "windows_eventlog",
+     "fluentbit-winevtlog", "windows_eventlog", 1002, None),
     ("linux-sshd.fluentbit-journald.json", "linux-auth.md", "generic_syslog",
      "fluentbit-journald", "linux_ssh", 3002, fluentbit_journald.FIXTURE),
     ("linux-sshd-session.journald.json", "linux-auth.md", "generic_syslog",
@@ -63,6 +78,8 @@ CASES = [
     ("linux-sshd.vector.syslog.txt", "linux-auth.md", "generic_syslog", None, "linux_ssh", 3002, None),
     ("docker-n8n.fluentbit.json", "docker.md", "generic_syslog", "docker-json", "generic_syslog", 1002, docker_json.FIXTURE),
     ("docker-sshd.fluentbit.json", "docker.md", "generic_syslog", "docker-json", "linux_ssh", 3002, docker_json.SSH_FIXTURE),
+    ("docker-app.fluentbit-capture.json", "docker.md", "generic_syslog", "docker-json", "generic_syslog", 1002, None),
+    ("docker-sshd.fluentbit-capture.json", "docker.md", "generic_syslog", "docker-json", "linux_ssh", 3002, None),
     ("docker-n8n.vector.syslog.txt", "docker.md", "generic_syslog", None, "generic_syslog", 1002, None),
     ("dnsmasq.syslog.txt", "dnsmasq-pihole.md", "generic_syslog", None, "dns_query", 4002, None),
     ("dnsmasq.fluentbit-wrapped.syslog.txt", "dnsmasq-pihole.md", "generic_syslog", None, "dns_query", 4002, None),
@@ -103,7 +120,8 @@ CONFIGS = {
     "syslog-ng-relay.conf": ("network-gear.md", None),
 }
 # supporting files that are not shipper configs themselves
-SUPPORT = {"docker_ids.lua": "docker.md", "fluent-bit-docker-parsers.conf": "docker.md", "fluent-bit-n8n-parsers.conf": "n8n.md"}
+SUPPORT = {"docker_ids.lua": "docker.md", "windows_utc.lua": "windows.md",
+           "fluent-bit-docker-parsers.conf": "docker.md", "fluent-bit-n8n-parsers.conf": "n8n.md"}
 
 FAILS: list[str] = []
 
@@ -119,6 +137,20 @@ PROVENANCE = {
     "windows-sysmon.fluentbit.json": "hand-transcribed",
     "windows-sysmon-eventdata.fluentbit.json": "template-derived",
     "windows-application.fluentbit.json": "captured",
+    "windows-4624.fluentbit-capture.json": "captured",
+    "windows-4625.fluentbit-capture.json": "captured",
+    "windows-4688.fluentbit-capture.json": "captured",
+    "windows-7045.fluentbit-capture.json": "captured",
+    "windows-sysmon-1.fluentbit-capture.json": "captured",
+    "windows-sysmon-3.fluentbit-capture.json": "captured",
+    "windows-sysmon-5.fluentbit-capture.json": "captured",
+    "windows-sysmon-11.fluentbit-capture.json": "captured",
+    "windows-4688.fluentbit-utc-capture.json": "captured",
+    "windows-4625.fluentbit-utc-capture.json": "captured",
+    "windows-sysmon-1.fluentbit-utc-capture.json": "captured",
+    "windows-4624.winlogbeat-capture.json": "captured",
+    "windows-4625.winlogbeat-capture.json": "captured",
+    "windows-4688.winlogbeat-capture.json": "captured",
     "windows-security.fluentbit.json": "template-derived",
     "windows-4625.fluentbit.json": "template-derived",
     "windows-4688.winlogbeat.json": "template-derived",
@@ -128,6 +160,8 @@ PROVENANCE = {
     "linux-sshd.vector.syslog.txt": "adapter-output",
     "docker-n8n.fluentbit.json": "documented",
     "docker-sshd.fluentbit.json": "documented",
+    "docker-app.fluentbit-capture.json": "captured",
+    "docker-sshd.fluentbit-capture.json": "captured",
     "docker-n8n.vector.syslog.txt": "adapter-output",
     "dnsmasq.syslog.txt": "documented",
     "dnsmasq.fluentbit-wrapped.syslog.txt": "template-derived",
@@ -146,7 +180,8 @@ PROV_OPENING = {
 
 
 def check_provenance(readme: str, docs: dict[str, str], sample_names: set[str]) -> list[str]:
-    """Drift errors: one provenance class per sample (closed set), README row agrees, nothing but a capture is called one."""
+    """Drift errors: one provenance class per sample (closed set), README row and class table agree, nothing but a capture
+    is called one."""
     errs: list[str] = []
     for n in sorted(sample_names - set(PROVENANCE)):
         errs.append(f"sample {n}: no provenance class in PROVENANCE")
@@ -172,6 +207,17 @@ def check_provenance(readme: str, docs: dict[str, str], sample_names: set[str]) 
             errs.append(f"README provenance for {n} must open as {pcls!r}, says {cells[-1][:50]!r}")
     for n in sorted(sample_names - seen):
         errs.append(f"README table has no row for {n}")
+    # the class table under "Sample provenance" says it the other way round: class -> samples
+    said = [(r[0], set(re.findall(r"`([\w.-]+\.(?:json|txt))`", r[-1])))
+            for t in md_tables.tables(readme) if t.header[:1] == ["Class"] for r in t.rows]
+    for cls in sorted(set(PROV_OPENING) ^ {c for c, _ in said}):
+        errs.append(f"README class table and PROV_OPENING disagree on class {cls!r}")
+    for cls, names in said:
+        want = {n for n, c in PROVENANCE.items() if c == cls}
+        if names != want:
+            errs.append(f"README class table, {cls!r}: wrongly listed {sorted(names - want)}, missing {sorted(want - names)}")
+    if len({c for c, _ in said}) != len(said):
+        errs.append("README class table names a class twice")
     captured = {n for n, c in PROVENANCE.items() if c == "captured"}
     for dn, dt in docs.items():
         for m in re.finditer(r"\[([^\]]*)\]\(samples/([^)]+)\)", dt):
@@ -186,6 +232,153 @@ def check_provenance(readme: str, docs: dict[str, str], sample_names: set[str]) 
         for ln in dt.splitlines():
             if re.search(r"samples are still adapter fixtures / templates, not captures|not captures;", ln):
                 errs.append(f"{dn}: blanket 'not captures' contradicts the captured samples: {ln.strip()[:80]!r}")
+    return errs
+
+
+def check_parser_column(readme: str, want: dict[str, str]) -> list[str]:
+    """Drift errors: the Parser cell of each sample's README row names the parser the sample resolves to."""
+    table = next(t for t in md_tables.tables(readme) if t.header[:1] == ["Source / shipper"])
+    col, sample = next(i for i, h in enumerate(table.header) if h.startswith("Parser")), table.header.index("Sample checked")
+    got = {}
+    for r in table.rows:
+        name = re.search(r"samples/([\w.-]+)", r[sample])
+        first = re.match(r"`(\w+)`", r[col])
+        got[name[1] if name else r[sample]] = first[1] if first else r[col]
+    return [f"README table, {n}: Parser cell says {got.get(n)!r}, the sample resolves to {want.get(n)!r}"
+            for n in sorted(got.keys() | want.keys()) if got.get(n) != want.get(n)]
+
+
+def check_adapter_table(page: str, want: dict[str, set[str]]) -> list[str]:
+    """Drift errors: docs/guides/input-adapters.md names, per shipper id, every parser that shipper's samples reach."""
+    table = next(t for t in md_tables.tables(page) if t.header[:1] == ["`shipper` id"])
+    cells = {r[0].strip("`"): set(re.findall(r"`(\w+)`", r[table.header.index("target parser")])) for r in table.rows}
+    errs = [] if set(cells) == set(ADAPTERS) else [f"input-adapters.md lists {sorted(cells)}, registered are {sorted(ADAPTERS)}"]
+    return errs + [f"input-adapters.md, {label}: samples reach {sorted(names - cells.get(label, set()))}, the cell does not say so"
+                   for label, names in want.items() if names - cells.get(label, set())]
+
+
+RUNS = ("windows-runner-2026-12-25-aggregate.csv", "windows-runner-sysmon-2026-12-25-aggregate.csv",
+        "windows-runner-utc-2026-12-25-aggregate.csv")
+CHANNEL_PROVIDER = {"Security": "Microsoft-Windows-Security-Auditing", "System": "Service Control Manager",
+                    "Application": "Some-Application", "Microsoft-Windows-Sysmon/Operational": "Microsoft-Windows-Sysmon"}
+
+
+def check_windows_channels(page: str, rows: list[dict[str, str]]) -> list[str]:
+    """Drift errors between windows.md's channel table, the counts of the runner runs and today's code.
+
+    Per counted EventID: the parser it reaches today, and whether that parser maps it in that channel, are what the run saw.
+    Per channel: the table names every parser Fluent Bit's records reached, and what the cell says about EventIDs is true
+    (check_channel_cell).
+    """
+    from parsers import active_directory, sysmon, windows_eventlog  # noqa: PLC0415
+    maps = {m.__name__.rsplit(".", 1)[-1]: m._EVENT_MAP for m in (active_directory, sysmon, windows_eventlog)}
+    table = next(t for t in md_tables.tables(page) if t.header[:1] == ["Channel"])
+    cells = {re.match(r"`([^`]+)`", r[0])[1]: r[3] for r in table.rows}  # type: ignore[index]
+    errs, reached = [], {}
+    for row in rows:
+        channel, eid, where = row["channel"], int(row["event_id"]), f"{row['shipper']} {row['channel']} {row['event_id']}"
+        rec = {"Channel": channel, "EventID": eid, "ProviderName": CHANNEL_PROVIDER[channel], "Computer": "c",
+               "TimeCreated": "2026-12-25 06:34:04 +0000"}
+        if row["shipper"] == "winlogbeat":
+            rec = {"winlog": {"channel": channel, "event_id": str(eid), "provider_name": rec["ProviderName"], "computer_name": "c"},
+                   "@timestamp": "2026-12-25T06:34:04.000Z"}
+        got = resolve(adapt_record({"source_type": "windows_eventlog", "raw": rec, "meta": {"shipper": row["shipper"]}})).SOURCE_TYPE
+        if got != row["parser"]:
+            errs.append(f"{where}: reaches {got} today, {row['parser']} in the run")
+        mapped = eid in maps[got] and not (got == "windows_eventlog" and windows_eventlog._out_of_scope(eid, {"Channel": channel}))
+        if mapped != (row["result"] == "event"):
+            errs.append(f"{where}: mapped today: {mapped}, in the run: {row['result']}")
+        if row["shipper"] == "fluentbit-winevtlog":
+            reached.setdefault(channel, set()).add(row["parser"])
+    if set(cells) != set(reached):
+        errs.append(f"windows.md lists the channels {sorted(cells)}, the runs saw {sorted(reached)}")
+    for channel, parsers in reached.items():
+        errs += [f"windows.md, {channel}: the cell does not name {p}" for p in sorted(parsers)
+                 if f"`{p}`" not in cells.get(channel, "")]
+    for channel, cell in cells.items():
+        errs += check_channel_cell(channel, cell, maps)
+    return errs
+
+
+def check_channel_cell(channel: str, cell: str, maps: dict[str, dict]) -> list[str]:
+    """Errors in one cell of the channel table. Every number in it is read: an EventID, which the parser named last before it
+    must map in this channel, or after "->" the class that EventID becomes. Where the cell gives a full list (Sysmon, System,
+    and what only active_directory maps), the list is the one in the code."""
+    from adapters import fluentbit_winevtlog  # noqa: PLC0415
+    from parsers import windows_eventlog  # noqa: PLC0415
+    errs: list[str] = []
+    named: dict[str, set[int]] = {}
+    parser = ""
+    text = re.sub(r"\[[^\]]*\]\([^)]*\)", "", cell)  # a link's text and target hold dates, not EventIDs
+    for name, eid_, cls in re.findall(r"`(\w+)`|\b(\d+)\b(?:\s*->\s*(\d+))?", text):
+        if name:
+            parser = name
+            continue
+        eid, where = int(eid_), f"windows.md, {channel}: EventID {eid_}"
+        named.setdefault(parser, set()).add(eid)
+        if eid not in maps.get(parser, {}) or (
+                parser == "windows_eventlog" and windows_eventlog._out_of_scope(eid, {"Channel": channel})):
+            errs.append(f"{where} is not mapped by {parser or 'a named parser'} in this channel")
+        elif cls and (parser != "windows_eventlog" or maps[parser][eid][0] != int(cls)):
+            errs.append(f"{where} does not become class {cls}")
+    full = {
+        "Microsoft-Windows-Sysmon/Operational": ("sysmon", set(fluentbit_winevtlog._SYSMON_EVENTIDS)),
+        "System": ("windows_eventlog", {e for e, (channels, _) in windows_eventlog._SCOPED.items() if "system" in channels}),
+        "Security": ("active_directory", set(fluentbit_winevtlog.AD_ONLY_EVENTIDS))}
+    if channel in full:
+        parser, want = full[channel]
+        if named.get(parser, set()) != want:
+            errs.append(f"windows.md, {channel}: lists {sorted(named.get(parser, set()))} for {parser}, the code {sorted(want)}")
+    return errs
+
+
+#: What ran on the Windows runner on 2026-12-25 (run 51746301630), without comments and blank lines. The gate cannot run Fluent Bit:
+#: after a change here, let .github/workflows/windows-samples.yml run again and commit its results before changing these.
+RAN_ON_WINDOWS = {"fluent-bit-windows.conf": "8b3a9a2a193403ec18f4f9c9dde120e17c0347d572315e1944713a14717cb196",
+                  "windows_utc.lua": "74b3e23a8b0c3f603f37f4e4810cf34bf24b356fa071679b859f137c8670ece0"}
+#: The counts and stamps as they came from the runs (SHA-256, LF line ends): nothing else would notice a changed count.
+MEASURED = {
+    "windows-dst-2026-12-25.csv": "56ed6cf095e29b4d159560d86f44a8b9797816f5a3111f59a42ece273e30683e",
+    "windows-runner-2026-12-25-aggregate.csv": "2a3832f1de07db47bdd9235f970b29bcab4d21717becfffad5a54cbcc205ca81",
+    "windows-runner-sysmon-2026-12-25-aggregate.csv": "b5355891abf11f296dc478d6e064099cd31428c9cc7a156d0122618a178ff094",
+    "windows-runner-utc-2026-12-25-aggregate.csv": "438db7f3c128030c674fa6b23403be9f29243715913588cca7873abd3456bcdb",
+    "windows-utc-clock-counts-2026-12-25.csv": "4081d434d1754af121fb71f06e255229a045cd16078aaa25a7f2d84a102aef7b",
+    "windows-utc-clock-stamps-2026-12-25.csv": "d517e4f351fd3c5e77e92687279a492507bd1179a0ef5f2da0470f8e9d35a14d",
+}
+UTC_COUNTS = "windows-utc-clock-counts-2026-12-25.csv"
+
+
+def check_windows_utc(conf: str, lua: str, counts: list[dict[str, str]], page: str) -> list[str]:
+    """Errors: the recipe takes the time from the event's XML, is the one that ran, and the page's table says what was counted."""
+    errs = []
+    inputs = [body for name, body in _sections(conf) if name.upper() == "INPUT"]
+    filters = [body for name, body in _sections(conf) if name.upper() == "FILTER"]
+    if not all(re.search(r"(?mi)^\s*Render_Event_As_XML\s+true\s*$", b) for b in inputs):
+        errs.append("fluent-bit-windows.conf: no Render_Event_As_XML, the time comes as local time with today's offset")
+    if not (filters and re.search(r"(?m)^\s*script\s+windows_utc\.lua\s*$", filters[0]) and "to_utc" in filters[0]):
+        errs.append("fluent-bit-windows.conf: windows_utc.lua is not the first filter, later ones and ws2 need its fields")
+    for name, text in (("fluent-bit-windows.conf", conf), ("windows_utc.lua", lua)):
+        code = "\n".join(ln.rstrip() for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith(("#", "--")))
+        if hashlib.sha256(code.encode("utf-8")).hexdigest() != RAN_ON_WINDOWS[name]:
+            errs.append(f"{name}: not the text that ran on Windows")
+    total: dict[tuple[str, ...], int] = {}
+    for r in counts:
+        k = (r["fluent_bit"], r["recipe"], r["read"], r["zone_setting"], r["result"])
+        total[k] = total.get(k, 0) + int(r["count"])
+    table = next((t for t in md_tables.tables(page) if t.header[:2] == ["Recipe", "Read"]), None)
+    cells = {(r[0], r[1]): r[2:] for r in table.rows} if table else {}
+    words = {"exact": "exact", "off by 3600 s": "an hour late", "off by -3600 s": "an hour early"}
+    for recipe, label in (("utc", "as below"), ("local", "before 2026-12-25")):
+        for read, how in (("live", "live"), ("after", "afterwards")):
+            for col, zone in enumerate(("unset", "Europe/Berlin")):
+                for version in "45":
+                    seen = {k[4]: n for k, n in total.items() if k[:4] == (version, recipe, read, zone)}
+                    said = ", ".join(f"{seen[k]} {words.get(k, k)}" for k in sorted(seen))
+                    if cells.get((label, how), ["", ""])[col] != said:
+                        errs.append(f"windows.md, {label}, {how}, zone {zone}: counted for Fluent Bit {version}: {said}")
+                    everyone = sum(seen.values()) == total[("truth", "-", "-", "-", "records")]
+                    if not everyone or (recipe == "utc" and set(seen) != {"exact"}):
+                        errs.append(f"{UTC_COUNTS}: Fluent Bit {version}, {recipe}, {read}, zone {zone}: {seen}")
     return errs
 
 
@@ -225,6 +418,11 @@ def check_config(name: str, text: str, doc_text: str, sample: str | None) -> lis
     WARNING must be a comment line in the first 5 lines.
     """
     errs: list[str] = []
+    if name.startswith("fluent-bit"):  # Fluent Bit refuses to start on a tail option in a [FILTER] (docker recipe, until 2026-12-25)
+        for section, body in _sections(text):
+            for opt in re.findall(r"(?mi)^\s*(DB|storage\.type)\s", body):
+                if section.upper() != "INPUT":
+                    errs.append(f"{name}: {opt} stands in [{section}], it is an [INPUT] option")
     out = output_construct(name, text)
     if not out:
         return [f"{name}: no output section/sink/action found"]
@@ -299,6 +497,14 @@ def main() -> int:
         check(sample in doc_text, f"{label}: not referenced in {doc}")
         check(f"`{want_parser}`" in doc_text, f"{label}: {doc} does not name parser `{want_parser}`")
         check(sample in readme, f"{label}: missing from README table")
+
+    # the Parser column of the README table, first name in each cell, against what the samples really resolve to
+    want_cells = {c[0]: c[4] for c in CASES} | {PIHOLE_CAPTURE: "dns_query", WIN_CAPTURE: "windows_eventlog"}
+    for e in check_parser_column(readme, want_cells):
+        check(False, e)
+    wrong = readme.replace("| `n8n_audit` |", "| `generic_syslog` |")
+    check(any("n8n-audit.json" in e for e in check_parser_column(wrong, want_cells)),
+          "self-test: a wrong Parser cell not detected")
 
     # real capture (pihole/pihole 2026.10.1, scrubbed): every line through the Vector path (<30> prefix) and the Fluent Bit
     # path (header as observed); `query[...]` lines must become dns_query 4002 naming the queried host, nothing else may
@@ -422,6 +628,110 @@ def main() -> int:
                 hits = [r.evaluate(dict(ev4625, time=ev4625["time"] + i * 1000, siem={"ingest_id": f"{tag}-{i}"})) for i in range(10)]
                 fired.append(hits[-1] and not any(hits[:-1]))
             check(all(fired), f"4625 [{tag}]: burst of 10 must trip the per-IP and per-account rules exactly at threshold: {fired}")
+    # Records captured on a GitHub-hosted Windows runner (Fluent Bit 4.2.8 and Winlogbeat 8.19.3, the same events), scrubbed:
+    # both shippers must give the fields the fixtures assert, and the event time must be the record's own.
+    for shipper_, label in (("fluentbit", "fluentbit-winevtlog"), ("winlogbeat", "winlogbeat")):
+        for eid_ in ("4624", "4625", "4688"):
+            name = f"windows-{eid_}.{shipper_}-capture.json"
+            rec_ = load(name)
+            ev_, errs_ = normalize_one(adapt_record({"source_type": "windows_eventlog", "raw": rec_,
+                                                     "meta": {"received_at": 1673963483, "shipper": label}}))
+            if ev_ is None:
+                check(False, f"{name}: no event {errs_[:1]}")
+                continue
+            stamp = rec_["@timestamp"] if shipper_ == "winlogbeat" else rec_["TimeCreated"].replace(" +0000", "+00:00")
+            want_ms = int(datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp() * 1000)
+            check(ev_["time"] == want_ms, f"{name}: time {ev_['time']} != the record's {want_ms}")
+            user = ev_.get("actor", {}).get("user", {}).get("name")
+            if eid_ == "4688":
+                check(user == "sampleadmin" and ev_["type_uid"] == 100201 and "auditpol.exe" in ev_["message"],
+                      f"{name}: field mapping wrong: {ev_}")
+            else:
+                check(user == "fgtest" and ev_.get("src_endpoint") == {"ip": "127.0.0.1", "hostname": "WIN-RUNNER01"}
+                      and ev_.get("dst_endpoint") == {"hostname": "WIN-RUNNER01"}
+                      and ev_["type_uid"] == (300201 if eid_ == "4624" else 300204)
+                      and ev_["status"] == ("Success" if eid_ == "4624" else "Failure"), f"{name}: field mapping wrong: {ev_}")
+        if shipper_ == "winlogbeat":
+            check("time_created" not in load("windows-4624.winlogbeat-capture.json")["winlog"],
+                  "Winlogbeat capture: 8.19.3 printed no winlog.time_created")
+    # Docker lines read by a real Fluent Bit 5.1.5 with the committed config: the fields the adapter fixtures assert.
+    app_raw, ssh_raw = load("docker-app.fluentbit-capture.json"), load("docker-sshd.fluentbit-capture.json")
+    for name, rec_ in (("app", app_raw), ("sshd", ssh_raw)):
+        check(set(rec_) == {"log", "stream", "time", "path", "docker_id", "docker_name"}
+              and rec_["docker_name"] == rec_["docker_id"][:12], f"docker-{name} capture: keys {sorted(rec_)}")
+        line = adapt_record({"source_type": "generic_syslog", "raw": rec_,
+                             "meta": {"received_at": 1798180162, "shipper": "docker-json"}})
+        when = datetime.fromisoformat(rec_["time"][:19] + "+00:00")
+        pri, cid = {"stdout": 14, "stderr": 11}[rec_["stream"]], rec_["docker_id"][:12]
+        check(line["raw"] == f"<{pri}>{when:%b} {when.day:>2} {when:%H:%M:%S} {cid} {cid}: {rec_['log']}",
+              f"docker-{name} capture: syslog line {line['raw']!r}")
+    ssh_ev, _ = normalize_one(adapt_record({"source_type": "generic_syslog", "raw": ssh_raw,
+                                            "meta": {"received_at": 1798180162, "shipper": "docker-json"}}))
+    check(ssh_ev is not None and ssh_ev["status"] == "Failure" and ssh_ev["src_endpoint"]["ip"] == "198.51.100.23"
+          and ssh_ev["actor"]["user"]["name"] == "root", f"docker-sshd capture: field mapping wrong: {ssh_ev}")
+    # Sysmon as shipped with Windows Server 2025, read by Fluent Bit with the committed config: fields and join keys arrive.
+    sys_ev = {}
+    for eid_ in (1, 3, 5, 11):
+        raw_ = load(f"windows-sysmon-{eid_}.fluentbit-capture.json")
+        ev_, _ = normalize_one(adapt_record({"source_type": "windows_eventlog", "raw": raw_,
+                                             "meta": {"received_at": 1798180162, "shipper": "fluentbit-winevtlog"}}))
+        sys_ev[eid_] = ev_ or {}
+    proc = sys_ev[1].get("actor", {}).get("process", {})
+    check(proc.get("name", "").endswith("sc.exe") and proc.get("uid", "").startswith("5e2f1a7c-")
+          and proc.get("parent_process", {}).get("name", "").endswith("powershell.exe")
+          and "create fgsample" in sys_ev[1]["unmapped"]["process_launch"]["command_line"]
+          and sys_ev[1]["actor"]["user"]["name"] == r"WIN-RUNNER01\sampleadmin", f"captured Sysmon 1: {sys_ev[1]}")
+    check(sys_ev[3].get("dst_endpoint") == {"ip": "168.63.129.16", "port": 53}
+          and sys_ev[3].get("src_endpoint", {}).get("hostname") == "WIN-RUNNER01", f"captured Sysmon 3: {sys_ev[3]}")
+    check(sys_ev[5].get("type_uid") == 100203 and sys_ev[11].get("unmapped", {}).get("target_filename", "").endswith("UDD7AB7.tmp"),
+          f"captured Sysmon 5 / 11: {sys_ev[5]} {sys_ev[11]}")
+    # The counts of both runner runs against today's code and the channel table
+    win_page = (HERE / "windows.md").read_text(encoding="utf-8")
+    counted = [r for f in RUNS for r in csv.DictReader((HERE / "verification" / f).read_text(encoding="utf-8").splitlines())]
+    for e in check_windows_channels(win_page, counted):
+        check(False, e)
+    for f, digest in MEASURED.items():
+        body = (HERE / "verification" / f).read_text(encoding="utf-8")
+        check(hashlib.sha256(body.encode("utf-8")).hexdigest() == digest, f"verification/{f}: not the file the run produced")
+    check(MEASURED.keys() == {p.name for p in (HERE / "verification").glob("windows-*.csv")}, "a windows-*.csv has no digest")
+    for a, b in (("(7045 service installed", "(7036 service state, 7045 service installed"), ("(7045 service", "(10, 7045 service"),
+                 ("EventIDs 1, 3, 5, 11", "EventIDs 1, 3, 5, 10, 11"), ("EventIDs 1, 3, 5, 11", "EventIDs 1, 3, 5"),
+                 ("4624 -> 3002", "4624 -> 3001"), ("4688 -> 1002", "4689 -> 3002"), ("4720 -> 3003", "4738 -> 3003"),
+                 ("4768, 4771)", "4768, 4771, 4776)"), ("4768, 4771)", "4771)"), (", 104 log cleared", "")):
+        check(a in win_page and bool(check_windows_channels(win_page.replace(a, b), counted)),
+              f"self-test: channel table with {b!r} for {a!r} not detected")
+    check(check_windows_channels(win_page.replace("7045", "7046"), counted)
+          and check_windows_channels(win_page.replace("| `sysmon` (adapter", "| `windows_eventlog` (adapter"), counted)
+          and check_windows_channels(win_page, [dict(counted[0], result="event")] + counted[1:]),
+          "self-test: a wrong channel table or count not detected")
+    # The time in UTC: the recipe is the one that ran on Windows, and its table says what was counted there
+    conf_, lua_ = ((HERE / "configs" / n).read_text(encoding="utf-8") for n in RAN_ON_WINDOWS)
+    clock = list(csv.DictReader((HERE / "verification" / UTC_COUNTS).read_text(encoding="utf-8").splitlines()))
+    for e in check_windows_utc(conf_, lua_, clock, win_page):
+        check(False, e)
+    broken = [(conf_.replace("Render_Event_As_XML  true", "Render_Event_As_XML  false"), lua_, clock, win_page),
+              (conf_.replace("windows_utc.lua\n    call", "other.lua\n    call"), lua_, clock, win_page),
+              (conf_, lua_.replace('"Z"', '""'), clock, win_page),
+              (conf_, lua_, clock, win_page.replace("| 221 exact |", "| 220 exact |")),
+              (conf_, lua_, [dict(r, result="off by 1 ms") if r["recipe"] == "utc" else r for r in clock], win_page)]
+    for n, args in enumerate(broken):
+        check(args != (conf_, lua_, clock, win_page) and bool(check_windows_utc(*args)),
+              f"self-test: broken UTC recipe {n} not detected")
+    # The adapter table names every parser a labelled sample reaches; a cell that forgets one is reported.
+    page, reached = (ROOT / "docs" / "guides" / "input-adapters.md").read_text(encoding="utf-8"), {}
+    for c in CASES:
+        if c[3] in ADAPTERS:
+            reached.setdefault(c[3], set()).add(c[4])
+    for e in check_adapter_table(page, reached):
+        check(False, e)
+    check(len(check_adapter_table(page.replace("or `active_directory` (4625, 4768, 4771)", ""), reached)) == 2,
+          "self-test: an adapter table without active_directory not detected")
+    svc_ev, _ = normalize_one(adapt_record({"source_type": "windows_eventlog",
+                                            "raw": load("windows-7045.fluentbit-capture.json"),
+                                            "meta": {"received_at": 1673963483, "shipper": "fluentbit-winevtlog"}}))
+    check(svc_ev is not None and svc_ev["message"].startswith("Service installed: fgsample -> C:\\Windows\\System32\\cmd.exe"),
+          f"captured System 7045: {svc_ev and svc_ev['message']!r}")
+
     # the windows_eventlog-owned logon/process/account mappings must be untouched by the re-route
     for eid_, cls_ in ((4624, 3002), (4688, 1002), (4720, 3003)):
         rec_ = dict(fraw, EventID=eid_)
@@ -449,6 +759,11 @@ def main() -> int:
     row = next(ln for ln in readme.splitlines() if "windows-security.fluentbit.json" in ln)
     check(check_provenance(readme.replace(row, row.rsplit("| template-derived", 1)[0] + "| captured on a laptop |"), docs_text, sample_names),  # noqa: E501
           "self-test: README class disagreeing with PROVENANCE not detected")
+    first = "| `windows-application.fluentbit.json` (Fluent Bit"  # the "captured" row of the class table
+    moved = readme.replace("`proxmox-sshd.syslog.txt`, ", "").replace(first, "| `proxmox-sshd.syslog.txt`, " + first[2:])
+    check(any("'captured': wrongly listed ['proxmox-sshd.syslog.txt']" in e
+              for e in check_provenance(moved, docs_text, sample_names)),
+          "self-test: an illustrative sample in the 'captured' row of the class table not detected")
     check(check_provenance(readme.replace(row, ""), docs_text, sample_names), "self-test: sample missing from the README table not detected")  # noqa: E501
     check(check_provenance(readme, docs_text, sample_names | {"new-unclassified.json"}), "self-test: unclassified sample not detected")
 
@@ -490,7 +805,9 @@ def main() -> int:
                     ("WARNING only in a non-comment line", text.replace("# WARNING:", "WARNING:"))]
         if cfg.name == "fluent-bit-docker.conf":
             muts = [("Port moved, decoy in an [INPUT]-side comment", text.replace("Port             8554", "Port             9999").replace("[SERVICE]", "# Port 8554\n[SERVICE]", 1)),  # noqa: E501
-                    ("WARNING comment removed", "\n".join(ln for ln in text.splitlines() if "WARNING" not in ln) + "\n")]
+                    ("WARNING comment removed", "\n".join(ln for ln in text.splitlines() if "WARNING" not in ln) + "\n"),
+                    ("tail options in the Lua filter", re.sub(r"(?m)^ +(DB|storage\.type) .*\n", "", text).replace(
+                        "    call      add_ids\n", "    call      add_ids\n    DB  /x.db\n    storage.type  filesystem\n"))]
         if cfg.name == "rsyslog-forward.conf":
             muts = [("syslog port", text.replace("5515", "5514")),
                     ("port moved, decoy in a comment", text.replace('Port="5515"', 'Port="5514"') + '\n# omfwd Port="5515" Protocol="tcp"\n'),  # noqa: E501

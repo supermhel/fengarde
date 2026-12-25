@@ -141,6 +141,7 @@ Safety rails:
 | ws6-inventory `serve()` | prod needs at least one provisioned per-tenant key (else it serves open writes) + Redis password | own hashed keystore, no RBAC DB / admin password |
 | ws2, ws4, ws5, ws8, ws9 `main` | Redis-bus password only | bus consumers/producers with a health port, no authenticated API |
 | ws1 `main` | Redis-bus password, and `FENGARDE_INGEST_DEV_LOOPBACK` not set | the switch opens the HTTP ingest without a token |
+| ws10-sealer `main` | Redis-bus password, a signing key file that only its owner can read, and no OpenSearch setting | signs the evidence log; no API |
 | ws1 HTTP ingest without any token | not the prod gate: ws1 starts, the ingest listener does not | own token; hardened profile requires one |
 | ws7 dashboard | not wired: nginx image, no Python entrypoint (basic-auth via its own template) | out of scope |
 

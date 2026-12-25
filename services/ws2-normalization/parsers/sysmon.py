@@ -129,6 +129,12 @@ _LSASS_TRUSTED_SOURCES = frozenset(chr(92).join(("", "windows", "system32", n)) 
 _DEFENDER_PLATFORM = chr(92).join(("", "programdata", "microsoft", "windows defender", "platform", ""))
 
 
+def _host(value) -> Optional[str]:
+    """A host name, without Sysmon's ``-`` for "no reverse lookup result" (seen in a real EventID 3): not a host."""
+    text = safe_str(value)
+    return None if text is None or text.strip() in ("", "-") else text
+
+
 def _dump_capable(access: str) -> bool:
     low = access.strip().lower()
     if low in _LSASS_DUMP_ACCESS:
@@ -268,7 +274,7 @@ class SysmonParser(Parser):
         if class_uid == _CLS_NET:
             src: dict = {}
             src_ip = valid_ip(rec.get("SourceIp"))
-            src_host = safe_str(rec.get("SourceHostname")) or host
+            src_host = _host(rec.get("SourceHostname")) or host
             if src_ip:
                 src["ip"] = src_ip
             if src_host:
@@ -281,7 +287,7 @@ class SysmonParser(Parser):
 
             dst: dict = {}
             dst_ip = valid_ip(rec.get("DestinationIp"))
-            dst_host = safe_str(rec.get("DestinationHostname"))
+            dst_host = _host(rec.get("DestinationHostname"))
             if dst_ip:
                 dst["ip"] = dst_ip
             if dst_host:

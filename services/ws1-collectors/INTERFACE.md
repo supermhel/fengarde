@@ -147,7 +147,7 @@
   `services/shared/envelope.py`) gets its own token bucket, so one tenant flooding
   the listener sheds only its own excess and can't consume another tenant's
   configured rate. Unknown/unset tenants share a bounded `_default` bucket.
-- Opt-in zero-loss spool (`SYSLOG_SPOOL_PATH`, off by default;
+- Opt-in, size-capped spool (`SYSLOG_SPOOL_PATH`, off by default;
   `SYSLOG_SPOOL_MAX_BYTES`): shed/undelivered events buffered to a bounded on-disk
   JSONL file and replayed. See SECURITY.md §8 (cleartext on disk).
 - `WS1_SEED_MOCK` (default on): seed the bundled mock events and assets once per start (demo, e2e tests, quick-start).

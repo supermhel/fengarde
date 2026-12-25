@@ -143,11 +143,12 @@ class ActiveDirectoryParser(Parser):
         # a FAILED logon must never fall back to SubjectUserName -- that is the
         # requesting process (usually the machine account, e.g. WIN11-LAB$),
         # not the account that failed, so the failure was misattributed.
-        user = _hostname(rec.get("TargetUserName"))
-        domain = _hostname(rec.get("TargetDomainName"))
-        if user is None and activity_id != 4:
-            user = _hostname(rec.get("SubjectUserName"))
-            domain = domain or _hostname(rec.get("SubjectDomainName"))
+        # Name, domain and SID come from the same side, as in windows_eventlog.py.
+        side = "Target"
+        if _hostname(rec.get("TargetUserName")) is None and activity_id != 4:
+            side = "Subject"
+        user = _hostname(rec.get(f"{side}UserName"))
+        domain = _hostname(rec.get(f"{side}DomainName"))
         ip = valid_ip(rec.get("IpAddress") or meta.get("ip"))
         host = _hostname(rec.get("WorkstationName")) or _hostname(rec.get("Computer"))
         mac = valid_mac(rec.get("MacAddress"))
@@ -192,7 +193,7 @@ class ActiveDirectoryParser(Parser):
             actor_user: dict = {"name": user}
             if domain:
                 actor_user["domain"] = domain
-            user_sid = rec.get("TargetUserSid")
+            user_sid = rec.get(f"{side}UserSid")
             if user_sid is not None and str(user_sid).strip() not in _NULL_SIDS:
                 # str(), not safe_str(): a SID is schema-typed as a plain
                 # string (no format pattern), same convention

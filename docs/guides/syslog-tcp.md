@@ -37,8 +37,8 @@ an idle timeout `SYSLOG_TCP_IDLE_TIMEOUT_S` (30 s).
 | more than `SYSLOG_TCP_MAX_CONN_PER_PEER` (16) connections from one address | the extra one is refused, `tcp_syslog_conn_refused_peer` |
 | connection closes with an unterminated last line (newline mode) | the line is dispatched; in octet mode an unfinished frame is counted in `tcp_syslog_truncated_frames` |
 | connection silent past the idle timeout | closed, `tcp_syslog_idle_closed` |
-| rate limit (`SYSLOG_TCP_MAX_EVENTS_PER_SEC`, default 2000/s per source) | frames shed + counted like UDP (connection stays up) |
-| bus down | `SYSLOG_TCP_SPOOL_PATH` accepts to the bounded spool; without it, dropped+counted |
+| rate limit (default 2000/s per source; `SYSLOG_MAX_EVENTS_PER_SEC`, or `SYSLOG_TCP_MAX_EVENTS_PER_SEC` when TCP runs alone) | frames shed + counted like UDP (connection stays up) |
+| bus down | kept in the bounded spool if one is set (`SYSLOG_SPOOL_PATH`, or `SYSLOG_TCP_SPOOL_PATH` when TCP runs alone); without one, or when it is full, dropped+counted |
 
 ## rsyslog (newline, the listener default)
 

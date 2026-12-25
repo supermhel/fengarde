@@ -17,6 +17,7 @@ Run: python services/ws2-normalization/test_adapters.py
 from __future__ import annotations
 
 import copy
+import csv
 import os
 import sys
 from datetime import datetime, timezone
@@ -31,6 +32,7 @@ sys.path.insert(0, str(HERE))
 from adapters import ADAPTERS, adapt_record  # noqa: E402
 from adapters import fluentbit_winevtlog, winlogbeat, fluentbit_journald, docker_json  # noqa: E402
 from parsers.test_extreme_values import EXTREMES  # noqa: E402
+from parsers.timeutil import to_epoch_ms  # noqa: E402
 from main import normalize_one  # noqa: E402
 
 FAILS: list[str] = []
@@ -513,6 +515,69 @@ def test_review2_pr153():
         check(isinstance(o["raw"], str), f"legit identifier {ident!r} must still be rebuilt")
 
 
+def test_clock_change_replay():
+    """Time stamps a real Fluent Bit 4.2.8 printed for four events written with a runner's clock set around the
+    Europe/Berlin switch of 2026-10-25 01:00Z, read live and again afterwards. true_utc is what the Windows event log holds."""
+    stamps = ROOT / "docs" / "guides" / "shipping" / "verification" / "windows-dst-2026-12-25.csv"
+    rows = list(csv.DictReader(stamps.read_text(encoding="utf-8").splitlines()))
+    check(len(rows) == 8 and {r["read"] for r in rows} == {"live", "after"}, "clock-change set: expected 4 live + 4 after")
+    error = {}
+    prev = os.environ.pop(fluentbit_winevtlog.TZ_ENV, None)
+    try:
+        for zone in (None, "Europe/Berlin"):
+            if zone:
+                os.environ[fluentbit_winevtlog.TZ_ENV] = zone
+            for r in rows:
+                rec = {"Channel": "Application", "EventID": 101, "Computer": "c", "TimeCreated": r["printed_time"]}
+                got = fluentbit_winevtlog.adapt({"source_type": "windows_eventlog", "raw": rec, "meta": {}})
+                true = datetime.fromisoformat(r["true_utc"][:19] + "+00:00")
+                error[(zone, r["read"], r["step"])] = got["raw"]["TimeCreated"] // 1000 - int(true.timestamp())
+    finally:
+        os.environ.pop(fluentbit_winevtlog.TZ_ENV, None)
+        if prev is not None:
+            os.environ[fluentbit_winevtlog.TZ_ENV] = prev
+    # Unset: read after the switch, the two records from summer time are an hour late; read live, all four are exact.
+    # Set: exact, except the second pass of the repeated hour, which the zone resolves to its first occurrence.
+    late = {(None, "after", "before-summer-time"): 3600, (None, "after", "repeated-hour-first"): 3600,
+            ("Europe/Berlin", "after", "repeated-hour-second"): -3600, ("Europe/Berlin", "live", "repeated-hour-second"): -3600}
+    check(len(error) == 16 and error == {k: late.get(k, 0) for k in error},
+          f"clock-change set: {[(k, v) for k, v in error.items() if v != late.get(k, 0)]}")
+
+
+def test_clock_change_utc_recipe():
+    """The same kind of set from the recipe that sends UTC and the one before it, by Fluent Bit 4.2.8 and 5.1.3, read live and
+    afterwards: with UTC every stamp is exact to the millisecond, zone set or not; the old form means what it always meant."""
+    stamps = ROOT / "docs" / "guides" / "shipping" / "verification" / "windows-utc-clock-stamps-2026-12-25.csv"
+    rows = list(csv.DictReader(stamps.read_text(encoding="utf-8").splitlines()))
+    steps = ("before-summer-time", "repeated-hour-first", "repeated-hour-second", "after-winter-time")
+    want = {(v, k, r, s) for v in "45" for k in ("utc", "local") for r in ("live", "after") for s in steps}
+    check(len(rows) == 32 and {(r["fluent_bit"], r["recipe"], r["read"], r["step"]) for r in rows} == want,
+          "UTC set: not the 32 stamps")
+    prev, wrong = os.environ.pop(fluentbit_winevtlog.TZ_ENV, None), []
+    try:
+        for zone in ("", "Europe/Berlin"):
+            os.environ[fluentbit_winevtlog.TZ_ENV] = zone
+            for r in rows:
+                rec = {"Channel": "Application", "EventID": 101, "Computer": "c", "TimeCreated": r["printed_time"]}
+                out = fluentbit_winevtlog.adapt({"source_type": "windows_eventlog", "raw": rec, "meta": {}})
+                got = to_epoch_ms(out["raw"]["TimeCreated"])
+                true = to_epoch_ms(r["true_utc"][:23] + "Z")
+                off = 0
+                if r["recipe"] == "local":
+                    got, true = got // 1000, true // 1000
+                    if zone:
+                        off = -3600 if r["step"] == "repeated-hour-second" else 0
+                    elif r["read"] == "after":
+                        off = 3600 if r["step"] in steps[:2] else 0
+                if got - true != off:
+                    wrong.append((zone, r["fluent_bit"], r["recipe"], r["read"], r["step"], got - true))
+    finally:
+        os.environ.pop(fluentbit_winevtlog.TZ_ENV, None)
+        if prev is not None:
+            os.environ[fluentbit_winevtlog.TZ_ENV] = prev
+    check(not wrong, f"UTC set: {wrong}")
+
+
 def test_journald_receipt_time_fallback():
     """#309 re-review N7: no usable entry timestamp -> the receipt time dates the header, labelled; else unchanged."""
     no_time = {k: v for k, v in fluentbit_journald.FIXTURE.items()
@@ -618,6 +683,8 @@ def main():
              test_sniff_negative_controls,
              test_review_fixes_pr150,
              test_review2_pr153,
+             test_clock_change_replay,
+             test_clock_change_utc_recipe,
              test_journald_receipt_time_fallback,
              test_journald_time_fallback_chain,
              test_identifiers_match_whole_value,

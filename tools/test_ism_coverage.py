@@ -16,6 +16,10 @@ policies; the older flat indices must stay OUT of every policy pattern, which is
 checked below. A stale exemption (the index is now covered, or no longer written)
 fails the test, so the list cannot silently outlive its reason.
 
+The two retention tables an operator reads (docs/guides/sizing.md and docs/guides/homelab.md, register rows
+ops-ism-policies and homelab-retention) must say what the policy files do: which index patterns belong to which
+policy, its warm step and its delete age. So patterns swapped between two policy files fail here.
+
 Zero-infra; no OpenSearch needed.  Run: python tools/test_ism_coverage.py
 """
 from __future__ import annotations
@@ -30,6 +34,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "services" / "ws3-indexer"))
 sys.path.insert(0, str(ROOT / "services"))
 
+import md_tables  # noqa: E402  (this folder)
 import canonical  # noqa: E402
 import reporting  # noqa: E402
 import seal  # noqa: E402
@@ -90,6 +95,62 @@ def policy_patterns() -> dict[str, list[str]]:
         pats = [p for tpl in body.get("ism_template", []) for p in tpl.get("index_patterns", [])]
         out[f.stem[len("ism-"):]] = pats
     return out
+
+
+def lifecycle(policy: dict) -> str:
+    """A policy file in the words of the sizing.md table, `hot 7d → warm (...) → **delete at 90d**`."""
+    states = {s["name"]: s for s in policy["states"]}
+    parts: list[str] = []
+    name = policy["default_state"]
+    for _ in states:
+        did = [f"`force_merge` {a['force_merge']['max_num_segments']} segment" if "force_merge" in a
+               else " + ".join(f"`{k}`" for k in a) for a in states[name].get("actions", [])]
+        nxt = states[name].get("transitions", [])
+        if not nxt:
+            return " → ".join(parts) if did == ["`delete`"] else f"ends in state {name!r} with {did}"
+        age, to = nxt[0]["conditions"]["min_index_age"], nxt[0]["state_name"]
+        parts.append(name + (f" {age}" if to != "delete" else "") + (f" ({' + '.join(did)})" if did else ""))
+        if to == "delete":
+            parts.append(f"**delete at {age}**")
+        name = to
+    return "never deletes"
+
+
+def doc_rows(page: str, *header: str) -> list[list[str]]:
+    found = [t.rows for t in md_tables.tables((ROOT / page).read_text(encoding="utf-8")) if t.header == list(header)]
+    check(len(found) == 1, f"{page}: expected one table {' | '.join(header)!r}, found {len(found)}")
+    return found[0] if found else []
+
+
+def code(cell: str) -> list[str]:
+    """The names in a cell; `alerts-<tenant>-*` only explains the pattern next to it."""
+    return [c for c in re.findall(r"`([^`]+)`", cell) if "<" not in c]
+
+
+def check_retention_tables(policies: dict[str, list[str]]) -> None:
+    bodies = {name: json.loads((MAPPINGS / f"ism-{name}.json").read_text(encoding="utf-8"))["policy"] for name in policies}
+    page = "docs/guides/sizing.md"
+    said: dict[str, list[str]] = {}
+    for pats, files, life in doc_rows(page, "Index pattern", "Policy file", "Lifecycle"):
+        name = files.strip("`").removeprefix("ism-").removesuffix(".json")
+        said[name] = sorted(said.get(name, []) + code(pats))
+        want = lifecycle(bodies[name]) if name in bodies else "no such policy file"
+        check(life.startswith(want), f"{page}: {files} is said to do {life[:80]!r}, the file does {want!r}")
+    check(said == {k: sorted(v) for k, v in policies.items()},
+          f"{page}: patterns per policy {said} differ from the policy files {policies}")
+    page = "docs/guides/homelab.md"
+    listed: list[str] = []
+    for pats, names, after in doc_rows(page, "Index pattern", "Policy", "Deleted after"):
+        for pat in code(pats):
+            listed.append(pat)
+            hit = [k for k, v in policies.items() if pat in v]
+            check(len(hit) == 1 and fnmatch.fnmatchcase(hit[0], names.strip("`")),
+                  f"{page}: {pat} is said to have policy {names}, the policy files say {hit}")
+            for k in hit:
+                want = lifecycle(bodies[k]).rsplit(" ", 1)[-1].rstrip("d*")
+                check(after.split()[:2] == [want, "days"], f"{page}: {pat} is said to go after {after!r}, {k} says {want} days")
+    every = sorted(p for v in policies.values() for p in v)
+    check(sorted(listed) == every, f"{page}: the retention table lists {sorted(listed)}, the policy files have {every}")
 
 
 def hardened_indexer_patterns() -> list[str]:
@@ -211,6 +272,8 @@ def main() -> int:
         check(canonical.REHOME_AFTER_DAYS < expect_days[name],
               f"{name}: canonical.REHOME_AFTER_DAYS ({canonical.REHOME_AFTER_DAYS}) must stay below the delete age")
 
+    check_retention_tables(policies)
+
     if FAILS:
         print(f"[FAIL] ism coverage: {len(FAILS)} problem(s)")
         for f in FAILS:
@@ -221,7 +284,8 @@ def main() -> int:
           f"{sum(1 for v in covered_by.values() if v == 'EXEMPT')} exempt with reason; "
           f"{len(inst)} policies and {len(tmpl_inst)} index templates installed by provision.sh; "
           f"hardened fengarde_indexer role pinned and covers every written and flat index; "
-          f"record-family templates use the ISM two-dot patterns")
+          f"record-family templates use the ISM two-dot patterns; "
+          f"the retention tables in sizing.md and homelab.md say what the policy files do")
     return 0
 
 

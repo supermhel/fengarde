@@ -2,8 +2,8 @@
 
 > **Status of this recipe.** The configs were linted with the official container images (Vector 0.61.0, Fluent Bit 5.1.5, rsyslog 8.2610.0,
 > syslog-ng 4.12.0) and, where Linux-capable, run live on Docker Desktop against a real ws1 listener and the real WS-2 path
-> (see the [Verification log](README.md#verification-log)). What was not run is stated below. The committed samples are still adapter
-> fixtures / templates; none of this recipe's samples is a capture ([sample provenance](README.md#sample-provenance)). `tools/test_shipping_recipes.py` runs them through WS-2.
+> (see the [Verification log](README.md#verification-log)). What was not run is stated below. The committed samples are adapter
+> fixtures / templates, except the two `docker-*.fluentbit-capture.json` records below ([sample provenance](README.md#sample-provenance)). `tools/test_shipping_recipes.py` runs them through WS-2.
 
 Parser: `generic_syslog` for ordinary container output; `linux_ssh` when the container line is an sshd line (via the text sniff).
 A container's application logs are **not** parsed by an app-specific parser, only as generic syslog text.
@@ -38,6 +38,8 @@ recipe `docker_name` is the first 12 hex of the container id, not the human cont
     Path_Key    path
     Parser      docker_keep_time
     Tag         docker.*
+    DB            /var/lib/fluent-bit/docker.db
+    storage.type  filesystem
 
 # The adapter needs docker_id / docker_name. This derives them from the file path
 # (name = first 12 hex of the id). Container NAMES are not in the path.
@@ -46,8 +48,6 @@ recipe `docker_name` is the first 12 hex of the container id, not the human cont
     Match     docker.*
     script    docker_ids.lua
     call      add_ids
-    DB            /var/lib/fluent-bit/docker.db
-    storage.type  filesystem
 
 [OUTPUT]
     Name             http
@@ -85,6 +85,10 @@ end
 Samples (the adapter fixtures, i.e. the shape the adapter accepts; **NOT this config's literal output**: they carry a human
 `docker_name` such as `n8n_bankcorp`, whereas this config's Lua sets `docker_name` to the 12-hex id):
 [n8n container line](samples/docker-n8n.fluentbit.json) -> `generic_syslog`; [sshd in a container](samples/docker-sshd.fluentbit.json) -> `linux_ssh`.
+
+This config's literal output, captured on 2026-12-25 (Fluent Bit 5.1.5, Docker 29.10.2 on Linux; a test container printed one line to stdout and one to stderr with `echo`):
+[plain line](samples/docker-app.fluentbit-capture.json) -> `generic_syslog`; [sshd line](samples/docker-sshd.fluentbit-capture.json) -> `linux_ssh`.
+**Before that day this recipe did not start:** since 2026-11-11 `DB` and `storage.type` stood in the Lua filter instead of the `[INPUT]`, and Fluent Bit stopped with `unknown configuration property 'db'`.
 
 **Verified (Fluent Bit 5.1.5, Linux container):** `%L` consumed the 9-digit Docker fraction and the trailing `Z`: `2026-11-05T08:30:00.123456789Z` parsed to
 08:30:00.123457 UTC (double precision), `...01.5Z` to 01.5; non-time text logs `invalid time format ... for 'garbage'`. With `Time_Keep On` the original `time`

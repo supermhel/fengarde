@@ -21,11 +21,21 @@ five heuristic signals, each with its own detection rule:
 
 | Rule | Fires on | Level |
 |---|---|---|
-| `agent_credential_file_access` (R1) | A tool call's arguments reference a path shaped like secret material (`.env`, `id_rsa`, `.aws/credentials`, `.ssh/`, `.pem`/`.key`, kube config, `.netrc`) | high |
+| `agent_credential_file_access` (R1) | A tool call's arguments reference a path shaped like secret material (`.env`, `id_rsa`, `.aws/credentials`, `.ssh/`, a `.pem` file, a `.key` file named by a path, kube config, `.netrc`) | high |
 | `agent_tool_call_burst` (R2) | An unusually high rate of tool calls from one agent identity in a short window | medium |
 | `agent_prompt_injection_indicator` (R3) | Tool-call arguments contain phrasing common in prompt-injection attempts ("ignore previous instructions", "reveal your system prompt", ...) | medium |
 | `agent_egress_non_allowlisted_domain` (R4) | A tool call reaches a URL whose hostname isn't on your egress allowlist (`contracts/allowlists/agent_egress_domains.yml`, ships empty) | high |
-| `agent_destructive_command` (R5) | Tool-call arguments contain a catastrophic pattern: `rm -rf`, `DROP TABLE`/`DATABASE`, `TRUNCATE`, an unconditional `DELETE FROM`, `format`/`mkfs`, a fork bomb | critical |
+| `agent_destructive_command` (R5) | Tool-call arguments contain a catastrophic pattern: `rm -rf`, `DROP TABLE`/`DATABASE`, `TRUNCATE TABLE`, in SQL or a command also a bare `TRUNCATE` or an unconditional `DELETE FROM`, `format`/`mkfs`, a fork bomb | critical |
+
+Where R1 and R5 look closer, because the same words are ordinary text elsewhere:
+
+- **`DELETE FROM x` without a `WHERE`, and `TRUNCATE x`** count in an argument named like SQL or a command (`sql`,
+  `statement`, `cmd`, `command`, `script`, ...; `query` when the tool or server is a database), handed to a SQL client or
+  an `execute()` call, or as a statement closed with `;`. The same words in another argument (`{"q": "delete from users"}`)
+  do **not** fire, and neither does `WHERE 1=1`.
+- **`.key`** counts as a path (`certs/server.key`), in an argument named like a file, or given to a program such as `cat`. A
+  bare `server.key` anywhere else does **not** fire, because `issue.key` looks the same. Text that reads like a path
+  (`ctrl/alt.key`) does.
 
 **All five are heuristic, string/pattern-match classifiers, not a semantic
 or ML-based judgment of intent.** A legitimate agent workflow that reads its
