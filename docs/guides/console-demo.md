@@ -8,7 +8,8 @@ console lived at `docs/demo/`; old `demo/#/...` and `demo/?scenario=...` links f
 
 - The same React app as the live console (`services/ws7-dashboard/app`), built with `npm run build:demo`
   (`vite build --mode demo`, output `docs/console/`). The normal build contains none of the demo code or data
-  (`import.meta.env.VITE_DEMO` is a compile-time constant).
+  (`import.meta.env.VITE_DEMO` is a compile-time constant). `python tools/check_console_build.py --normal` builds it and
+  fails when any of it is in there (gate, fast tier).
 - Every `/api/*` call is answered in the browser by `src/demo/adapter.ts` from `src/demo/fixtures.json`.
 
 ## What the data is

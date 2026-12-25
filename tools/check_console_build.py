@@ -6,6 +6,7 @@ demo cannot fall behind its source without anyone noticing (as happened after #2
 
   python tools/check_console_build.py           # offline check (gate, fast tier)
   python tools/check_console_build.py --write   # after a rebuild, see below
+  python tools/check_console_build.py --normal  # build the normal console; red when anything of the demo is in it
 
 Rebuild, then record it:
 
@@ -20,12 +21,19 @@ applies the repository's line-ending rules, so the stamp is the same on Windows 
 What it does not prove: that docs/console is what those inputs build to. Only a rebuild with Node shows that (the
 owner reproduces the bundle byte for byte before a merge). This check shows that neither side changed without the
 other being rebuilt and the stamp rewritten.
+
+--normal needs Node and npm. It runs `npm run build`, the command of the Docker image, into a scratch folder and looks
+for the texts that only src/demo has: the recorded data, the code that answers from it, the demo bar.
 """
 from __future__ import annotations
 
 import argparse
+import json
+import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,10 +97,76 @@ def compare(recorded: Listing, actual: Listing) -> list[str]:
     return problems
 
 
+def demo_texts(app: Path = ROOT / APP) -> dict[str, set[str]]:
+    """Per file of src/demo the texts that no other source file has. Plain characters only, so a build keeps them as
+    they are; long enough that a library does not contain one by chance."""
+    plain = re.compile(r"[A-Za-z0-9 .,:;()/_-]{24,}")
+
+    def strings(value: object) -> set[str]:
+        if isinstance(value, dict):
+            return set().union(*(strings(v) for v in value.values()))
+        if isinstance(value, list):
+            return set().union(*(strings(v) for v in value))
+        return {value} if isinstance(value, str) else set()
+
+    demo = app / "src/demo"
+    files = [p for p in sorted(app.glob("src/**/*")) if p.suffix in (".ts", ".tsx", ".css", ".json")]
+    rest = "\n".join(p.read_text(encoding="utf-8") for p in files if demo not in p.parents)
+    texts = {}
+    for p in (p for p in files if demo in p.parents):
+        text = p.read_text(encoding="utf-8")
+        found = strings(json.loads(text)) if p.suffix == ".json" else set(re.findall(r'"([^"\\\n]*)"', text))
+        texts[p.name] = {t for t in found if plain.fullmatch(t) and t not in rest}
+    return texts
+
+
+def demo_parts(built: Path, app: Path = ROOT / APP) -> list[str]:
+    """The built files that carry something of the demo; empty for a normal build."""
+    texts = demo_texts(app)
+    found = []
+    for p in sorted(p for p in built.rglob("*") if p.suffix in (".js", ".mjs", ".css", ".html", ".json", ".map")):
+        content = p.read_text(encoding="utf-8")
+        sources = [name for name, only in texts.items() if any(t in content for t in only)]
+        if sources:
+            found.append(f"{p.relative_to(built).as_posix()} ({p.stat().st_size:,} bytes) carries src/demo/"
+                         f"{', '.join(sources)}: the normal build must contain none of the demo (src/demo/flag.ts says how)")
+    return found
+
+
+def build_normal(out: Path) -> None:
+    """`npm run build`, as services/ws7-dashboard/Dockerfile runs it, into ``out``."""
+    npm = shutil.which("npm")           # npm.cmd on Windows, which subprocess does not find by the bare name
+    if npm is None:
+        raise FileNotFoundError("npm not found: Node 22 with npm is needed")
+    if not (ROOT / APP / "node_modules").is_dir():
+        subprocess.run([npm, "ci", "--no-audit", "--no-fund"], cwd=ROOT / APP, check=True)
+    subprocess.run([npm, "run", "build", "--", "--outDir", str(out.resolve()), "--emptyOutDir", "--logLevel", "warn"],
+                   cwd=ROOT / APP, check=True)
+
+
+def check_normal() -> int:
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "console"
+        try:
+            build_normal(out)
+            found = demo_parts(out) if (out / "index.html").is_file() else ["the build has no index.html"]
+        except (subprocess.CalledProcessError, OSError) as exc:
+            found = [f"the normal console does not build: {exc}"]
+        size = sum(p.stat().st_size for p in out.rglob("*.js"))
+    for p in found:
+        print(f"[FAIL] console build: {p}")
+    if not found:
+        print(f"[OK] console build: the normal build contains nothing of the demo ({size:,} bytes of script)")
+    return 1 if found else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--write", action="store_true", help="record the current inputs and docs/console in the stamp")
+    ap.add_argument("--normal", action="store_true", help="build the normal console; red when it contains the demo")
     args = ap.parse_args(argv)
+    if args.normal:
+        return check_normal()
     actual = current()
     if args.write:
         (ROOT / STAMP).write_bytes(render(actual).encode("utf-8"))

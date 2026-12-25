@@ -20,7 +20,7 @@ import { Overview } from "./views/Overview";
 import { Settings } from "./views/Settings";
 import { Sources } from "./views/Sources";
 
-const DemoBar = DEMO ? lazy(() => import("./demo/DemoBar")) : null;
+const DemoBar = import.meta.env.VITE_DEMO === "1" ? lazy(() => import("./demo/DemoBar")) : null;
 
 export function App() {
   const [auth, setAuth] = useState<Auth>({ state: "checking" });
