@@ -230,14 +230,33 @@ class MemoryStore(StorageAdapter):
                     return index, doc
             return None
 
-    def find_incidents_by_alerts(self, tenant_id: str, alert_ids: list[str], *,
+    def _family(self, prefix: str, tenant_id: str) -> list[dict]:
+        with self._lock:
+            return [d for index, bucket in self._indices.items() if index.startswith(prefix)
+                    for d in bucket.values() if d.get("tenant_id") == tenant_id]
+
+    def find_member_records(self, tenant_id: str, *, incident_ids=None, alert_ids=None, exclude=(),
+                            limit: int) -> list[tuple[str, str]]:
+        field, wanted = ("incident_id", set(incident_ids)) if incident_ids is not None else ("alert_id", set(alert_ids))
+        docs = [d for d in self._family("incident-members-", tenant_id)
+                if d.get(field) in wanted and d.get("incident_id") not in set(exclude)]
+        docs.sort(key=lambda d: d.get("alert_time") or 0, reverse=True)
+        return [(d["incident_id"], d["alert_id"]) for d in docs[:limit]]
+
+    def has_unrecorded_incident(self, tenant_id: str, first_ms: int, last_ms: int, *, exclude: list[str]) -> bool:
+        return any(d.get("incident_id") not in set(exclude)
+                   and (d.get("first_seen") or 0) <= last_ms and (d.get("last_seen") or 0) >= first_ms
+                   and d.get("members_recorded") is not True and (d.get("members_left") or d.get("truncated"))
+                   for d in self._family("incidents-", tenant_id))
+
+    def find_incidents_by_alerts(self, tenant_id: str, alert_ids: list[str], *, incident_ids=(),
                                  exclude: list[str], limit: int) -> list[dict]:
-        wanted, skip = set(alert_ids), set(exclude)
+        wanted, named, skip = set(alert_ids), set(incident_ids), set(exclude)
         with self._lock:
             docs = [d for index, bucket in self._indices.items() if index.startswith("incidents-")
                     for d in bucket.values()
                     if d.get("tenant_id") == tenant_id and d.get("incident_id") not in skip
-                    and not wanted.isdisjoint(d.get("member_alert_ids") or ())]
+                    and (d.get("incident_id") in named or not wanted.isdisjoint(d.get("member_alert_ids") or ()))]
         docs.sort(key=lambda d: str(d.get("incident_id")))
         docs.sort(key=lambda d: d.get("last_seen") or 0, reverse=True)
         return docs[:limit]

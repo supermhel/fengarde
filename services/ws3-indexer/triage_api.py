@@ -528,7 +528,6 @@ def route_get_incident(self, incident_id: str):
     it, worked out on this read (owner decision 2026-12-25: nothing stored).
     The list route does not carry them: every row would need its own searches,
     and a list worked out from one page would look complete without being it."""
-    incident_id = unquote(incident_id)  # a client may send the id's ":" as %3A
     if not incident_id:
         raise _BadRequest("incident_id required")
     session = self._require_role("read_only")
@@ -1270,7 +1269,7 @@ class Handler(BaseHTTPRequestHandler):
         # /alerts/{alert_id}/{resource}  (resource: "triage" | "report")
         parts = path.strip("/").split("/")
         if len(parts) == 3 and parts[0] == "alerts" and parts[2] == resource:
-            return parts[1]
+            return unquote(parts[1])
         return None
 
     def _id_from_path(self, path: str, prefix: str, resource: str | None = None) -> str | None:
@@ -1278,14 +1277,16 @@ class Handler(BaseHTTPRequestHandler):
         /{prefix}/{id} when resource is None, /{prefix}/{id}/{resource}
         otherwise. Kept separate rather than generalizing
         _alert_id_from_path itself -- that one's docstring/name is
-        alerts-specific and every existing call site relies on that."""
+        alerts-specific and every existing call site relies on that.
+        The id is decoded after the split: one with a slash (user
+        "CORP/bob") arrives as %2F and stays one part."""
         parts = path.strip("/").split("/")
         if resource is None:
             if len(parts) == 2 and parts[0] == prefix:
-                return parts[1]
+                return unquote(parts[1])
             return None
         if len(parts) == 3 and parts[0] == prefix and parts[2] == resource:
-            return parts[1]
+            return unquote(parts[1])
         return None
 
     # -- M4.2 session helpers (no-ops when RBAC is off) ----------------------

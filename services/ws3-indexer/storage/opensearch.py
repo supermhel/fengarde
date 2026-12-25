@@ -846,27 +846,56 @@ class OpenSearchStore(StorageAdapter):
             return None
         return index, source
 
-    def find_incidents_by_alerts(self, tenant_id: str, alert_ids: list[str], *,
-                                 exclude: list[str], limit: int) -> list[dict]:
-        """One search over ``incidents-*`` on two mapped keyword fields. Partial
-        results are refused: a shard that does not answer must not look like
-        "no related incident"."""
-        body = {"size": max(1, int(limit)), "track_total_hits": False,
-                "_source": ["incident_id", "tenant_id", "entity_type", "entity_value", "first_seen", "last_seen",
-                            "tactics", "severity", "member_count", "member_alert_ids", "truncated"],
-                "query": {"bool": {"filter": [{"term": {"tenant_id": tenant_id}},
-                                              {"terms": {"member_alert_ids": list(alert_ids)}}],
-                                   "must_not": [{"terms": {"incident_id": list(exclude)}}]}},
-                "sort": [{"last_seen": {"order": "desc", "unmapped_type": "long"}},
-                         {"incident_id": {"order": "asc", "unmapped_type": "keyword"}}]}
+    def _related_search(self, family: str, body: dict) -> list[dict]:
+        """The documents of one search for ``related_incidents.py``. Partial results are
+        refused: a shard that does not answer must not look like "no related incident"."""
         try:
-            result = self._request("POST", "/incidents-*/_search?allow_partial_search_results=false", body)
+            result = self._request("POST", f"/{family}-*/_search?allow_partial_search_results=false",
+                                   {"track_total_hits": False, **body})
         except urllib.error.HTTPError as exc:
             if _read_error_is_index_missing(exc):
                 return []
             _log_rw_warn("opensearch search related incidents failed (HTTP %s): %s", exc.code, exc.reason)
             raise
         return [h["_source"] for h in result.get("hits", {}).get("hits", []) if isinstance(h.get("_source"), dict)]
+
+    def find_member_records(self, tenant_id: str, *, incident_ids=None, alert_ids=None, exclude=(),
+                            limit: int) -> list[tuple[str, str]]:
+        by = {"incident_id": list(incident_ids)} if incident_ids is not None else {"alert_id": list(alert_ids)}
+        docs = self._related_search("incident-members", {
+            "size": max(1, int(limit)), "_source": ["incident_id", "alert_id"],
+            "query": {"bool": {"filter": [{"term": {"tenant_id": tenant_id}}, {"terms": by}],
+                               "must_not": [{"terms": {"incident_id": list(exclude)}}]}},
+            "sort": [{"alert_time": {"order": "desc", "unmapped_type": "date"}}]})
+        return [(d["incident_id"], d["alert_id"]) for d in docs
+                if isinstance(d.get("incident_id"), str) and isinstance(d.get("alert_id"), str)]
+
+    def has_unrecorded_incident(self, tenant_id: str, first_ms: int, last_ms: int, *, exclude: list[str]) -> bool:
+        return bool(self._related_search("incidents", {
+            "size": 1, "terminate_after": 1, "_source": ["incident_id"],
+            "query": {"bool": {
+                "filter": [{"term": {"tenant_id": tenant_id}}, {"range": {"first_seen": {"lte": last_ms}}},
+                           {"range": {"last_seen": {"gte": first_ms}}},
+                           {"bool": {"should": [{"term": {"members_left": True}}, {"term": {"truncated": True}}],
+                                     "minimum_should_match": 1}}],
+                "must_not": [{"terms": {"incident_id": list(exclude)}}, {"term": {"members_recorded": True}}]}}}))
+
+    def find_incidents_by_alerts(self, tenant_id: str, alert_ids: list[str], *, incident_ids=(),
+                                 exclude: list[str], limit: int) -> list[dict]:
+        """One search over ``incidents-*`` on mapped keyword fields."""
+        body = {"size": max(1, int(limit)),
+                "_source": ["incident_id", "tenant_id", "entity_type", "entity_value", "first_seen", "last_seen",
+                            "tactics", "severity", "member_count", "member_alert_ids", "truncated", "members_left",
+                            "members_recorded"],
+                "query": {"bool": {"filter": [{"term": {"tenant_id": tenant_id}},
+                                              {"bool": {"should": [
+                                                  {"terms": {"member_alert_ids": list(alert_ids)}},
+                                                  {"terms": {"incident_id": list(incident_ids)}}],
+                                                  "minimum_should_match": 1}}],
+                                   "must_not": [{"terms": {"incident_id": list(exclude)}}]}},
+                "sort": [{"last_seen": {"order": "desc", "unmapped_type": "long"}},
+                         {"incident_id": {"order": "asc", "unmapped_type": "keyword"}}]}
+        return self._related_search("incidents", body)
 
     # -- v0.4 Track R: cross-index lookup by report_id -----------------------
     def find_report(self, alert_id: str) -> dict | None:

@@ -123,11 +123,26 @@ class StorageAdapter(abc.ABC):
         lookup ``list_incidents`` doesn't provide.
         """
 
-    def find_incidents_by_alerts(self, tenant_id: str, alert_ids: list[str], *,
+    def find_member_records(self, tenant_id: str, *, incident_ids: list[str] | None = None,
+                            alert_ids: list[str] | None = None, exclude: list[str] = (),  # type: ignore[assignment]
+                            limit: int) -> list[tuple[str, str]]:
+        """``(incident_id, alert_id)`` of the ``incident.members`` records of exactly
+        ``tenant_id``, newest alert first: those of ``incident_ids``, or those that
+        name one of ``alert_ids``, without the incidents in ``exclude``. Read by
+        ``related_incidents.py``; the same rules as :meth:`find_incidents_by_alerts`."""
+        raise NotImplementedError
+
+    def has_unrecorded_incident(self, tenant_id: str, first_ms: int, last_ms: int, *, exclude: list[str]) -> bool:
+        """Whether an incident of ``tenant_id`` whose time overlaps the given one lost
+        alerts without a certain record: ``members_left`` without ``members_recorded``,
+        or ``truncated`` from a WS-8 before these fields."""
+        raise NotImplementedError
+
+    def find_incidents_by_alerts(self, tenant_id: str, alert_ids: list[str], *, incident_ids: list[str] = (),  # type: ignore[assignment]
                                  exclude: list[str], limit: int) -> list[dict]:
         """Newest-first incident documents of exactly ``tenant_id`` that hold at
-        least one of ``alert_ids`` in ``member_alert_ids``, without the incident
-        ids in ``exclude``. Read by ``related_incidents.py``. The tenant is part
+        least one of ``alert_ids`` in ``member_alert_ids`` or are one of
+        ``incident_ids``, without the incident ids in ``exclude``. Read by ``related_incidents.py``. The tenant is part
         of the query, never a filter on the result: with it on the result,
         another tenant's incidents would use up ``limit``. Not abstract, so an
         older adapter still loads; the route then answers 501."""

@@ -39,6 +39,16 @@
 # WP-6.2: that validation now lives in ws3 /dashboard/* (triage_api.py,
 # _GTE_RE): same rule, so the nginx `map` that used to do it is gone.
 
+# Paths that carry an id go to ws3 as the client sent them. A `rewrite` works on the
+# decoded path, so an id with an encoded slash (user "CORP/bob" -> %2F) came out as two
+# path parts and ws3 answered 404. A path that only matches after nginx cleaned it up
+# ("/x/../api/...") gets the default, which ws3 does not know.
+map $request_uri $ws3_id_path {
+    default                                          /unrouted;
+    "~^/api/triage(?<id_path>/.*)$"                  $id_path;
+    "~^/api(?<id_path>/(incidents|entities)/.*)$"    $id_path;
+}
+
 # WP-6.1 follow-up: key presented to ws6 on /api/inventory/. A caller-supplied
 # X-Api-Key wins (machine clients); otherwise the server-side inventory key
 # (WS6_INVENTORY_KEY, "" in the zero-config demo -> header omitted). Session
@@ -240,8 +250,7 @@ server {
         # /api/config.js and nginx compared it itself.)
         resolver 127.0.0.11 ipv6=off valid=30s;
         set $ws3_triage "http://ws3-indexer:${WS3_TRIAGE_PORT}";
-        rewrite ^/api/triage/(.*)$ /$1 break;
-        proxy_pass $ws3_triage;
+        proxy_pass $ws3_triage$ws3_id_path;
         proxy_set_header Host $host;
         proxy_set_header Content-Type $content_type;
         # Forward the caller-PRESENTED key (never inject one).
@@ -310,8 +319,7 @@ server {
     location /api/incidents/ {
         resolver 127.0.0.11 ipv6=off valid=30s;
         set $ws3_incidents_sub "http://ws3-indexer:${WS3_TRIAGE_PORT}";
-        rewrite ^/api/incidents/(.*)$ /incidents/$1 break;
-        proxy_pass $ws3_incidents_sub;
+        proxy_pass $ws3_incidents_sub$ws3_id_path;
         proxy_set_header Host $host;
         proxy_set_header X-Api-Key $http_x_api_key;
         proxy_set_header X-Forwarded-For $remote_addr;
@@ -327,8 +335,7 @@ server {
     location /api/entities/ {
         resolver 127.0.0.11 ipv6=off valid=30s;
         set $ws3_entities "http://ws3-indexer:${WS3_TRIAGE_PORT}";
-        rewrite ^/api/entities/(.*)$ /entities/$1 break;
-        proxy_pass $ws3_entities;
+        proxy_pass $ws3_entities$ws3_id_path;
         proxy_set_header Host $host;
         proxy_set_header X-Api-Key $http_x_api_key;
         proxy_set_header X-Forwarded-For $remote_addr;
