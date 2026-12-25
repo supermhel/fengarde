@@ -600,6 +600,7 @@ claims:
     - path: Makefile
     - path: docs/reports/live-checks-2026-12-08.md
     - path: docs/reports/live-checks-2026-12-11.md
+    - path: docs/reports/demo-start-pc-2026-12-25.md
   note: >-
     Measured 2026-12-02 on main 44254c39 (live-verification-2026-12-02.md section 1),
     fresh volumes, images already built (build 101 s with a warm cache): 78.4 s and
@@ -618,6 +619,7 @@ claims:
     separately). On Windows `make` does not exist, so both commands fail as typed.
     Re-measured 2026-12-08 on main e2f87ad3 (docs/reports/live-checks-2026-12-08.md section 1), busy host (about 1.1 GB of 15.3 GB RAM free, other test tiers running), fresh volumes, images built: run 1 aborted (`up` exit 1, "dependency failed to start": OpenSearch took 172 s to start, its healthcheck allowed about 100 s, ws3 never started, no alert); runs 2 and 3 reached the first alert in 188 s and 180 s, OpenSearch starting being most of it. The same PR gives the demo profile's OpenSearch healthcheck start_period 180s so a slow boot no longer aborts `up` (tools/test_check_open_surfaces.py); it does not make the demo faster. Still over a minute on the idle host of 2026-12-02 (78 s, 85 s) and on this busy one, so FAIL stands.
     Re-measured 2026-12-11 on main 5004f333 (docs/reports/live-checks-2026-12-11.md section 4), quiet host (no test gate running, 2.5-6.0 GB RAM free), start_period 180s in place, fresh volumes, images built beforehand (16-20 s, not timed): first alert 50.9 s, 44.6 s and 54.2 s after `compose up`, `up` exit 0 every time, OpenSearch healthy at 38.6-46.5 s. FAIL stays by the owner's decision until the console itself, a cold build and a fresh clone are measured; the alert was read from OpenSearch.
+    The console was timed on 2026-12-25 on the owner's Windows laptop (docs/reports/demo-start-pc-2026-12-25.md, commit d5206c32, images built beforehand, no clone or build): preflight plus `up -d` to the alarm row in a freshly opened console 60.5, 48.3, 42.1, 44.1 and 47.5 s on the quiet PC, and 453.7 s in one trial on the busy PC (263.3 s of it preflight).
   recorded:
     date: "2026-12-11"
     cmd: "docker compose -p <project> build, then docker compose -p <project> up -d with a once-a-second poller for the first alert in alerts-* (3 runs, fresh volumes)"
@@ -2599,11 +2601,11 @@ claims:
 
 - id: prod-gate-entrypoints
   area: hardened-access
-  claim: "Under FENGARDE_PROFILE=prod the listed service entrypoints refuse to start without their credentials. The ws1 HTTP ingest is not part of that gate: without a token it refuses to start, except on a loopback address with the dev switch FENGARDE_INGEST_DEV_LOOPBACK set, which prod does not close. ws7 has no gate."
+  claim: "Under FENGARDE_PROFILE=prod the listed service entrypoints refuse to start without their credentials, and ws1 also while the dev switch FENGARDE_INGEST_DEV_LOOPBACK is set, to any value. Without any token ws1 starts, but its HTTP ingest listener does not. ws7 has no gate."
   source: docs/guides/secure-defaults.md
   anchor: "Service | Gate | Why"
-  table_rows: 6
-  quote: "| ws1, ws2, ws4, ws5, ws8, ws9 `main` | Redis-bus password only |"
+  table_rows: 7
+  quote: "| ws1 `main` | Redis-bus password, and `FENGARDE_INGEST_DEV_LOOPBACK` not set |"
   status: PASS
   runs_in: gate
   evidence:
@@ -2616,8 +2618,8 @@ claims:
     - path: services/ws10-sealer/test_poison_restart.py
       cmd: python services/ws10-sealer/test_poison_restart.py
     - path: docs/reports/claim-tables-2026-12-24.md
-  note: "test_prodcheck.py starts each entrypoint under prod and expects the refusal; for the ws1 HTTP ingest it starts ws1 without a token: with nothing set, and with the switch on all interfaces, the listener refuses; with the switch on loopback, at 1 and at 0, it accepts an event with status 200 (report section 5). The shipped compose files do not pass the switch. The ws10 key-file and OpenSearch checks are tested as functions, its Redis password as a start. Until 2026-12-24 the page and this row said the HTTP ingest refuses without a token in every profile, which was not true; ws10 was missing from the table. Path to the stronger claim: the prod gate refuses the dev switch (a task of its own)."
-  exit: "One of the tests fails or a listed entrypoint loses its gate -> FAIL. The prod gate refuses the dev switch -> the exception leaves the table, this claim and the test."
+  note: "test_prodcheck.py starts each entrypoint under prod and expects the refusal; it starts ws1 with the dev switch at six values, with another spelling of prod and with a token next to it, and each start exits 1 before a listener opens; without the switch and without a token ws1 runs and the ingest does not listen. The shipped compose files do not pass the switch. The ws10 key-file and OpenSearch checks are tested as functions, its Redis password as a start. Until 2026-12-24 the page and this row said the HTTP ingest refuses without a token in every profile, which was not true under the switch (report section 5); prod refuses the switch since 2026-12-25 (pull request 413). ws10 was missing from the table."
+  exit: "One of the tests fails or a listed entrypoint loses its gate -> FAIL."
 
 - id: ingest-http-status-codes
   area: parsers

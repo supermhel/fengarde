@@ -27,6 +27,9 @@ Free prose. Wrap lines at 120 characters; tables, code blocks and lines with a U
 unknown area or claim id, a `supersedes` that names no entry (or itself, or an entry already superseded, or a loop),
 an empty body, or an unwrapped line.
 
+The same command stops a pull request that makes `SSOT.md` too big: 30 KB for the file, 600 characters per line, 800 per
+table row. The way out is an entry here, with a link to it from the row.
+
 ## Append-only
 
 Never edit or delete an entry once it is on `main`. A correction is a new entry with `supersedes:` naming the old

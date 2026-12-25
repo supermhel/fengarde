@@ -18,14 +18,15 @@ import stat
 import subprocess
 import sys
 import tempfile
-import threading
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services"))
 sys.path.insert(0, str(ROOT / "services" / "ws3-indexer"))
+sys.path.append(str(ROOT / "services" / "ws1-collectors"))  # testkit_daemon
 
 import shared.prodcheck as pc  # noqa: E402
 
@@ -433,22 +434,26 @@ def test_secret_strength_minimums():
         check(any("does not match" in p for p in pc.prod_problems()), "percent-decoded comparison, mismatch caught")
 
 
-def _run_entry(argv, cwd, extra_env, timeout=60):
+def _clean_env(extra_env):
     e = dict(os.environ)
     for k in list(e):
         if k.startswith(("FENGARDE_", "REDIS_", "INVENTORY_")) or k == "BUS_BACKEND":
             e.pop(k)
     e.update(extra_env)
-    return subprocess.run([sys.executable] + argv, cwd=str(cwd), env=e,
+    return e
+
+
+def _run_entry(argv, cwd, extra_env, timeout=60):
+    return subprocess.run([sys.executable] + argv, cwd=str(cwd), env=_clean_env(extra_env),
                           capture_output=True, text=True, timeout=timeout)
 
 
 def test_every_entrypoint_refuses_in_prod():
     """Each service entrypoint that the prod gate is wired into must exit 1
     with the numbered list under prod + missing config (review finding 2).
-    Audit of the rest: ws7 is nginx (no python entrypoint), ws1's HTTP ingest
-    is not part of the gate (next test), and every bus service gets the
-    Redis-password obligation."""
+    Audit of the rest: ws7 is nginx (no python entrypoint), ws1's developer
+    switch for the HTTP ingest has its own tests below, and every bus service
+    gets the Redis-password obligation."""
     svc = ROOT / "services"
     redis_prod = {"FENGARDE_PROFILE": "prod", "BUS_BACKEND": "Redis"}
     for name in ("ws1-collectors", "ws2-normalization", "ws4-detection",
@@ -484,51 +489,107 @@ def test_every_entrypoint_refuses_in_prod():
     check(r.returncode == 0 and "ok" in r.stdout, f"ws6 with a key must pass: {r.stderr[-300:]!r}")
 
 
-def _ws1_http_under_prod(**extra) -> tuple[str, int]:
-    """Start ws1 under prod without FENGARDE_INGEST_TOKEN and say what became of its HTTP listener:
-    ("refused", 0) or ("listening", the status of one POST that carries no token)."""
-    e = {k: v for k, v in os.environ.items() if not k.startswith(("FENGARDE_", "REDIS_", "INGEST_", "SYSLOG_"))}
-    e |= {"FENGARDE_PROFILE": "prod", "BUS_BACKEND": "memory", "WS1_SEED_MOCK": "0", "PORT": "0", "INGEST_HTTP_PORT": "0",
-          "SYSLOG_UDP_PORT": "0", "SYSLOG_TCP_PORT": "0", **extra}
+INGEST_DEV_SWITCH = "FENGARDE_INGEST_DEV_LOOPBACK"
+INGEST_TOKEN = "prodcheck-test-ingest-token-0123456789"
+
+
+def _ws1_daemon(extra_env, on_up=None):
+    """Real ws1 main.py on the memory bus, every port picked by the OS. Returns (exit code or None if it was still
+    running, its output); ``on_up(ingest_port)`` runs once it serves (None: the HTTP ingest does not listen)."""
+    from testkit_daemon import LogTail, stop  # noqa: PLC0415
     ws1 = ROOT / "services" / "ws1-collectors"
-    p = subprocess.Popen([sys.executable, "-u", str(ws1 / "main.py")], cwd=str(ws1), env=e, text=True,
-                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    stop = threading.Timer(60, p.kill)  # a start that says neither ends the read below
-    stop.start()
-    assert p.stdout is not None
+    e = {k: v for k, v in _clean_env({}).items() if not k.startswith(("INGEST_", "SYSLOG_"))}
+    e.update({"BUS_BACKEND": "memory", "WS1_SEED_MOCK": "0", "PYTHONUNBUFFERED": "1", "FENGARDE_LOG_LEVEL": "info",
+              "PORT": "0", "SYSLOG_UDP_HOST": "127.0.0.1", "SYSLOG_UDP_PORT": "0", "SYSLOG_TCP_HOST": "127.0.0.1",
+              "SYSLOG_TCP_PORT": "0", "INGEST_HTTP_HOST": "127.0.0.1", "INGEST_HTTP_PORT": "0", **extra_env})
+    proc = subprocess.Popen([sys.executable, str(ws1 / "main.py")], cwd=str(ws1), env=e, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+    tail = LogTail(proc)
+    code = None
     try:
-        for line in p.stdout:
-            if "HTTP/JSON ingest not started" in line and "FENGARDE_INGEST_TOKEN is required" in line:
-                return "refused", 0
-            if '"http json ingest listening"' in line:
-                url = f"http://127.0.0.1:{json.loads(line)['port']}/v1/ingest?source_type=windows_eventlog"
-                try:
-                    with urllib.request.urlopen(urllib.request.Request(url, data=b'{"EventID": 4625}'), timeout=30) as r:
-                        return "listening", r.status
-                except urllib.error.HTTPError as err:
-                    return "listening", err.code
-        return f"exited {p.wait()}", 0
+        # "serving" is logged after the listeners, so the ingest line is there by then or never comes.
+        if tail.port("serving", "health_port") is None:
+            code = proc.wait(timeout=20)
+        elif on_up is not None:
+            on_up(tail.port("http json ingest listening", timeout=0))
     finally:
-        stop.cancel()
-        p.kill()
-        p.wait()
-        p.stdout.close()
+        out = stop(proc, tail)
+    return code, out
 
 
-def test_ws1_http_ingest_is_outside_the_gate():
-    """What docs/guides/secure-defaults.md says about "ws1 HTTP ingest" (register row prod-gate-entrypoints): without a
-    token it does not start, but the dev switch still opens it on a loopback address, under prod too. When the gate
-    refuses that switch one day, this test, the page and the row change together."""
-    got = _ws1_http_under_prod()
-    check(got == ("refused", 0), f"ws1 HTTP ingest under prod without a token: {got}")
-    got = _ws1_http_under_prod(FENGARDE_INGEST_DEV_LOOPBACK="1", INGEST_HTTP_HOST="0.0.0.0")
-    check(got == ("refused", 0), f"ws1 HTTP ingest under prod, dev switch on all interfaces: {got}")
-    for value in ("1", "0"):  # any value sets it
-        got = _ws1_http_under_prod(FENGARDE_INGEST_DEV_LOOPBACK=value)
-        check(got == ("listening", 200), f"ws1 HTTP ingest under prod, dev switch {value!r} on loopback: {got}")
-    page = (ROOT / "docs" / "guides" / "secure-defaults.md").read_text(encoding="utf-8")
-    cell = next((ln for ln in page.splitlines() if ln.startswith("| ws1 HTTP ingest |")), "")
-    check("FENGARDE_INGEST_DEV_LOOPBACK" in cell, f"secure-defaults.md does not name the dev switch: {cell!r}")
+def _ingest_post(port, token=None):
+    """HTTP status of one syslog line posted from this machine, with or without a token."""
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/v1/ingest?source_type=linux_ssh", method="POST",
+        data=json.dumps("<38>Dec 24 10:00:00 host sshd[1]: Failed password for root from 203.0.113.9 port 4000 "
+                        "ssh2").encode())
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=20) as resp:
+            return resp.status
+    except urllib.error.HTTPError as exc:
+        return exc.code
+
+
+def test_ws1_prod_refuses_ingest_dev_switch():
+    """The switch lets this machine post events without a token, so prod refuses every value of it. ws1 reads any
+    non-empty value as ON, "0" and "false" included, so those and misspelled ones are refused too."""
+    cases = [("prod", v, {}) for v in ("1", "true", "0", "false", "ture", " ")]
+    cases += [(" Prod ", "1", {}), ("prod", "1", {"FENGARDE_INGEST_TOKEN": INGEST_TOKEN})]
+
+    def one(case):
+        profile, value, more = case
+        posted = []
+        code, out = _ws1_daemon({"FENGARDE_PROFILE": profile, INGEST_DEV_SWITCH: value, **more},
+                                lambda port: posted.append(port and _ingest_post(port)))
+        what = f"profile {profile!r}, switch {value!r}, token {'set' if more else 'unset'}"
+        check(code == 1, f"{what}: ws1 must exit 1, got {code}; a post without a token answered {posted}")
+        check("listening" not in out, f"{what}: no listener may open before the refusal")
+        want = ("secure surface is incomplete", INGEST_DEV_SWITCH, "FENGARDE_INGEST_TOKEN",
+                "FENGARDE_INGEST_SENDER_TOKENS_FILE")
+        check(all(w in out for w in want), f"{what}: the refusal must name the switch and what to set: {out[-400:]!r}")
+        check("ture" not in out and INGEST_TOKEN not in out, f"{what}: no value may be echoed")
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(one, cases))
+    # one list with the other obligations, not a refusal of its own
+    r = _run_entry([str(ROOT / "services" / "ws1-collectors" / "main.py")], ROOT / "services" / "ws1-collectors",
+                   {"FENGARDE_PROFILE": "prod", "BUS_BACKEND": "redis", INGEST_DEV_SWITCH: "1"})
+    check(r.returncode == 1 and "REDIS_PASSWORD" in r.stderr and INGEST_DEV_SWITCH in r.stderr,
+          f"the switch must stand in the same list as the Redis password: {r.stderr[-400:]!r}")
+
+
+def test_ws1_ingest_without_the_refusal():
+    """The other side: prod without the switch starts, and outside prod the switch works as before."""
+    seen = {}
+
+    def up(name, token=None):
+        def on_up(port):
+            seen[name] = None if port is None else (_ingest_post(port), token and _ingest_post(port, token))
+        return on_up
+
+    prod = {"FENGARDE_PROFILE": "prod"}
+    token = {"FENGARDE_INGEST_TOKEN": INGEST_TOKEN}
+    runs = [("prod, token", {**prod, **token}, INGEST_TOKEN, (401, 200)),
+            ("prod, token, empty switch", {**prod, **token, INGEST_DEV_SWITCH: ""}, INGEST_TOKEN, (401, 200)),
+            ("prod, neither", prod, None, None), ("no profile, neither", {}, None, None)]
+    runs += [(f"profile {p!r}, switch", {"FENGARDE_PROFILE": p, INGEST_DEV_SWITCH: "1"}, None, (200, None))
+             for p in ("", "dev", "demo")]
+
+    def one(run):
+        name, extra, tok, want = run
+        code, out = _ws1_daemon(extra, up(name, tok))
+        check(code is None and name in seen, f"{name}: ws1 must start, got exit {code}: {out[-400:]!r}")
+        if want is None:  # no token: the log says what is missing, and names the switch only where it is allowed
+            check("FENGARDE_INGEST_TOKEN is required" in out, f"{name}: the log must name the token: {out[-400:]!r}")
+            check((INGEST_DEV_SWITCH in out) == ("FENGARDE_PROFILE" not in extra),
+                  f"{name}: the hint at the switch belongs to a run outside prod only: {out[-400:]!r}")
+        check(seen.get(name, "not up") == want,
+              f"{name}: (post without a token, with it) must be {want}, got {seen.get(name, 'not up')}")
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(one, runs))
 
 
 def test_authz_integration_demo_unchanged():
@@ -575,7 +636,8 @@ def main() -> int:
              test_default_credentials_refused, test_all_obligations_satisfied,
              test_exit_with_one_list, test_bus_backend_case_insensitive,
              test_first_boot_file_generation, test_first_boot_file_refused_on_windows,
-             test_bootstrap_first_admin, test_every_entrypoint_refuses_in_prod, test_ws1_http_ingest_is_outside_the_gate,
+             test_bootstrap_first_admin, test_every_entrypoint_refuses_in_prod,
+             test_ws1_prod_refuses_ingest_dev_switch, test_ws1_ingest_without_the_refusal,
              test_authz_integration_demo_unchanged,
              test_users_ensure_first_boot_password_param,
              test_bootstrap_failure_is_fatal_and_on_main_thread,
