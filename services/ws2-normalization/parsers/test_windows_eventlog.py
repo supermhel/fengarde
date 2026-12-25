@@ -272,6 +272,17 @@ class TestWindowsLogonKeys(unittest.TestCase):
         # scope is the host that LOGGED the event, never the logon target
         self.assertEqual(ev48["siem"]["key_scope"]["host"], "wks-jdoe")
 
+    def test_dash_placeholder_is_no_value(self):
+        # Shape of boot-time records Winlogbeat 8.19.3 read on a runner: "-" is Windows's "no value".
+        ev = self._ev(dict(REC_4624, TargetUserName="SYSTEM", IpAddress="-", WorkstationName="-"))
+        self.assertNotIn("src_endpoint", ev)
+        ev = self._ev(dict(REC_4688, SubjectUserName="-", SubjectDomainName="-", TargetUserName="-",
+                           TargetDomainName="-"))
+        self.assertNotIn("user", ev.get("actor", {}))
+        self.assertIn("(by ?)", ev["message"])
+        ev = self._ev(dict(REC_4624, TargetUserName="-", SubjectUserName="jdoe"))
+        self.assertEqual(ev["actor"]["user"]["name"], "jdoe")
+
     def test_4688_sets_no_process_uid_and_no_session(self):
         ev = self._ev(dict(REC_4688, SubjectLogonId="0xCE96D", NewProcessId="0x4d2",
                            ProcessId="0x10", Computer="wks-jdoe"))

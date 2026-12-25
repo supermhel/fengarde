@@ -1,0 +1,77 @@
+{
+  "@timestamp": "2026-12-25T05:35:00.501Z",
+  "@metadata": {
+    "beat": "winlogbeat",
+    "type": "_doc",
+    "version": "8.19.3"
+  },
+  "log": {
+    "level": "information"
+  },
+  "message": "An account failed to log on.\n\nSubject:\n\tSecurity ID:\t\tS-1-0-0\n\tAccount Name:\t\t-\n\tAccount Domain:\t\t-\n\tLogon ID:\t\t0x0\n\nLogon Type:\t\t\t3\n\nAccount For Which Logon Failed:\n\tSecurity ID:\t\tS-1-0-0\n\tAccount Name:\t\tfgtest\n\tAccount Domain:\t\tWIN-RUNNER01\n\nFailure Information:\n\tFailure Reason:\t\tUnknown user name or bad password.\n\tStatus:\t\t\t0xC000006D\n\tSub Status:\t\t0xC000006A\n\nProcess Information:\n\tCaller Process ID:\t0x0\n\tCaller Process Name:\t-\n\nNetwork Information:\n\tWorkstation Name:\tWIN-RUNNER01\n\tSource Network Address:\t127.0.0.1\n\tSource Port:\t\t60462\n\nDetailed Authentication Information:\n\tLogon Process:\t\tNtLmSsp \n\tAuthentication Package:\tNTLM\n\tTransited Services:\t-\n\tPackage Name (NTLM only):\t-\n\tKey Length:\t\t0",
+  "host": {
+    "name": "WIN-RUNNER01"
+  },
+  "winlog": {
+    "computer_name": "WIN-RUNNER01",
+    "event_id": "4625",
+    "process": {
+      "pid": 960,
+      "thread": {
+        "id": 612
+      }
+    },
+    "opcode": "Info",
+    "provider_guid": "{54849625-5478-4994-a5ba-3e3b0328c30d}",
+    "api": "wineventlog",
+    "event_data": {
+      "FailureReason": "%%2313",
+      "WorkstationName": "WIN-RUNNER01",
+      "TargetUserName": "fgtest",
+      "LmPackageName": "-",
+      "KeyLength": "0",
+      "SubjectUserName": "-",
+      "SubStatus": "0xc000006a",
+      "LogonProcessName": "NtLmSsp ",
+      "SubjectDomainName": "-",
+      "LogonType": "3",
+      "AuthenticationPackageName": "NTLM",
+      "IpAddress": "127.0.0.1",
+      "TargetUserSid": "S-1-0-0",
+      "ProcessId": "0x0",
+      "SubjectUserSid": "S-1-0-0",
+      "ProcessName": "-",
+      "SubjectLogonId": "0x0",
+      "TargetDomainName": "WIN-RUNNER01",
+      "Status": "0xc000006d",
+      "TransmittedServices": "-",
+      "IpPort": "60462"
+    },
+    "keywords": [
+      "Audit Failure"
+    ],
+    "activity_id": "{00000000-0000-0000-0000-000000000000}",
+    "channel": "Security",
+    "provider_name": "Microsoft-Windows-Security-Auditing",
+    "task": "Process Creation",
+    "record_id": 592965
+  },
+  "event": {
+    "outcome": "failure",
+    "action": "Process Creation",
+    "created": "2026-12-25T05:35:32.936Z",
+    "code": "4625",
+    "kind": "event",
+    "provider": "Microsoft-Windows-Security-Auditing"
+  },
+  "ecs": {
+    "version": "8.0.0"
+  },
+  "agent": {
+    "type": "winlogbeat",
+    "version": "8.19.3",
+    "ephemeral_id": "00000000-0000-0000-0000-000000000000",
+    "id": "00000000-0000-0000-0000-000000000000",
+    "name": "WIN-RUNNER01"
+  }
+}

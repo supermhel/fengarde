@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -57,6 +58,12 @@ CASES = [
     ("windows-4688.winlogbeat.json", "windows.md", "windows_eventlog", "winlogbeat", "windows_eventlog", 1002, winlogbeat.FIXTURE),
     ("windows-4624.winlogbeat.json", "windows.md", "windows_eventlog",
      "winlogbeat", "windows_eventlog", 3002, winlogbeat.SECURITY_LOGON_FIXTURE),
+    *[(f"windows-{eid}.{shipper}-capture.json", "windows.md", "windows_eventlog", label, parser, cls, None)
+      for shipper, label in (("fluentbit", "fluentbit-winevtlog"), ("winlogbeat", "winlogbeat"))
+      for eid, parser, cls in (("4624", "windows_eventlog", 3002), ("4625", "active_directory", 3002),
+                               ("4688", "windows_eventlog", 1002))],
+    ("windows-7045.fluentbit-capture.json", "windows.md", "windows_eventlog",
+     "fluentbit-winevtlog", "windows_eventlog", 1002, None),
     ("linux-sshd.fluentbit-journald.json", "linux-auth.md", "generic_syslog",
      "fluentbit-journald", "linux_ssh", 3002, fluentbit_journald.FIXTURE),
     ("linux-sshd-session.journald.json", "linux-auth.md", "generic_syslog",
@@ -120,6 +127,13 @@ PROVENANCE = {
     "windows-sysmon.fluentbit.json": "hand-transcribed",
     "windows-sysmon-eventdata.fluentbit.json": "template-derived",
     "windows-application.fluentbit.json": "captured",
+    "windows-4624.fluentbit-capture.json": "captured",
+    "windows-4625.fluentbit-capture.json": "captured",
+    "windows-4688.fluentbit-capture.json": "captured",
+    "windows-7045.fluentbit-capture.json": "captured",
+    "windows-4624.winlogbeat-capture.json": "captured",
+    "windows-4625.winlogbeat-capture.json": "captured",
+    "windows-4688.winlogbeat-capture.json": "captured",
     "windows-security.fluentbit.json": "template-derived",
     "windows-4625.fluentbit.json": "template-derived",
     "windows-4688.winlogbeat.json": "template-derived",
@@ -456,6 +470,38 @@ def main() -> int:
                 hits = [r.evaluate(dict(ev4625, time=ev4625["time"] + i * 1000, siem={"ingest_id": f"{tag}-{i}"})) for i in range(10)]
                 fired.append(hits[-1] and not any(hits[:-1]))
             check(all(fired), f"4625 [{tag}]: burst of 10 must trip the per-IP and per-account rules exactly at threshold: {fired}")
+    # Records captured on a GitHub-hosted Windows runner (Fluent Bit 4.2.8 and Winlogbeat 8.19.3, the same events), scrubbed:
+    # both shippers must give the fields the fixtures assert, and the event time must be the record's own.
+    for shipper_, label in (("fluentbit", "fluentbit-winevtlog"), ("winlogbeat", "winlogbeat")):
+        for eid_ in ("4624", "4625", "4688"):
+            name = f"windows-{eid_}.{shipper_}-capture.json"
+            rec_ = load(name)
+            ev_, errs_ = normalize_one(adapt_record({"source_type": "windows_eventlog", "raw": rec_,
+                                                     "meta": {"received_at": 1673963483, "shipper": label}}))
+            if ev_ is None:
+                check(False, f"{name}: no event {errs_[:1]}")
+                continue
+            stamp = rec_["@timestamp"] if shipper_ == "winlogbeat" else rec_["TimeCreated"].replace(" +0000", "+00:00")
+            want_ms = int(datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp() * 1000)
+            check(ev_["time"] == want_ms, f"{name}: time {ev_['time']} != the record's {want_ms}")
+            user = ev_.get("actor", {}).get("user", {}).get("name")
+            if eid_ == "4688":
+                check(user == "sampleadmin" and ev_["type_uid"] == 100201 and "auditpol.exe" in ev_["message"],
+                      f"{name}: field mapping wrong: {ev_}")
+            else:
+                check(user == "fgtest" and ev_.get("src_endpoint") == {"ip": "127.0.0.1", "hostname": "WIN-RUNNER01"}
+                      and ev_.get("dst_endpoint") == {"hostname": "WIN-RUNNER01"}
+                      and ev_["type_uid"] == (300201 if eid_ == "4624" else 300204)
+                      and ev_["status"] == ("Success" if eid_ == "4624" else "Failure"), f"{name}: field mapping wrong: {ev_}")
+        if shipper_ == "winlogbeat":
+            check("time_created" not in load("windows-4624.winlogbeat-capture.json")["winlog"],
+                  "Winlogbeat capture: 8.19.3 printed no winlog.time_created")
+    svc_ev, _ = normalize_one(adapt_record({"source_type": "windows_eventlog",
+                                            "raw": load("windows-7045.fluentbit-capture.json"),
+                                            "meta": {"received_at": 1673963483, "shipper": "fluentbit-winevtlog"}}))
+    check(svc_ev is not None and svc_ev["message"].startswith("Service installed: fgsample -> C:\\Windows\\System32\\cmd.exe"),
+          f"captured System 7045: {svc_ev and svc_ev['message']!r}")
+
     # the windows_eventlog-owned logon/process/account mappings must be untouched by the re-route
     for eid_, cls_ in ((4624, 3002), (4688, 1002), (4720, 3003)):
         rec_ = dict(fraw, EventID=eid_)

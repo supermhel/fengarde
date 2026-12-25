@@ -190,6 +190,13 @@ def _powershell_info(text: str) -> dict:
             "suspicious": bool(strong) or len(weak) >= 2, "indicators": (strong + weak)[:8]}
 
 
+def _value(value) -> Optional[str]:
+    """A text field, without Windows's ``-`` placeholder for "no value". A real 4624 from Winlogbeat carries
+    ``WorkstationName: "-"`` and a boot-time 4688 ``SubjectUserName: "-"``; neither is a host or an account."""
+    text = safe_str(value)
+    return None if text is None or text.strip() in ("", "-") else text
+
+
 class WindowsEventLogParser(Parser):
     SOURCE_TYPE = "windows_eventlog"
     SECTOR = "common"
@@ -224,20 +231,20 @@ class WindowsEventLogParser(Parser):
         # Subject = the account performing the action; Target = affected account
         # (4624/4672 carry both; logon classes prefer Target identity).
         if event_id == 4648:
-            user = safe_str(rec.get("SubjectUserName"))
-            domain = safe_str(rec.get("SubjectDomainName"))
+            user = _value(rec.get("SubjectUserName"))
+            domain = _value(rec.get("SubjectDomainName"))
             user_sid = rec.get("SubjectUserSid")
         elif class_uid == _CLS_AUTH:
-            user = safe_str(rec.get("TargetUserName") or rec.get("SubjectUserName"))
-            domain = safe_str(rec.get("TargetDomainName") or rec.get("SubjectDomainName"))
+            user = _value(rec.get("TargetUserName")) or _value(rec.get("SubjectUserName"))
+            domain = _value(rec.get("TargetDomainName")) or _value(rec.get("SubjectDomainName"))
             user_sid = rec.get("TargetUserSid") or rec.get("SubjectUserSid")
         else:
-            user = safe_str(rec.get("SubjectUserName") or rec.get("TargetUserName"))
-            domain = safe_str(rec.get("SubjectDomainName") or rec.get("TargetDomainName"))
+            user = _value(rec.get("SubjectUserName")) or _value(rec.get("TargetUserName"))
+            domain = _value(rec.get("SubjectDomainName")) or _value(rec.get("TargetDomainName"))
             user_sid = rec.get("SubjectUserSid") or rec.get("TargetUserSid")
 
         ip = valid_ip(rec.get("IpAddress") or meta.get("ip"))
-        src_host = safe_str(rec.get("WorkstationName"))   # origin workstation (logon source)
+        src_host = _value(rec.get("WorkstationName"))     # origin workstation (logon source)
         target_host = safe_str(rec.get("Computer"))       # host the event occurred ON
         if event_id == 4648:
             # the server the explicit credentials were used against ('-' = none logged -> fall back to Computer)

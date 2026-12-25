@@ -23,7 +23,7 @@ jobs:
       FLUENT_BIT_URL: https://packages.fluentbit.io/windows/fluent-bit-4.2.8-win64.zip
       FLUENT_BIT_SHA256: 1bd0575c2ae6c1803b6288c5cd9efab1546aaa45933e1d5019f8401b409b8eec
       WINLOGBEAT_URL: https://artifacts.elastic.co/downloads/beats/winlogbeat/winlogbeat-oss-8.19.3-windows-x86_64.zip
-      WINLOGBEAT_SHA256: ''
+      WINLOGBEAT_SHA256: 2c11c62a9efc683f06b9cce482d456e6ab0b6005f19c110ce7e27f3a5d733668
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:

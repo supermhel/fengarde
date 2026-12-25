@@ -2673,7 +2673,10 @@ claims:
     - path: tools/test_shipping_recipes.py
       cmd: python tools/test_shipping_recipes.py
     - path: docs/guides/shipping/README.md
-  note: "All four adapters are tested field by field on fixtures. The Fluent Bit winevtlog shape rests on a captured record and the journald one on a journalctl capture; the Winlogbeat fixtures are built from Elastic's field reference and no real Winlogbeat output was ever read, and the Docker fixture is a documented example."
+    - path: docs/guides/shipping/samples/windows-4624.winlogbeat-capture.json
+    - path: docs/guides/shipping/samples/windows-4625.winlogbeat-capture.json
+    - path: docs/guides/shipping/samples/windows-4688.winlogbeat-capture.json
+  note: "All four adapters are tested field by field on fixtures. The Fluent Bit winevtlog shape rests on a captured record and the journald one on a journalctl capture; the Winlogbeat fixtures are built from Elastic's field reference; real Winlogbeat 8.19.3 records (4624, 4625, 4688), captured on a GitHub runner on 2026-12-25, are committed samples and map as the fixtures do, taking their time from @timestamp because they carry no winlog.time_created (7 was not captured), and the Docker fixture is a documented example."
   exit: "A captured, scrubbed record of a real Winlogbeat 7 or 8 and of a Fluent Bit Docker tail is committed as a sample and maps as the fixtures do."
 
 - id: shipping-recipes-parsers
@@ -2681,7 +2684,7 @@ claims:
   claim: "Each committed shipping sample reaches the parser its recipe names, through the real WS-2 path, and becomes a valid OCSF event; the unmapped Windows Application record becomes none, as the table says."
   source: docs/guides/shipping/README.md
   anchor: "Source / shipper | Recipe | Ingest path | Parser (source_type in the registry) | Sample checked | Sample provenance"
-  table_rows: 20
+  table_rows: 27
   quote: "Each recipe names the parser that handles the data"
   status: PASS
   runs_in: gate
@@ -2689,7 +2692,7 @@ claims:
     - path: tools/test_shipping_recipes.py
       cmd: python tools/test_shipping_recipes.py
     - path: docs/reports/claim-tables-2026-12-24.md
-  note: "The row is about the committed samples, and only three of the 20 are captures (row shipping-sample-provenance). Since 2026-12-24 the test compares this table's Parser cells too: the first name in each cell with the parser the sample reaches. Before, a wrong cell planted there stayed green."
+  note: "The row is about the committed samples, and only ten of the 27 are captures (row shipping-sample-provenance). Since 2026-12-24 the test compares this table's Parser cells too: the first name in each cell with the parser the sample reaches. Before, a wrong cell planted there stayed green."
   exit: "The test fails, or a sample is added without a case in it."
 
 - id: shipping-sample-provenance
@@ -2705,7 +2708,7 @@ claims:
     - path: tools/test_shipping_recipes.py
       cmd: python tools/test_shipping_recipes.py
     - path: docs/guides/shipping/README.md
-  note: "The test holds the recipe table, the class table and the link texts to one class list; since 2026-12-24 that includes this class table, row by row (an illustrative sample put into the captured row stayed green before). It cannot show that a sample called captured was captured; for the three captures that rests on the record in the same page (software, version, date)."
+  note: "The test holds the recipe table, the class table and the link texts to one class list; since 2026-12-24 that includes this class table, row by row (an illustrative sample put into the captured row stayed green before). It cannot show that a sample called captured was captured; for the ten captures that rests on the record in the same page (software, version, date) and, for the seven of 2026-12-25, on the workflow that made them."
   exit: "The test fails, or a sample called captured turns out not to be one."
 
 - id: shipping-outage-delivery
@@ -2804,24 +2807,29 @@ claims:
     - path: services/ws2-normalization/test_adapters.py
       cmd: python services/ws2-normalization/test_adapters.py
     - path: docs/guides/shipping/windows.md
-  note: "The gate shows the routing for template-derived Sysmon, Security and 4625 records and one captured Application record. The counts and the EventIDs called seen come from runs by hand on one lab host (2026-11-05 and 2026-11-13) whose records are not in the repository."
+    - path: docs/guides/shipping/verification/windows-runner-2026-12-25-aggregate.csv
+    - path: tools/windows_samples/receive.py
+    - path: .github/workflows/windows-samples.yml
+  note: "Sysmon is open: the gate shows its routing for a template and a hand transcription only, and no Sysmon capture is committed. Security, System and Application were captured on 2026-12-25 on a GitHub-hosted Windows Server 2025 runner with Fluent Bit 4.2.8 and the committed config (Application with a copy naming that channel): Security 4624, 4625, 4688 and System 7045 are committed samples that pass the test, and the aggregate (EventID, parser, count) is committed with the workflow and script that made it. That runner has no Sysmon channel and downloading Sysmon was not approved. The 2,638 of 2,640 count is from a lab host run by hand whose records are not in the repository."
   exit: "Scrubbed captures of the Security, Sysmon and System channels are committed as samples and pass the test, or an aggregate of a run (EventID, parser, count) is committed with the script that made it."
 
 - id: shipping-windows-dst
   area: parsers
-  claim: "With FENGARDE_WINEVTLOG_TZ set, Fluent Bit records from both sides of a real clock change are dated exactly; unset, those from before it are an hour late."
+  claim: "Fluent Bit records read after a clock change: with FENGARDE_WINEVTLOG_TZ set they are dated exactly, except the second pass of the repeated autumn hour, which is an hour early; unset, those from before the change are an hour late."
   source: docs/guides/shipping/windows.md
   anchor: "FENGARDE_WINEVTLOG_TZ | 50 records before the switch | 386 records after it"
   table_rows: 2
   quote: "| `Europe/Berlin` | exact | exact |"
-  status: INSUFFICIENT
+  status: PASS
   runs_in: gate
   evidence:
     - path: services/ws2-normalization/test_adapters.py
       cmd: python services/ws2-normalization/test_adapters.py
     - path: docs/status/log/2026-12-22-lab-dst-logonguid.md
-  note: "The gate checks one summer and one winter time in Europe/Berlin, with the setting and without it. The table's 436 records were measured by hand on one host on 2026-12-22 and are private, so the counts cannot be checked. The page lists what the run did not cover."
-  exit: "A scrubbed set of time stamps from both sides of a clock change (printed time, true UTC, EventRecordID) is committed and a gate test replays it."
+    - path: docs/guides/shipping/verification/windows-dst-2026-12-25.csv
+    - path: .github/workflows/windows-samples.yml
+  note: "The gate replays eight time stamps (printed time, true UTC, EventRecordID) that Fluent Bit 4.2.8 printed for four events on a GitHub-hosted runner in Europe/Berlin on 2026-12-25, with the clock set by hand to both sides of the switch of 2026-10-25 01:00Z and into the repeated hour, read live and again afterwards. Read live, all four were exact with the setting unset. Until that run the claim did not name the repeated hour; the guide already said it resolves to its first occurrence. A clock set by hand, not a switch the machine passed by itself; Application channel only. The table's 436 records were measured by hand on one host on 2026-12-22 and are private, so those counts cannot be checked."
+  exit: "The gate replay fails, or a record read after a clock change is dated differently from what the claim says."
 
 - id: perf-measured-capacity
   area: performance
