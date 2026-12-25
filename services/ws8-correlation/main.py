@@ -73,6 +73,11 @@ def make_handler(bus, correlator: Correlator):
         if trace:
             log.info("handled alert", alert_id=payload.get("alert_id"), replica=socket.gethostname())
         for incident in correlator.ingest_alert(payload):
+            publish(incident)
+
+    def publish(incident: "dict | None") -> None:
+        # Never leave a state on the bus behind a newer one of another replica (`superseded`).
+        while incident is not None and not correlator.superseded(incident["incident_id"]):
             bus.produce("incidents", key=incident["incident_id"], payload=incident)
             # WP-2-C / ADR-009: emit the incident's relationship graph on its
             # own topic so consumers (WS-9, WS-3) can actually see it. The
@@ -83,6 +88,9 @@ def make_handler(bus, correlator: Correlator):
             if graph is not None:
                 bus.produce("incident.graph",
                             key=incident["incident_id"], payload=graph)
+            if not correlator.superseded(incident["incident_id"]):
+                return
+            incident = correlator.rebuild(incident["incident_id"])
     return handle_alert
 
 

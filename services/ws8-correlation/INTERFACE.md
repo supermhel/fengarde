@@ -374,18 +374,25 @@ unchanged by this view.
     incident id. The last is certain when the id's time bucket starts later than (creation of the track - horizon + 10
     minutes): an earlier track ended at least a horizon before, and event times are accepted at most 5 minutes ahead of
     the clock (counted twice, for replicas whose clocks differ). Late events of an earlier bucket and tracks that begin
-    in a bucket's last 10 minutes therefore read false.
+    in a bucket's last 10 minutes therefore read false. The rule assumes that the clocks of the replicas differ by at
+    most 5 minutes.
+  - **The last message is the newest state**, also with several replicas (`Correlator.superseded`). Every alert raises a
+    counter on its track in the same atomic step. A replica reads it before it sends an incident and its graph: if
+    another replica has changed the track since, it sends nothing, because that replica sends after its change. It
+    reads it again after sending: if the track changed meanwhile, it builds the incident again and starts over. Cost
+    on Redis: two reads per incident message. The payload has no new field, and one replica sends what it always did.
   - Cost of an alert that pushes one out: one more bus message (155 bytes in the test) per track, and one more call to
     bind the id on a track without an incident. `ws8_members_left_total` counts records sent, repeats included.
   - Limits: the graph and the severity cover only the live members. A track whose whole state was lost (Redis
     data lost, or a restart with `BUS_BACKEND=memory`) and that starts again in the same time bucket gets the same id
-    and can read `members_recorded: true`. A record in the dead letters is
-    missing without a sign on the incident. With two replicas the older of two incident messages can land last, until
-    the next alert.
+    and can read `members_recorded: true`. An alert or a record in the dead letters is missing without a sign on the
+    incident. Several ws3 replicas can store two messages of one incident in the wrong order. When a late alert moves
+    `first_seen` to an earlier day, ws3 stores the incident in that day's index as well and the older document stays.
   - **An incident id can come twice.** After a horizon without an alert the track is gone; alerts with event times in
     the same bucket then begin a new track with the same id, and its incident replaces the older document in WS-3. Older
     than the records; `members_recorded` is false in that case. Open, see the proposal.
-  - Old replicas next to new ones drop alerts without a record (`docs/guides/upgrade.md`, "Incident member records").
+  - Old replicas next to new ones, or during a rollback, drop alerts without a record and do not raise the counter
+    (`docs/guides/upgrade.md`, "Incident member records").
   - Design and what comes next: `docs/design/proposals/2026-12-incident-members.md`.
 
 ## Environment

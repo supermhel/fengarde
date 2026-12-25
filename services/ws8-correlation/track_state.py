@@ -37,6 +37,7 @@ if added == 1 and redis.call('HLEN', KEYS[1]) == 1 then
     redis.call('HSET', KEYS[2], 'recorded', ARGV[6])
   end
 end
+redis.call('HINCRBY', KEYS[2], 'rev', 1)  -- every change of the track, see Correlator.superseded
 if (not fs) or tonumber(ARGV[4]) < tonumber(fs) then
   redis.call('HSET', KEYS[2], 'first_seen', ARGV[4])
 end
@@ -70,6 +71,9 @@ class MemoryTrackState:
         meta["first_seen"] = min(meta["first_seen"], entry["time"])
         if entry["tactic"]:
             meta["tactics"].add(entry["tactic"])
+
+    def revision(self, key: str) -> int:
+        return 0    # one process, one alert at a time: nobody can change a track in between
 
     def snapshot(self, key: str) -> tuple[dict, dict]:
         return dict(self.sides.get(key, {})), self.metas[key]
@@ -126,6 +130,10 @@ class RedisTrackState:
                     self._k("tac", key), self._k("cid", key), member, payload, entry["tactic"] or "",
                     int(entry["time"]), self.ttl_s, int(now_ms))
 
+    def revision(self, key: str) -> int:
+        """How often the track was changed; 0 when it is gone."""
+        return int(self.r.hget(self._k("meta", key), "rev") or 0)
+
     def snapshot(self, key: str) -> tuple[dict, dict]:
         pipe = self.r.pipeline()
         pipe.hgetall(self._k("side", key))
@@ -147,6 +155,7 @@ class RedisTrackState:
                 "tactics": set(tactics),
                 "truncated": raw_meta.get("truncated") == "1",
                 "left": raw_meta.get("left") == "1",
+                "rev": int(raw_meta.get("rev") or 0),
                 # Set by _RECORD_LUA when it creates the track. A track that an older ws8 began has no
                 # mark: members may have left it without a record.
                 "recorded_since": int(raw_meta["recorded"]) if raw_meta.get("recorded") else None}

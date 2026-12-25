@@ -74,8 +74,18 @@ That holds when the incident reads `members_recorded: true`, see below.
   whenever an earlier, expired track may have had the same `incident_id`: when the id's time bucket does not start
   later than one `CORRELATION_HORIZON_SECONDS`, less 10 minutes, before the track was created. So events that arrive
   late, from before the current bucket, give false, and so does a track that begins in the last 10 minutes of a bucket.
-  Missing on incidents of an older WS-8: read that as "not recorded". Not noticed: the loss of all of a track's state
-  (Redis data lost; every restart with `BUS_BACKEND=memory`).
+  This assumes that the clocks of the WS-8 replicas differ by at most 5 minutes. Missing on incidents of an older
+  WS-8: read that as "not recorded".
+- **`members_recorded: true` can still be wrong** when
+  - all of a track's state was lost (Redis data lost; every restart with `BUS_BACKEND=memory`);
+  - an older WS-8 ran beside a new one, or during a rollback;
+  - an alert or a record ended in the dead letters (`alerts`, `incidents` or `incident.members`);
+  - several WS-3 replicas read `incidents`: they can store two messages of one incident in the wrong order;
+  - a late alert moves `first_seen` to an earlier day: the incident is then stored in that day's index as well, and the
+    older document stays in the other one.
+- With several WS-8 replicas the last message about an incident carries the newest state of its track, on `incidents`
+  and on `incident.graph`. A replica whose state is out of date sends nothing or sends again
+  (`services/ws8-correlation/INTERFACE.md`), so not every alert has a message of its own.
 - **Limit: an `incident_id` can come twice.** A track expires after one horizon without an alert. If alerts with event
   times in the same bucket come later (a daily log upload, a device clock that stands still), the new track gets the
   same id and its incident replaces the older document, with the older list of members. `members_recorded` is then

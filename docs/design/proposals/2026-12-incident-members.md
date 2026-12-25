@@ -107,7 +107,7 @@ Differences from the recommendation above:
   - The rule: true only if the id's time bucket starts later than the creation of the track, less one horizon, plus 10
     minutes. An earlier track saw its last alert at least a horizon before, and no event time is accepted more than 5
     minutes ahead of the clock, so its bucket cannot start later. The 5 minutes count twice, for replicas whose clocks
-    differ.
+    differ. The rule assumes that they differ by at most 5 minutes.
   - The price: false for events that arrive after their bucket ended, and for tracks that begin in a bucket's last 10
     minutes, also when nothing was lost.
 - Not noticed: the loss of all of a track's state (Redis data lost, or a restart with the memory backend). Its alerts
@@ -125,7 +125,8 @@ Cost of an alert that pushes another one out, cap 200, memory backend, one track
 
 - On the Redis stand-in (cap 20) the round trips are 8 before and after with an incident, and 6 before, 7 after
   without one. The number of member entries read does not change. `test_member_records.py` holds the cost flat.
-- An alert that pushes nothing out costs what it did. An alert has up to three tracks, so up to three records.
+- Sending an incident takes two more reads on Redis (the counter of the track, before and after), none in memory.
+- An alert that pushes nothing out costs what it did otherwise. An alert has up to three tracks, so up to three records.
 - WS-3 stores one more small document per record. Run time was not compared: this PC was too busy.
 
 ## What stays impossible or open
@@ -134,9 +135,12 @@ Cost of an alert that pushes another one out, cap 200, memory backend, one track
 - Events are deleted earlier than alerts (90 days, banking 400), so an old incident can list alerts without events.
 - A record in the dead-letter queue, or deleted by someone who can write to OpenSearch, is missing without a sign,
   unless the `first_seen` or tactic check notices. Sealing the records would be a separate step.
-- With two replicas the older of two incident messages can land last: in the script two of three alerts were listed
-  until the next alert. Lost Redis state has a similar effect. Recording each alert on arrival too would close both,
-  for about one more record per alert and track.
+- With two ws8 replicas the older of two incident messages could land last: in the script two of three alerts were
+  listed until the next alert. Step 1 closes this in ws8 with a counter per track (`Correlator.superseded`); it is
+  tested with two and three replicas in many orders of their calls. Several ws3 replicas can still store two messages
+  in the wrong order. Lost Redis state has a similar effect.
+- When a late alert moves `first_seen` to an earlier day, ws3 stores the incident in that day's index as well. The
+  older document stays, and `find_incident` on OpenSearch prefers it (latest `first_seen`). Older than step 1.
 - The graph and the severity still cover only the live members.
 - **The second incident under one id replaces the first document**, with its list of members. That is older than step 1
   and not solved by it. It can be prevented: where the rule above says "not certain", put the creation time of the track

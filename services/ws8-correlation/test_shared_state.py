@@ -137,6 +137,7 @@ class FakeRedis:
                 self.hset(meta, "recorded", str(int(now)))
             else:
                 self.hdel(meta, "recorded")
+        self.hset(meta, "rev", str(int(self.hget(meta, "rev") or 0) + 1))
         if fs is None or int(t) < int(fs):
             self.hset(meta, "first_seen", str(int(t)))
         if tactic != "":

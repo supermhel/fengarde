@@ -906,6 +906,9 @@ class Correlator:
         # None: nobody keeps the records, and the incidents say so (`members_recorded`).
         self.on_leave: "Callable[[dict], None] | None" = None
         self.left_count = 0
+        # incident_id -> (what _evaluate needs to build it again, revision of the track it was built
+        # from), written and pruned with _last_incident. See `superseded`.
+        self._built_from: "dict[str, tuple[tuple[str, str, str, str, str | None], int]]" = {}
         self.promotions_count = 0
         self._update_calls = 0  # counts _update_track calls, for _sweep_dead_tracks' cadence
 
@@ -1311,6 +1314,7 @@ class Correlator:
                 incident["tenant_id"], incident["entity_type"], incident["entity_value"])
             if track_key in dead_keys_set:
                 del self._last_incident[incident_id]
+                self._built_from.pop(incident_id, None)
                 # WP-2-C: the incident.graph payload dies WITH its incident
                 # (same key set, written together in the same promotion
                 # branch, pruned together here) -- never an orphaned entry.
@@ -1427,6 +1431,12 @@ class Correlator:
         # (later) window answer unless it aged out or a peer evicted it, and a
         # peer's fresh entry is never pruned as stale.
         self.state.record(key, member, entry, now_ms)
+        return self._evaluate(key, tenant, entity_type, entity_value, entity_value_full, now_ms)
+
+    def _evaluate(self, key: str, tenant: str, entity_type: str, entity_value: str,
+                  entity_value_full: "str | None", now_ms: int) -> dict | None:
+        """The incident of a track as it is stored now, or None: takes a snapshot, lets members
+        leave (horizon, cap) and builds incident and graph from what is left."""
         side, meta = self.state.snapshot(key)
         # Ask only about the members in the snapshot (at most the cap plus what is in
         # flight), never for the whole window: the cost must not depend on its length.
@@ -1532,6 +1542,8 @@ class Correlator:
             incident["entity_value_full"] = entity_value_full
         is_new = self.state.claim_incident(incident_id)
         self._last_incident[incident_id] = incident
+        self._built_from[incident_id] = ((key, tenant, entity_type, entity_value, entity_value_full),
+                                         meta.get("rev", 0))
         # WP-2-C (ADR-009): emit the incident.graph payload alongside EVERY
         # promotion/update -- purely ADDITIVE; the incident dict above keeps
         # its exact shape, the tactic-accumulation path is untouched (the
@@ -1683,6 +1695,21 @@ class Correlator:
             self._skip_reasons[reason] = self._skip_reasons.get(reason, 0) + 1
 
         return incidents
+
+    def superseded(self, incident_id: str) -> bool:
+        """Did another replica record an alert on the track since this replica built the incident?
+
+        The last message about an incident is the one that stays (WS-3), so it must carry the newest
+        state. The sender (main.make_handler) asks twice. Before it sends: if yes, it sends nothing,
+        because the replica that made the change sends after its change, hence later. After it sent:
+        if yes, the other message may be on the bus already, before this one, so it builds the
+        incident again and starts over. Whoever sends last has therefore seen no newer change."""
+        args, rev = self._built_from[incident_id]
+        return self.state.revision(args[0]) > rev
+
+    def rebuild(self, incident_id: str) -> dict | None:
+        """The incident built again from the state of its track now."""
+        return self._evaluate(*self._built_from[incident_id][0], self._now_ms())
 
     def incident_graph(self, incident_id: str) -> dict | None:
         """The ADR-009 ``incident.graph`` payload last emitted for

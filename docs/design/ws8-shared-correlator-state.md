@@ -15,7 +15,7 @@ Design (`services/ws8-correlation/track_state.py`):
     time_fallback, event_id, cooccur, typed_signal)
   - `ws8:state:meta:K` HASH first_seen (min), truncated ("1"), left ("1": a member left, 2026-12-24),
     recorded (time in ms, set only when the track is created, so a track of an older ws8 has none; removed when the
-    member table was gone while this hash was not)
+    member table was gone while this hash was not), rev (raised by every `record`, the revision of the track)
   - `ws8:state:tac:K`  SET of every tactic ever seen on the track
   - `ws8:state:inc:ID` STRING claim marker for an incident id
   All track keys get EXPIRE horizon_s+1 on every touch (same TTL basis as the window zset),
@@ -27,6 +27,9 @@ Design (`services/ws8-correlation/track_state.py`):
   seen in the side snapshot is in the later window answer unless it aged out or a peer evicted
   it; a replica never prunes a peer's fresh entry as "stale"). Prune (HDEL stale / cap-evict
   oldest) is idempotent.
+- Order of messages: an incident is sent only if `rev` is still the one it was built from, and built and sent again if
+  `rev` rose while it was sent (`Correlator.superseded`). So the last message on the bus is never older than the track.
+  A lower or missing `rev` (failover, expiry) does not hold a message back.
 - Bound: an alert asks the window only about the members in its snapshot, and a member evicted
   for the cap leaves the window zset and the side hash together. Both therefore hold at most
   `member_cap` entries plus what other replicas have in flight, and entries read and round trips

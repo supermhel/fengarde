@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import copy
 import json
+import random
 import sys
+import threading
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -230,6 +232,113 @@ def test_two_replicas_interleaved_at_every_call():
                     check(by_key.setdefault(_key(r), r) == r, f"{who}: two different records under one key: {r}")
                 k += 1
             check(calls >= 6, f"only {calls} calls interleaved, the test lost its subject")
+
+
+class _Turns:
+    """Runs replicas in threads of which only one moves at a time: ``pick(ready)`` says which one
+    makes its next call (Redis or bus). Every order of calls can be played that way."""
+
+    def __init__(self, jobs, pick):
+        self.go = [threading.Semaphore(0) for _ in jobs]
+        self.back = threading.Semaphore(0)
+        self.done = [False] * len(jobs)
+        self.failed: list = []
+        threads = [threading.Thread(target=self._run, args=(i, job), daemon=True) for i, job in enumerate(jobs)]
+        for t in threads:
+            t.start()
+        while not all(self.done):
+            i = pick([i for i, d in enumerate(self.done) if not d])
+            self.go[i].release()
+            self.back.acquire()
+        if self.failed:
+            raise self.failed[0]
+
+    def _run(self, i, job):
+        self.go[i].acquire()
+        try:
+            job(lambda *_a: self.step(i))
+        except Exception as exc:  # noqa: BLE001 - raised again by the test itself
+            self.failed.append(exc)
+        self.done[i] = True
+        self.back.release()
+
+    def step(self, i):
+        self.back.release()
+        self.go[i].acquire()
+
+
+def _play(base, per_replica, pick):
+    """The production handler on every replica, one shared store and bus. -> (messages, final graph)"""
+    store, out = FakeRedis(), []
+
+    class _Out:
+        def __init__(self, step=lambda: None):
+            self.step = step
+
+        def produce(self, topic, key, payload):
+            self.step()
+            out.append((topic, copy.deepcopy(payload)))
+
+    warm = make_handler(_Out(), _replica(store, member_cap=4))
+    for al in base:
+        warm(al)
+
+    def job(alerts):
+        def run(step):
+            handle = make_handler(_Out(step), _replica(Counting(store, before=step), member_cap=4))
+            for al in alerts:
+                handle(al)
+        return run
+
+    _Turns([job(alerts) for alerts in per_replica], pick)
+    fresh = _replica(copy.deepcopy(store), member_cap=4)
+    fresh.on_leave = lambda _r: None
+    inc = _actor(fresh.ingest_alert((base + [al for alerts in per_replica for al in alerts])[-1]))
+    return out, fresh.incident_graph(inc["incident_id"])
+
+
+def _check_last_message(who, alerts, out, graph):
+    incs = [p for t, p in out if t == "incidents"]
+    records = [p for t, p in out if t == "incident.members"]
+    gone = _missing(alerts, incs[-1]["member_alert_ids"], records)
+    check(not gone and incs[-1]["members_recorded"] is True,
+          f"{who}: the last incident message lacks {gone} without a record, members_recorded "
+          f"{incs[-1]['members_recorded']}")
+    check([p for t, p in out if t == "incident.graph"][-1] == graph, f"{who}: the last graph is an older one")
+
+
+def test_last_message_is_the_newest_state():
+    """WS-3 keeps the last incident message. Two replicas on one track must not leave an older state there."""
+    a, b = _alert("a-new", "TA0008", t=T0 + 500_000), _alert("b-new", "TA0006", t=T0 + 500_001)
+    for size in (2, 4):                                        # below the cap of 4, and at it
+        base = _stream(size)
+        for i in range(24):
+            for j in range(1, 24):                             # A makes i calls, B j calls, then A ends, then B
+                left = [i, j]
+
+                def pick(ready, left=left):
+                    for n in (0, 1):
+                        if left[n] > 0 and n in ready:
+                            left[n] -= 1
+                            return n
+                    return ready[0]
+
+                out, graph = _play(base, [[a], [b]], pick)
+                _check_last_message(f"track of {size}, A {i} calls, B {j} calls", base + [a, b], out, graph)
+    for seed in range(250):                                    # three replicas, three alerts each, any order
+        rnd = random.Random(seed)
+        base = _stream(3)
+        each = [[_alert(f"r{r}-{n}", "TA0006", t=T0 + 500_000 + rnd.randrange(50)) for n in range(3)]
+                for r in range(3)]
+        out, graph = _play(base, each, rnd.choice)
+        _check_last_message(f"seed {seed}", base + sum(each, []), out, graph)
+
+
+def test_one_message_per_alert_without_a_second_replica():
+    alerts = _stream(9)
+    out, _graph = _play(alerts, [], lambda ready: ready[0])
+    check([t for t, _p in out if t != "incident.members"] == ["incidents", "incident.graph"] * 8,
+          f"one incident and one graph per alert once two tactics are seen: {[t for t, _p in out]}")
 
 
 def test_open_track_of_an_older_ws8():
