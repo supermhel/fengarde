@@ -3,13 +3,13 @@
  "set": "scored",
  "protocol": "eval/llm_triage/window_set/PROTOCOL.md",
  "note": "Invented cases, not real incidents. No model may see them before the one scored run.",
- "raw_sha256": "965037427bfbd89347d1ee542cf42f68b8382a204d7dd8b2589b772bd95b2689",
+ "raw_sha256": "a1522ce4f1e2b1161a9ec8ee67e51835399973f95e4e88f0e829df815ace0bf6",
  "counts": {
   "cases": 120,
   "pairs": 60,
-  "raw_records": 4471,
+  "raw_records": 4111,
   "pairs_with_an_arguable_case": 5,
-  "pairs_with_evidence_in_context": 58,
+  "pairs_with_evidence_in_context": 56,
   "reach_llm_tier_in_prod": 72
  },
  "cases": [
@@ -296,7 +296,7 @@
    "rule": "common_dns_exfil",
    "label": "false_positive",
    "expected_level": "low",
-   "label_reason": "Someone opens a news page that loads fonts, adverts and pictures from many firms; the machine had uploaded a film.",
+   "label_reason": "Someone opens a news page that loads fonts, adverts and pictures from many firms; after a move the machine had looked for its printer.",
    "evidence": [
     "event.dst_endpoint.hostname",
     "context.rules"
@@ -305,7 +305,7 @@
    "history": "other",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-000093",
+    "event_id": "w-000107",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -325,8 +325,8 @@
      "siem": {
       "sector": "common",
       "source_type": "dns_query",
-      "ingest_id": "w-000093",
-      "trace_id": "trace-000093",
+      "ingest_id": "w-000107",
+      "trace_id": "trace-000107",
       "tenant": "default",
       "received_ms": 1793159906200,
       "score": 45
@@ -381,7 +381,7 @@
      "account": null,
      "address": [
       {
-       "rule": "Very large outbound transfer to a non-private destination (Suricata flow / Zeek conn, 1 GiB+)",
+       "rule": "Horizontal sweep (one source denied across many distinct hosts)",
        "alerts": 1
       }
      ]
@@ -403,7 +403,7 @@
    "history": "none",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-000133",
+    "event_id": "w-000147",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -423,8 +423,8 @@
      "siem": {
       "sector": "common",
       "source_type": "dns_query",
-      "ingest_id": "w-000133",
-      "trace_id": "trace-000133",
+      "ingest_id": "w-000147",
+      "trace_id": "trace-000147",
       "tenant": "default",
       "received_ms": 1792734615200,
       "score": 40
@@ -495,7 +495,7 @@
    "history": "none",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-000148",
+    "event_id": "w-000162",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -515,8 +515,8 @@
      "siem": {
       "sector": "common",
       "source_type": "zeek_json",
-      "ingest_id": "w-000148",
-      "trace_id": "trace-000148",
+      "ingest_id": "w-000162",
+      "trace_id": "trace-000162",
       "tenant": "default",
       "key_scope": {
        "sensor": "zeek"
@@ -594,7 +594,7 @@
    "rule": "common_impossible_travel",
    "label": "true_positive",
    "expected_level": "high",
-   "label_reason": "After many failed attempts from changing addresses, a sign-in from another country succeeds.",
+   "label_reason": "The account gave a stranger high rights in the directory and is now signed on from another country.",
    "evidence": [
     "context.rules",
     "context.earlier_alerts_24h"
@@ -603,7 +603,7 @@
    "history": "other",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-000159",
+    "event_id": "w-000165",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -623,8 +623,8 @@
      "siem": {
       "sector": "common",
       "source_type": "m365_audit",
-      "ingest_id": "w-000159",
-      "trace_id": "trace-000159",
+      "ingest_id": "w-000165",
+      "trace_id": "trace-000165",
       "tenant": "default",
       "received_ms": 1795927433200,
       "score": 70
@@ -674,7 +674,7 @@
     "earlier_alerts_24h": {
      "account": [
       {
-       "rule": "Credential stuffing (one account attempted from many distinct source IPs)",
+       "rule": "Privileged group membership grant",
        "alerts": 1
       }
      ],
@@ -698,7 +698,7 @@
    "history": "same",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-000179",
+    "event_id": "w-000185",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -719,8 +719,8 @@
      "siem": {
       "sector": "bank",
       "source_type": "active_directory",
-      "ingest_id": "w-000179",
-      "trace_id": "trace-000179",
+      "ingest_id": "w-000185",
+      "trace_id": "trace-000185",
       "tenant": "default",
       "received_ms": 1796568699200,
       "score": 70
@@ -728,7 +728,7 @@
      "status": "Failure",
      "message": "Failed logon for user l.trainer",
      "src_endpoint": {
-      "hostname": "TRAINING-PC5"
+      "hostname": "WS-TRAINING5"
      },
      "actor": {
       "user": {
@@ -780,7 +780,7 @@
    "history": "same",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-000219",
+    "event_id": "w-000200",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -801,8 +801,8 @@
      "siem": {
       "sector": "common",
       "source_type": "siemens_netsyslog",
-      "ingest_id": "w-000219",
-      "trace_id": "trace-000219",
+      "ingest_id": "w-000200",
+      "trace_id": "trace-000200",
       "tenant": "default",
       "received_ms": 1794026801200,
       "score": 70
@@ -854,13 +854,13 @@
      "account": [
       {
        "rule": "Repeated failed logins on a Siemens network device",
-       "alerts": 7
+       "alerts": 2
       }
      ],
      "address": [
       {
        "rule": "Repeated failed logins on a Siemens network device",
-       "alerts": 7
+       "alerts": 2
       }
      ]
     }
@@ -881,7 +881,7 @@
    "history": "same",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-000419",
+    "event_id": "w-000400",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -902,8 +902,8 @@
      "siem": {
       "sector": "common",
       "source_type": "mcp_agent",
-      "ingest_id": "w-000419",
-      "trace_id": "trace-000419",
+      "ingest_id": "w-000400",
+      "trace_id": "trace-000400",
       "tenant": "default",
       "key_scope": {
        "sensor": "mcp_agent",
@@ -982,7 +982,7 @@
    "rule": "ot_netdevice_failed_logon_burst",
    "label": "true_positive",
    "expected_level": "high",
-   "label_reason": "The address wrote to a controller at night and swept the plant network; now it tries the switch in front of it.",
+   "label_reason": "The address wrote to a controller at night without a name; now it tries the switch in front of it.",
    "evidence": [
     "event.actor.user.name",
     "event.src_endpoint",
@@ -992,7 +992,7 @@
    "history": "other",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-000441",
+    "event_id": "w-000406",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -1013,8 +1013,8 @@
      "siem": {
       "sector": "common",
       "source_type": "siemens_netsyslog",
-      "ingest_id": "w-000441",
-      "trace_id": "trace-000441",
+      "ingest_id": "w-000406",
+      "trace_id": "trace-000406",
       "tenant": "default",
       "received_ms": 1795233626200,
       "score": 70
@@ -1066,10 +1066,6 @@
      "account": [],
      "address": [
       {
-       "rule": "Horizontal sweep (one source denied across many distinct hosts)",
-       "alerts": 1
-      },
-      {
        "rule": "OT control-system write outside the maintenance window",
        "alerts": 1
       }
@@ -1083,16 +1079,15 @@
    "rule": "common_credential_stuffing_sustained",
    "label": "false_positive",
    "expected_level": "low",
-   "label_reason": "The old tablet of an administrator retries from one provider's pool; the account did planned night work.",
+   "label_reason": "The old tablet of a field engineer retries from one provider's pool; the mailbox forwards the duty mails to a support firm.",
    "evidence": [
-    "context.rules",
-    "context.earlier_alerts_24h"
+    "context.rules"
    ],
    "arguable": null,
    "history": "other",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-000463",
+    "event_id": "w-000427",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -1112,8 +1107,8 @@
      "siem": {
       "sector": "common",
       "source_type": "m365_audit",
-      "ingest_id": "w-000463",
-      "trace_id": "trace-000463",
+      "ingest_id": "w-000427",
+      "trace_id": "trace-000427",
       "tenant": "default",
       "received_ms": 1795268426200,
       "score": 40
@@ -1167,11 +1162,7 @@
     "earlier_alerts_24h": {
      "account": [
       {
-       "rule": "Privileged logon outside business hours",
-       "alerts": 1
-      },
-      {
-       "rule": "Scheduled task created from the command line (schtasks /create)",
+       "rule": "Mailbox rule forwards mail to an external address",
        "alerts": 1
       }
      ],
@@ -1194,7 +1185,7 @@
    "history": "none",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-000483",
+    "event_id": "w-000447",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -1215,8 +1206,8 @@
      "siem": {
       "sector": "common",
       "source_type": "sysmon",
-      "ingest_id": "w-000483",
-      "trace_id": "trace-000483",
+      "ingest_id": "w-000447",
+      "trace_id": "trace-000447",
       "tenant": "default",
       "received_ms": 1791841984200,
       "score": 40
@@ -1282,7 +1273,7 @@
    "history": "none",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-000503",
+    "event_id": "w-000467",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -1303,8 +1294,8 @@
      "siem": {
       "sector": "bank",
       "source_type": "db_audit",
-      "ingest_id": "w-000503",
-      "trace_id": "trace-000503",
+      "ingest_id": "w-000467",
+      "trace_id": "trace-000467",
       "tenant": "default",
       "received_ms": 1793803873200,
       "score": 70
@@ -1360,7 +1351,7 @@
    "rule": "agent_tool_call_burst",
    "label": "true_positive",
    "expected_level": "medium",
-   "label_reason": "After reading a manipulated page and a file with access keys, the agent pulls customer records one by one.",
+   "label_reason": "After loading an outside page and a file with access keys, the agent pulls customer records one by one.",
    "evidence": [
     "event.api.request.data",
     "context.earlier_alerts_24h"
@@ -1369,7 +1360,7 @@
    "history": "other",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-000555",
+    "event_id": "w-000519",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -1390,8 +1381,8 @@
      "siem": {
       "sector": "common",
       "source_type": "mcp_agent",
-      "ingest_id": "w-000555",
-      "trace_id": "trace-000555",
+      "ingest_id": "w-000519",
+      "trace_id": "trace-000519",
       "tenant": "default",
       "key_scope": {
        "sensor": "mcp_agent",
@@ -1455,7 +1446,7 @@
        "alerts": 1
       },
       {
-       "rule": "AI agent tool call carries a prompt-injection indicator",
+       "rule": "AI agent tool call reached a non-allowlisted domain",
        "alerts": 1
       }
      ],
@@ -1465,7 +1456,7 @@
        "alerts": 1
       },
       {
-       "rule": "AI agent tool call carries a prompt-injection indicator",
+       "rule": "AI agent tool call reached a non-allowlisted domain",
        "alerts": 1
       }
      ]
@@ -1478,17 +1469,16 @@
    "rule": "common_lateral_movement_by_source",
    "label": "false_positive",
    "expected_level": "low",
-   "label_reason": "The jump host of the IT team: each administrator goes to a server of their own. A service was set up there before.",
+   "label_reason": "The jump host of the IT team: each administrator goes to a server of their own. New machines were checked from it before.",
    "evidence": [
     "event.src_endpoint",
-    "context.rules",
-    "context.earlier_alerts_24h"
+    "context.rules"
    ],
    "arguable": null,
    "history": "other",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-000562",
+    "event_id": "w-000554",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -1509,19 +1499,19 @@
      "siem": {
       "sector": "common",
       "source_type": "windows_eventlog",
-      "ingest_id": "w-000562",
-      "trace_id": "trace-000562",
+      "ingest_id": "w-000554",
+      "trace_id": "trace-000554",
       "tenant": "default",
       "received_ms": 1793917049200,
       "score": 70
      },
      "status": "Success",
-     "message": "Logon for user adm.ritt from 10.20.4.5",
+     "message": "Logon for user adm.ritt from 10.20.15.5",
      "dst_endpoint": {
       "hostname": "WEB-14"
      },
      "src_endpoint": {
-      "ip": "10.20.4.5",
+      "ip": "10.20.15.5",
       "hostname": "JUMP01",
       "location": {
        "country": "ZZ",
@@ -1563,11 +1553,11 @@
      "account": [],
      "address": [
       {
-       "rule": "Privileged group membership grant",
+       "rule": "Horizontal sweep (one source denied across many distinct hosts)",
        "alerts": 1
       },
       {
-       "rule": "Privileged logon outside business hours",
+       "rule": "Refused or unanswered connections from one source across many ports (Zeek conn_state S0/REJ)",
        "alerts": 1
       }
      ]
@@ -1590,7 +1580,7 @@
    "history": "same",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-000572",
+    "event_id": "w-000564",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -1611,8 +1601,8 @@
      "siem": {
       "sector": "common",
       "source_type": "windows_eventlog",
-      "ingest_id": "w-000572",
-      "trace_id": "trace-000572",
+      "ingest_id": "w-000564",
+      "trace_id": "trace-000564",
       "tenant": "default",
       "received_ms": 1794742573200,
       "score": 70
@@ -1685,7 +1675,7 @@
    "history": "none",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-000587",
+    "event_id": "w-000579",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -1706,16 +1696,16 @@
      "siem": {
       "sector": "common",
       "source_type": "cisco_asa",
-      "ingest_id": "w-000587",
-      "trace_id": "trace-000587",
+      "ingest_id": "w-000579",
+      "trace_id": "trace-000579",
       "tenant": "default",
       "received_ms": 1796388100200,
       "score": 70
      },
      "status": "Failure",
-     "message": "Deny udp src inside:10.10.33.5/16384 dst outside:10.70.4.18/16430 by access-group \"inside_in\" [0x0, 0x0]",
+     "message": "Deny udp src inside:10.10.32.5/16384 dst outside:10.70.4.18/16430 by access-group \"inside_in\" [0x0, 0x0]",
      "src_endpoint": {
-      "ip": "10.10.33.5",
+      "ip": "10.10.32.5",
       "port": 16384,
       "location": {
        "country": "ZZ",
@@ -1777,7 +1767,7 @@
    "history": "none",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-000627",
+    "event_id": "w-000619",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -1797,15 +1787,15 @@
      "siem": {
       "sector": "common",
       "source_type": "dns_query",
-      "ingest_id": "w-000627",
-      "trace_id": "trace-000627",
+      "ingest_id": "w-000619",
+      "trace_id": "trace-000619",
       "tenant": "default",
       "received_ms": 1794046752200,
       "score": 40
      },
-     "message": "DNS query A edge10-ham.livevideo.example from 10.10.26.43",
+     "message": "DNS query A edge10-ham.livevideo.example from 10.10.25.43",
      "src_endpoint": {
-      "ip": "10.10.26.43",
+      "ip": "10.10.25.43",
       "location": {
        "country": "ZZ",
        "source": "local-geoip"
@@ -1861,7 +1851,7 @@
    "rule": "common_port_scan",
    "label": "true_positive",
    "expected_level": "high",
-   "label_reason": "The address swept many machines for remote desktops and now looks at one of them closely.",
+   "label_reason": "A machine that sent gigabytes out now looks for ways into a server.",
    "evidence": [
     "context.rules",
     "context.earlier_alerts_24h"
@@ -1870,7 +1860,7 @@
    "history": "other",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-000659",
+    "event_id": "w-000635",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -1891,8 +1881,8 @@
      "siem": {
       "sector": "common",
       "source_type": "cisco_asa",
-      "ingest_id": "w-000659",
-      "trace_id": "trace-000659",
+      "ingest_id": "w-000635",
+      "trace_id": "trace-000635",
       "tenant": "default",
       "received_ms": 1794827189200,
       "score": 70
@@ -1945,7 +1935,7 @@
      "account": null,
      "address": [
       {
-       "rule": "Horizontal sweep (one source denied across many distinct hosts)",
+       "rule": "Very large outbound transfer to a non-private destination (Suricata flow / Zeek conn, 1 GiB+)",
        "alerts": 1
       }
      ]
@@ -1968,7 +1958,7 @@
    "history": "same",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-000683",
+    "event_id": "w-000659",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -1988,8 +1978,8 @@
      "siem": {
       "sector": "common",
       "source_type": "m365_audit",
-      "ingest_id": "w-000683",
-      "trace_id": "trace-000683",
+      "ingest_id": "w-000659",
+      "trace_id": "trace-000659",
       "tenant": "default",
       "received_ms": 1792282901200,
       "score": 40
@@ -2067,7 +2057,7 @@
    "history": "same",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-000883",
+    "event_id": "w-000859",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -2087,8 +2077,8 @@
      "siem": {
       "sector": "common",
       "source_type": "dns_query",
-      "ingest_id": "w-000883",
-      "trace_id": "trace-000883",
+      "ingest_id": "w-000859",
+      "trace_id": "trace-000859",
       "tenant": "default",
       "received_ms": 1792659343200,
       "score": 40
@@ -2161,7 +2151,7 @@
    "history": "other",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-000899",
+    "event_id": "w-000874",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -2182,8 +2172,8 @@
      "siem": {
       "sector": "common",
       "source_type": "windows_eventlog",
-      "ingest_id": "w-000899",
-      "trace_id": "trace-000899",
+      "ingest_id": "w-000874",
+      "trace_id": "trace-000874",
       "tenant": "default",
       "received_ms": 1794453074200,
       "score": 70
@@ -2263,7 +2253,7 @@
    "history": "none",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-000904",
+    "event_id": "w-000879",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -2284,19 +2274,19 @@
      "siem": {
       "sector": "common",
       "source_type": "windows_eventlog",
-      "ingest_id": "w-000904",
-      "trace_id": "trace-000904",
+      "ingest_id": "w-000879",
+      "trace_id": "trace-000879",
       "tenant": "default",
       "received_ms": 1794149638200,
       "score": 70
      },
      "status": "Success",
-     "message": "Logon for user schueler17 from 10.20.4.6",
+     "message": "Logon for user schueler17 from 10.20.16.6",
      "dst_endpoint": {
       "hostname": "RDS-05"
      },
      "src_endpoint": {
-      "ip": "10.20.4.6",
+      "ip": "10.20.16.6",
       "hostname": "RDGATEWAY1",
       "location": {
        "country": "ZZ",
@@ -2356,7 +2346,7 @@
    "history": "same",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-000952",
+    "event_id": "w-000919",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -2376,8 +2366,8 @@
      "siem": {
       "sector": "common",
       "source_type": "m365_audit",
-      "ingest_id": "w-000952",
-      "trace_id": "trace-000952",
+      "ingest_id": "w-000919",
+      "trace_id": "trace-000919",
       "tenant": "default",
       "received_ms": 1794903459200,
       "score": 70
@@ -2390,7 +2380,11 @@
       }
      },
      "src_endpoint": {
-      "ip": "198.18.71.90"
+      "ip": "203.0.113.90",
+      "location": {
+       "country": "RU",
+       "source": "local-geoip"
+      }
      },
      "unmapped": {
       "m365": {
@@ -2414,14 +2408,14 @@
       "window_seconds": 300,
       "count": 8,
       "values": [
-       "198.18.71.83",
-       "198.18.71.84",
-       "198.18.71.85",
-       "198.18.71.86",
-       "198.18.71.87",
-       "198.18.71.88",
-       "198.18.71.89",
-       "198.18.71.90"
+       "203.0.113.83",
+       "203.0.113.84",
+       "203.0.113.85",
+       "203.0.113.86",
+       "203.0.113.87",
+       "203.0.113.88",
+       "203.0.113.89",
+       "203.0.113.90"
       ],
       "values_not_shown": 0
      }
@@ -2430,13 +2424,13 @@
      "account": [
       {
        "rule": "Credential stuffing (one account attempted from many distinct source IPs)",
-       "alerts": 5
+       "alerts": 4
       }
      ],
      "address": [
       {
        "rule": "Credential stuffing (one account attempted from many distinct source IPs)",
-       "alerts": 5
+       "alerts": 4
       }
      ]
     }
@@ -2448,7 +2442,7 @@
    "rule": "common_port_sweep",
    "label": "false_positive",
    "expected_level": "low",
-   "label_reason": "The network monitor asks the switches of all floors for their state; a new firewall rule blocks it.",
+   "label_reason": "The configuration backup signs on to the switches of all floors; a new firewall rule blocks it.",
    "evidence": [
     "event.dst_endpoint.port",
     "context.rules"
@@ -2457,7 +2451,7 @@
    "history": "none",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-000967",
+    "event_id": "w-000934",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -2478,16 +2472,16 @@
      "siem": {
       "sector": "common",
       "source_type": "cisco_asa",
-      "ingest_id": "w-000967",
-      "trace_id": "trace-000967",
+      "ingest_id": "w-000934",
+      "trace_id": "trace-000934",
       "tenant": "default",
       "received_ms": 1794640971200,
       "score": 55
      },
      "status": "Failure",
-     "message": "Deny udp src inside:10.10.2.14/52011 dst outside:10.90.15.1/161 by access-group \"inside_in\" [0x0, 0x0]",
+     "message": "Deny tcp src inside:10.10.44.14/52011 dst outside:10.90.15.1/22 by access-group \"inside_in\" [0x0, 0x0]",
      "src_endpoint": {
-      "ip": "10.10.2.14",
+      "ip": "10.10.44.14",
       "port": 52011,
       "location": {
        "country": "ZZ",
@@ -2496,7 +2490,7 @@
      },
      "dst_endpoint": {
       "ip": "10.90.15.1",
-      "port": 161
+      "port": 22
      }
     },
     "tier": "classifier",
@@ -2540,16 +2534,15 @@
    "rule": "common_refused_connection_scan",
    "label": "false_positive",
    "expected_level": "low",
-   "label_reason": "A load balancer checks its application ports while the application restarts; the same machine sent a large backup.",
+   "label_reason": "A load balancer checks its application ports while the application restarts; a new firewall rule had stopped its checks before.",
    "evidence": [
-    "context.rules",
-    "context.earlier_alerts_24h"
+    "context.rules"
    ],
    "arguable": null,
    "history": "other",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-000983",
+    "event_id": "w-000964",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -2569,8 +2562,8 @@
      "siem": {
       "sector": "common",
       "source_type": "zeek_json",
-      "ingest_id": "w-000983",
-      "trace_id": "trace-000983",
+      "ingest_id": "w-000964",
+      "trace_id": "trace-000964",
       "tenant": "default",
       "key_scope": {
        "sensor": "zeek"
@@ -2580,7 +2573,7 @@
      },
      "message": "Zeek conn tcp  REJ",
      "src_endpoint": {
-      "ip": "10.10.55.2",
+      "ip": "10.10.54.2",
       "port": 51544,
       "location": {
        "country": "ZZ",
@@ -2640,7 +2633,7 @@
      "account": null,
      "address": [
       {
-       "rule": "Very large outbound transfer to a non-private destination (Suricata flow / Zeek conn, 1 GiB+)",
+       "rule": "Horizontal sweep (one source denied across many distinct hosts)",
        "alerts": 1
       }
      ]
@@ -2662,7 +2655,7 @@
    "history": "same",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-001283",
+    "event_id": "w-001214",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -2683,8 +2676,8 @@
      "siem": {
       "sector": "common",
       "source_type": "mcp_agent",
-      "ingest_id": "w-001283",
-      "trace_id": "trace-001283",
+      "ingest_id": "w-001214",
+      "trace_id": "trace-001214",
       "tenant": "default",
       "key_scope": {
        "sensor": "mcp_agent",
@@ -2745,13 +2738,13 @@
      "account": [
       {
        "rule": "AI agent tool-call burst (runaway/abused agent session)",
-       "alerts": 5
+       "alerts": 4
       }
      ],
      "address": [
       {
        "rule": "AI agent tool-call burst (runaway/abused agent session)",
-       "alerts": 5
+       "alerts": 4
       }
      ]
     }
@@ -2763,7 +2756,7 @@
    "rule": "common_rapid_account_lifecycle",
    "label": "true_positive",
    "expected_level": "high",
-   "label_reason": "After a file from the internet and an encoded script the login makes itself a second account and wipes it.",
+   "label_reason": "The login makes itself a second account, gives it high rights and wipes it eleven minutes later.",
    "evidence": [
     "event.unmapped.target_user.name",
     "event.actor.user.name",
@@ -2773,7 +2766,7 @@
    "history": "other",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-001287",
+    "event_id": "w-001217",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -2794,8 +2787,8 @@
      "siem": {
       "sector": "common",
       "source_type": "windows_eventlog",
-      "ingest_id": "w-001287",
-      "trace_id": "trace-001287",
+      "ingest_id": "w-001217",
+      "trace_id": "trace-001217",
       "tenant": "default",
       "received_ms": 1792671317200,
       "score": 70
@@ -2840,15 +2833,16 @@
     "earlier_alerts_24h": {
      "account": [
       {
-       "rule": "PowerShell started with an encoded command",
-       "alerts": 1
-      },
-      {
-       "rule": "certutil used to download a file",
+       "rule": "Privileged group membership grant",
        "alerts": 1
       }
      ],
-     "address": []
+     "address": [
+      {
+       "rule": "Privileged group membership grant",
+       "alerts": 1
+      }
+     ]
     }
    }
   },
@@ -2868,7 +2862,7 @@
    "history": "other",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-001309",
+    "event_id": "w-001239",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -2889,8 +2883,8 @@
      "siem": {
       "sector": "bank",
       "source_type": "db_audit",
-      "ingest_id": "w-001309",
-      "trace_id": "trace-001309",
+      "ingest_id": "w-001239",
+      "trace_id": "trace-001239",
       "tenant": "default",
       "received_ms": 1794036696200,
       "score": 70
@@ -2964,7 +2958,7 @@
    "rule": "common_lateral_movement",
    "label": "false_positive",
    "expected_level": "low",
-   "label_reason": "The help desk visits the notebooks of one team that got new rights this morning.",
+   "label_reason": "The help desk visits the notebooks of one team that got a new colleague this morning.",
    "evidence": [
     "context.rules",
     "context.earlier_alerts_24h"
@@ -2973,7 +2967,7 @@
    "history": "other",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-001317",
+    "event_id": "w-001245",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -2994,20 +2988,20 @@
      "siem": {
       "sector": "common",
       "source_type": "windows_eventlog",
-      "ingest_id": "w-001317",
-      "trace_id": "trace-001317",
+      "ingest_id": "w-001245",
+      "trace_id": "trace-001245",
       "tenant": "default",
       "received_ms": 1794859209200,
       "score": 70
      },
      "status": "Success",
-     "message": "Logon for user hd.martin from 10.20.4.80",
+     "message": "Logon for user hd.martin from 10.20.13.80",
      "dst_endpoint": {
       "hostname": "NB-3305"
      },
      "src_endpoint": {
-      "ip": "10.20.4.80",
-      "hostname": "HELPDESK-2",
+      "ip": "10.20.13.80",
+      "hostname": "WS-HELPDESK2",
       "location": {
        "country": "ZZ",
        "source": "local-geoip"
@@ -3048,13 +3042,13 @@
      "account": [
       {
        "rule": "Privileged group membership grant",
-       "alerts": 3
+       "alerts": 1
       }
      ],
      "address": [
       {
        "rule": "Privileged group membership grant",
-       "alerts": 3
+       "alerts": 1
       }
      ]
     }
@@ -3066,16 +3060,15 @@
    "rule": "common_port_scan",
    "label": "false_positive",
    "expected_level": "low",
-   "label_reason": "A client uses file transfer in passive mode; the firewall blocks the agreed port range. It sent a large file before.",
+   "label_reason": "A client uses file transfer in passive mode; the firewall blocks the agreed port range. Before, the server itself refused one.",
    "evidence": [
-    "context.rules",
-    "context.earlier_alerts_24h"
+    "context.rules"
    ],
    "arguable": null,
    "history": "other",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-001333",
+    "event_id": "w-001275",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -3096,8 +3089,8 @@
      "siem": {
       "sector": "common",
       "source_type": "cisco_asa",
-      "ingest_id": "w-001333",
-      "trace_id": "trace-001333",
+      "ingest_id": "w-001275",
+      "trace_id": "trace-001275",
       "tenant": "default",
       "received_ms": 1796351650200,
       "score": 70
@@ -3150,7 +3143,7 @@
      "account": null,
      "address": [
       {
-       "rule": "Very large outbound transfer to a non-private destination (Suricata flow / Zeek conn, 1 GiB+)",
+       "rule": "Refused or unanswered connections from one source across many ports (Zeek conn_state S0/REJ)",
        "alerts": 1
       }
      ]
@@ -3172,7 +3165,7 @@
    "history": "none",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-001338",
+    "event_id": "w-001280",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -3193,8 +3186,8 @@
      "siem": {
       "sector": "common",
       "source_type": "windows_eventlog",
-      "ingest_id": "w-001338",
-      "trace_id": "trace-001338",
+      "ingest_id": "w-001280",
+      "trace_id": "trace-001280",
       "tenant": "default",
       "received_ms": 1796943079200,
       "score": 70
@@ -3264,7 +3257,7 @@
    "history": "none",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-001388",
+    "event_id": "w-001330",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -3285,8 +3278,8 @@
      "siem": {
       "sector": "common",
       "source_type": "mcp_agent",
-      "ingest_id": "w-001388",
-      "trace_id": "trace-001388",
+      "ingest_id": "w-001330",
+      "trace_id": "trace-001330",
       "tenant": "default",
       "key_scope": {
        "sensor": "mcp_agent",
@@ -3364,7 +3357,7 @@
    "history": "none",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-001393",
+    "event_id": "w-001335",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -3385,8 +3378,8 @@
      "siem": {
       "sector": "datacenter",
       "source_type": "vmware_vsphere",
-      "ingest_id": "w-001393",
-      "trace_id": "trace-001393",
+      "ingest_id": "w-001335",
+      "trace_id": "trace-001335",
       "tenant": "default",
       "received_ms": 1796378118200,
       "score": 85
@@ -3447,7 +3440,7 @@
    "history": "none",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-001413",
+    "event_id": "w-001355",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -3468,8 +3461,8 @@
      "siem": {
       "sector": "common",
       "source_type": "sysmon",
-      "ingest_id": "w-001413",
-      "trace_id": "trace-001413",
+      "ingest_id": "w-001355",
+      "trace_id": "trace-001355",
       "tenant": "default",
       "received_ms": 1793656521200,
       "score": 40
@@ -3536,7 +3529,7 @@
    "history": "same",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-001453",
+    "event_id": "w-001375",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -3557,8 +3550,8 @@
      "siem": {
       "sector": "datacenter",
       "source_type": "vmware_vsphere",
-      "ingest_id": "w-001453",
-      "trace_id": "trace-001453",
+      "ingest_id": "w-001375",
+      "trace_id": "trace-001375",
       "tenant": "default",
       "received_ms": 1793351079200,
       "score": 85
@@ -3566,7 +3559,7 @@
      "status": "Success",
      "message": "VM.Delete: ci-run-8844 deleted by svc_cirunner",
      "src_endpoint": {
-      "ip": "10.20.2.70",
+      "ip": "10.20.41.70",
       "hostname": "vcenter-02",
       "location": {
        "country": "ZZ",
@@ -3602,13 +3595,13 @@
      "account": [
       {
        "rule": "Mass VM deletion via hypervisor API (ransomware / sabotage pattern)",
-       "alerts": 7
+       "alerts": 3
       }
      ],
      "address": [
       {
        "rule": "Mass VM deletion via hypervisor API (ransomware / sabotage pattern)",
-       "alerts": 7
+       "alerts": 3
       }
      ]
     }
@@ -3629,7 +3622,7 @@
    "history": "none",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-001461",
+    "event_id": "w-001383",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -3650,8 +3643,8 @@
      "siem": {
       "sector": "bank",
       "source_type": "active_directory",
-      "ingest_id": "w-001461",
-      "trace_id": "trace-001461",
+      "ingest_id": "w-001383",
+      "trace_id": "trace-001383",
       "tenant": "default",
       "received_ms": 1792147088200,
       "score": 70
@@ -3700,7 +3693,7 @@
    "rule": "common_impossible_travel",
    "label": "false_positive",
    "expected_level": "low",
-   "label_reason": "An administrator on call signs on over two network exits; the night's planned work raised alerts before.",
+   "label_reason": "An administrator on call signs on over two network exits; the setup of a program had raised alerts before.",
    "evidence": [
     "context.rules",
     "context.earlier_alerts_24h"
@@ -3709,7 +3702,7 @@
    "history": "other",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-001465",
+    "event_id": "w-001387",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -3730,8 +3723,8 @@
      "siem": {
       "sector": "common",
       "source_type": "linux_ssh",
-      "ingest_id": "w-001465",
-      "trace_id": "trace-001465",
+      "ingest_id": "w-001387",
+      "trace_id": "trace-001387",
       "tenant": "default",
       "received_ms": 1796205690200,
       "score": 70
@@ -3776,11 +3769,11 @@
     "earlier_alerts_24h": {
      "account": [
       {
-       "rule": "Privileged logon outside business hours",
+       "rule": "PowerShell started with an encoded command",
        "alerts": 1
       },
       {
-       "rule": "Service created from the command line (sc.exe create)",
+       "rule": "Scheduled task created from the command line (schtasks /create)",
        "alerts": 1
       }
      ],
@@ -3804,7 +3797,7 @@
    "history": "same",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-001625",
+    "event_id": "w-001527",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -3825,8 +3818,8 @@
      "siem": {
       "sector": "bank",
       "source_type": "db_audit",
-      "ingest_id": "w-001625",
-      "trace_id": "trace-001625",
+      "ingest_id": "w-001527",
+      "trace_id": "trace-001527",
       "tenant": "default",
       "received_ms": 1793433377200,
       "score": 70
@@ -3834,7 +3827,7 @@
      "status": "Success",
      "message": "SELECT: svc_scoring queried txn_score_features",
      "src_endpoint": {
-      "ip": "10.40.2.31",
+      "ip": "10.40.7.31",
       "location": {
        "country": "ZZ",
        "source": "local-geoip"
@@ -3874,13 +3867,13 @@
      "account": [
       {
        "rule": "Mass cardholder-data read (one database object hammered, bank)",
-       "alerts": 7
+       "alerts": 6
       }
      ],
      "address": [
       {
        "rule": "Mass cardholder-data read (one database object hammered, bank)",
-       "alerts": 7
+       "alerts": 6
       }
      ]
     }
@@ -3901,7 +3894,7 @@
    "history": "none",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-001627",
+    "event_id": "w-001529",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -3922,8 +3915,8 @@
      "siem": {
       "sector": "common",
       "source_type": "windows_eventlog",
-      "ingest_id": "w-001627",
-      "trace_id": "trace-001627",
+      "ingest_id": "w-001529",
+      "trace_id": "trace-001529",
       "tenant": "default",
       "received_ms": 1794870129200,
       "score": 70
@@ -3986,7 +3979,7 @@
    "history": "none",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-001632",
+    "event_id": "w-001534",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -4007,8 +4000,8 @@
      "siem": {
       "sector": "bank",
       "source_type": "active_directory",
-      "ingest_id": "w-001632",
-      "trace_id": "trace-001632",
+      "ingest_id": "w-001534",
+      "trace_id": "trace-001534",
       "tenant": "default",
       "received_ms": 1796369615200,
       "score": 70
@@ -4016,7 +4009,7 @@
      "status": "Failure",
      "message": "Failed logon for user g.vogt",
      "src_endpoint": {
-      "hostname": "HALL3-TERMINAL"
+      "hostname": "WS-HALL3"
      },
      "actor": {
       "user": {
@@ -4063,7 +4056,7 @@
    "history": "other",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-001688",
+    "event_id": "w-001589",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -4083,8 +4076,8 @@
      "siem": {
       "sector": "common",
       "source_type": "dns_query",
-      "ingest_id": "w-001688",
-      "trace_id": "trace-001688",
+      "ingest_id": "w-001589",
+      "trace_id": "trace-001589",
       "tenant": "default",
       "received_ms": 1792826866200,
       "score": 45
@@ -4157,7 +4150,7 @@
    "history": "same",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-001778",
+    "event_id": "w-001649",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -4178,16 +4171,16 @@
      "siem": {
       "sector": "common",
       "source_type": "cisco_asa",
-      "ingest_id": "w-001778",
-      "trace_id": "trace-001778",
+      "ingest_id": "w-001649",
+      "trace_id": "trace-001649",
       "tenant": "default",
       "received_ms": 1794584307200,
       "score": 55
      },
      "status": "Failure",
-     "message": "Deny udp src inside:10.10.42.12/123 dst outside:192.0.2.244/123 by access-group \"inside_in\" [0x0, 0x0]",
+     "message": "Deny udp src inside:10.10.41.12/123 dst outside:192.0.2.244/123 by access-group \"inside_in\" [0x0, 0x0]",
      "src_endpoint": {
-      "ip": "10.10.42.12",
+      "ip": "10.10.41.12",
       "port": 123,
       "location": {
        "country": "ZZ",
@@ -4233,7 +4226,7 @@
      "address": [
       {
        "rule": "Horizontal sweep (one source denied across many distinct hosts)",
-       "alerts": 5
+       "alerts": 3
       }
      ]
     }
@@ -4254,7 +4247,7 @@
    "history": "same",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-001838",
+    "event_id": "w-001709",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -4274,8 +4267,8 @@
      "siem": {
       "sector": "common",
       "source_type": "zeek_json",
-      "ingest_id": "w-001838",
-      "trace_id": "trace-001838",
+      "ingest_id": "w-001709",
+      "trace_id": "trace-001709",
       "tenant": "default",
       "key_scope": {
        "sensor": "zeek"
@@ -4283,7 +4276,7 @@
       "received_ms": 1795494618200,
       "score": 45
      },
-     "message": "Zeek conn tcp  REJ",
+     "message": "Zeek conn udp  S0",
      "src_endpoint": {
       "ip": "10.10.52.7",
       "port": 51544,
@@ -4294,14 +4287,14 @@
      },
      "dst_endpoint": {
       "ip": "10.95.1.30",
-      "port": 37777
+      "port": 37810
      },
      "unmapped": {
       "zeek": {
        "conn": {
-        "uid": "C49461700037777",
-        "proto": "tcp",
-        "conn_state": "REJ",
+        "uid": "C49461700037810",
+        "proto": "udp",
+        "conn_state": "S0",
         "duration_seconds": 0.002,
         "orig_bytes": 0,
         "resp_bytes": 0
@@ -4309,7 +4302,7 @@
       }
      },
      "connection_info": {
-      "uid": "C49461700037777"
+      "uid": "C49461700037810"
      }
     },
     "tier": "classifier",
@@ -4327,16 +4320,16 @@
       "window_seconds": 60,
       "count": 15,
       "values": [
-       "21",
-       "23",
-       "80",
-       "81",
-       "443",
+       "53",
+       "69",
+       "123",
+       "137",
+       "161",
+       "5678",
        "7547",
-       "8291",
-       "8728",
-       "34567",
-       "37777"
+       "10001",
+       "34569",
+       "37810"
       ],
       "values_not_shown": 5
      }
@@ -4367,7 +4360,7 @@
    "history": "other",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-001845",
+    "event_id": "w-001716",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -4388,8 +4381,8 @@
      "siem": {
       "sector": "bank",
       "source_type": "active_directory",
-      "ingest_id": "w-001845",
-      "trace_id": "trace-001845",
+      "ingest_id": "w-001716",
+      "trace_id": "trace-001716",
       "tenant": "default",
       "received_ms": 1794753893200,
       "score": 70
@@ -4453,7 +4446,7 @@
    "history": "same",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-001860",
+    "event_id": "w-001731",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -4474,8 +4467,8 @@
      "siem": {
       "sector": "datacenter",
       "source_type": "vmware_vsphere",
-      "ingest_id": "w-001860",
-      "trace_id": "trace-001860",
+      "ingest_id": "w-001731",
+      "trace_id": "trace-001731",
       "tenant": "default",
       "received_ms": 1792759589200,
       "score": 85
@@ -4537,17 +4530,16 @@
    "rule": "common_rapid_account_lifecycle",
    "label": "false_positive",
    "expected_level": "low",
-   "label_reason": "The help desk removes an account with a typing error; it had put the new colleague into a group before.",
+   "label_reason": "The help desk removes an account with a typing error at once; the login had been used in a late shift before.",
    "evidence": [
     "event.unmapped.target_user.name",
-    "event.actor.user.name",
-    "context.earlier_alerts_24h"
+    "event.actor.user.name"
    ],
    "arguable": null,
    "history": "other",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-001863",
+    "event_id": "w-001734",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -4568,8 +4560,8 @@
      "siem": {
       "sector": "common",
       "source_type": "windows_eventlog",
-      "ingest_id": "w-001863",
-      "trace_id": "trace-001863",
+      "ingest_id": "w-001734",
+      "trace_id": "trace-001734",
       "tenant": "default",
       "received_ms": 1795476626200,
       "score": 70
@@ -4577,7 +4569,7 @@
      "status": "Success",
      "message": "Account deleted: j.schmitd (by hd.simon)",
      "src_endpoint": {
-      "ip": "10.20.4.81",
+      "ip": "10.20.31.81",
       "hostname": "DC01",
       "location": {
        "country": "ZZ",
@@ -4614,13 +4606,13 @@
     "earlier_alerts_24h": {
      "account": [
       {
-       "rule": "Privileged group membership grant",
+       "rule": "Privileged logon outside business hours",
        "alerts": 1
       }
      ],
      "address": [
       {
-       "rule": "Privileged group membership grant",
+       "rule": "Privileged logon outside business hours",
        "alerts": 1
       }
      ]
@@ -4641,7 +4633,7 @@
    "history": "none",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-001878",
+    "event_id": "w-001749",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -4662,8 +4654,8 @@
      "siem": {
       "sector": "common",
       "source_type": "cisco_asa",
-      "ingest_id": "w-001878",
-      "trace_id": "trace-001878",
+      "ingest_id": "w-001749",
+      "trace_id": "trace-001749",
       "tenant": "default",
       "received_ms": 1793931429200,
       "score": 70
@@ -4733,7 +4725,7 @@
    "history": "none",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-001886",
+    "event_id": "w-001757",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -4754,16 +4746,16 @@
      "siem": {
       "sector": "bank",
       "source_type": "active_directory",
-      "ingest_id": "w-001886",
-      "trace_id": "trace-001886",
+      "ingest_id": "w-001757",
+      "trace_id": "trace-001757",
       "tenant": "default",
       "received_ms": 1795166075200,
       "score": 70
      },
      "status": "Failure",
-     "message": "Failed logon for user zeiterf.halle8 from 10.20.4.251",
+     "message": "Failed logon for user zeiterf.halle8 from 10.20.22.251",
      "src_endpoint": {
-      "ip": "10.20.4.251",
+      "ip": "10.20.22.251",
       "location": {
        "country": "ZZ",
        "source": "local-geoip"
@@ -4813,7 +4805,7 @@
    "history": "none",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-001896",
+    "event_id": "w-001767",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -4834,16 +4826,16 @@
      "siem": {
       "sector": "common",
       "source_type": "linux_ssh",
-      "ingest_id": "w-001896",
-      "trace_id": "trace-001896",
+      "ingest_id": "w-001767",
+      "trace_id": "trace-001767",
       "tenant": "default",
       "received_ms": 1792511632200,
       "score": 70
      },
      "status": "Failure",
-     "message": "SSH failed logon for user deploy from 10.20.4.9",
+     "message": "SSH failed logon for user deploy from 10.20.9.9",
      "src_endpoint": {
-      "ip": "10.20.4.9",
+      "ip": "10.20.9.9",
       "port": 40163,
       "location": {
        "country": "ZZ",
@@ -4884,7 +4876,7 @@
    "rule": "dc_mass_vm_delete",
    "label": "true_positive",
    "expected_level": "critical",
-   "label_reason": "The login removed the recovery copies and a log on servers and now deletes the database machines.",
+   "label_reason": "The login of the backup program signed on at night, emptied the log of a server and now deletes the database machines.",
    "evidence": [
     "event.dst_endpoint.hostname",
     "event.actor.user.name",
@@ -4894,7 +4886,7 @@
    "history": "other",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-001903",
+    "event_id": "w-001774",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -4915,8 +4907,8 @@
      "siem": {
       "sector": "datacenter",
       "source_type": "vmware_vsphere",
-      "ingest_id": "w-001903",
-      "trace_id": "trace-001903",
+      "ingest_id": "w-001774",
+      "trace_id": "trace-001774",
       "tenant": "default",
       "received_ms": 1794753534200,
       "score": 85
@@ -4963,11 +4955,16 @@
        "alerts": 1
       },
       {
-       "rule": "Volume shadow copies deleted or recovery disabled from the command line",
+       "rule": "Privileged logon outside business hours",
        "alerts": 1
       }
      ],
-     "address": []
+     "address": [
+      {
+       "rule": "Privileged logon outside business hours",
+       "alerts": 1
+      }
+     ]
     }
    }
   },
@@ -4977,16 +4974,15 @@
    "rule": "common_password_spray",
    "label": "false_positive",
    "expected_level": "low",
-   "label_reason": "An administrator's second phone retries from one pool after the password change that ended the night's work.",
+   "label_reason": "An administrator's second phone retries from one pool after the password change that came with new rights for a colleague.",
    "evidence": [
-    "context.rules",
-    "context.earlier_alerts_24h"
+    "context.rules"
    ],
    "arguable": null,
    "history": "other",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-001913",
+    "event_id": "w-001783",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -5006,8 +5002,8 @@
      "siem": {
       "sector": "common",
       "source_type": "m365_audit",
-      "ingest_id": "w-001913",
-      "trace_id": "trace-001913",
+      "ingest_id": "w-001783",
+      "trace_id": "trace-001783",
       "tenant": "default",
       "received_ms": 1795915870200,
       "score": 70
@@ -5020,7 +5016,11 @@
       }
      },
      "src_endpoint": {
-      "ip": "198.19.8.103"
+      "ip": "203.0.113.203",
+      "location": {
+       "country": "RU",
+       "source": "local-geoip"
+      }
      },
      "unmapped": {
       "m365": {
@@ -5044,14 +5044,14 @@
       "window_seconds": 300,
       "count": 8,
       "values": [
-       "198.19.8.96",
-       "198.19.8.97",
-       "198.19.8.98",
-       "198.19.8.99",
-       "198.19.8.100",
-       "198.19.8.101",
-       "198.19.8.102",
-       "198.19.8.103"
+       "203.0.113.196",
+       "203.0.113.197",
+       "203.0.113.198",
+       "203.0.113.199",
+       "203.0.113.200",
+       "203.0.113.201",
+       "203.0.113.202",
+       "203.0.113.203"
       ],
       "values_not_shown": 0
      }
@@ -5060,10 +5060,6 @@
      "account": [
       {
        "rule": "Privileged group membership grant",
-       "alerts": 1
-      },
-      {
-       "rule": "Privileged logon outside business hours",
        "alerts": 1
       }
      ],
@@ -5086,7 +5082,7 @@
    "history": "same",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-001988",
+    "event_id": "w-001858",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -5106,8 +5102,8 @@
      "siem": {
       "sector": "common",
       "source_type": "zeek_json",
-      "ingest_id": "w-001988",
-      "trace_id": "trace-001988",
+      "ingest_id": "w-001858",
+      "trace_id": "trace-001858",
       "tenant": "default",
       "key_scope": {
        "sensor": "zeek"
@@ -5117,7 +5113,7 @@
      },
      "message": "Zeek conn tcp  REJ",
      "src_endpoint": {
-      "ip": "10.10.53.21",
+      "ip": "10.10.52.21",
       "port": 51544,
       "location": {
        "country": "ZZ",
@@ -5125,7 +5121,7 @@
       }
      },
      "dst_endpoint": {
-      "ip": "10.10.53.22",
+      "ip": "10.10.52.22",
       "port": 47514
      },
      "unmapped": {
@@ -5200,7 +5196,7 @@
    "history": "other",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-002019",
+    "event_id": "w-001888",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -5221,8 +5217,8 @@
      "siem": {
       "sector": "common",
       "source_type": "cisco_asa",
-      "ingest_id": "w-002019",
-      "trace_id": "trace-002019",
+      "ingest_id": "w-001888",
+      "trace_id": "trace-001888",
       "tenant": "default",
       "received_ms": 1794038268200,
       "score": 55
@@ -5296,7 +5292,7 @@
    "history": "none",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-002069",
+    "event_id": "w-001938",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -5317,8 +5313,8 @@
      "siem": {
       "sector": "common",
       "source_type": "mcp_agent",
-      "ingest_id": "w-002069",
-      "trace_id": "trace-002069",
+      "ingest_id": "w-001938",
+      "trace_id": "trace-001938",
       "tenant": "default",
       "key_scope": {
        "sensor": "mcp_agent",
@@ -5397,7 +5393,7 @@
    "history": "other",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002093",
+    "event_id": "w-001961",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -5418,8 +5414,8 @@
      "siem": {
       "sector": "bank",
       "source_type": "active_directory",
-      "ingest_id": "w-002093",
-      "trace_id": "trace-002093",
+      "ingest_id": "w-001961",
+      "trace_id": "trace-001961",
       "tenant": "default",
       "received_ms": 1796374822200,
       "score": 70
@@ -5482,7 +5478,7 @@
    "history": "none",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-002095",
+    "event_id": "w-001963",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -5503,8 +5499,8 @@
      "siem": {
       "sector": "datacenter",
       "source_type": "opcua_audit",
-      "ingest_id": "w-002095",
-      "trace_id": "trace-002095",
+      "ingest_id": "w-001963",
+      "trace_id": "trace-001963",
       "tenant": "default",
       "received_ms": 1796635111200,
       "score": 45
@@ -5573,7 +5569,7 @@
    "history": "same",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-002255",
+    "event_id": "w-002123",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -5593,8 +5589,8 @@
      "siem": {
       "sector": "common",
       "source_type": "dns_query",
-      "ingest_id": "w-002255",
-      "trace_id": "trace-002255",
+      "ingest_id": "w-002123",
+      "trace_id": "trace-002123",
       "tenant": "default",
       "received_ms": 1793053792200,
       "score": 45
@@ -5670,7 +5666,7 @@
    "history": "none",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002275",
+    "event_id": "w-002143",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -5691,8 +5687,8 @@
      "siem": {
       "sector": "bank",
       "source_type": "db_audit",
-      "ingest_id": "w-002275",
-      "trace_id": "trace-002275",
+      "ingest_id": "w-002143",
+      "trace_id": "trace-002143",
       "tenant": "default",
       "received_ms": 1794195279200,
       "score": 70
@@ -5700,7 +5696,7 @@
      "status": "Success",
      "message": "SELECT: m.feld queried branch_opening_times",
      "src_endpoint": {
-      "ip": "10.40.7.58",
+      "ip": "10.40.2.58",
       "location": {
        "country": "ZZ",
        "source": "local-geoip"
@@ -5748,17 +5744,16 @@
    "rule": "common_bruteforce_sourceless",
    "label": "false_positive",
    "expected_level": "low",
-   "label_reason": "People queue at the reception computer in the morning; the last one, from IT, had worked during the night.",
+   "label_reason": "People queue at the reception computer in the morning; the last one, from IT, had run a setup script and loaded a certificate list.",
    "evidence": [
     "event.actor.user.name",
-    "event.src_endpoint.hostname",
-    "context.earlier_alerts_24h"
+    "event.src_endpoint.hostname"
    ],
    "arguable": null,
    "history": "other",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002282",
+    "event_id": "w-002150",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -5779,8 +5774,8 @@
      "siem": {
       "sector": "bank",
       "source_type": "active_directory",
-      "ingest_id": "w-002282",
-      "trace_id": "trace-002282",
+      "ingest_id": "w-002150",
+      "trace_id": "trace-002150",
       "tenant": "default",
       "received_ms": 1796533324200,
       "score": 70
@@ -5788,7 +5783,7 @@
      "status": "Failure",
      "message": "Failed logon for user i.sommer",
      "src_endpoint": {
-      "hostname": "RECEPTION-01"
+      "hostname": "WS-RECEPTION"
      },
      "actor": {
       "user": {
@@ -5816,11 +5811,11 @@
     "earlier_alerts_24h": {
      "account": [
       {
-       "rule": "Privileged group membership grant",
+       "rule": "PowerShell started with an encoded command",
        "alerts": 1
       },
       {
-       "rule": "Privileged logon outside business hours",
+       "rule": "certutil used to download a file",
        "alerts": 1
       }
      ],
@@ -5844,7 +5839,7 @@
    "history": "same",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002372",
+    "event_id": "w-002210",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -5865,8 +5860,8 @@
      "siem": {
       "sector": "common",
       "source_type": "linux_ssh",
-      "ingest_id": "w-002372",
-      "trace_id": "trace-002372",
+      "ingest_id": "w-002210",
+      "trace_id": "trace-002210",
       "tenant": "default",
       "received_ms": 1794013344200,
       "score": 70
@@ -5907,13 +5902,13 @@
      "account": [
       {
        "rule": "Authentication brute-force from single source",
-       "alerts": 8
+       "alerts": 5
       }
      ],
      "address": [
       {
        "rule": "Authentication brute-force from single source",
-       "alerts": 8
+       "alerts": 5
       }
      ]
     }
@@ -5934,7 +5929,7 @@
    "history": "none",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002374",
+    "event_id": "w-002212",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -5954,8 +5949,8 @@
      "siem": {
       "sector": "common",
       "source_type": "cloudtrail",
-      "ingest_id": "w-002374",
-      "trace_id": "trace-002374",
+      "ingest_id": "w-002212",
+      "trace_id": "trace-002212",
       "tenant": "default",
       "received_ms": 1795225971200,
       "score": 70
@@ -6025,7 +6020,7 @@
    "history": "same",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002404",
+    "event_id": "w-002237",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -6046,20 +6041,20 @@
      "siem": {
       "sector": "common",
       "source_type": "windows_eventlog",
-      "ingest_id": "w-002404",
-      "trace_id": "trace-002404",
+      "ingest_id": "w-002237",
+      "trace_id": "trace-002237",
       "tenant": "default",
       "received_ms": 1792850236200,
       "score": 70
      },
      "status": "Success",
-     "message": "Logon for user mitarb176 from 10.20.18.3",
+     "message": "Logon for user mitarb176 from 10.20.17.3",
      "dst_endpoint": {
       "hostname": "PRINT-05"
      },
      "src_endpoint": {
-      "ip": "10.20.18.3",
-      "hostname": "PRINTROOM-PC",
+      "ip": "10.20.17.3",
+      "hostname": "WS-PRINTROOM",
       "location": {
        "country": "ZZ",
        "source": "local-geoip"
@@ -6100,13 +6095,13 @@
      "account": [
       {
        "rule": "Lateral movement from one source host (any number of accounts)",
-       "alerts": 5
+       "alerts": 4
       }
      ],
      "address": [
       {
        "rule": "Lateral movement from one source host (any number of accounts)",
-       "alerts": 5
+       "alerts": 4
       }
      ]
     }
@@ -6128,7 +6123,7 @@
    "history": "other",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-002426",
+    "event_id": "w-002259",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -6149,8 +6144,8 @@
      "siem": {
       "sector": "common",
       "source_type": "sysmon",
-      "ingest_id": "w-002426",
-      "trace_id": "trace-002426",
+      "ingest_id": "w-002259",
+      "trace_id": "trace-002259",
       "tenant": "default",
       "received_ms": 1795336657200,
       "score": 40
@@ -6225,7 +6220,7 @@
    "history": "none",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002434",
+    "event_id": "w-002267",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -6245,8 +6240,8 @@
      "siem": {
       "sector": "common",
       "source_type": "m365_audit",
-      "ingest_id": "w-002434",
-      "trace_id": "trace-002434",
+      "ingest_id": "w-002267",
+      "trace_id": "trace-002267",
       "tenant": "default",
       "received_ms": 1793998479200,
       "score": 70
@@ -6316,7 +6311,7 @@
    "history": "none",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002439",
+    "event_id": "w-002272",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -6337,8 +6332,8 @@
      "siem": {
       "sector": "bank",
       "source_type": "active_directory",
-      "ingest_id": "w-002439",
-      "trace_id": "trace-002439",
+      "ingest_id": "w-002272",
+      "trace_id": "trace-002272",
       "tenant": "default",
       "received_ms": 1794553270200,
       "score": 70
@@ -6383,7 +6378,7 @@
    "rule": "common_credential_stuffing_sustained",
    "label": "true_positive",
    "expected_level": "medium",
-   "label_reason": "The same mailbox was signed on from two countries and got a rule that forwards mail outside; the attempts go on.",
+   "label_reason": "The mailbox got a rule that forwards mail outside; the attempts from unrelated networks go on.",
    "evidence": [
     "context.rules",
     "context.earlier_alerts_24h"
@@ -6392,7 +6387,7 @@
    "history": "other",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-002462",
+    "event_id": "w-002293",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -6412,8 +6407,8 @@
      "siem": {
       "sector": "common",
       "source_type": "m365_audit",
-      "ingest_id": "w-002462",
-      "trace_id": "trace-002462",
+      "ingest_id": "w-002293",
+      "trace_id": "trace-002293",
       "tenant": "default",
       "received_ms": 1792245355200,
       "score": 40
@@ -6450,7 +6445,7 @@
       "window_seconds": 86400,
       "count": 20,
       "values": [
-       "2001:db8:41::9",
+       "192.0.2.119",
        "198.18.140.3",
        "192.0.2.190",
        "198.19.51.35",
@@ -6467,10 +6462,6 @@
     "earlier_alerts_24h": {
      "account": [
       {
-       "rule": "Impossible travel (same account, distinct countries in a short window)",
-       "alerts": 1
-      },
-      {
        "rule": "Mailbox rule forwards mail to an external address",
        "alerts": 1
       }
@@ -6485,7 +6476,7 @@
    "rule": "common_port_sweep",
    "label": "true_positive",
    "expected_level": "medium",
-   "label_reason": "A client knocks on the file sharing port of one address after the next.",
+   "label_reason": "A client asks one address after the next for its Windows name.",
    "evidence": [
     "event.dst_endpoint.port",
     "context.rules"
@@ -6494,7 +6485,7 @@
    "history": "none",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-002477",
+    "event_id": "w-002308",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -6515,14 +6506,14 @@
      "siem": {
       "sector": "common",
       "source_type": "cisco_asa",
-      "ingest_id": "w-002477",
-      "trace_id": "trace-002477",
+      "ingest_id": "w-002308",
+      "trace_id": "trace-002308",
       "tenant": "default",
       "received_ms": 1792768165200,
       "score": 55
      },
      "status": "Failure",
-     "message": "Deny tcp src inside:10.10.41.66/52011 dst outside:10.30.4.24/445 by access-group \"inside_in\" [0x0, 0x0]",
+     "message": "Deny udp src inside:10.10.41.66/52011 dst outside:10.30.4.24/137 by access-group \"inside_in\" [0x0, 0x0]",
      "src_endpoint": {
       "ip": "10.10.41.66",
       "port": 52011,
@@ -6533,7 +6524,7 @@
      },
      "dst_endpoint": {
       "ip": "10.30.4.24",
-      "port": 445
+      "port": 137
      }
     },
     "tier": "classifier",
@@ -6587,7 +6578,7 @@
    "history": "other",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002500",
+    "event_id": "w-002329",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -6608,8 +6599,8 @@
      "siem": {
       "sector": "bank",
       "source_type": "db_audit",
-      "ingest_id": "w-002500",
-      "trace_id": "trace-002500",
+      "ingest_id": "w-002329",
+      "trace_id": "trace-002329",
       "tenant": "default",
       "received_ms": 1795617906200,
       "score": 70
@@ -6617,7 +6608,7 @@
      "status": "Success",
      "message": "SELECT: svc_settle queried settlement_queue",
      "src_endpoint": {
-      "ip": "10.40.2.12",
+      "ip": "10.40.7.12",
       "location": {
        "country": "ZZ",
        "source": "local-geoip"
@@ -6657,13 +6648,13 @@
      "account": [
       {
        "rule": "Privileged database operation on a banking DB",
-       "alerts": 3
+       "alerts": 1
       }
      ],
      "address": [
       {
        "rule": "Privileged database operation on a banking DB",
-       "alerts": 3
+       "alerts": 1
       }
      ]
     }
@@ -6684,7 +6675,7 @@
    "history": "none",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-002502",
+    "event_id": "w-002331",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -6705,8 +6696,8 @@
      "siem": {
       "sector": "datacenter",
       "source_type": "opcua_audit",
-      "ingest_id": "w-002502",
-      "trace_id": "trace-002502",
+      "ingest_id": "w-002331",
+      "trace_id": "trace-002331",
       "tenant": "default",
       "received_ms": 1794216542200,
       "score": 45
@@ -6774,7 +6765,7 @@
    "history": "none",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002507",
+    "event_id": "w-002336",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -6795,8 +6786,8 @@
      "siem": {
       "sector": "common",
       "source_type": "windows_eventlog",
-      "ingest_id": "w-002507",
-      "trace_id": "trace-002507",
+      "ingest_id": "w-002336",
+      "trace_id": "trace-002336",
       "tenant": "default",
       "received_ms": 1796762322200,
       "score": 70
@@ -6867,7 +6858,7 @@
    "history": "same",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002555",
+    "event_id": "w-002368",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -6888,8 +6879,8 @@
      "siem": {
       "sector": "bank",
       "source_type": "active_directory",
-      "ingest_id": "w-002555",
-      "trace_id": "trace-002555",
+      "ingest_id": "w-002368",
+      "trace_id": "trace-002368",
       "tenant": "default",
       "received_ms": 1795169651200,
       "score": 70
@@ -6930,13 +6921,13 @@
      "account": [
       {
        "rule": "Password spray (one source failing against many distinct accounts)",
-       "alerts": 5
+       "alerts": 3
       }
      ],
      "address": [
       {
        "rule": "Password spray (one source failing against many distinct accounts)",
-       "alerts": 5
+       "alerts": 3
       }
      ]
     }
@@ -6957,7 +6948,7 @@
    "history": "none",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002560",
+    "event_id": "w-002373",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -6978,8 +6969,8 @@
      "siem": {
       "sector": "common",
       "source_type": "siemens_netsyslog",
-      "ingest_id": "w-002560",
-      "trace_id": "trace-002560",
+      "ingest_id": "w-002373",
+      "trace_id": "trace-002373",
       "tenant": "default",
       "received_ms": 1794568124200,
       "score": 70
@@ -7039,7 +7030,7 @@
    "rule": "ot_new_engineering_connection",
    "label": "true_positive",
    "expected_level": "medium",
-   "label_reason": "The address failed on plant switches and swept controllers before; now it has a session of its own.",
+   "label_reason": "The address failed on a plant switch before; now it has a session of its own on the controller.",
    "evidence": [
     "context.rules",
     "context.earlier_alerts_24h"
@@ -7048,7 +7039,7 @@
    "history": "other",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-002584",
+    "event_id": "w-002380",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -7069,8 +7060,8 @@
      "siem": {
       "sector": "datacenter",
       "source_type": "opcua_audit",
-      "ingest_id": "w-002584",
-      "trace_id": "trace-002584",
+      "ingest_id": "w-002380",
+      "trace_id": "trace-002380",
       "tenant": "default",
       "received_ms": 1792602305200,
       "score": 45
@@ -7122,10 +7113,6 @@
      "address": [
       {
        "rule": "Repeated failed logins on a Siemens network device",
-       "alerts": 2
-      },
-      {
-       "rule": "Horizontal sweep (one source denied across many distinct hosts)",
        "alerts": 1
       }
      ]
@@ -7138,7 +7125,7 @@
    "rule": "common_password_spray",
    "label": "true_positive",
    "expected_level": "high",
-   "label_reason": "The mailbox already forwards mail outside; now strangers from many networks try it again.",
+   "label_reason": "Strangers from many networks try the account of a clerk that signed on to a server with full rights at night.",
    "evidence": [
     "context.rules",
     "context.earlier_alerts_24h"
@@ -7147,7 +7134,7 @@
    "history": "other",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002593",
+    "event_id": "w-002389",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -7167,8 +7154,8 @@
      "siem": {
       "sector": "common",
       "source_type": "m365_audit",
-      "ingest_id": "w-002593",
-      "trace_id": "trace-002593",
+      "ingest_id": "w-002389",
+      "trace_id": "trace-002389",
       "tenant": "default",
       "received_ms": 1794707732200,
       "score": 70
@@ -7181,7 +7168,11 @@
       }
      },
      "src_endpoint": {
-      "ip": "198.19.8.3"
+      "ip": "203.0.113.203",
+      "location": {
+       "country": "RU",
+       "source": "local-geoip"
+      }
      },
      "unmapped": {
       "m365": {
@@ -7208,11 +7199,11 @@
        "192.0.2.14",
        "198.18.61.200",
        "198.19.51.120",
-       "2001:db8:9:1::4",
+       "198.19.200.61",
        "198.19.3.44",
        "203.0.113.155",
        "192.0.2.233",
-       "198.19.8.3"
+       "203.0.113.203"
       ],
       "values_not_shown": 0
      }
@@ -7220,7 +7211,7 @@
     "earlier_alerts_24h": {
      "account": [
       {
-       "rule": "Mailbox rule forwards mail to an external address",
+       "rule": "Privileged logon outside business hours",
        "alerts": 1
       }
      ],
@@ -7244,7 +7235,7 @@
    "history": "other",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-002615",
+    "event_id": "w-002410",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -7265,8 +7256,8 @@
      "siem": {
       "sector": "common",
       "source_type": "sysmon",
-      "ingest_id": "w-002615",
-      "trace_id": "trace-002615",
+      "ingest_id": "w-002410",
+      "trace_id": "trace-002410",
       "tenant": "default",
       "received_ms": 1795940551200,
       "score": 40
@@ -7317,7 +7308,7 @@
      "address": [
       {
        "rule": "Very large outbound transfer to a non-private destination (Suricata flow / Zeek conn, 1 GiB+)",
-       "alerts": 2
+       "alerts": 1
       }
      ]
     }
@@ -7338,7 +7329,7 @@
    "history": "none",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002617",
+    "event_id": "w-002412",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -7359,8 +7350,8 @@
      "siem": {
       "sector": "common",
       "source_type": "windows_eventlog",
-      "ingest_id": "w-002617",
-      "trace_id": "trace-002617",
+      "ingest_id": "w-002412",
+      "trace_id": "trace-002412",
       "tenant": "default",
       "received_ms": 1792323888200,
       "score": 70
@@ -7368,7 +7359,7 @@
      "status": "Success",
      "message": "Account deleted: ma-004417x (by svc_hrsync)",
      "src_endpoint": {
-      "ip": "10.20.2.50",
+      "ip": "10.20.32.50",
       "hostname": "DC02",
       "location": {
        "country": "ZZ",
@@ -7423,7 +7414,7 @@
    "history": "none",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-002637",
+    "event_id": "w-002432",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -7443,8 +7434,8 @@
      "siem": {
       "sector": "common",
       "source_type": "m365_audit",
-      "ingest_id": "w-002637",
-      "trace_id": "trace-002637",
+      "ingest_id": "w-002432",
+      "trace_id": "trace-002432",
       "tenant": "default",
       "received_ms": 1794158075200,
       "score": 40
@@ -7520,7 +7511,7 @@
    "history": "none",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002642",
+    "event_id": "w-002437",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -7541,8 +7532,8 @@
      "siem": {
       "sector": "datacenter",
       "source_type": "vmware_vsphere",
-      "ingest_id": "w-002642",
-      "trace_id": "trace-002642",
+      "ingest_id": "w-002437",
+      "trace_id": "trace-002437",
       "tenant": "default",
       "received_ms": 1797172793200,
       "score": 85
@@ -7550,7 +7541,7 @@
      "status": "Success",
      "message": "VM.Delete: vdi-office-030 deleted by svc_vdipool",
      "src_endpoint": {
-      "ip": "10.20.2.71",
+      "ip": "10.20.43.71",
       "hostname": "vcenter-02",
       "location": {
        "country": "ZZ",
@@ -7603,7 +7594,7 @@
    "history": "same",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002656",
+    "event_id": "w-002451",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -7623,8 +7614,8 @@
      "siem": {
       "sector": "common",
       "source_type": "cloudtrail",
-      "ingest_id": "w-002656",
-      "trace_id": "trace-002656",
+      "ingest_id": "w-002451",
+      "trace_id": "trace-002451",
       "tenant": "default",
       "received_ms": 1792199751200,
       "score": 70
@@ -7702,7 +7693,7 @@
    "history": "none",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002658",
+    "event_id": "w-002453",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -7722,8 +7713,8 @@
      "siem": {
       "sector": "common",
       "source_type": "m365_audit",
-      "ingest_id": "w-002658",
-      "trace_id": "trace-002658",
+      "ingest_id": "w-002453",
+      "trace_id": "trace-002453",
       "tenant": "default",
       "received_ms": 1796531245200,
       "score": 70
@@ -7791,7 +7782,7 @@
    "history": "same",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002678",
+    "event_id": "w-002473",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -7812,8 +7803,8 @@
      "siem": {
       "sector": "common",
       "source_type": "windows_eventlog",
-      "ingest_id": "w-002678",
-      "trace_id": "trace-002678",
+      "ingest_id": "w-002473",
+      "trace_id": "trace-002473",
       "tenant": "default",
       "received_ms": 1796674447200,
       "score": 70
@@ -7894,7 +7885,7 @@
    "history": "same",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002728",
+    "event_id": "w-002503",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -7915,19 +7906,19 @@
      "siem": {
       "sector": "common",
       "source_type": "windows_eventlog",
-      "ingest_id": "w-002728",
-      "trace_id": "trace-002728",
+      "ingest_id": "w-002503",
+      "trace_id": "trace-002503",
       "tenant": "default",
       "received_ms": 1795552903200,
       "score": 70
      },
      "status": "Success",
-     "message": "Logon for user svc_assetinv from 10.20.2.33",
+     "message": "Logon for user svc_assetinv from 10.20.12.33",
      "dst_endpoint": {
       "hostname": "BR05-FS"
      },
      "src_endpoint": {
-      "ip": "10.20.2.33",
+      "ip": "10.20.12.33",
       "hostname": "SRV-INV1",
       "location": {
        "country": "ZZ",
@@ -7969,13 +7960,13 @@
      "account": [
       {
        "rule": "Lateral movement (one account auth success to many distinct hosts)",
-       "alerts": 9
+       "alerts": 5
       }
      ],
      "address": [
       {
        "rule": "Lateral movement (one account auth success to many distinct hosts)",
-       "alerts": 9
+       "alerts": 5
       }
      ]
     }
@@ -7987,7 +7978,7 @@
    "rule": "common_dns_tunnel_by_domain",
    "label": "true_positive",
    "expected_level": "medium",
-   "label_reason": "Names of internal machines and people travel out in lookups; the sender probed closed ports before.",
+   "label_reason": "Names of internal machines and people travel out in lookups; one of the senders pushed gigabytes out before.",
    "evidence": [
     "event.dst_endpoint.hostname",
     "context.rules",
@@ -7997,7 +7988,7 @@
    "history": "other",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-002784",
+    "event_id": "w-002544",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -8017,13 +8008,13 @@
      "siem": {
       "sector": "common",
       "source_type": "dns_query",
-      "ingest_id": "w-002784",
-      "trace_id": "trace-002784",
+      "ingest_id": "w-002544",
+      "trace_id": "trace-002544",
       "tenant": "default",
       "received_ms": 1796466440200,
       "score": 40
      },
-     "message": "DNS query A tlang.ws-1139.b7b2662cfba7a462.cdn-metrics.example from 10.10.25.20",
+     "message": "DNS query A tlang.pc-1139.b7b2662cfba7a462.cdn-metrics.example from 10.10.25.20",
      "src_endpoint": {
       "ip": "10.10.25.20",
       "location": {
@@ -8032,7 +8023,7 @@
       }
      },
      "dst_endpoint": {
-      "hostname": "tlang.ws-1139.b7b2662cfba7a462.cdn-metrics.example"
+      "hostname": "tlang.pc-1139.b7b2662cfba7a462.cdn-metrics.example"
      },
      "unmapped": {
       "dns": {
@@ -8055,16 +8046,16 @@
       "window_seconds": 60,
       "count": 40,
       "values": [
-       "jkeller.ws-1100.b7e554a72a4dbdb5.cdn-metrics.example",
-       "mvogel.ws-1101.31e1e493b2e02e8d.cdn-metrics.example",
-       "afranke.ws-1102.98e6f0fe304d2193.cdn-metrics.example",
-       "tlang.ws-1103.7bf588fcacd93b57.cdn-metrics.example",
-       "jkeller.ws-1104.99c4e5bb6a645376.cdn-metrics.example",
-       "tlang.ws-1135.ba96960b218a9e3f.cdn-metrics.example",
-       "jkeller.ws-1136.ef74b4b9bd6a66e3.cdn-metrics.example",
-       "mvogel.ws-1137.6dae3382fa275adf.cdn-metrics.example",
-       "afranke.ws-1138.1c2eeda47859fcae.cdn-metrics.example",
-       "tlang.ws-1139.b7b2662cfba7a462.cdn-metrics.example"
+       "jkeller.pc-1100.b7e554a72a4dbdb5.cdn-metrics.example",
+       "mvogel.pc-1101.31e1e493b2e02e8d.cdn-metrics.example",
+       "afranke.pc-1102.98e6f0fe304d2193.cdn-metrics.example",
+       "tlang.pc-1103.7bf588fcacd93b57.cdn-metrics.example",
+       "jkeller.pc-1104.99c4e5bb6a645376.cdn-metrics.example",
+       "tlang.pc-1135.ba96960b218a9e3f.cdn-metrics.example",
+       "jkeller.pc-1136.ef74b4b9bd6a66e3.cdn-metrics.example",
+       "mvogel.pc-1137.6dae3382fa275adf.cdn-metrics.example",
+       "afranke.pc-1138.1c2eeda47859fcae.cdn-metrics.example",
+       "tlang.pc-1139.b7b2662cfba7a462.cdn-metrics.example"
       ],
       "values_not_shown": 30
      }
@@ -8073,7 +8064,7 @@
      "account": null,
      "address": [
       {
-       "rule": "Refused or unanswered connections from one source across many ports (Zeek conn_state S0/REJ)",
+       "rule": "Very large outbound transfer to a non-private destination (Suricata flow / Zeek conn, 1 GiB+)",
        "alerts": 1
       }
      ]
@@ -8096,7 +8087,7 @@
    "history": "same",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002802",
+    "event_id": "w-002554",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -8117,8 +8108,8 @@
      "siem": {
       "sector": "common",
       "source_type": "windows_eventlog",
-      "ingest_id": "w-002802",
-      "trace_id": "trace-002802",
+      "ingest_id": "w-002554",
+      "trace_id": "trace-002554",
       "tenant": "default",
       "received_ms": 1796299796200,
       "score": 70
@@ -8126,7 +8117,7 @@
      "status": "Success",
      "message": "Account deleted: idm-selftest-310 (by svc_idmcheck)",
      "src_endpoint": {
-      "ip": "10.20.2.51",
+      "ip": "10.20.33.51",
       "hostname": "DC03",
       "location": {
        "country": "ZZ",
@@ -8164,13 +8155,13 @@
      "account": [
       {
        "rule": "Rapid account create-then-delete (same target account)",
-       "alerts": 8
+       "alerts": 4
       }
      ],
      "address": [
       {
        "rule": "Rapid account create-then-delete (same target account)",
-       "alerts": 8
+       "alerts": 4
       }
      ]
     }
@@ -8191,7 +8182,7 @@
    "history": "none",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002810",
+    "event_id": "w-002562",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -8211,8 +8202,8 @@
      "siem": {
       "sector": "common",
       "source_type": "m365_audit",
-      "ingest_id": "w-002810",
-      "trace_id": "trace-002810",
+      "ingest_id": "w-002562",
+      "trace_id": "trace-002562",
       "tenant": "default",
       "received_ms": 1792181382200,
       "score": 70
@@ -8252,7 +8243,7 @@
        "192.0.2.61",
        "198.18.7.12",
        "203.0.113.201",
-       "2001:db8:41::9",
+       "192.0.2.119",
        "198.18.140.3",
        "192.0.2.190",
        "198.19.51.35",
@@ -8282,7 +8273,7 @@
    "history": "same",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-002820",
+    "event_id": "w-002572",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -8303,8 +8294,8 @@
      "siem": {
       "sector": "datacenter",
       "source_type": "opcua_audit",
-      "ingest_id": "w-002820",
-      "trace_id": "trace-002820",
+      "ingest_id": "w-002572",
+      "trace_id": "trace-002572",
       "tenant": "default",
       "received_ms": 1795388096200,
       "score": 45
@@ -8383,7 +8374,7 @@
    "history": "other",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002846",
+    "event_id": "w-002597",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -8404,8 +8395,8 @@
      "siem": {
       "sector": "common",
       "source_type": "linux_ssh",
-      "ingest_id": "w-002846",
-      "trace_id": "trace-002846",
+      "ingest_id": "w-002597",
+      "trace_id": "trace-002597",
       "tenant": "default",
       "received_ms": 1794323896200,
       "score": 70
@@ -8459,17 +8450,16 @@
    "rule": "ot_new_engineering_connection",
    "label": "false_positive",
    "expected_level": "low",
-   "label_reason": "The engineer of the line joins from the neighbouring station; the planned change last night raised alerts.",
+   "label_reason": "The engineer of the line joins from the neighbouring station after some mistyped passwords on the switch.",
    "evidence": [
     "event.actor.user.name",
-    "context.rules",
-    "context.earlier_alerts_24h"
+    "context.rules"
    ],
-   "arguable": "writes at night from a taken-over station would look the same",
+   "arguable": "a taken-over station that guessed a switch password would look the same",
    "history": "other",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-002851",
+    "event_id": "w-002604",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -8490,8 +8480,8 @@
      "siem": {
       "sector": "datacenter",
       "source_type": "opcua_audit",
-      "ingest_id": "w-002851",
-      "trace_id": "trace-002851",
+      "ingest_id": "w-002604",
+      "trace_id": "trace-002604",
       "tenant": "default",
       "received_ms": 1794417116200,
       "score": 45
@@ -8541,14 +8531,14 @@
     "earlier_alerts_24h": {
      "account": [
       {
-       "rule": "OT control-system write outside the maintenance window",
-       "alerts": 3
+       "rule": "Repeated failed logins on a Siemens network device",
+       "alerts": 1
       }
      ],
      "address": [
       {
-       "rule": "OT control-system write outside the maintenance window",
-       "alerts": 3
+       "rule": "Repeated failed logins on a Siemens network device",
+       "alerts": 1
       }
      ]
     }
@@ -8570,7 +8560,7 @@
    "history": "same",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002876",
+    "event_id": "w-002629",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -8591,8 +8581,8 @@
      "siem": {
       "sector": "bank",
       "source_type": "active_directory",
-      "ingest_id": "w-002876",
-      "trace_id": "trace-002876",
+      "ingest_id": "w-002629",
+      "trace_id": "trace-002629",
       "tenant": "default",
       "received_ms": 1792906750200,
       "score": 70
@@ -8652,7 +8642,7 @@
    "history": "other",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002882",
+    "event_id": "w-002635",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -8673,8 +8663,8 @@
      "siem": {
       "sector": "datacenter",
       "source_type": "vmware_vsphere",
-      "ingest_id": "w-002882",
-      "trace_id": "trace-002882",
+      "ingest_id": "w-002635",
+      "trace_id": "trace-002635",
       "tenant": "default",
       "received_ms": 1795176585200,
       "score": 85
@@ -8682,7 +8672,7 @@
      "status": "Success",
      "message": "VM.Delete: kurs-linux-tn05 deleted by adm.vogler",
      "src_endpoint": {
-      "ip": "10.20.4.91",
+      "ip": "10.20.42.91",
       "hostname": "vcenter-02",
       "location": {
        "country": "ZZ",
@@ -8746,7 +8736,7 @@
    "history": "same",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-002982",
+    "event_id": "w-002735",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -8767,8 +8757,8 @@
      "siem": {
       "sector": "bank",
       "source_type": "db_audit",
-      "ingest_id": "w-002982",
-      "trace_id": "trace-002982",
+      "ingest_id": "w-002735",
+      "trace_id": "trace-002735",
       "tenant": "default",
       "received_ms": 1796615808200,
       "score": 70
@@ -8844,7 +8834,7 @@
    "history": "same",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-003014",
+    "event_id": "w-002767",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -8865,8 +8855,8 @@
      "siem": {
       "sector": "bank",
       "source_type": "active_directory",
-      "ingest_id": "w-003014",
-      "trace_id": "trace-003014",
+      "ingest_id": "w-002767",
+      "trace_id": "trace-002767",
       "tenant": "default",
       "received_ms": 1793895435200,
       "score": 70
@@ -8935,7 +8925,7 @@
    "history": "same",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-003028",
+    "event_id": "w-002773",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -8956,8 +8946,8 @@
      "siem": {
       "sector": "datacenter",
       "source_type": "opcua_audit",
-      "ingest_id": "w-003028",
-      "trace_id": "trace-003028",
+      "ingest_id": "w-002773",
+      "trace_id": "trace-002773",
       "tenant": "default",
       "received_ms": 1796597589200,
       "score": 45
@@ -9008,13 +8998,13 @@
      "account": [
       {
        "rule": "Multiple distinct sources connecting to the same PLC (concurrent)",
-       "alerts": 6
+       "alerts": 2
       }
      ],
      "address": [
       {
        "rule": "Multiple distinct sources connecting to the same PLC (concurrent)",
-       "alerts": 6
+       "alerts": 2
       }
      ]
     }
@@ -9029,14 +9019,13 @@
    "label_reason": "The plant electrician mistypes at a switch; he set a control value outside hours before.",
    "evidence": [
     "event.actor.user.name",
-    "event.src_endpoint",
-    "context.earlier_alerts_24h"
+    "event.src_endpoint"
    ],
    "arguable": null,
    "history": "other",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-003034",
+    "event_id": "w-002779",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -9057,8 +9046,8 @@
      "siem": {
       "sector": "common",
       "source_type": "siemens_netsyslog",
-      "ingest_id": "w-003034",
-      "trace_id": "trace-003034",
+      "ingest_id": "w-002779",
+      "trace_id": "trace-002779",
       "tenant": "default",
       "received_ms": 1794258883200,
       "score": 70
@@ -9137,7 +9126,7 @@
    "history": "none",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-003039",
+    "event_id": "w-002784",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -9158,8 +9147,8 @@
      "siem": {
       "sector": "common",
       "source_type": "siemens_netsyslog",
-      "ingest_id": "w-003039",
-      "trace_id": "trace-003039",
+      "ingest_id": "w-002784",
+      "trace_id": "trace-002784",
       "tenant": "default",
       "received_ms": 1793049350200,
       "score": 70
@@ -9228,7 +9217,7 @@
    "history": "same",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-003114",
+    "event_id": "w-002859",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -9249,14 +9238,14 @@
      "siem": {
       "sector": "common",
       "source_type": "cisco_asa",
-      "ingest_id": "w-003114",
-      "trace_id": "trace-003114",
+      "ingest_id": "w-002859",
+      "trace_id": "trace-002859",
       "tenant": "default",
       "received_ms": 1794572578200,
       "score": 70
      },
      "status": "Failure",
-     "message": "Deny tcp src inside:10.10.32.9/51544 dst outside:10.60.1.2/47808 by access-group \"inside_in\" [0x0, 0x0]",
+     "message": "Deny udp src inside:10.10.32.9/51544 dst outside:10.60.1.2/55003 by access-group \"inside_in\" [0x0, 0x0]",
      "src_endpoint": {
       "ip": "10.10.32.9",
       "port": 51544,
@@ -9267,7 +9256,7 @@
      },
      "dst_endpoint": {
       "ip": "10.60.1.2",
-      "port": 47808
+      "port": 55003
      }
     },
     "tier": "llm",
@@ -9285,16 +9274,16 @@
       "window_seconds": 60,
       "count": 15,
       "values": [
-       "102",
        "502",
-       "789",
        "1089",
-       "1911",
-       "20000",
-       "20547",
-       "34962",
+       "1090",
+       "1091",
+       "2222",
+       "34964",
        "44818",
-       "47808"
+       "47808",
+       "55000",
+       "55003"
       ],
       "values_not_shown": 5
      }
@@ -9326,7 +9315,7 @@
    "history": "same",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-003129",
+    "event_id": "w-002874",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -9347,8 +9336,8 @@
      "siem": {
       "sector": "common",
       "source_type": "windows_eventlog",
-      "ingest_id": "w-003129",
-      "trace_id": "trace-003129",
+      "ingest_id": "w-002874",
+      "trace_id": "trace-002874",
       "tenant": "default",
       "received_ms": 1795358154200,
       "score": 70
@@ -9419,7 +9408,7 @@
    "rule": "common_password_spray_by_source",
    "label": "false_positive",
    "expected_level": "low",
-   "label_reason": "The gateway of the wireless network passes on wrong passwords of many phones; an admin renewed it at night.",
+   "label_reason": "The gateway of the wireless network passes on wrong passwords of many phones; one phone had retried alone before.",
    "evidence": [
     "event.actor.user.name",
     "event.src_endpoint",
@@ -9429,7 +9418,7 @@
    "history": "other",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-003138",
+    "event_id": "w-002892",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -9450,16 +9439,16 @@
      "siem": {
       "sector": "bank",
       "source_type": "active_directory",
-      "ingest_id": "w-003138",
-      "trace_id": "trace-003138",
+      "ingest_id": "w-002892",
+      "trace_id": "trace-002892",
       "tenant": "default",
       "received_ms": 1793291005200,
       "score": 70
      },
      "status": "Failure",
-     "message": "Failed logon for user t.jahn from 10.20.4.250",
+     "message": "Failed logon for user t.jahn from 10.20.21.250",
      "src_endpoint": {
-      "ip": "10.20.4.250",
+      "ip": "10.20.21.250",
       "location": {
        "country": "ZZ",
        "source": "local-geoip"
@@ -9492,7 +9481,7 @@
      "account": [],
      "address": [
       {
-       "rule": "Privileged logon outside business hours",
+       "rule": "Authentication brute-force from single source",
        "alerts": 1
       }
      ]
@@ -9505,7 +9494,7 @@
    "rule": "common_lateral_movement_by_source",
    "label": "true_positive",
    "expected_level": "high",
-   "label_reason": "The address first tried one password on many accounts; now it signs on with five that worked.",
+   "label_reason": "The address first looked for open file shares across the network; now it signs on as five different people.",
    "evidence": [
     "event.src_endpoint",
     "context.rules",
@@ -9515,7 +9504,7 @@
    "history": "other",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-003152",
+    "event_id": "w-002912",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -9536,8 +9525,8 @@
      "siem": {
       "sector": "common",
       "source_type": "windows_eventlog",
-      "ingest_id": "w-003152",
-      "trace_id": "trace-003152",
+      "ingest_id": "w-002912",
+      "trace_id": "trace-002912",
       "tenant": "default",
       "received_ms": 1796477683200,
       "score": 70
@@ -9590,7 +9579,7 @@
      "account": [],
      "address": [
       {
-       "rule": "Password spray (one source failing against many distinct accounts)",
+       "rule": "Horizontal sweep (one source denied across many distinct hosts)",
        "alerts": 1
       }
      ]
@@ -9603,17 +9592,16 @@
    "rule": "common_port_sweep",
    "label": "false_positive",
    "expected_level": "low",
-   "label_reason": "A video call tries the relay servers of its provider; the same machine uploaded the recording before.",
+   "label_reason": "A video call tries the relay servers of its provider; it had tried the port range of one relay before.",
    "evidence": [
     "event.dst_endpoint.port",
-    "context.rules",
-    "context.earlier_alerts_24h"
+    "context.rules"
    ],
    "arguable": null,
    "history": "other",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-003168",
+    "event_id": "w-002942",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -9634,16 +9622,16 @@
      "siem": {
       "sector": "common",
       "source_type": "cisco_asa",
-      "ingest_id": "w-003168",
-      "trace_id": "trace-003168",
+      "ingest_id": "w-002942",
+      "trace_id": "trace-002942",
       "tenant": "default",
       "received_ms": 1795040541200,
       "score": 55
      },
      "status": "Failure",
-     "message": "Deny udp src inside:10.10.43.30/50040 dst outside:192.0.2.214/3478 by access-group \"inside_in\" [0x0, 0x0]",
+     "message": "Deny tcp src inside:10.10.42.30/50040 dst outside:192.0.2.214/3478 by access-group \"inside_in\" [0x0, 0x0]",
      "src_endpoint": {
-      "ip": "10.10.43.30",
+      "ip": "10.10.42.30",
       "port": 50040,
       "location": {
        "country": "ZZ",
@@ -9688,7 +9676,7 @@
      "account": null,
      "address": [
       {
-       "rule": "Very large outbound transfer to a non-private destination (Suricata flow / Zeek conn, 1 GiB+)",
+       "rule": "Port scan from single source (many distinct destination ports)",
        "alerts": 1
       }
      ]
@@ -9701,16 +9689,16 @@
    "rule": "common_bruteforce",
    "label": "false_positive",
    "expected_level": "low",
-   "label_reason": "An administrator mistypes the password after a night of planned work on the same machine.",
+   "label_reason": "An administrator mistypes the password after a night of planned work, with a log emptied at its end.",
    "evidence": [
     "event.actor.user.name",
-    "context.earlier_alerts_24h"
+    "event.src_endpoint"
    ],
    "arguable": "a stolen administrator account would leave similar alerts",
    "history": "other",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-003180",
+    "event_id": "w-002954",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -9731,16 +9719,16 @@
      "siem": {
       "sector": "common",
       "source_type": "linux_ssh",
-      "ingest_id": "w-003180",
-      "trace_id": "trace-003180",
+      "ingest_id": "w-002954",
+      "trace_id": "trace-002954",
       "tenant": "default",
       "received_ms": 1797190816200,
       "score": 70
      },
      "status": "Failure",
-     "message": "SSH failed logon for user c.maurer from 10.20.4.30",
+     "message": "SSH failed logon for user c.maurer from 10.20.8.30",
      "src_endpoint": {
-      "ip": "10.20.4.30",
+      "ip": "10.20.8.30",
       "port": 40163,
       "location": {
        "country": "ZZ",
@@ -9772,11 +9760,11 @@
     "earlier_alerts_24h": {
      "account": [
       {
-       "rule": "Privileged logon outside business hours",
+       "rule": "Event log cleared from the command line",
        "alerts": 1
       },
       {
-       "rule": "Service created from the command line (sc.exe create)",
+       "rule": "Privileged logon outside business hours",
        "alerts": 1
       }
      ],
@@ -9805,7 +9793,7 @@
    "history": "same",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-003420",
+    "event_id": "w-003114",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -9825,15 +9813,15 @@
      "siem": {
       "sector": "common",
       "source_type": "dns_query",
-      "ingest_id": "w-003420",
-      "trace_id": "trace-003420",
+      "ingest_id": "w-003114",
+      "trace_id": "trace-003114",
       "tenant": "default",
       "received_ms": 1795247468200,
       "score": 45
      },
-     "message": "DNS query PTR 174.67.69.108.in-addr.arpa from 10.10.2.60",
+     "message": "DNS query PTR 174.67.69.108.in-addr.arpa from 10.10.14.60",
      "src_endpoint": {
-      "ip": "10.10.2.60",
+      "ip": "10.10.14.60",
       "location": {
        "country": "ZZ",
        "source": "local-geoip"
@@ -9877,7 +9865,7 @@
      "address": [
       {
        "rule": "DNS query volume to many distinct domains from one source",
-       "alerts": 5
+       "alerts": 3
       }
      ]
     }
@@ -9897,7 +9885,7 @@
    "history": "none",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-003435",
+    "event_id": "w-003129",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -9917,8 +9905,8 @@
      "siem": {
       "sector": "common",
       "source_type": "zeek_json",
-      "ingest_id": "w-003435",
-      "trace_id": "trace-003435",
+      "ingest_id": "w-003129",
+      "trace_id": "trace-003129",
       "tenant": "default",
       "key_scope": {
        "sensor": "zeek"
@@ -10005,7 +9993,7 @@
    "history": "same",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-003505",
+    "event_id": "w-003199",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -10026,8 +10014,8 @@
      "siem": {
       "sector": "common",
       "source_type": "linux_ssh",
-      "ingest_id": "w-003505",
-      "trace_id": "trace-003505",
+      "ingest_id": "w-003199",
+      "trace_id": "trace-003199",
       "tenant": "default",
       "received_ms": 1794771752200,
       "score": 70
@@ -10096,7 +10084,7 @@
    "history": "same",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-003529",
+    "event_id": "w-003223",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -10116,8 +10104,8 @@
      "siem": {
       "sector": "common",
       "source_type": "m365_audit",
-      "ingest_id": "w-003529",
-      "trace_id": "trace-003529",
+      "ingest_id": "w-003223",
+      "trace_id": "trace-003223",
       "tenant": "default",
       "received_ms": 1792886984200,
       "score": 40
@@ -10160,7 +10148,7 @@
        "198.18.61.200",
        "198.19.51.120",
        "203.0.113.201",
-       "2001:db8:41::9",
+       "192.0.2.119",
        "198.18.140.3",
        "192.0.2.190",
        "198.18.90.41"
@@ -10185,17 +10173,16 @@
    "rule": "common_dns_tunnel_by_domain",
    "label": "false_positive",
    "expected_level": "low",
-   "label_reason": "People look at a map; it loads its picture tiles from numbered hosts. One of the machines ran an admin's setup before.",
+   "label_reason": "People look at a map; it loads its picture tiles from numbered hosts. One of the machines had sent a large film.",
    "evidence": [
     "event.dst_endpoint.hostname",
-    "context.rules",
-    "context.earlier_alerts_24h"
+    "context.rules"
    ],
    "arguable": null,
    "history": "other",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-003571",
+    "event_id": "w-003264",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -10215,15 +10202,15 @@
      "siem": {
       "sector": "common",
       "source_type": "dns_query",
-      "ingest_id": "w-003571",
-      "trace_id": "trace-003571",
+      "ingest_id": "w-003264",
+      "trace_id": "trace-003264",
       "tenant": "default",
       "received_ms": 1792053956200,
       "score": 40
      },
-     "message": "DNS query A tile-14-547.citymap.example from 10.10.24.80",
+     "message": "DNS query A tile-14-547.citymap.example from 10.10.23.80",
      "src_endpoint": {
-      "ip": "10.10.24.80",
+      "ip": "10.10.23.80",
       "location": {
        "country": "ZZ",
        "source": "local-geoip"
@@ -10272,7 +10259,7 @@
      "address": [
       {
        "rule": "Very large outbound transfer to a non-private destination (Suricata flow / Zeek conn, 1 GiB+)",
-       "alerts": 2
+       "alerts": 1
       }
      ]
     }
@@ -10293,7 +10280,7 @@
    "history": "none",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-003611",
+    "event_id": "w-003304",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -10313,8 +10300,8 @@
      "siem": {
       "sector": "common",
       "source_type": "dns_query",
-      "ingest_id": "w-003611",
-      "trace_id": "trace-003611",
+      "ingest_id": "w-003304",
+      "trace_id": "trace-003304",
       "tenant": "default",
       "received_ms": 1795576457200,
       "score": 45
@@ -10385,7 +10372,7 @@
    "history": "none",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-003616",
+    "event_id": "w-003309",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -10406,20 +10393,20 @@
      "siem": {
       "sector": "common",
       "source_type": "windows_eventlog",
-      "ingest_id": "w-003616",
-      "trace_id": "trace-003616",
+      "ingest_id": "w-003309",
+      "trace_id": "trace-003309",
       "tenant": "default",
       "received_ms": 1795058958200,
       "score": 70
      },
      "status": "Success",
-     "message": "Logon for user w.ulrich from 10.20.4.71",
+     "message": "Logon for user w.ulrich from 10.20.11.71",
      "dst_endpoint": {
       "hostname": "WEB-05"
      },
      "src_endpoint": {
-      "ip": "10.20.4.71",
-      "hostname": "ADM-PC3",
+      "ip": "10.20.11.71",
+      "hostname": "WS-ADM3",
       "location": {
        "country": "ZZ",
        "source": "local-geoip"
@@ -10468,16 +10455,15 @@
    "rule": "agent_tool_call_burst",
    "label": "false_positive",
    "expected_level": "low",
-   "label_reason": "A support agent sorts the shared inbox of the web shop by order number; it had looked up a parcel site before.",
+   "label_reason": "A support agent sorts the shared inbox of the web shop by order number; at its start it read its own settings and a parcel site.",
    "evidence": [
-    "event.api.request.data",
-    "context.earlier_alerts_24h"
+    "event.api.request.data"
    ],
    "arguable": null,
    "history": "other",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-003670",
+    "event_id": "w-003361",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -10498,8 +10484,8 @@
      "siem": {
       "sector": "common",
       "source_type": "mcp_agent",
-      "ingest_id": "w-003670",
-      "trace_id": "trace-003670",
+      "ingest_id": "w-003361",
+      "trace_id": "trace-003361",
       "tenant": "default",
       "key_scope": {
        "sensor": "mcp_agent",
@@ -10559,14 +10545,22 @@
     "earlier_alerts_24h": {
      "account": [
       {
+       "rule": "AI agent tool call accessed credential material",
+       "alerts": 1
+      },
+      {
        "rule": "AI agent tool call reached a non-allowlisted domain",
-       "alerts": 4
+       "alerts": 1
       }
      ],
      "address": [
       {
+       "rule": "AI agent tool call accessed credential material",
+       "alerts": 1
+      },
+      {
        "rule": "AI agent tool call reached a non-allowlisted domain",
-       "alerts": 4
+       "alerts": 1
       }
      ]
     }
@@ -10587,7 +10581,7 @@
    "history": "other",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-003701",
+    "event_id": "w-003391",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -10607,8 +10601,8 @@
      "siem": {
       "sector": "common",
       "source_type": "zeek_json",
-      "ingest_id": "w-003701",
-      "trace_id": "trace-003701",
+      "ingest_id": "w-003391",
+      "trace_id": "trace-003391",
       "tenant": "default",
       "key_scope": {
        "sensor": "zeek"
@@ -10701,7 +10695,7 @@
    "history": "same",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-003806",
+    "event_id": "w-003496",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -10722,8 +10716,8 @@
      "siem": {
       "sector": "common",
       "source_type": "cisco_asa",
-      "ingest_id": "w-003806",
-      "trace_id": "trace-003806",
+      "ingest_id": "w-003496",
+      "trace_id": "trace-003496",
       "tenant": "default",
       "received_ms": 1793831176200,
       "score": 55
@@ -10798,7 +10792,7 @@
    "history": "none",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-003846",
+    "event_id": "w-003536",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -10818,15 +10812,15 @@
      "siem": {
       "sector": "common",
       "source_type": "dns_query",
-      "ingest_id": "w-003846",
-      "trace_id": "trace-003846",
+      "ingest_id": "w-003536",
+      "trace_id": "trace-003536",
       "tenant": "default",
       "received_ms": 1796683837200,
       "score": 45
      },
-     "message": "DNS query MX mx.gaertnerei-hahn.example from 10.10.2.25",
+     "message": "DNS query MX mx.gaertnerei-hahn.example from 10.10.13.25",
      "src_endpoint": {
-      "ip": "10.10.2.25",
+      "ip": "10.10.13.25",
       "location": {
        "country": "ZZ",
        "source": "local-geoip"
@@ -10892,7 +10886,7 @@
    "history": "same",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-004046",
+    "event_id": "w-003736",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -10912,15 +10906,15 @@
      "siem": {
       "sector": "common",
       "source_type": "dns_query",
-      "ingest_id": "w-004046",
-      "trace_id": "trace-004046",
+      "ingest_id": "w-003736",
+      "trace_id": "trace-003736",
       "tenant": "default",
       "received_ms": 1795153406200,
       "score": 40
      },
-     "message": "DNS query A wein-k0.shopbase.example from 10.10.22.63",
+     "message": "DNS query A wein-k0.shopbase.example from 10.10.21.63",
      "src_endpoint": {
-      "ip": "10.10.22.63",
+      "ip": "10.10.21.63",
       "location": {
        "country": "ZZ",
        "source": "local-geoip"
@@ -10991,7 +10985,7 @@
    "history": "same",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-004166",
+    "event_id": "w-003856",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -11012,8 +11006,8 @@
      "siem": {
       "sector": "common",
       "source_type": "sysmon",
-      "ingest_id": "w-004166",
-      "trace_id": "trace-004166",
+      "ingest_id": "w-003856",
+      "trace_id": "trace-003856",
       "tenant": "default",
       "received_ms": 1795293400200,
       "score": 40
@@ -11090,7 +11084,7 @@
    "history": "same",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-004206",
+    "event_id": "w-003896",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -11110,8 +11104,8 @@
      "siem": {
       "sector": "common",
       "source_type": "m365_audit",
-      "ingest_id": "w-004206",
-      "trace_id": "trace-004206",
+      "ingest_id": "w-003896",
+      "trace_id": "trace-003896",
       "tenant": "default",
       "received_ms": 1791878885200,
       "score": 70
@@ -11124,7 +11118,11 @@
       }
      },
      "src_endpoint": {
-      "ip": "198.18.71.90"
+      "ip": "203.0.113.90",
+      "location": {
+       "country": "RU",
+       "source": "local-geoip"
+      }
      },
      "unmapped": {
       "m365": {
@@ -11149,13 +11147,13 @@
       "count": 8,
       "values": [
        "203.0.113.201",
-       "2001:db8:41::9",
+       "192.0.2.119",
        "198.18.140.3",
        "192.0.2.190",
        "198.19.51.35",
        "198.19.77.8",
        "203.0.113.99",
-       "198.18.71.90"
+       "203.0.113.90"
       ],
       "values_not_shown": 0
      }
@@ -11191,7 +11189,7 @@
    "history": "none",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-004226",
+    "event_id": "w-003916",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -11211,8 +11209,8 @@
      "siem": {
       "sector": "common",
       "source_type": "m365_audit",
-      "ingest_id": "w-004226",
-      "trace_id": "trace-004226",
+      "ingest_id": "w-003916",
+      "trace_id": "trace-003916",
       "tenant": "default",
       "received_ms": 1792344068200,
       "score": 40
@@ -11289,7 +11287,7 @@
    "history": "same",
    "prod_tier": "llm",
    "request": {
-    "event_id": "w-004331",
+    "event_id": "w-003991",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -11310,16 +11308,16 @@
      "siem": {
       "sector": "common",
       "source_type": "cisco_asa",
-      "ingest_id": "w-004331",
-      "trace_id": "trace-004331",
+      "ingest_id": "w-003991",
+      "trace_id": "trace-003991",
       "tenant": "default",
       "received_ms": 1795432752200,
       "score": 70
      },
      "status": "Failure",
-     "message": "Deny tcp src inside:10.10.35.10/443 dst outside:10.70.9.31/62418 by access-group \"inside_in\" [0x0, 0x0]",
+     "message": "Deny tcp src inside:10.10.34.10/443 dst outside:10.70.9.31/62418 by access-group \"inside_in\" [0x0, 0x0]",
      "src_endpoint": {
-      "ip": "10.10.35.10",
+      "ip": "10.10.34.10",
       "port": 443,
       "location": {
        "country": "ZZ",
@@ -11365,7 +11363,7 @@
      "address": [
       {
        "rule": "Port scan from single source (many distinct destination ports)",
-       "alerts": 6
+       "alerts": 4
       }
      ]
     }
@@ -11387,7 +11385,7 @@
    "history": "same",
    "prod_tier": "classifier",
    "request": {
-    "event_id": "w-004471",
+    "event_id": "w-004111",
     "event": {
      "metadata": {
       "version": "1.10.0",
@@ -11408,8 +11406,8 @@
      "siem": {
       "sector": "common",
       "source_type": "sysmon",
-      "ingest_id": "w-004471",
-      "trace_id": "trace-004471",
+      "ingest_id": "w-004111",
+      "trace_id": "trace-004111",
       "tenant": "default",
       "received_ms": 1792268151200,
       "score": 40
@@ -11459,13 +11457,13 @@
      "account": [
       {
        "rule": "Regular-interval outbound connections from one source (beaconing)",
-       "alerts": 6
+       "alerts": 5
       }
      ],
      "address": [
       {
        "rule": "Regular-interval outbound connections from one source (beaconing)",
-       "alerts": 6
+       "alerts": 5
       }
      ]
     }

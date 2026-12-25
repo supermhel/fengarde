@@ -35,6 +35,18 @@ class WindowSet(unittest.TestCase):
             for k in ("none", "same", "other"):
                 self.assertEqual(kinds[(bl.TP, k)], kinds[(bl.FP, k)], (which, k))
 
+    def test_earlier_alerts_are_balanced(self):
+        """Every title of another earlier alert, and the numbers of alerts, equally often on both sides."""
+        for which, cases in self.sets.items():
+            titles, numbers = {bl.TP: Counter(), bl.FP: Counter()}, {bl.TP: Counter(), bl.FP: Counter()}
+            for c in cases:
+                rows = [r for w in c["context"]["earlier_alerts_24h"].values() for r in w or []]
+                titles[c["label"]].update({r["rule"] for r in rows} - set(c["request"]["reason"]))
+                n = bl.named(c)
+                numbers[c["label"]][(n["earlier alerts, higher of the two"], n["earlier rules"])] += 1
+            self.assertEqual(titles[bl.TP], titles[bl.FP], which)
+            self.assertEqual(numbers[bl.TP], numbers[bl.FP], which)
+
     def test_context_form(self):
         for c in self.sets["scored"] + self.sets["dev"]:
             self.assertLessEqual(len(json.dumps(c["context"])), ctx.MAX_CHARS)

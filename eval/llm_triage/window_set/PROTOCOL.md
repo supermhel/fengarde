@@ -146,6 +146,21 @@ record through today's parsers and rules. After the freeze no case, label, reaso
      before 6 and 0, "Horizontal sweep" before 0 and 5. The counter gets 35 of these 40 right. The kind of history was
      balanced, its content was not.
    - The scored cases were not touched after this result. Only the owner can allow a rewrite: this row of the table says stop.
+     That first version is commit `410b2433`.
 2. **2026-12-24:** five names or values stood in both the scored and the development pairs (section 3 forbids it). Changed
    in the development pairs only. Two generated account names in the hours before a case ended in `c2`, a listed
    giveaway word, and were renamed; the 120 scored cases are the same byte for byte.
+3. **2026-12-24, the one rewrite.** The owner chose "Rewrite once" (relayed by the coordinating session): exactly one
+   rewrite, limits unchanged, numbers counted too, before any model sees the set. If any limit breaks again, the test
+   ends. Changed before measuring, checked by counting only, not by any baseline:
+   - Every title of another earlier alert now comes before equally many attacks and false alarms, in both sets. For this
+     the earlier alerts, reasons and evidence marks of most cases with the history "other" were rewritten.
+   - Number of earlier alerts and of earlier rules: the same distribution on both sides (repeats of "same" cases changed).
+   - Other one-sided details: UDP stood only in false alarms; workstation names began with `WS-` only in attacks; IPv6
+     stood only in attacks; harmless senders sat in their own address ranges. Protocol is now equal, host names are
+     mixed, IPv6 is gone from the scored pairs, partners share the /24 (not in the two OT rules, where a foreign network is part
+     of the story).
+   - Left as they are, because they are facts of the story: names such as `root` or `administrator` stand in attacks
+     only, service accounts more often in false alarms (7 against 4).
+   - The price: a title of an earlier alert alone can no longer help. `context` can only help through the counted values
+     and through what an earlier alert means together with the event.
