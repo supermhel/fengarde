@@ -164,3 +164,14 @@ real-senders:
 The script ends with status 1 when a check fails that its case does not list as known. A pull request that touches
 `docs/guides/shipping/configs/`, `services/ws1-collectors/` or `services/ws2-normalization/parsers/` could run
 `--only rsyslog-tcp --only syslog-ng-tcp --no-idle` in about a minute.
+
+## Repeated on 2026-12-25 with the new recognition by program name
+
+`main` at `3ff019cb` tells the type of a syslog line by the program that wrote it, no longer by words anywhere in the line. Both full
+runs were repeated with it (merge commit `e68e7849`): 29 of 29 cases as expected, each time, and every check of every case has the
+result it had before. No expected value was changed.
+
+One detail changed, in `syslog-ng-driver-newline`, the wrong setting kept as a case. Of the 28 `sshd` lines from each server, 4 used to
+become an event: `pam_unix(sshd:auth): authentication failure`, recognised by its words. They end in the dead-letter queue now, like the
+other 24, because the octet count in front of the line hides the program name. "None is read" above is exact only since then. The
+remedy is the same: one framing on both sides (`docs/guides/syslog-tcp.md`).
