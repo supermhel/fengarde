@@ -41,7 +41,7 @@ the templates' dead `index.lifecycle.name` settings were removed
 **First start and failed setup:** templates and policies apply only to an
 index created after them, so `ws3-indexer` starts only after the one-shot
 `provision` job (`provision-ha` in the HA profile) has succeeded. The job
-waits up to 300 s for OpenSearch (`PROVISION_WAIT_S` in its environment)
+waits up to 300 s for OpenSearch (set `PROVISION_WAIT_S` to change that)
 and tries each policy and template five times, each request at most 60 s
 (a store that accepts requests and never answers ended the job after
 about 10 minutes in a test). If it still fails,
@@ -52,9 +52,10 @@ successfully`, and the reason is in its log:
 docker compose -f infra/docker-compose.yml logs provision    # "provision: FAILED: <reason>"
 ```
 
-On a first start the console page then opens, but its data requests fail
-(502): nothing is stored yet, the events and alerts wait on the bus. Fix
-the cause and run the same `up -d` again. A `ws3-indexer` that is already
+The console page then opens, but shows no data (an empty alert list,
+errors for the rest): the console's API runs in `ws3-indexer`. Events and
+alerts wait on the bus. Fix the cause and run the same `up -d` again. For
+an upgrade see `docs/guides/upgrade.md`, step 3. A `ws3-indexer` that is already
 running keeps running when `provision` fails; one that `up -d` replaces
 (a new image, changed settings) stays stopped until the job succeeds.
 After a restart of the host or of Docker, containers with a restart

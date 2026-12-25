@@ -5,7 +5,8 @@ the race on a fresh install, `seal-receipts-*` got `text` ids and every evidence
 
 1. In every combination of compose files that is documented, ws3-indexer waits for the setup job of that combination
    with `service_completed_successfully`. The job is one-shot, active in the same profile, runs infra/provision.sh and
-   writes to an OpenSearch that ws3-indexer uses. Controls: each file losing the dependency is noticed.
+   writes to an OpenSearch that ws3-indexer uses. Controls: each file losing the dependency, or making it optional
+   (`required: false`: compose then goes on when the job fails), is noticed.
 2. infra/provision.sh, run with a stand-in for curl: it repeats what failed once, and when it gives up it says why and
    what to do, and exits 1. A job that never ended or failed without a word would hold the indexer back unexplained.
 
@@ -37,6 +38,7 @@ STACKS: dict[str, tuple[list[str], set[str]]] = {
     "HA": (["docker-compose.ha.yml"], {"ha"}),
     "HA proof": (["docker-compose.ha.yml", "docker-compose.ws8-ha-proof.yml"], {"ha"}),
 }
+OPTIONAL = ", required: false }\n"
 FAILS: list[str] = []
 
 
@@ -66,9 +68,12 @@ def problems(services: dict) -> list[str]:
     if len(jobs) != 1:
         return [f"expected one setup job in this profile, found {jobs}"]
     job, bad = services[jobs[0]], []
-    condition = (indexer.get("depends_on") or {}).get(jobs[0], {}).get("condition")
+    wait = (indexer.get("depends_on") or {}).get(jobs[0], {})
+    condition = wait.get("condition")
     if condition != "service_completed_successfully":
         bad.append(f"ws3-indexer does not wait until {jobs[0]} has succeeded (condition: {condition})")
+    if wait.get("required", True) not in (True, "true"):
+        bad.append(f"ws3-indexer starts even when {jobs[0]} has failed (required: {wait['required']})")
     if str(job.get("restart")) != "no":
         bad.append(f"{jobs[0]} is not one-shot (restart: {job.get('restart')})")
     target = (job.get("environment") or {}).get("OPENSEARCH_URL", "http://opensearch:9200")  # the script's default
@@ -91,17 +96,19 @@ def test_compose() -> None:
 
 
 def test_compose_controls() -> None:
-    """The check notices when a file loses the dependency."""
+    """The check notices when a file loses the dependency or makes it optional."""
     line = re.compile(r"^ +provision(?:-ha)?: \{ ?condition: service_completed_successfully ?\}\n", re.M)
-    for name, hit in ((BASE, {"base", "TLS", "hardened", "load test"}), ("docker-compose.ha.yml", {"HA", "HA proof"})):
+    for name, hit in ((BASE, {"base", "homelab", "TLS", "hardened", "load test"}), ("docker-compose.ha.yml", {"HA", "HA proof"})):
         with tempfile.TemporaryDirectory() as tmp:
             for path in INFRA.glob("docker-compose*.yml"):
                 shutil.copy(path, tmp)
-            text, n = line.subn("", (INFRA / name).read_text(encoding="utf-8"))
-            check(n == 1, f"control: {name} must hold the dependency exactly once, found {n}")
-            (Path(tmp) / name).write_text(text, encoding="utf-8")
-            noticed = {s for s in STACKS if problems(render(Path(tmp), s))}
-            check(noticed == hit, f"control: without the line in {name}, expected {sorted(hit)}, got {sorted(noticed)}")
+            shipped = (INFRA / name).read_text(encoding="utf-8")
+            for what, new in (("without the line", ""), ("with required: false", OPTIONAL)):
+                text, n = line.subn(lambda m: m[0].replace("}\n", new) if new else "", shipped)
+                check(n == 1, f"control: {name} must hold the dependency exactly once, found {n}")
+                (Path(tmp) / name).write_text(text, encoding="utf-8")
+                noticed = {s for s in STACKS if problems(render(Path(tmp), s))}
+                check(noticed == hit, f"control: {what} in {name}, expected {sorted(hit)}, got {sorted(noticed)}")
 
 
 #: Stands in for curl. $FAKE: ok | down (no answer) | hiccup (the first PUT of everything fails) | refuse (400 on one
@@ -116,7 +123,8 @@ case "$FAKE" in
             [ -e "$seen" ] || { : > "$seen"; echo '{"error":"not ready"}'; exit 22; }; fi ;;
   refuse) case "$url" in */_index_template/alerts) echo '{"error":"unknown field [oops]"}'; exit 22 ;; esac ;;
   html) case "$url" in */_index_template/*) echo '<html>login</html>'; exit 0 ;; esac ;;
-  exists) case "$put $url" in "1 "*if_seq_no=7*if_primary_term=2) ;; "1 "*/policies/*) echo '{"error":"version conflict"}'; exit 22 ;; esac ;;
+  exists) case "$put $url" in "1 "*if_seq_no=7*if_primary_term=2) ;;
+            "1 "*/policies/*) echo '{"error":"version conflict"}'; exit 22 ;; esac ;;
 esac
 case "$put $url" in " "*/policies/*) echo '{"_id":"x","_seq_no":7,"_primary_term":2}' ;; *) echo '{"acknowledged":true}' ;; esac
 """

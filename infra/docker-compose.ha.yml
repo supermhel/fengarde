@@ -396,6 +396,7 @@ services:
     restart: "no"
     environment:
       - OPENSEARCH_URL=http://opensearch-1:9200
+      - PROVISION_WAIT_S=${PROVISION_WAIT_S:-300}
     depends_on:
       opensearch-1: {condition: service_healthy}
 

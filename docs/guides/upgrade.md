@@ -195,6 +195,10 @@ python tools/backup.py --out ./backups \
 git fetch --tags origin && git checkout v0.x.y
 docker compose -f infra/docker-compose.yml -f <overlays...> up -d --build
 
+#    If `up` ends with `service "provision" didn't complete successfully` (provision-ha
+#    on the HA profile), the new ws3-indexer was not started: see "The setup job fails
+#    during an upgrade" below.
+
 #    One time only: an evidence sealer (ws10-sealer) store from before the signed
 #    tail (ADR-013 Amendment 3) needs a command now. Until then ws10-sealer
 #    restarts in a loop ("refusing to start") and nothing is sealed. Go on at
@@ -220,6 +224,30 @@ halves failed:
   reused them. Only services that are new in the release were built.
 
 If you upgraded with the old text, run the `up -d --build` line above once.
+
+### The setup job fails during an upgrade
+
+Every `up -d` runs `provision` again, and a new `ws3-indexer` starts only after it has succeeded.
+OpenSearch may refuse a template or a policy, for example because its disk is full.
+
+- **What you see:** `up -d` ends with exit 1 and `service "provision" didn't complete successfully`.
+  `ws3-indexer` is `Created`, not running (the old container is already gone); the other services run.
+  The console page opens, but the alert list is empty and the other views report errors, because the
+  console's API runs in `ws3-indexer`. **An empty list does not mean that the alerts are lost.**
+- **What still works:** collecting and detecting. New events and alerts are not stored, they wait in
+  Redis, so act soon: at a memory limit (homelab: 768 MB) Redis refuses writes.
+- **What to do:** read the reason, remove it, and run the same `up -d` again. Free disk space if
+  OpenSearch reports a block or a full disk.
+
+  ```sh
+  docker compose -f infra/docker-compose.yml -f <overlays...> logs provision    # "provision: FAILED: <reason>"
+  ```
+
+  If you cannot remove the cause, go back to the old release ("Documented rollback").
+
+Run on 2026-12-25 on Linux, base file, twice, with a template that OpenSearch refuses and every service
+replaced: as described, and the second `up -d` started the indexer and the console showed the alerts
+again. A full disk was not tried.
 
 ## Migration releases
 

@@ -4,4 +4,5 @@
   and in the HA file (`provision-ha`); a gate test (`tools/test_indexer_waits_for_setup.py`) notices if that is lost.
 - `infra/provision.sh` no longer waits forever for OpenSearch and no longer gives up at the first refused request. When it
   fails it names the reason and what to do, because the indexer stays stopped until it has succeeded
-  (docs/guides/ops-lifecycle.md).
+  (docs/guides/ops-lifecycle.md; during an upgrade: docs/guides/upgrade.md). `PROVISION_WAIT_S` sets how long it waits for
+  OpenSearch.
