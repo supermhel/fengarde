@@ -68,6 +68,7 @@ check(code == 1 and "planted.js.map" in said.getvalue(), "a source map makes too
 command = re.search(r"^\tcd services/ws7-dashboard/app && npx (vite build .*)$",
                     (ROOT / "Makefile").read_text(encoding="utf-8"), re.M)
 guide = (ROOT / "docs/guides/console-debugging.md").read_text(encoding="utf-8")
+check(command and command[1].split().count("dist-readable") == 1, "the Makefile's command names its output folder once")
 check(command and f"npx {command[1]}" in guide, "the guide gives the Makefile's command for machines without make")
 
 # --- the image takes the normal build and nothing else -----------------------------------------------------------
@@ -92,7 +93,7 @@ with tempfile.TemporaryDirectory() as td:
         check(ccb.source_maps(out) == [], f"`npm run {script}` makes no source map")
         check("function App(" not in scripts(out), f"`npm run {script}` is minified")
     if command:
-        run("npx", *command[1].replace("dist-readable", str(readable)).split())
+        run("npx", *(str(readable) if a == "dist-readable" else a for a in command[1].split()))  # a path may have a space
         check("function App(" in scripts(readable), "the readable build keeps the names of functions")
         maps = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in (readable / "assets").glob("*.js.map")}
         check({p.name + ".map" for p in (readable / "assets").glob("*.js")} == set(maps) and maps,
