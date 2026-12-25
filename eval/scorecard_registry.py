@@ -1443,7 +1443,7 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "trust", observed=True),
         control_key="scope_negatives",
         blind_spot=(
-            "Counts read off the alerts' causal_keys.scope_trust and the links ws8 emitted (link trust = the weaker endpoint). scope_verified is true only when EVERY graded key and link carries exactly this scope."),
+            "Counts read off the alerts' causal_keys.scope_trust and the links ws8 emitted (link trust = the weaker endpoint; the link count includes same_process links, which are not graded). scope_verified is true only when EVERY graded key and link carries exactly this scope."),
     ),
     MetricSpec(
         key="causal_observed_key_forge",
