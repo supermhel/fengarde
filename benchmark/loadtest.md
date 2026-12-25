@@ -26,7 +26,8 @@ profile, alert batching and replicas, 5 window-op round trips and alert evidence
 500 events/s soak (contended host), 8 the CI runner envelope (GitHub-hosted
 runner, not server hardware), 9 the WS-4 realistic-stage regression from 46 to 58
 rules, its cause and fix (contended host, a finding, not the claim result), 10 the
-zero-infra harness with 60 rules on a shared cloud machine (not the laptop, not a server).
+zero-infra harness with 60 rules on a shared cloud machine (not the laptop, not a server), 11 the
+live stack with 60 rules and evidence sealing (the same kind of machine).
 
 ## Machine
 
@@ -744,7 +745,7 @@ OpenSearch node; the load generator runs on the same 4 vCPU; `os_index_failed`
 counts rose during the soak (93,723 in run 1, 112,661 in run 2), which section 7a found to track
 the 409 conflicts of idempotent alert re-writes, not checked again here. **No
 statement about server hardware follows from this section;** the server envelope
-(`perf-live` in `docs/claims.yml`) stays open.
+(no claim in `docs/claims.yml` covers it) stays open.
 
 ## 9. WS-4 realistic-stage regression, 46 -> 58 rules: cause and fix (2026-12-08, CONTENDED host: a finding, not the claim result)
 
@@ -1014,6 +1015,303 @@ by the `class_uid` prefilter); the laptop with 60 rules.
 Its exit had asked for an idle host. The owner accepted "idle inside the guest" for it that day;
 the claim names the shared cloud machine and says that the physical host is unknown.
 
+## 11. Live stack with 60 rules and evidence sealing, on a shared cloud machine (2026-12-24)
+
+The harness of section 2 against the current stack: 60 rules, and evidence sealing on in WS-3, which is the
+default since 2026-12-15. **A shared cloud virtual machine, not a server and not the laptop of sections 1-7.** The
+older sections stay as they are; the comparison at the end only puts their numbers next to these.
+Sections 11d and 11g are the evidence behind the claim `perf-live` (`docs/claims.yml`).
+
+**Result.**
+
+* **100 events/s for 12 minutes with three WS-4 replicas: held,** in both runs, with every backlog back at 0 (11a, 11d).
+* **500 events/s for 12 minutes: held only without the sealer (WS-10),** which the older service list leaves out. With
+  it, as the shipped stack runs, WS-3 falls behind and its backlog keeps growing (11c, 11d). WS-8 kept up in both.
+* **Ramp, highest step held:** 400 events/s with the sealer, 600 without it, 800 with sealing switched off altogether. WS-3
+  is the first stage to fall behind whenever sealing is on.
+* **No message was lost** in any run: every backlog drained after the producer stopped, with 0 failed items, no
+  dead-letter stream and no restart.
+
+Sections 11a-11d and 11f are one run per row, on the morning of 2026-12-24. **Section 11g repeats the two holds with the
+sealer on newer code the same evening, and is the newer evidence for `perf-live`:** 100 events/s held again; 500 did not hold in
+any of four runs, which stored 409 to 467 events a second.
+
+### Machine and setup
+
+| | |
+|---|---|
+| Machine | Claude Code cloud container on a KVM virtual machine; the physical host is shared and cannot be seen from inside |
+| Processor | `Intel(R) Xeon(R) Processor @ 2.10GHz`, 4 vCPU, 260 MiB L3 reported |
+| Memory | 15.7 GiB, no swap |
+| System | Ubuntu 24.04.5 LTS, kernel 6.18.44-fc-v5705, Docker 29.10.2, Compose v5.8.1 |
+| Commit | code of `a53149d1` (`main`), 60 rule files |
+| Stack | the service list of section 2, all in one project with the load generator on the same 4 vCPU; WS-4 x3; OpenSearch one node, 512 MB heap |
+
+**Two differences from the shipped stack.** OpenSearch ran without its memory lock
+(`raw/cloud-2026-12-24/no-memlock.yml`), because this environment does not let a container raise that limit and
+OpenSearch does not start otherwise. There is no swap here, so its memory could not be paged out anyway. And the
+images were built on the same base images plus this network's certificate; the Dockerfiles are unchanged.
+
+Every run started on fresh volumes, after the load average had dropped below 0.6. Before the first run the machine was
+idle: 0.5% CPU busy, 0.01% steal. Nothing else was started during a run.
+
+### 11a. Hold: 100 events/s for 12 minutes, WS-2 x1, WS-4 x3
+
+The run of section 4d, repeated (11:18Z):
+
+```sh
+python tools/fengarde_loadtest_live.py --rates --soak-rate 100 --soak-min 12 --out benchmark/raw/cloud-2026-12-24/live-hold100-ws2x1-ws4x3
+```
+
+| | |
+|---|---|
+| Produced / WS-2 / WS-4 / OpenSearch event docs | 100.0 / 100.0 / 100.0 / 99.9 per s (72,010 events; every one acknowledged by WS-3) |
+| Total backlog | 2 at the start, 0-30 at each full minute, 0 at the end; empty 2 s after the producer stopped |
+| Failures | 0 failed items, 0 retries, no dead-letter stream, no container restart |
+| CPU (mean, one core = 100%) | opensearch 42%, ws3 33%, ws4 19% (3 replicas summed), redis 18%, ws9 9%, ws2 8%, ws8 6% |
+| OpenSearch heap | 78% at most (401 MB) |
+| `index_failed` vs `conflicts_409` | 17,093 vs 17,115 (the two reads were taken seconds apart) |
+
+Backlog of every stage (unread plus unacknowledged messages):
+
+| Stage | Stream / group | Read/s | Start | Max | End | Trend, second half (messages/min) |
+|---|---|---|---|---|---|---|
+| WS-2 | `raw.events` / `cg-normalize` | 100.0 | 0 | 10 | 0 | -0.1 |
+| WS-4 | `normalized.events` / `cg-detect` | 100.0 | 0 | 8 | 0 | -0.1 |
+| WS-3 | `normalized.events` / `cg-index` | 100.0 | 0 | 53 | 0 | -0.5 |
+| WS-3 | `scored.events` / `cg-index` | 100.0 | 0 | 54 | 0 | -0.5 |
+| WS-3 | `alerts` / `cg-index` | 25.1 | 0 | 19 | 0 | -0.3 |
+| WS-3 | `entity.updates` / `cg-index` | 49.7 | 0 | 23 | 0 | -0.4 |
+| WS-3 | `ai.results` / `cg-index` | 0.3 | 0 | 0 | 0 | 0.0 |
+| **WS-8** | `alerts` / `cg-correlate` | 25.1 | 0 | 26 | 0 | 0.2 |
+| WS-9 | `alerts` / `cg-entity` | 25.1 | 0 | 17 | 0 | -0.2 |
+| WS-9 | `entity.updates` / `cg-entity-self` | 49.7 | 0 | 6 | 0 | 0.0 |
+| WS-5 (stub LLM) | `ai.requests` / `cg-ai` | 0.3 | 0 | 0 | 0 | 0.0 |
+
+### 11b. Ramp: 100 to 2,000 events/s, WS-2 x2, WS-4 x3
+
+60 s per step, no pause between steps (11:34Z):
+
+```sh
+python tools/fengarde_loadtest_live.py --rates 100 200 400 600 800 1000 1200 1600 2000 --step-s 60 --out benchmark/raw/cloud-2026-12-24/live-ramp-ws2x2-ws4x3
+```
+
+"Held" as in section 8: OpenSearch indexed at least 95% of the offered events, and the `raw` plus `normalized` backlog
+of WS-2 and WS-4 was under one second of input.
+
+| Offered ev/s | WS-2 read/s | WS-4 read/s | OpenSearch event docs/s | WS-2 / WS-4 backlog at step end | WS-3 backlog | WS-8 backlog | Redis CPU | Machine busy | Held |
+|---|---|---|---|---|---|---|---|---|---|
+| 100 | 100 | 100 | 99 | 8 / 2 | 7 | 1 | 14% | 45% | yes |
+| 200 | 200 | 200 | 202 | 18 / 3 | 13 | 1 | 21% | 49% | yes |
+| 400 | 401 | 400 | 400 | 38 / 3 | 9 | 1 | 35% | 68% | yes |
+| 600 | 600 | 600 | 601 | 58 / 15 | 163 | 0 | 48% | 78% | yes |
+| 800 | 801 | 800 | 518 | 78 / 1 | 33,121 | 234 | 57% | 83% | **no** |
+| 1,000 | 1,000 | 999 | 422 | 371 / 735 | 104,030 | 2,664 | 56% | 88% | **no** |
+| 1,200 | 1,199 | 964 | 368 | 220 / 14,401 | 189,926 | 7,083 | 80% | 88% | **no** |
+| 1,600 | 1,320 | 963 | 374 | 16,040 / 35,940 | 283,563 | 11,506 | 74% | 86% | **no** |
+| 2,000 | 1,426 | 1,004 | 380 | 51,000 / 60,058 | 383,842 | 16,440 | 78% | 85% | **no** |
+
+Held through 600 events/s, not at 800. **WS-3 falls behind first:** at 800 it writes 518 docs/s while WS-2, WS-4 and WS-8
+still keep pace. At 1,200 WS-4 follows, at 1,600 WS-2. The backlog of 502,945 messages drained in 340 s without a
+loss (474,790 events sent, 474,790 stored). This run is without WS-10; section 11d has the ramp with it.
+
+### 11c. Hold: 500 events/s for 12 minutes, WS-2 x2, WS-4 x3
+
+The ramp held 600 events/s, so the run of section 7a was repeated (11:52Z), with the service list of section 2:
+
+```sh
+python tools/fengarde_loadtest_live.py --rates --soak-rate 500 --soak-min 12 --out benchmark/raw/cloud-2026-12-24/live-hold500-ws2x2-ws4x3
+```
+
+| | |
+|---|---|
+| Produced / WS-2 / WS-4 / OpenSearch event docs | 500.0 / 500.0 / 500.0 / 499.8 per s (360,050 events; every one acknowledged by WS-3) |
+| Total backlog | 27 at the start, 1,054 at the end, empty 4 s after the producer stopped |
+| Failures | 0 failed items, 0 retries, no dead-letter stream, no container restart |
+| CPU (mean, one core = 100%) | ws3 60%, redis 59%, ws4 56% (3 replicas summed), opensearch 50%, ws2 25% (2 replicas), ws9 24%, ws8 24% |
+| Redis | 20,649 ops/s mean, 24,970 max; 626 MB at the end and growing, see 11d |
+| OpenSearch heap | 78% at most (402 MB) |
+| `index_failed` vs `conflicts_409` | 131,319 vs 131,319 |
+
+| Stage | Stream / group | Read/s | Start | Max | End | Trend, second half (messages/min) |
+|---|---|---|---|---|---|---|
+| WS-2 | `raw.events` / `cg-normalize` | 500.0 | 0 | 149 | 0 | -2.9 |
+| WS-4 | `normalized.events` / `cg-detect` | 500.0 | 0 | 229 | 41 | 1.6 |
+| **WS-3** | `normalized.events` / `cg-index` | 499.6 | 200 | 2,133 | 480 | -200.7 |
+| **WS-3** | `scored.events` / `cg-index` | 499.6 | 200 | 2,144 | 477 | -208.5 |
+| WS-3 | `alerts` / `cg-index` | 120.0 | 0 | 22 | 9 | 0.6 |
+| WS-3 | `entity.updates` / `cg-index` | 237.9 | 0 | 38 | 15 | 0.6 |
+| WS-3 | `ai.results` / `cg-index` | 1.1 | 0 | 1 | 0 | 0.0 |
+| **WS-8** | `alerts` / `cg-correlate` | 120.0 | 0 | 120 | 20 | -0.3 |
+| WS-9 | `alerts` / `cg-entity` | 120.0 | 0 | 18 | 12 | 0.7 |
+| WS-9 | `entity.updates` / `cg-entity-self` | 237.9 | 0 | 8 | 0 | 0.2 |
+| WS-5 (stub LLM) | `ai.requests` / `cg-ai` | 1.1 | 0 | 1 | 0 | 0.0 |
+
+* **WS-8 kept up:** at most 120 waiting messages and no trend. On the laptop (section 7a) it fell behind by about
+  1,150 messages a minute.
+* **WS-3 kept up, but with little to spare.** Its backlog rose from minute 6 to 4,303 messages in minute 9, which is
+  about 3 s of its work, and went down again by itself in minute 10.
+
+### 11d. The same with the sealer (WS-10), which the shipped stack runs
+
+The service list of section 2 is older than WS-10 and leaves it out. With evidence sealing on, WS-3 publishes one
+message per stored event or alert version to `seal.leaves`. Without WS-10 nobody reads them: in 11c the stream grew by
+1,049 entries a second to 750,716, and Redis from 13 to 626 MB, with no `maxmemory` set. **Without WS-10 the runs above
+therefore leave out part of the shipped stack's work,** so they were repeated with `ws10-sealer` added to the service
+list, on fresh volumes.
+
+**Hold, 100 events/s, 12 minutes, WS-2 x1, WS-4 x3 (12:26Z): held.** 72,010 events, OpenSearch 100.0 docs/s, total backlog
+0-31 at each full minute and 0 at the end, empty 2 s after the producer stopped, 0 failed items, no restart. CPU: opensearch 44%,
+ws3 40%, ws10 22%, redis 21%, ws4 19%.
+
+**Hold, 500 events/s, 12 minutes, WS-2 x2, WS-4 x3 (12:10Z): not held. WS-3 falls behind.** OpenSearch took 467 docs/s of
+500. The total backlog grew to 47,656 messages by the end, almost all of it WS-3's. Nothing was lost: it was empty 36 s after the
+producer stopped, with every message acknowledged, 0 failed items and no restart. CPU: ws3 60%, redis 55%, opensearch 53%, ws4 52%,
+ws10 36%, ws2 25%, ws8 22%, ws9 22%.
+
+| Stage | Stream / group | 100 events/s: read/s | max / end | 500 events/s: read/s | max / end | Trend, second half (messages/min) |
+|---|---|---|---|---|---|---|
+| WS-2 | `raw.events` / `cg-normalize` | 100.0 | 10 / 0 | 500.0 | 150 / 48 | -0.7 |
+| WS-4 | `normalized.events` / `cg-detect` | 100.0 | 9 / 0 | 500.0 | 281 / 20 | 0.9 |
+| **WS-3** | `normalized.events` / `cg-index` | 100.0 | 9 / 0 | **467.0** | **23,756 / 23,756** | **2,022.7** |
+| **WS-3** | `scored.events` / `cg-index` | 100.0 | 9 / 0 | **467.4** | **23,766 / 23,766** | **2,048.7** |
+| WS-3 | `alerts` / `cg-index` | 25.1 | 26 / 0 | 120.0 | 25 / 17 | 0.6 |
+| WS-3 | `entity.updates` / `cg-index` | 49.7 | 25 / 0 | 237.9 | 26 / 14 | 0.9 |
+| WS-3 | `seal.receipts` / `cg-index` | 86.0 | 2 / 1 | 137.9 | 21 / 1 | 0.0 |
+| **WS-8** | `alerts` / `cg-correlate` | 25.1 | 26 / 0 | 120.0 | 150 / 18 | -2.6 |
+| WS-9 | `alerts` / `cg-entity` | 25.1 | 20 / 0 | 120.0 | 17 / 15 | 0.4 |
+| WS-9 | `entity.updates` / `cg-entity-self` | 49.7 | 7 / 0 | 237.9 | 9 / 2 | 0.0 |
+| WS-10 | `seal.leaves` / `cg-seal` | 221.8 | 67 / 1 | 979.2 | 684 / 8 | -6.7 |
+| WS-5 (stub LLM) | `ai.requests` / `cg-ai` | 0.3 | 1 / 0 | 1.1 | 0 / 0 | 0.0 |
+
+`ai.results` and `seal.checkpoints` (both WS-3, at most 1 waiting) are left out of the table.
+
+**Ramp with the sealer (12:42Z): held through 400 events/s, not at 500.**
+
+| Offered ev/s | WS-2 read/s | WS-4 read/s | OpenSearch event docs/s | WS-2 / WS-4 backlog at step end | WS-3 backlog | WS-8 backlog | WS-10 backlog | Redis CPU | Machine busy | Held |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 100 | 100 | 100 | 100 | 8 / 2 | 7 | 1 | 2 | 16% | 54% | yes |
+| 200 | 200 | 200 | 200 | 18 / 4 | 14 | 1 | 3 | 26% | 58% | yes |
+| 300 | 300 | 300 | 300 | 28 / 3 | 13 | 0 | 10 | 36% | 70% | yes |
+| 400 | 400 | 400 | 399 | 38 / 2 | 98 | 0 | 6 | 42% | 80% | yes |
+| 500 | 500 | 500 | 432 | 48 / 14 | 7,909 | 23 | 0 | 51% | 84% | **no** |
+| 600 | 600 | 600 | 309 | 58 / 1 | 40,873 | 261 | 6 | 50% | 88% | **no** |
+| 800 | 802 | 803 | 332 | 78 / 3 | 95,702 | 1,207 | 12 | 64% | 88% | **no** |
+
+The backlog of 96,992 messages drained in 60 s, without a loss. WS-2 and WS-4 kept pace in every step, and WS-8 up to 600
+(1,207 waiting at 800); what falls behind first is writing to OpenSearch.
+
+**Cause: sealing in WS-3.** The ramp of 11b once more with `WS3_SEAL_LEAVES=0` and without WS-10 (12:53Z). **This is not the
+shipped setting;** it only shows where the limit comes from:
+
+| Offered ev/s | OpenSearch event docs/s, sealing off | WS-3 only publishes (11b) | complete, with WS-10 | WS-3 backlog at step end, sealing off / 11b / with WS-10 | WS-3 CPU, sealing off / 11b / with WS-10 |
+|---|---|---|---|---|---|
+| 400 | 396 | 400 | 399 | 18 / 9 / 98 | 41% / 57% / 64% |
+| 600 | 603 | 601 | **309** | 38 / 163 / 40,873 | 44% / 66% / 47% |
+| 800 | 801 | **518** | **332** | 100 / 33,121 / 95,702 | 42% / 55% / 46% |
+| 1,000 | 1,002 | **422** | not run | 403 / 104,030 / not run | 42% / 54% / not run |
+
+Without sealing WS-3 kept its backlog at 403 messages or less in every step up to 2,000 events/s, and that ramp held through 800. At 1,000 WS-4 and
+WS-8 fell behind instead (2,344 and 5,522 waiting messages); WS-8 already had 1,013 waiting at 800. With sealing, WS-3
+publishes about two messages per event, each with its own Redis call (`LeafPublisher.publish` in
+`services/ws3-indexer/seal.py`), and with WS-10 running it also stores one receipt document per sealed one, which doubles the writes to
+OpenSearch (1,975 against 1,012 index operations a second in the two 500 events/s holds). How the cost splits between hashing,
+the Redis calls and the receipts was not profiled. Sending those messages in batches, as WS-3's OpenSearch writes
+already are, is the first thing to try.
+
+**Seen, not explained: the sealer's memory.** Its process memory grew from 27 to 77 MB during the 100 events/s hold (159,692
+leaves) and, after a fresh start, from 27 to 122 MB during the ramp and its drain, still rising at the end (`raw/cloud-2026-12-24/ws10-memory.tsv`). `services/ws10-sealer/INTERFACE.md`
+gives about 19 MiB per tenant for its duplicate check and says memory does not grow with the log. Section 11h has what holds it. (`docker stats`
+shows more, 457 MB at the end of the 500 events/s hold, because it also counts cached files.)
+
+### 11e. Next to the older numbers
+
+| | Laptop, busy (4d, 5b, 6b, 7) | CI runners (8) | This machine, without WS-10 | **This machine, with WS-10** |
+|---|---|---|---|---|
+| Rules / evidence sealing | before the 58-rule set / not on yet | 58 / not on yet | 60 / WS-3 only | 60 / complete |
+| 100 events/s, 12 min | held | not run | held | **held** |
+| Highest ramp step held | 500 | run 1: 800 (last offered), run 2: 1,200 | 600 | **400** |
+| First stage to fall behind in the ramp | WS-2 and WS-4 | run 2: WS-4 | WS-3 | **WS-3** |
+| 500 events/s, 12 min | event path held, WS-8 fell behind by ~1,150 messages/min | held, WS-8 included | held, WS-8 included, WS-3 close to its limit | **not held: WS-3 fell behind by ~4,100 messages/min; WS-8 kept up** |
+
+These are four different machines, so a difference between two columns is not the effect of one change. Only the last two columns
+share a machine.
+
+### 11f. The machine during the runs
+
+| Run | CPU busy, mean (max) | Steal, mean (max) | Load average, mean (max) | Lowest free memory |
+|---|---|---|---|---|
+| 11a, 100 events/s | 37% (76%) | 0.64% (2.7%) | 2.66 (4.93) | 13,866 MB |
+| 11b, ramp | 75% (97%) | 0.81% (4.0%) | 6.16 (9.02) | 12,905 MB |
+| 11c, 500 events/s | 77% (96%) | 0.72% (1.9%) | 7.08 (8.71) | 13,027 MB |
+| 11d, 100 events/s with WS-10 | 46% (73%) | 0.82% (2.2%) | 3.75 (6.30) | 13,710 MB |
+| 11d, 500 events/s with WS-10 | 83% (97%) | 0.55% (2.3%) | 8.67 (10.84) | 12,996 MB |
+| 11d, ramp with WS-10 | 75% (97%) | 0.97% (2.8%) | 6.88 (12.39) | 13,132 MB |
+| 11d, ramp with sealing off | 77% (97%) | 1.10% (4.8%) | 7.10 (9.84) | 12,928 MB |
+
+Samples every 2 s from `/proc` (`raw/cloud-2026-12-24/host-load.jsonl`), without a gap. The load generator runs on the same 4 vCPU and is part of these
+numbers. This kernel counts busy time by sampling, so the percentages are approximate.
+
+### 11g. The two holds again, on newer code (2026-12-24, evening)
+
+The holds of 11d once more on the code of `d5206c32`, with a control run of the older code (`a53149d1`) the same evening. Same kind of
+machine, same tool, mix, services and replicas: WS-4 x3, evidence sealing on, `ws10-sealer` running, fresh volumes. Report:
+[`docs/reports/demo-and-speed-2026-12-24-cloud.md`](../docs/reports/demo-and-speed-2026-12-24-cloud.md); raw files:
+`raw/cloud-2026-12-24-d5206c32/`.
+
+| Run (12 minutes) | Commit | Stored/s | Backlog at the end | Empty after | Sealer memory, start / end |
+|---|---|---|---|---|---|
+| **100 events/s, WS-2 x1** | `d5206c32` | **100.0, held** | 0 | 2 s | 46 / 96 MB |
+| 100 events/s, WS-2 x1 (11d) | `a53149d1` | 100.0, held | 0 | 2 s | 27 / 77 MB |
+| **500 events/s, WS-2 x2** | `d5206c32` | **408.8, not held** | 133,447 | 102 s | 46 / 346 MB |
+| **500 events/s, WS-2 x2, again** | `d5206c32` | **439.1, not held** | 89,158 | 64 s | 46 / 268 MB |
+| 500 events/s, WS-2 x2, control | `a53149d1` | 430.0, not held | 101,794 | 72 s | 46 / 303 MB |
+| 500 events/s, WS-2 x2 (11d) | `a53149d1` | 467.0, not held | 47,656 | 36 s | not recorded |
+
+* **Run-to-run spread:** at 100 events/s none in two runs. At 500 the four runs stored 409 to 467 a second (409 and 439 on the
+  newer code, 430 and 467 on the older), so the two versions cannot be told apart. That is four runs on one day, not a
+  distribution.
+* The backlog is WS-3's in every run. No message was lost, nothing went to the dead letters, no container restarted.
+* **60 rules, and how they were counted.** WS-4 does not report its rule count. Its own `Detector` was started once more inside
+  each of the three running WS-4 containers and asked how many rules it had loaded: 60 in each, 2 of them off by default. The
+  number therefore comes from the same files and settings, but not from the working process. It is stored in each raw file
+  (`context.start.ws4[].rules_loaded`).
+* **What the recorded command leaves out.** `python tools/fengarde_loadtest_live.py --rates --soak-rate 100 --soak-min 12 ...` is
+  only the load generator. The stack it ran against was started before it by `raw/cloud-2026-12-24-d5206c32/hold.sh`, which adds
+  `ws10-sealer` to the service list of section 2 and `raw/cloud-2026-12-24/no-memlock.yml` to the Compose files, so OpenSearch
+  ran without its memory lock (`mlockall: false` in the raw files).
+* `main` has moved on since `d5206c32`: among others the shared bus runner, WS-2 parsers and WS-3's evidence package changed.
+  Nothing was measured on that newer code.
+
+### 11h. What holds the sealer's memory
+
+**The duplicate check is bounded; old checkpoint data is what grows.** Each checkpoint builds the new records of the per-document
+map in a list (`services/ws10-sealer/seal_index.py:126`, filled at `:134`). The functions that fill it call each other
+(`build`, `upd`, `seal_index.py:138` and `:152`), so they and the list form a reference cycle; `DiskTree.checked_leaves`
+(`tile_store.py:278`) does the same with the leaf hashes it read. Python does not free such data when the checkpoint is done, only
+when its cyclic garbage collector makes a full pass. That pass starts by the number of container objects, and a checkpoint leaves few
+of those behind, however many megabytes of records hang on them. The duplicate check itself is a fixed window of 100,000 leaves
+(`service.py:106`, trimmed in `_remember`), about 20 MB per tenant.
+
+Measured without Docker, by feeding leaves to the real `SealerService` in one process (`raw/sealer-memory-2026-12-25/mem.py`, one
+tenant, two leaves per document, 860 leaves/s of simulated time unless stated, one run each, not on an idle machine;
+sampled, so a peak between two samples is not seen):
+
+| Variant | Python | Leaves | Process memory |
+|---|---|---|---|
+| as shipped | 3.12, the image's version | 3,000,000 | 324 MB at 300,000 leaves, 1,438 MB at 1,200,000, 383 MB after a full pass, 1,405 MB at 2,400,000, 332 MB after the next |
+| as shipped | 3.13 | 4,000,000 | rises evenly to 1,384 MB at 3,000,000, 298 MB after a full pass |
+| duplicate window of 1,000 instead of 100,000 | 3.13 | 800,000 | still rises, to 308 MB (339 MB as shipped) |
+| a full pass forced after each checkpoint | 3.12 | 600,000 | 72 to 90 MB from 180,000 leaves on (670 MB without it) |
+| 20 leaves/s (about 10 events/s) | 3.12 | 600,000 | 83 to 86 MB from 300,000 leaves on |
+
+**Does it level off?** Not at a steady value: it is a saw-tooth. It falls back when a full pass runs, so it is not a leak that
+grows for ever, but no setting or design limit caps the peak, which was above 1.4 GB here. In the live runs of 11g it was still
+rising after 12 minutes (346 MB at most), more slowly per leaf than in this test, so where the peak lies in the running
+service is not known. A memory limit below the peak would get the sealer killed before the pass comes; the home profile
+(`infra/docker-compose.homelab.yml`) sets 256 MB, which held in this test at about 10 events/s, and which the
+500 events/s runs would have passed. Nothing was changed in the code.
+
 ## What this does and does not show
 
 * **Measured on a CI runner (section 8).** A GitHub-hosted runner, a shared
@@ -1026,8 +1324,8 @@ the claim names the shared cloud machine and says that the physical host is unkn
   runner numbers, not a server envelope.
 * **Measured on a busy host (sections 1-7 and 9).** The laptop was shared with
   other work and never verified idle. Section 1 is an older measurement and no
-  longer behind a claim; sections 2-7 are evidence behind `perf-live`,
-  INSUFFICIENT in `docs/claims.yml`; section 9 is a finding, not a claim.
+  longer behind a claim; sections 2-7 were the evidence behind `perf-live`
+  until 2026-12-24; section 9 is a finding, not a claim.
   * Zero-infra CPU ceilings per stage and end to end, on the 46-rule build
     (section 1). The 58-rule numbers in section 9 are contended too and do not
     replace that table.
@@ -1051,16 +1349,22 @@ the claim names the shared cloud machine and says that the physical host is unkn
   the guest before and after each run; the physical host cannot be seen. Not a
   server, and it says nothing about the live stack. This is the evidence behind the
   claim `perf-zero-infra`.
+* **Measured on a shared cloud machine, live stack (section 11).** 4 vCPU for the stack and the
+  load generator, 60 rules, evidence sealing on. With the sealer (WS-10), and
+  OpenSearch without its memory lock, 100 events/s held for 12 minutes and 500 did not: WS-3 stored 467 a second and
+  fell behind. In 60-second steps 400 events/s was the highest held. Repeated the same evening on newer code
+  (11g): 100 held again, 500 stored 409, 430 and 439 a second.
+  Sections 11d and 11g are the evidence behind the claim `perf-live`.
 * **Never measured:** server hardware; a reference host known to be idle as a whole
-  (section 10's was idle inside the guest only); a soak above 500
+  (those of sections 10 and 11 were idle inside the guest only); a soak above 500
   events/s or longer than 12 minutes; a laptop live run offered more than 800
   events/s or made with 58 rules or more; a multi-node OpenSearch; more than 2
   WS-2 or 3 WS-4 replicas in the full pipeline, or more than one of WS-3, WS-5,
   WS-8 or WS-9; real WS-1 ingest, UDP or other (the harness writes straight onto
   `raw.events`); a real LLM (WS-5 ran a stub); a Windows/Sysmon-heavy mix or
-  real logs (all load was synthetic). No live-stack run used today's 60 rules (the
-  CI runner runs used 58); without Docker, section 10 did. No run of either kind had
-  evidence sealing switched on (on by default since 2026-12-15).
+  real logs (all load was synthetic). Of the live-stack runs only section 11 used today's
+  60 rules (the CI runner runs used 58) and evidence sealing (on by default since
+  2026-12-15); the zero-infra runs never have sealing on.
 * Scale-out caveat: with several WS-4 replicas the same consumer group is shared,
   so events of one source are no longer processed strictly in order. The global
   Redis window counter makes the threshold count correct, and alert ids are

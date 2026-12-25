@@ -1,0 +1,56 @@
+# Cold run 1 (T0 2026-12-24T07:50:45Z, main 4788bb82, project fgcold): the demo alert never reached OpenSearch.
+# State read about 9 minutes after T0; demo_timing.py was then stopped by hand, so there is no demo-cold-run1.json.
+
+## timing output
+
+[exited with code 144]
+{"t":1798098660262,"ev":"console-answers"}
+{"t":1798098660669,"ev":"left-open-shows","view":"sign-in page"}
+
+## alerts-* count in OpenSearch
+{"count":0,"_shards":{"total":0,"successful":0,"skipped":0,"failed":0}}
+
+## alerts stream: length and consumer groups
+0
+name cg-correlate consumers 1 pending 0 last-delivered-id 1798098655855-0 entries-read 4 lag 0 name cg-entity consumers 1 pending 0 last-delivered-id 1798098655855-0 entries-read 4 lag 0 name cg-index consumers 1 pending 0 last-delivered-id 0-0 entries-read  lag 0
+
+## container start times
+2026-12-24T07:50:46 /siem-demo-profile-mark
+2026-12-24T07:50:47/siem-ws3-indexer-init
+2026-12-24T07:50:47 /siem-bus
+2026-12-24T07:50:47 /fgcold-ws10-seal-init-1
+2026-12-24T07:50:47 /siem-ws1-spool-init
+2026-12-24T07:50:47 /siem-store
+2026-12-24T07:50:47 /fgcold-ws10-seal-keygen-1
+2026-12-24T07:50:52 /fgcold-ws9-resolver-1
+2026-12-24T07:50:53/fgcold-ws8-correlation-1
+2026-12-24T07:50:53 /fgcold-ws1-collectors-1
+2026-12-24T07:50:53 /fgcold-ws5-ai-1
+2026-12-24T07:50:53 /fgcold-ws4-detection-1
+2026-12-24T07:50:54/fgcold-ws6-inventory-1
+2026-12-24T07:50:54 /fgcold-ws2-normalization-1
+2026-12-24T07:50:54 /fgcold-ws10-sealer-1
+2026-12-24T07:50:54 /fgcold-devkit-feeder-1
+2026-12-24T07:50:59 /fgcold-ws7-dashboard-1
+2026-12-24T07:51:03 /siem-dashboards
+2026-12-24T07:51:03 /fgcold-ws3-indexer-1
+2026-12-24T07:51:03 /siem-provision
+
+## ws3-indexer log, first 20 lines
+{"ts": "2026-12-24T07:51:04Z", "level": "warn", "service": "ws3-indexer", "trace_id": "-", "msg": "no tenant allow-list is configured: enforcement is OFF and every tenant is processed (set FENGARDE_TENANTS, or FENGARDE_TENANTS_FILE, or create allowed-tenants.txt)"}
+{"ts": "2026-12-24T07:51:04Z", "level": "warn", "service": "ws3-indexer-triage", "trace_id": "-", "msg": "auth disabled: FENGARDE_API_KEY not set"}
+{"ts": "2026-12-24T07:51:04Z", "level": "info", "service": "ws3-indexer", "trace_id": "-", "msg": "evidence sealing: seal.leaves on"}
+{"ts": "2026-12-24T07:51:04Z", "level": "info", "service": "ws3-indexer", "trace_id": "-", "msg": "trimmed acked stream entries", "topic": "raw.events", "trimmed": 21}
+{"ts": "2026-12-24T07:51:04Z", "level": "info", "service": "ws3-indexer", "trace_id": "-", "msg": "trimmed acked stream entries", "topic": "normalized.events", "trimmed": 16}
+{"ts": "2026-12-24T07:51:04Z", "level": "info", "service": "ws3-indexer", "trace_id": "-", "msg": "trimmed acked stream entries", "topic": "ai.requests", "trimmed": 1}
+{"ts": "2026-12-24T07:51:04Z", "level": "info", "service": "ws3-indexer", "trace_id": "-", "msg": "serving", "topics": ["normalized.events", "scored.events", "alerts", "ai.results", "incidents", "entity.updates", "incident.graph", "seal.checkpoints", "seal.receipts"], "health_port": 8003, "max_redeliveries": 5}
+{"ts": "2026-12-24T07:51:04Z", "level": "info", "service": "ws3-indexer", "trace_id": "-", "msg": "trimmed acked stream entries", "topic": "alerts", "trimmed": 4}
+{"ts": "2026-12-24T07:51:04Z", "level": "info", "service": "ws3-indexer", "trace_id": "-", "msg": "trimmed acked stream entries", "topic": "assets.updates", "trimmed": 2}
+{"ts": "2026-12-24T07:51:04Z", "level": "info", "service": "ws3-indexer", "trace_id": "-", "msg": "trimmed acked stream entries", "topic": "entity.updates", "trimmed": 6}
+{"level":"warning","service":"ws3-indexer-audit","msg":"audit log /app/ws3-indexer/data/audit.jsonl not found (treating as empty): [Errno 2] No such file or directory: '/app/ws3-indexer/data/audit.jsonl'"}
+{"ts": "2026-12-24T07:51:04Z", "level": "info", "service": "ws3-indexer-triage", "trace_id": "-", "msg": "listening", "url": "http://0.0.0.0:8013", "rbac": "disabled"}
+{"ts": "2026-12-24T07:56:04Z", "level": "info", "service": "ws3-indexer", "trace_id": "-", "msg": "trimmed acked stream entries", "topic": "scored.events", "trimmed": 16}
+{"ts": "2026-12-24T07:56:04Z", "level": "info", "service": "ws3-indexer", "trace_id": "-", "msg": "trimmed acked stream entries", "topic": "ai.results", "trimmed": 1}
+{"ts": "2026-12-24T07:56:04Z", "level": "info", "service": "ws3-indexer", "trace_id": "-", "msg": "trimmed acked stream entries", "topic": "seal.leaves", "trimmed": 16}
+{"ts": "2026-12-24T07:56:04Z", "level": "info", "service": "ws3-indexer", "trace_id": "-", "msg": "trimmed acked stream entries", "topic": "seal.checkpoints", "trimmed": 1}
+{"ts": "2026-12-24T07:56:04Z", "level": "info", "service": "ws3-indexer", "trace_id": "-", "msg": "trimmed acked stream entries", "topic": "seal.receipts", "trimmed": 2}

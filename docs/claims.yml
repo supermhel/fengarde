@@ -254,7 +254,7 @@ claims:
 
 - id: intro-limits
   area: performance
-  claim: "Against a SIEM: throughput measured at laptop scale, not yet on server hardware; detection content is the repo's own rule set, not a vendor library. Path: idle-host and server re-measure, new rules each with a sample log that makes it fire."
+  claim: "Against a SIEM: throughput measured at laptop scale, not yet on server hardware; detection content is the repo's own rule set, not a vendor library. Path: a server-hardware run, new rules each with a sample log that makes it fire."
   source: README.md
   readme: intro
   quote: "Throughput is measured at laptop scale, not yet on server hardware"
@@ -270,10 +270,9 @@ claims:
     A limit statement, true as worded: every throughput number in the README, the performance summary in
     docs/guides/sizing.md and benchmark/loadtest.md comes from one laptop, a GitHub-hosted 4-vCPU runner
     (CI runner envelope, labelled as such) or a shared 4-vCPU cloud machine (loadtest section 10, without
-    Docker, labelled as such), none from server hardware. The rule
+    Docker, and section 11, the live stack, both labelled as such), none from server hardware. The rule
     count in the sentence is checked by tools/check_counts.py. Path to the
-    stronger claim (claim exactly, build boldly): the perf-live exit (idle-host
-    re-measure with the current rule set) and a server-hardware run; new rules go
+    stronger claim (claim exactly, build boldly): a server-hardware run; new rules go
     through fire_check, which already requires each MITRE-tagged rule to fire on
     its own sample log (its producer fixture). The README's next steps are in the
     intro sentence itself and in the "Next" line of the performance summary
@@ -600,6 +599,7 @@ claims:
     - path: Makefile
     - path: docs/reports/live-checks-2026-12-08.md
     - path: docs/reports/live-checks-2026-12-11.md
+    - path: docs/reports/demo-and-speed-2026-12-24-cloud.md
   note: >-
     Measured 2026-12-02 on main 44254c39 (live-verification-2026-12-02.md section 1),
     fresh volumes, images already built (build 101 s with a warm cache): 78.4 s and
@@ -1757,46 +1757,57 @@ claims:
 
 - id: perf-live
   area: performance
-  claim: "Live stack holds on the order of 100 events/s with three WS-4 replicas for 12 minutes; laptop-scale, not SIEM-scale."
+  claim: "Live stack (Docker Compose, 60 rules, evidence sealing on, one WS-2, three WS-4 replicas, synthetic mix) held 100 events/s for 12 minutes in both of two runs (commits d5206c32 and a53149d1), on shared 4-vCPU cloud machines, idle inside the guest, physical host unknown, OpenSearch without its memory lock (no-memlock.yml, so not exactly as shipped). 500 events/s did not hold with sealing on (409 to 467 stored per second in four runs). Not SIEM-scale."
   source: docs/guides/sizing.md
   anchor: "Performance: live stack"
-  quote: "This is a laptop-scale result, not SIEM-scale."
-  table_rows: 6
-  status: INSUFFICIENT
+  quote: "with 60 rules, evidence sealing on and three WS-4 replicas it held 100 events/s for 12 minutes, in both runs"
+  table_rows: 7
+  status: PASS
   runs_in: manual
   evidence:
     - path: benchmark/loadtest.md
+    - path: docs/reports/demo-and-speed-2026-12-24-cloud.md
+    - path: benchmark/raw/cloud-2026-12-24-d5206c32/hold100-ws2x1-ws4x3-sealer.json
+    - path: benchmark/raw/cloud-2026-12-24-d5206c32/hold500-ws2x2-ws4x3-sealer.json
+    - path: benchmark/raw/cloud-2026-12-24-d5206c32/hold500-repeat.json
+    - path: benchmark/raw/cloud-2026-12-24-d5206c32/hold500-control-a53149d1.json
+    - path: benchmark/raw/cloud-2026-12-24-d5206c32/hold.sh
+    - path: docs/reports/live-checks-2026-12-24-cloud.md
+    - path: benchmark/raw/cloud-2026-12-24/live-hold100-ws2x1-ws4x3-sealer.json
+    - path: benchmark/raw/cloud-2026-12-24/live-hold500-ws2x2-ws4x3-sealer.json
+    - path: benchmark/raw/cloud-2026-12-24/host-load.jsonl
+    - path: benchmark/raw/cloud-2026-12-24/no-memlock.yml
     - path: tools/fengarde_loadtest_live.py
-    - path: .github/workflows/capacity-envelope.yml
   note: >-
-    Contended host, one laptop, nothing longer than 12 minutes, measured before the
-    58-rule set. In the performance summary (docs/guides/sizing.md) the 100 events/s hold
-    is the whole pipeline with one WS-2 (loadtest section 4d); the 500 events/s for 12 min
-    (section 7a, host CPU mean 78%) is the event path only, with WS-2 x2, while WS-8 fell
-    behind. The summary's prose, which said nothing above 400 events/s had been offered,
-    was corrected 2026-12-23.
-    CI runner envelope 2026-12-03 (benchmark/loadtest.md section 8, roadmap S4): on
-    two GitHub-hosted 4-vCPU runners, run 1 (AMD EPYC 7763) held its whole 100-800
-    events/s ramp; run 2 (Xeon 6975P-C) held through 1,200 events/s and fell behind
-    at 1,600 (WS-4 x3 first). A 12-minute 500 events/s soak held on both, with the
-    WS-8 backlog flat. Labelled "CI runner
-    envelope, not server hardware": it does not settle this row, which needs an idle
-    host measurement with the performance summary's table and prose in agreement.
-    The recorded run below is the last laptop soak with three WS-4 replicas (section 7a). The
-    claim's 100 events/s hold is the earlier 2026-10-28 run of section 4d
-    (benchmark/raw/live-soak-alerts-ws4x3-2026-10-28.json).
+    Measured 2026-12-24, evening, on commit d5206c32 (benchmark/loadtest.md section 11g); the earlier run, that
+    morning on a53149d1, is section 11d.
+    100 events/s, one run on each commit: 72,010 events offered and stored each time, every backlog back at 0,
+    nothing lost. 500 events/s (WS-2 x2, WS-4 x3), two runs on each commit: WS-3 stored 409 and 439 a second on
+    d5206c32, 430 and 467 on a53149d1, and its backlog grew; nothing was lost.
+    60 rules: counted by starting WS-4's own Detector once more inside each of the three running WS-4 containers of
+    the d5206c32 run (60 loaded in each, 2 of them off by default), not reported by the working process.
+    The recorded command is only the load generator. The stack was started before it by hold.sh, with
+    ws10-sealer added to the harness's service list and with no-memlock.yml.
+    Owner decision 2026-12-24: a shared cloud machine idle inside the guest counts for this row if the text
+    says so, the rule of perf-zero-infra.
+    Before that date the row was INSUFFICIENT: its figures came from one contended laptop, before the
+    58-rule set and before evidence sealing, and its 500 events/s soak covered the event path only.
+    Those runs stay in loadtest sections 2-7.
+    Run-to-run spread: none seen at 100 events/s in two runs, 409 to 467 a second at 500 in four, all on one day.
+    Not known: the spread over more runs or days, the speed of main after d5206c32, server hardware,
+    an idle physical host, runs longer than 12 minutes, the highest rate that holds for 12 minutes between 100 and 500 events/s.
   recorded:
-    date: "2026-10-29"
-    cmd: "python tools/fengarde_loadtest_live.py --rates --soak-rate 500 --soak-min 12 --out benchmark/raw/live-soak-idle-500-2026-10-29"
-    output: benchmark/raw/live-soak-idle-500-2026-10-29.json
+    date: "2026-12-24"
+    cmd: "python tools/fengarde_loadtest_live.py --rates --soak-rate 100 --soak-min 12 --out benchmark/raw/cloud-2026-12-24-d5206c32/hold100-ws2x1-ws4x3-sealer"
+    output: benchmark/raw/cloud-2026-12-24-d5206c32/hold100-ws2x1-ws4x3-sealer.json
   why_manual: >-
-    It needs the full Docker stack with WS-2 x2 and WS-4 x3 under load for 12 minutes, and the claim is
-    about one laptop. The gate runs without Docker. The Capacity envelope workflow runs the same harness on
-    a GitHub runner, which is another machine (row perf-ci-envelope), so its numbers cannot settle this row.
-    The output file says idle in its name, but the host was contended (loadtest section 7). Path: a CI job
-    on a reserved, idle reference host (a self-hosted runner) that runs the soak and fails below a stated
-    bound.
-  exit: "Re-measured on an idle host with the current rule set, and the performance summary's table and prose (docs/guides/sizing.md) agree."
+    It needs the full Docker stack with the sealer and WS-4 x3 under load for 12 minutes, and the claim is
+    recorded runs on shared machines. The gate runs without Docker. The recorded command ran with
+    ws10-sealer added to the harness's service list and with no-memlock.yml (hold.sh; loadtest section 11g). The
+    Capacity envelope workflow runs the same harness on a GitHub runner, another machine (row
+    perf-ci-envelope). Path: a CI job on a reserved, idle reference host that runs the soak and fails below
+    a stated bound.
+  exit: "PASS holds only while the figures are measured on the current rule set with evidence sealing on, on a host that is idle at least inside the guest, and the table and prose of docs/guides/sizing.md agree with them; otherwise -> INSUFFICIENT, also when WS-2, WS-3, WS-4, WS-8 or the bus change in a way that can move them and nothing is measured again. A re-run on a comparable machine that does not hold 100 events/s for 12 minutes -> FAIL. A run on server hardware or a reserved host gets its own figures and names its machine."
 
 # ------------------------------------------------------- claims outside README.md
 - id: page-rule-count
@@ -2828,7 +2839,7 @@ claims:
   claim: "Measured on one laptop, 12 minutes without loss: 100 events/s with three WS-4 replicas, and about 150 with one while its lag grew; 300 events/s only in a 40-second step."
   source: docs/guides/sizing.md
   anchor: "Configuration | Rate (measured) | Evidence"
-  table_rows: 3
+  table_rows: 5
   quote: "Every capacity number here is a **measured** number"
   status: INSUFFICIENT
   runs_in: manual
