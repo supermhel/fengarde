@@ -6,7 +6,7 @@ description: >
   reason. Calls that AWS only slowed down (throttling) do not count.
 level: low
 logsource:
-  category: cloud_audit
+  category: api_activity
 detection:
   turned_off:
     class_uid: 6003

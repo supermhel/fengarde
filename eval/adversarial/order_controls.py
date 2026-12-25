@@ -33,7 +33,8 @@ VALIDITY (``valid``)
     A mirrored run only counts when the mirror did not simply break the pipeline:
     the mirrored span must be far below the correlator's 24 h horizon and the
     incident count must equal the identity run's. Otherwise the row is reported
-    with ``valid=False`` and the reason, and the lane's self-check fails.
+    with ``valid=False`` and the reason, and the lane's self-check fails. One
+    exception, by name and with both counts pinned: ``MIRROR_INCIDENTS``.
 
 STDLIB ONLY (plus the harness modules it drives). Deterministic.
 """
@@ -57,6 +58,14 @@ import scenario_registry as reg  # noqa: E402
 
 #: WS-8's default horizon (services/ws8-correlation/correlator.py DEFAULT_HORIZON_S).
 HORIZON_MS = 24 * 3600 * 1000
+
+#: Storylines whose incident count moves under the mirror for a known reason: (identity, mirrored). Any other pair of
+#: counts is an invalid mirror as before, and test_order_controls.py requires each entry to be explained by an alert
+#: that the mirror moves to another step.
+#: 2026-12-25 cloud_iam_abuse: impossible travel is raised by the later of two logins. In attack order that is the
+#: attacker's, so its alert and the DeleteTrail alert share the attacker's address and form a second incident beside the
+#: account's. Mirrored it is the victim's login, from another address, and only the account's incident is left.
+MIRROR_INCIDENTS: dict = {"cloud_iam_abuse": (2, 1)}
 
 #: Metrics reported per variant, in print order.
 ORDER_KEYS = ("alert_order_ok", "order_concordance", "causal_order_fidelity")
@@ -201,8 +210,9 @@ def run_order_controls(sdef, seed: int = 7, swap: tuple | None = None) -> dict:
 
     ts = _times(mirrored)
     span = (max(ts) - min(ts)) if ts else None
-    reason = validity_reason(m_changed, span, rows["identity"]["incident_count"],
-                             rows["mirror"]["incident_count"])
+    counts = (rows["identity"]["incident_count"], rows["mirror"]["incident_count"])
+    declared = MIRROR_INCIDENTS.get(sdef.name) == counts
+    reason = validity_reason(m_changed, span, counts[0], counts[0] if declared else counts[1])
     return {
         "scenario": sdef.name,
         "rows": rows,

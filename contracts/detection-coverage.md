@@ -258,7 +258,6 @@ Techniques a storyline demonstrates for which its oracle declares `no_rule_exist
 | T1486 Data Encrypted for Impact | `ransomware`: `encrypt_files` | Class 1001 (File System Activity) has no shipped rule at all. |
 | T1490 Inhibit System Recovery | `ransomware`: `backup_wipe_cloud` | dc_mass_vm_delete is scoped to siem.source_type vmware_vsphere (its detection block), so cloud snapshot deletion is not covered by any shipped rule. |
 | T1560.001 Archive Collected Data: Archive via Utility | `insider_exfil`: `stage_archive` | Process-launch content (command line) has no rule (class 1002 activity 1 under-covered). |
-| T1562.008 Impair Defenses: Disable or Modify Cloud Logs | `cloud_iam_abuse`: `log_tampering` | No shipped rule reads audit-trail configuration changes. |
 | T1565.001 Data Manipulation: Stored Data Manipulation | `phishing_bec`: `payment_redirect` | The banking-DB rules cover activity 5 (privileged operation: bank_db_priv_esc) and activity 1 (distinct-object reads: bank_mass_card_read). A plain UPDATE (activity 3) on a payment-details table has no rule. |
 | T1567 Exfiltration Over Web Service | `insider_exfil`: `exfil_upload` | No shipped rule measures outbound volume or a new external destination per host. The beacon rule is the only network rule that could match and it requires regularity; the step is its periodicity negative on real traffic. |
 <!-- gap-register:end -->

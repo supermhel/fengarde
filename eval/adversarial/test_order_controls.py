@@ -94,8 +94,10 @@ LEGACY_EXPECT = {
                    "directional_discrimination": 0.0, "incident_count": 3},
     "insider_exfil": {"tpr": 1.0, "chain_fidelity": 0.4, "false_correlation_rate": 1.0,
                       "directional_discrimination": 0.2, "incident_count": 2},
+    # 2026-12-25: incident_count 1 -> 2. The closing DeleteTrail now alerts, and it shares the attacker's address with
+    # the impossible-travel alert: a second entity track beside the account's. Measured, not tuned; nothing else moved.
     "cloud_iam_abuse": {"tpr": 1.0, "chain_fidelity": 0.8333, "false_correlation_rate": 1.0,
-                        "directional_discrimination": 0.0, "incident_count": 1},
+                        "directional_discrimination": 0.0, "incident_count": 2},
     "supply_chain_ci": {"tpr": 1.0, "chain_fidelity": 0.6667, "false_correlation_rate": 1.0,
                         "directional_discrimination": 0.0, "incident_count": 2},
 
@@ -232,7 +234,11 @@ def test_storylines() -> dict:
         r = ctl["rows"]
         ident, mir, sh = r["identity"], r["mirror"], r["shift_1h"]
         _check(f"(b) {sdef.name}: the mirror is a VALID control (moved events, span far below the horizon, "
-               "incident count unchanged)", ctl["mirror_valid"] is True, str(ctl["mirror_invalid_reason"]))
+               "incident count unchanged or declared)", ctl["mirror_valid"] is True, str(ctl["mirror_invalid_reason"]))
+        if sdef.name in oc.MIRROR_INCIDENTS:
+            _check(f"(b) {sdef.name}: its declared incident counts are measured, and explained by a displaced alert",
+                   (ident["incident_count"], mir["incident_count"]) == oc.MIRROR_INCIDENTS[sdef.name]
+                   and bool(_mirror_displaced(sdef)), str((ident["incident_count"], mir["incident_count"])))
         single = sdef.name in _SINGLE_ALERT
         no_ord = None if single else False
         _check(f"(b) {sdef.name}: mirrored chain -> order_concordance 0.0, causal_order_fidelity "
@@ -315,6 +321,15 @@ def test_control_can_fail(tables: dict) -> None:
     _check("(e) validity_reason: the pipeline's incident count moved -> invalid",
            "pipeline" in (oc.validity_reason(5, 1000, 2, 3) or ""))
     _check("(e) validity_reason: a sound mirror -> None", oc.validity_reason(5, 1000, 2, 2) is None)
+
+    declared = dict(oc.MIRROR_INCIDENTS)
+    try:
+        oc.MIRROR_INCIDENTS.clear()
+        oc.MIRROR_INCIDENTS["cloud_iam_abuse"] = (2, 0)
+        _check("(e) other counts than the declared pair -> invalid",
+               oc.run_order_controls(reg.get("cloud_iam_abuse"), SEED)["mirror_valid"] is False)
+    finally:
+        oc.MIRROR_INCIDENTS.update(declared)
 
     good = tables["ai_to_ot"]
     for label, tweak, needle in (

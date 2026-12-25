@@ -9,7 +9,7 @@ description: >
   contracts/allowlists/cloud_automation_principals.yml.
 level: medium
 logsource:
-  category: cloud_audit
+  category: api_activity
 detection:
   turned_off:
     class_uid: 6003

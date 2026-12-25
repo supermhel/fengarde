@@ -69,7 +69,7 @@ above and nothing more:
 - **Not measured:** server hardware, a verified-idle host (the laptop was never
   one; section 8's CI runners had a load average below 1 before each run, not
   checked during it), runs longer than 12 minutes, a soak above 500 events/s,
-  a live-stack run with today's 60 rules (without Docker there is one, on a shared cloud
+  a live-stack run with 60 rules or more (without Docker there is one with 60, on a shared cloud
   machine: loadtest section 10), any load run with evidence sealing on (on by default since
   2026-12-15), multi-node OpenSearch, real WS-1 UDP ingest, a
   Windows/Sysmon-heavy log mix, more than two replicas of WS-2 in the full
@@ -102,7 +102,7 @@ above and nothing more:
 This section was the README's Performance section until 2026-12-16, when the README was
 shortened; the wording is unchanged except the laptop-scale paragraph, corrected
 2026-12-23, and the zero-infra table, replaced 2026-12-24 by a run on a shared cloud
-machine with the current 60 rules. The figures in it are the ones register rows `perf-zero-infra`,
+machine with the 60 rules of that day (64 since 2026-12-25, not measured again). The figures in it are the ones register rows `perf-zero-infra`,
 `perf-live` and `perf-ci-envelope` in [CLAIMS.md](../CLAIMS.md) quote from here.
 
 Two machines. The zero-infra table: a shared cloud machine (virtual, Intel Xeon 2.10 GHz,

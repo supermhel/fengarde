@@ -14,7 +14,7 @@ description: >
   uses it included. GuardDuty is closer to T1562.001; a rule carries one technique.
 level: high
 logsource:
-  category: cloud_audit
+  category: api_activity
 detection:
   turned_off:
     class_uid: 6003

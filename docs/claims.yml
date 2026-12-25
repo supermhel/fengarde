@@ -483,7 +483,7 @@ claims:
   claim: "The project page shows the real console on a recording of a lab run, with both replays, audience pages, every claim with its status and the full rule list generated from the rule files."
   source: README.md
   readme: "The project page"
-  quote: "the rule list generated from the rule files (all 60 rules the repo ships today)"
+  quote: "the rule list generated from the rule files (all 64 rules the repo ships today)"
   status: PASS
   runs_in: gate
   evidence:
@@ -1716,7 +1716,7 @@ claims:
   anchor: "Performance: zero-infra"
   quote: "measured 2026-12-24 with 60 rules on one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown; without Docker, Redis or OpenSearch, evidence sealing off"
   table_rows: 6
-  status: PASS
+  status: INSUFFICIENT
   runs_in: manual
   evidence:
     - path: benchmark/loadtest.md
@@ -1727,6 +1727,8 @@ claims:
     - path: tools/fengarde_loadtest.py
       cmd: python tools/fengarde_loadtest.py --repeat 3 --max-events 20000
   note: >-
+    INSUFFICIENT since 2026-12-25: four rules were added (64 now) and CloudTrail, n8n and Kerberos parsing changed; the
+    figures below are those of the 60-rule build and were not measured again. PASS again after a new run on the current rules.
     Measured 2026-12-24 at commit d44b158 with 60 rules, two full runs one hour apart on one boot of the machine
     (benchmark/loadtest.md section 10). Realistic mix, median of 3 repeats, run 1 / run 2: normalize 13,315 / 12,816
     events/s, detect 12,891 / 14,243, peak memory 98.0 / 97.8 MB; 2,000 events/s held in all 6 repeats.

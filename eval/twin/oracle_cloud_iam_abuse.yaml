@@ -14,7 +14,8 @@
 #   AMENDED 2026-12-25: cloud_logging_turned_off reads the deleted trail, so log_tampering is a covered
 #   step, not a gap: three steps can fire a shipped rule, four are gaps, one is benign context.
 #   incident_count: the three alert-raising steps share the account and carry three distinct tactics
-#   (TA0006, TA0001, TA0005), so WS-8 promotes that actor track: 1.
+#   (TA0006, TA0001, TA0005), so WS-8 promotes that actor track: 1. The attacker's address carries the last
+#   two of them and is promoted as well; it is not counted here because it does not hold the whole chain.
 # =============================================================================
 schema_version: 1
 oracle_id: "cloud-iam-abuse-v1"
@@ -30,7 +31,7 @@ provenance:
     common_password_spray: "d8881614437852f577db6edfd09059b2968b0611c841e21ac3249d10f51fb657"
     common_bruteforce_by_account: "b6490f0cad4505be402ac2ef0091b34715450f3b523e3198d883980bd7699955"
     cloud_root_console_login: "3bf3fe9bb9b8f44e872d210d8cbd627bae0d8d9b1dba51cbe4c072edd76baaec"
-    cloud_logging_turned_off: "ff7a1970d814f7a343cd5f9c238a112b0619f42ed80b7f25aae7ca424e7f875b"
+    cloud_logging_turned_off: "9c72947eacbd01ee0ce00b58fbdec7a184a1fb6713f5a1a106030ee033e2b0e6"
     dc_mass_vm_delete: "38a2fca1e662c6e63775da687c95780852ce7f5d280a160009e166756ba0dd51"
 
 expected_sequence:
@@ -188,9 +189,9 @@ known_gaps:
   - kind: mutant_survivor
     operator: flip_gap_to_false
     outcome: SURVIVED
-    max: 6
+    max: 5
     since: '2026-10-14'
-    reason: the six non-alerting steps declare no expected rule and no rule fires there
+    reason: the five non-alerting steps declare no expected rule and no rule fires there
   - kind: mutant_survivor
     operator: flip_relationship
     outcome: IMPROVED
