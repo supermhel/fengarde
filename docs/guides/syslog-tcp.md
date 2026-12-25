@@ -72,9 +72,9 @@ key — WS-2 content-routes `generic_syslog` exactly as described in
 
 WS-2 reads `<PRI>1 TIMESTAMP HOST APP PROCID MSGID SD MSG` (the format of syslog-ng's `syslog()` driver) for
 `generic_syslog`, `linux_ssh` (APP `sshd` / `sshd-<x>`, or an `sshd[pid]:` tag in MSG) and `cef`. `cisco_asa`,
-`dns_query` and `siemens_netsyslog` already read their part of such a line. `cisco_asa` and `dns_query` search
-the whole line, so their pattern inside the structured data still picks them, as before. HOST is the sender's
-claim, not a proven sender.
+`dns_query` and `siemens_netsyslog` already read their part of such a line. From `generic_syslog`, a line is read as
+`linux_ssh`, `cisco_asa` or `dns_query` only when APP names that program, or when APP is nil (`-`) or a log forwarder
+and the program's own tag starts MSG. HOST and APP are the sender's claim, not a proven sender.
 `generic_syslog` keeps facility, the timestamp as sent, PROCID, MSGID and the structured data (unparsed text) under
 `unmapped.syslog`.
 
