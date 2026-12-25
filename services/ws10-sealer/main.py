@@ -45,6 +45,11 @@ until an operator looks, because startup verifies every log. A failed fsync
 whose cut-back fails too also exits 3 and leaves a `HALT` file in the tenant's
 directory, which refuses every start (exit 2) until an operator removes it.
 
+`SEAL_COPY_DIR` keeps a second copy of every newest tail record on another
+volume (ADR-013 Amendment 4, off without it): a start then compares the logs
+with both places. `--copy set-up|stop [--yes]` sets it up or ends it
+(`copy_command.py`).
+
 The store is local and not write-once (ADR-013 decision 2): it detects
 changes made through OpenSearch, not by the host admin.
 
@@ -70,6 +75,7 @@ sys.path.insert(0, str(SERVICES))
 from shared.log import get_logger  # noqa: E402
 
 import accept_unsigned  # noqa: E402
+import copy_command  # noqa: E402
 import log_store  # noqa: E402
 from ed25519_signer import Ed25519Signer, TrustedKeys  # noqa: E402
 from sealer import KeyMap, Sealer  # noqa: E402
@@ -77,6 +83,7 @@ from service import (DEFAULT_DEDUPE_WINDOW, GROUP, GROUP_CATCHUP, TOPIC_CATCHUP,
                      CatchupHandler, SealerService)
 from shared.tenant_allowlist import PERSIST_NAME, TenantAllowList, TenantListError  # noqa: E402
 from store_lock import StoreLock, StoreLocked  # noqa: E402
+from tail_copy import NOT_AVAILABLE, CopyNotAvailable  # noqa: E402
 
 SERVICE = "ws10-sealer"
 DEFAULT_STORE_DIR = "/var/lib/fengarde/seal"
@@ -181,7 +188,8 @@ def load_tenants(env: dict[str, str] | None = None, store: Path | None = None) -
     return tenants
 
 
-def open_sealer(store: Path, keys: KeyMap, *, defer_verify: bool = True) -> tuple[StoreLock, Sealer]:
+def open_sealer(store: Path, keys: KeyMap, *, copy: Path | None = None, defer_verify: bool = True
+                ) -> tuple[StoreLock, Sealer]:
     """Take the store lock, then open every tenant log (fast by default: the
     full verify runs in the background, see `verify_loop`)."""
     try:
@@ -189,7 +197,14 @@ def open_sealer(store: Path, keys: KeyMap, *, defer_verify: bool = True) -> tupl
     except StoreLocked as exc:
         raise StartupRefused(str(exc)) from None
     try:
-        return lock, Sealer(store, keys, defer_verify=defer_verify)
+        return lock, Sealer(store, keys, defer_verify=defer_verify, copy=copy)
+    except CopyNotAvailable as exc:              # says nothing about any log
+        lock.release()
+        raise StartupRefused(f"{NOT_AVAILABLE}: {exc}. Nothing was compared or changed; this says nothing about the logs. "
+                             "Mount the copy and start again") from None
+    except log_store.CopyMismatch as exc:        # begins with `log_store.COPY_VERDICT`
+        lock.release()
+        raise StartupRefused(str(exc)) from None
     except log_store.LogIntegrityError as exc:
         lock.release()
         raise StartupRefused(f"a stored log does not verify; not starting ({exc})") from None
@@ -278,14 +293,27 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="WS-10 sealer. Without options: run the service.")
     ap.add_argument("--accept-unsigned", action="store_true",
                     help="list the logs that have no signed tail record, then exit (INTERFACE.md, The signed tail)")
-    ap.add_argument("--yes", action="store_true", help="with --accept-unsigned: accept them as they stand, once")
+    ap.add_argument("--yes", action="store_true", help="with --accept-unsigned: accept them as they stand, once; with "
+                                                          "--copy: do what the list says")
     ap.add_argument("--tenant", metavar="ID", help="with --accept-unsigned: only this tenant's log, also if a start "
                                                    "refuses its record")
+    ap.add_argument("--copy", choices=("set-up", "stop"),
+                    help="set up the second copy of the tail records in SEAL_COPY_DIR, or stop it: lists what it would do, "
+                         "then exits (INTERFACE.md, The second copy)")
+    ap.add_argument("--copy-size", metavar="N", type=int,
+                    help="with --accept-unsigned --tenant and SEAL_COPY_DIR: the size that the list shows for the copy's record")
     args = ap.parse_args(argv)
-    if not args.accept_unsigned and (args.yes or args.tenant is not None):
-        ap.error("--yes and --tenant need --accept-unsigned")
+    if args.accept_unsigned and args.copy:
+        ap.error("--accept-unsigned and --copy are two commands")
+    if args.tenant is not None and not args.accept_unsigned:
+        ap.error("--tenant needs --accept-unsigned")
+    if args.copy_size is not None and args.tenant is None:
+        ap.error("--copy-size needs --accept-unsigned --tenant")
+    if args.yes and not (args.accept_unsigned or args.copy):
+        ap.error("--yes needs --accept-unsigned or --copy")
     store = Path(os.getenv("SEAL_STORE_DIR", DEFAULT_STORE_DIR))
     key_file = Path(os.getenv("SEAL_KEY_FILE", DEFAULT_KEY_FILE))
+    copy = Path(value) if (value := os.getenv("SEAL_COPY_DIR")) else None
     trusted_file = os.getenv("SEAL_TRUSTED_KEYS_FILE") or None
     tick_s = float(os.getenv("SEAL_TICK_S", str(DEFAULT_TICK_S)))
     reverify_s = float(os.getenv("SEAL_REVERIFY_S", str(DEFAULT_REVERIFY_S)))
@@ -305,8 +333,12 @@ def main(argv: list[str] | None = None) -> int:
         keys = KeyMap(signer, trusted.verify)
         check_production_keys(keys, trusted)
         if args.accept_unsigned:
-            return accept_unsigned.run(store, keys, yes=args.yes, tenant=args.tenant)
-        lock, sealer = open_sealer(store, keys)
+            return accept_unsigned.run(store, keys, yes=args.yes, tenant=args.tenant, copy=copy, copy_size=args.copy_size)
+        if args.copy:
+            if copy is None:
+                raise StartupRefused("SEAL_COPY_DIR is not set, so --copy does not know which directory is meant")
+            return (copy_command.set_up if args.copy == "set-up" else copy_command.stop)(store, copy, keys, yes=args.yes)
+        lock, sealer = open_sealer(store, keys, copy=copy)
         try:
             tenants = load_tenants(store=store)      # after the lock: it writes the last good list into the store
         except StartupRefused:
@@ -327,7 +359,12 @@ def main(argv: list[str] | None = None) -> int:
     fast = [t for t in sealer.tenants() if not sealer.tenant(t).vouched]
     _log.info("sealer started", key_id=signer.key_id, store=sealer.store_kind, warning=sealer.warning,
               tenants=len(sealer.tenants()), awaiting_full_verify=len(fast), skipped_entries=sealer.skipped_entries,
-              allow_list=tenants.source, allowed_tenants=len(tenants.tenants))
+              allow_list=tenants.source, allowed_tenants=len(tenants.tenants), copy=str(copy) if copy else "off")
+    if sealer.copy_info().get("copy_same_device"):
+        _log.warn("the store and its second copy are on one file system: a lost drive takes both, and whoever can write to "
+                  "one can probably write to the other", copy=str(copy))
+    for t, note in sealer.copy_notes:
+        _log.warn("the second copy differed at the start", tenant=t, note=note)
     for t in sealer.tenants():
         why = sealer.tenant(t).fast_fallback
         if why:
@@ -341,7 +378,7 @@ def main(argv: list[str] | None = None) -> int:
         serve({TOPIC_IN: (GROUP, service), TOPIC_CATCHUP: (GROUP_CATCHUP, CatchupHandler(service))},
               health_port=port, shutdown=shutdown, service_name=SERVICE,
               max_redeliveries=MAX_REDELIVERIES, metrics_provider=service.metrics,
-              health_check=lambda: service.health(tick_s), health_info=service.health_info)
+              health_check=lambda: service.health(tick_s), health_info=lambda: {"copy": "off", **service.health_info()})
     finally:
         shutdown.set()
         ticker.join(timeout=tick_s + 5)

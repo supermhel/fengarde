@@ -74,6 +74,9 @@ look grafana-data grafana.db
 # checked on a live volume).
 look seal-log .lock
 look seal-key signing-key.pem
+# The second copy of WS-10's records (SEAL_COPY_HOST_DIR): the mark that `--copy set-up` writes. On fresh volumes
+# such a copy belongs to another store, or to this one before its volumes were lost.
+look seal-copy copy.mark
 
 if [ -n "$found" ]; then
   if [ "${FENGARDE_ADOPT_VOLUMES:-}" = "hardened" ]; then

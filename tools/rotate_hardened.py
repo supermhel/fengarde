@@ -118,6 +118,9 @@ COMPOSE_FILES = ("docker-compose.yml", "docker-compose.tls.yml", "docker-compose
 #: ADR-012 S2-M overlay (make up-hardened MTLS=1). A restart without it would recreate ws1 without its
 #: client-certificate listeners, so a stack started with it must be rotated with --mtls (make ... MTLS=1).
 MTLS_OVERLAY = "docker-compose.mtls.yml"
+#: ADR-013 Amendment 4 overlay (SEAL_COPY=1): recreated without it, ws10-sealer would refuse to start.
+SEAL_COPY_OVERLAY = "docker-compose.seal-copy.yml"
+SEAL_COPY_VAR = "SEAL_COPY_HOST_DIR"
 OS_USERS = {
     "OPENSEARCH_ADMIN_PASSWORD": "admin",
     "OPENSEARCH_DASHBOARDS_PASSWORD": "kibanaserver",
@@ -186,6 +189,14 @@ def read_env(text: str) -> dict[str, str]:
     return out
 
 
+def env_value(raw: str) -> str:
+    """The text after `NAME=` as Compose's documentation says it reads it: a quoted value ends at its closing quote, any
+    other at a ` #` comment. Variables and escapes in it are left as they are."""
+    if raw[:1] in ("'", '"') and raw.find(raw[0], 1) > 0:
+        return raw[1:raw.find(raw[0], 1)]
+    return (" " + raw).partition(" #")[0].strip()
+
+
 def replace_values(text: str, new: dict[str, str]) -> str:
     lines = []
     for line in text.splitlines(keepends=True):
@@ -205,13 +216,14 @@ def new_value(name: str) -> str:
 
 class Rotation:
     def __init__(self, env_file: Path, project: str | None, run: Runner = run_process, http: Http = http_basic,
-                 out: Callable[[str], None] = print, mtls: bool = False) -> None:
+                 out: Callable[[str], None] = print, mtls: bool = False, seal_copy: bool = False) -> None:
         self.env_file = env_file
         self.staged = env_file.with_name(env_file.name + ".rotating")
         self.compose = ["docker", "compose"] + (["-p", project] if project else [])
-        for f in COMPOSE_FILES + ((MTLS_OVERLAY,) if mtls else ()):
+        for f in COMPOSE_FILES + ((MTLS_OVERLAY,) if mtls else ()) + ((SEAL_COPY_OVERLAY,) if seal_copy else ()):
             self.compose += ["-f", str(ROOT / "infra" / f)]
         self.run, self.http, self.out = run, http, out
+        self.seal_copy = seal_copy
 
     # ---- docker helpers
     def _compose(self, *args: str, stdin: str | None = None, env_file: Path | None = None) -> tuple[int, str]:
@@ -319,6 +331,26 @@ class Rotation:
                 bad.append(f"{name} (compose project {owner!r})" if owner else f"{name} (not from compose)")
         return sorted(bad)
 
+    def check_seal_copy(self, env: dict[str, str]) -> None:
+        """ValueError if the restart would leave ws10-sealer unable to start because of its second copy (ADR-013
+        Amendment 4). Compose takes the variable from the shell first, then from the env file."""
+        place = os.environ[SEAL_COPY_VAR] if SEAL_COPY_VAR in os.environ else env_value(env.get(SEAL_COPY_VAR, ""))
+        if not place:
+            return
+        if not self.seal_copy:
+            raise ValueError(f"{SEAL_COPY_VAR} is set, so ws10-sealer has a second copy of its records, but --seal-copy is "
+                             "missing. The restart would drop the copy's mount, and the sealer would refuse to start. Use "
+                             "`make rotate-hardened SEAL_COPY=1` (or --seal-copy). If the copy is not set up yet, take the "
+                             "variable out until then")
+        try:
+            if os.path.isabs(place) and "$" not in place:       # another form is Compose's to resolve
+                os.stat(place)
+        except (FileNotFoundError, NotADirectoryError):
+            raise ValueError(f"{SEAL_COPY_VAR} names {place}, which is not there: is its drive mounted? Compose does not "
+                             "create it, so the restart would fail with services stopped") from None
+        except OSError:
+            pass                                 # not ours to look at, for example below a closed directory
+
     # ---- per-sender tokens (two runs: rotate, then finish)
     def execute_sender(self, sender: str, finish: bool, dry_run: bool, restart: bool) -> int:
         verb = "finish the rotation of" if finish else "rotate"
@@ -330,8 +362,9 @@ class Rotation:
                      "without --rotate-sender for the steps). Nothing done.")
             return 2
         try:
-            pairs = hardened_env.parse_sender_pairs(read_env(self.env_file.read_text(encoding="utf-8"))
-                                                    .get(hardened_env.SENDERS_VAR, ""))
+            env = read_env(self.env_file.read_text(encoding="utf-8"))
+            self.check_seal_copy(env)
+            pairs = hardened_env.parse_sender_pairs(env.get(hardened_env.SENDERS_VAR, ""))
             held = sum(1 for k, _ in pairs if k == sender)
             running = self.running()
             if "ws1-collectors" not in running:
@@ -404,6 +437,7 @@ class Rotation:
         text = self.env_file.read_text(encoding="utf-8")
         env = read_env(text)
         try:
+            self.check_seal_copy(env)
             running = self.running()
             keys = self.plan(only, env, running)
             if not restart and "OPENSEARCH_ADMIN_PASSWORD" in keys:
@@ -573,16 +607,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-restart", action="store_true", help="do not run `docker compose up -d` afterwards")
     ap.add_argument("--mtls", action="store_true",
                     help=f"the stack runs with {MTLS_OVERLAY} (make up-hardened MTLS=1): keep it on restart")
+    ap.add_argument("--seal-copy", action="store_true",
+                    help=f"the stack runs with {SEAL_COPY_OVERLAY} (make up-hardened SEAL_COPY=1): keep it on restart")
     args = ap.parse_args(argv)
     if not args.env_file.is_file():
         print(f"rotate_hardened: {args.env_file} not found", file=sys.stderr)
         return 2
     sender = args.rotate_sender or args.finish_sender
     if sender:
-        return Rotation(args.env_file, args.project_name, mtls=args.mtls).execute_sender(
+        return Rotation(args.env_file, args.project_name, mtls=args.mtls, seal_copy=args.seal_copy).execute_sender(
             sender, finish=bool(args.finish_sender), dry_run=args.dry_run, restart=not args.no_restart)
     only = [k.strip() for k in args.only.split(",") if k.strip()] or None
-    return Rotation(args.env_file, args.project_name, mtls=args.mtls).execute(only, args.dry_run, not args.no_restart)
+    return Rotation(args.env_file, args.project_name, mtls=args.mtls, seal_copy=args.seal_copy).execute(
+        only, args.dry_run, not args.no_restart)
 
 
 if __name__ == "__main__":

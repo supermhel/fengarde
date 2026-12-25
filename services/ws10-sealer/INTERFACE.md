@@ -61,7 +61,8 @@ Windows: `export MSYS_NO_PATHCONV=1` first, and `$(pwd -W)` in place of `$PWD` (
 6. Start WS-10 from the new image: `docker compose up -d ws10-sealer`. **Not `docker compose start`:** that starts the
    old container, with the old image, and it refuses the store (`... has a tenant directory's name but is not a
    directory`). Nothing is lost then: run `up -d`. The log shows `log verified in full; signing checkpoints` with the
-   number of leaves, and what waited on the bus is sealed.
+   number of leaves, and what waited on the bus is sealed. For a second copy of the records on
+   another drive (off by default) go on with The second copy, below, "Turn it on".
 7. The steps above replace only `ws10-sealer`. For the other services: `docker compose up -d --build`. Without `--build`
    Compose keeps the images it built from the old version.
 
@@ -121,8 +122,10 @@ were removed: find out why first. A new store needs nothing.
 | `service.py` | `SealerService`: the `seal.leaves` handler (single and batch) and the checkpoint tick. Validation, dedupe, append, fsync, receipts, checkpoint publishing, poison handling, health and metrics. Details below. |
 | `store_lock.py` | `StoreLock`: an exclusive, non-blocking OS lock on `<store>/.lock` (`fcntl.flock` on POSIX, `msvcrt.locking` on Windows), held for the life of the process. A second sealer on the same store gets `StoreLocked` (design note DN-3). |
 | `keygen.py` | Writes the signing key once: a new Ed25519 key as a PKCS#8 PEM, mode 0400, via an O_EXCL temporary file and a hard link that never overwrites an existing key. Prints only the key id and the public key. Runs as the one-shot compose service `ws10-seal-keygen`. |
-| `tail_file.py`, `services/shared/tail_record.py` | The signed tail record (The signed tail, below). `tail_record.py` is pure: the fields, the signed bytes, the slot format, which record counts. It lives in `services/shared/` because WS-10 will not be its only reader (ADR-013 Amendment 4); next to it is `seal_state.py`, which compares the records of two places and which nothing uses yet. `tail_file.py` reads and writes `tail.sig` and the store's marker. |
-| `accept_unsigned.py` | `main.py --accept-unsigned [--yes] [--tenant ID]`: gives the logs of an existing store their first record (Upgrading, above; The signed tail, below). |
+| `tail_file.py`, `services/shared/tail_record.py` | The signed tail record (The signed tail, below). `tail_record.py` is pure: the fields, the signed bytes, the slot format, which record counts. It lives in `services/shared/` because WS-10 will not be its only reader (ADR-013 Amendment 4); next to it is `seal_state.py`, which compares the records of two places (`tail_copy.py`). `tail_file.py` reads and writes `tail.sig` and the store's marker. |
+| `accept_unsigned.py` | `main.py --accept-unsigned [--yes] [--tenant ID [--copy-size N]]`: gives the logs of an existing store their first record (Upgrading, above; The signed tail, below). |
+| `tail_copy.py` | The second copy of the records (The second copy, below): reading it at a start, which record counts, and `CopyWriter`, the thread that writes each new record there while WS-10 runs. |
+| `copy_command.py` | `main.py --copy set-up\|stop [--yes]`: sets the second copy up, or ends it. |
 | `log_store.py` | Per-tenant log in a local append-only directory: `leaves.bin` (32-byte leaf hashes), `nodes.bin` (the tree's interior hashes, `tile_store.py`) and `checkpoints.jsonl` (signed checkpoints, read back on demand through `CheckpointIndex`). On open it streams the files and re-checks every checkpoint: canonical body, tenant, signature, store kind, order, and root against the stored leaves; a mismatch raises `LogIntegrityError`. `write_checkpoint` runs the same checks before writing. With `fast=True` it opens without streaming: sizes and the last checkpoint (against the frontier read from `nodes.bin`) are checked, the leaves after it are read from `leaves.bin` and compared with the signed tail record, as in the full open, the log is not `vouched`, and `verify_files` (lock-free, over a `verify_job` snapshot) later recomputes everything; anything unusual falls back to the full open. A write that fails part-way is truncated back to the last good size; if that fails, the log is poisoned (`LogPoisoned`) and refuses writes until reopened. Any failed fsync (`sync()`, which `write_checkpoint` runs first and the service runs per batch), and any failure after data has reached a file, poisons the log the same way, because a later fsync can report success over pages the kernel dropped. A failed fsync of `leaves.bin` also cuts it back to `durable_size` (the leaves the last successful fsync covered) and fsyncs the cut, so a reopen cannot read leaves whose write failed back from the page cache; if the cut fails, `cut_back_failed` says why. Opening a log compares it with its record before anything is written, and sets aside what lies past the record; what the record covers was fsynced before it. A write or fsync that fails at open refuses the log. It also writes the last checkpoint line again, the same bytes in place, and fsyncs it (`checkpoints.jsonl` is opened for writing in place at every open, so an append-only file attribute on it, `chattr +a`, refuses the start): after a failed fsync the line can be readable and not on disk. An error there is an I/O error (the start is refused, a reopen is retried), since a retry writes the bytes again. The `tenant` file is written under another name and renamed, so a failed first write does not block later opens; an empty one in a directory without leaves and checkpoints is replaced. After every batch and every checkpoint line the record is signed and written (`_record`), and a log that is only created gets its `tail.sig` before any other file has an entry. `close()` closes `tail.sig`. With `held` (a reopen) the files must hold exactly what the open log had fsynced: anything beyond it is cut, any other difference raises `LogChanged` and writes `HALT`. `published` holds how many checkpoints went out on the bus: a hint, not evidence (a lost value only republishes). Crash repair runs only after verification: a torn tail is moved to a `*.torn-<ns>` file, an unterminated line that is a complete signed checkpoint is kept, and every repair is listed in `repairs`. |
 | `tile_store.py` | The tile store: `DiskTree`, the tenant's Merkle tree on disk. `leaves.bin` plus `nodes.bin`, which holds every complete interior subtree hash in the order appends complete them, at an offset computed from its height and index; roots and proofs read O(log n) hashes. In memory only the right frontier (one hash per set bit of the size). `nodes.bin` is derived: never fsynced, recomputed from `leaves.bin` at every open (`TreeStream`, 1 MiB reads) and rebuilt from the first hash that does not match, into a temporary file that is moved in only after the log has verified. |
 | `sealer.py` | `Sealer`: opens every tenant log under its root at construction (`open_all`) and raises if any one fails. By default each open verifies everything; with `defer_verify=True` (the service) each opens fast, and `tick` skips and `checkpoint` refuses (`NotVouched`) a log until its full verify has passed; leaves recovered without a checkpoint are due at once. An entry that looks like a tenant directory but is not one (upper-case hex, or a file) is refused; other entries (such as `.lock`) are listed in `skipped_entries`. `tick` runs each tenant on its own and returns a `TickResult`: the checkpoints written and each failing tenant's error, so one bad tenant does not stop the rest. `reopen` drops a tenant's log and opens it again from disk, the only way past `LogPoisoned`; it passes on what the dropped log held (`log_store.Held`), and keeps that until an open succeeds. Without an open log and outside such a reopen, a tenant's log is only created (see First message). `open_all` checks the store's marker (The signed tail). Also the checkpoint policy (every 60 s or 10,000 new leaves, only when there are new leaves), and signing through `KeyMap` (one deployment key, and per-tenant entries possible later because every checkpoint names its `key_id`). The clock is passed in. |
@@ -138,7 +141,10 @@ were removed: find out why first. A new store needs nothing.
 | `test_tail_start.py` | What a start does with every combination of record, files and marker, in the fast and the full open; tampering while stopped; the limits of one batch; the known limits, pinned; a first message; a record that cannot be written; `checkpoints.jsonl` changed while WS-10 runs; more logs than files may be open. |
 | `test_tail_crash.py`, `fault_disk.py` | The product's code on a fault layer that keeps what the process sees and what is on disk apart: stopped or failed at every write, fsync, rename and directory fsync, with the page cache kept or lost; and random runs (`--every` and `--runs N` for longer ones). |
 | `test_tail_command.py` | The command on a store that the code before the signed tail wrote (from the git history), stopped at every call and run again; what it lists and refuses; that the next start runs what it accepted; going back to the older code. |
-| `bench_tail.py` | Measures the record per batch and a start with waiting leaves (not in the gate). |
+| `test_copy_start.py` | A start with a second copy: every row of the design's tables in the fast and the full open, every combination of a record in the store, one in the copy and the files against a second formulation of the rules, a store changed while stopped; a refused start changes no byte in either place; known limits pinned. |
+| `test_copy_run.py` | WS-10 running with a second copy: killed or failed at every call in both places, a copy that is full, read-only, unmounted, exchanged, linked into the store, slow or hanging, the real thread, a counter that starts again, and random runs against a model. The gate runs a thinned crash sweep; `.github/workflows/nightly-sealer.yml` runs all of it (`--every`) and the random runs (`--runs N --seed N`). |
+| `test_copy_command.py` | `--copy set-up`, `--copy stop` and `--accept-unsigned` with a copy: lists, refusals, a crash at every call and the same command again, the options and messages of `main.py`. |
+| `bench_tail.py` | Measures the record per batch, also with a second copy, and a start with waiting leaves (not in the gate). |
 | `test_poison_restart.py` | WP-2b: a failed fsync (not acked, no receipt, `leaves.bin` cut back, reopened, and the redelivery appended and fsynced again before its receipt), a cut-back that fails (fatal, not reopened), a poisoned log in the tick, a reopen that fails with an I/O error, a changed log on reopen (fatal), an evicted duplicate in a batch, checkpoints published in order with none skipped, the publish watermark across restarts, an fsync that fails at open, one writer per store, the allow-list, keygen, and the prod refusals. |
 
 Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/shared/sealing.py` (WP-1).
@@ -161,7 +167,9 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
   the window appends a second, identical leaf; both indexes prove the same content.
 - **Ack only after fsync and record.** Per batch and tenant: append, `TenantLog.sync()` (fsync the inputs and the
   leaves, then write and fsync the signed tail record that counts them), publish the receipts, and only then
-  return success, so the runner acks. A failure anywhere leaves that tenant's messages unacked.
+  return success, so the runner acks. A failure anywhere leaves that tenant's messages unacked. With a second copy the
+  receipts, the checkpoint messages and the acks also wait until the copy has the record, or the tenant is `behind`
+  (The second copy, below).
 - **The dedupe map holds only fsynced leaves.** A failed fsync cuts `leaves.bin` back to its fsynced leaves before
   the log is reopened, so the redelivery appends its leaf again and fsyncs it before its receipt goes out. As a
   second guard, a batch whose duplicates point at a leaf past `durable_size` runs `sync()` before publishing.
@@ -298,9 +306,9 @@ ws10-sealer`) and do the same check before starting it again.
   leaves with two leaves per document and 1,200 per checkpoint, 894 with every leaf a new document and 1,000 per
   checkpoint (`test_tile_store.py --bench-docs`). One more fsync per batch and
   per checkpoint (measured below, The signed tail). Nothing is pruned, as ADR-013 keeps the log.
-- **Open files:** one per tenant log, because `tail.sig` stays open, and a few more for a moment. The limit is `nofile`.
+- **Open files:** one per tenant log, because `tail.sig` stays open, two with a second copy, and a few more for a moment. The limit is `nofile`.
   Compose sets it to 16,384, enough for the 10,000 tenants that an allow-list may name; without Compose set it yourself
-  (`ulimit -n`; not looked up on Windows). WS-10 keeps 64 files free for the rest. With more logs than that allows, a
+  (`ulimit -n`; not looked up on Windows). With a second copy 10,000 tenants need 20,064; its overlay sets 32,768. WS-10 keeps 64 files free for the rest. With more logs than that allows, a
   start is refused (exit 2, `too many open files`, with the numbers). While it runs, the first message of one tenant too
   many is not acked and comes again; the other tenants go on.
 - **Start time:** the service takes leaves right after the fast open (sizes, the frontier and the last
@@ -382,7 +390,8 @@ The store kind is `local`, every checkpoint signs `"store": "local"`, and a chec
 is refused at load and at write. The owner's warning applies word for
 word (`shared.sealing.LOCAL_STORE_WARNING`): **"local, not write-once: detects changes made through OpenSearch,
 not by the host admin"**. The tests pin the concrete limit: a host admin who puts back an earlier state of the
-directory together with its `tail.sig` leaves a log that opens cleanly. The planned copy in an object-lock bucket (WP-6)
+directory together with its `tail.sig` leaves a log that opens cleanly. A second copy on another drive (The second copy, below; off by
+default) refuses that for whoever cannot write to both places; a host admin can. The planned copy in an object-lock bucket (WP-6)
 and the TSA/Rekor opt-ins (WP-7) are to show that from outside; the warning stays also with them (ADR-013 Amendment 4,
 answer 5). The service logs this warning at startup and reports it in `/metrics`.
 
@@ -463,11 +472,11 @@ checkpoint 3 covers 8`, or `checkpoint 3 repeats the one before it`) there are t
 **What it does not stop** (ADR-013 Amendment 3, Part 5):
 
 - An earlier state of the directory, put back together with its `tail.sig`: it opens, and nothing on this disk says that
-  entries are gone. The receipts in OpenSearch do.
+  entries are gone. The receipts in OpenSearch do. With a second copy (below) the start is refused.
 - The last batch, or the last checkpoint line: `tail.sig` also holds the record before it. A start then sets the batch
   aside and logs it, as after a crash.
 - A store made to look as if it had never been upgraded, once somebody runs the command on it; and a tenant directory
-  that is gone completely, which looks like a new tenant.
+  that is gone completely, which looks like a new tenant. With a second copy both are refused.
 - A host admin with the key, and changes from before the first record of an upgraded store.
 
 **Cost** (`bench_tail.py`, 2026-12-23, one Windows laptop: i5-8365U, NVMe SSD, NTFS, Python 3.13, `cryptography` 49;
@@ -485,11 +494,149 @@ a 4 KiB write with `fsync` there took 0.03 to 0.06 ms, because that machine neve
 record is computing; one real `fsync` of your disk comes on top **[estimate]**. The table, the machine and what is not
 proven: ADR-013, "Cost on Linux, measured later on a shared cloud machine".
 
+## The second copy (ADR-013 Amendment 4, Part A)
+
+**Off by default.** With `SEAL_COPY_DIR` WS-10 writes every newest tail record a second time, byte for byte, into a
+directory on another drive, before the receipts and the ack. A start then compares each log with both places: the
+record that says more counts, and the other one must be an earlier state of the same log. So an earlier state of the
+store that is put back together with its records (a restored backup, for example) no longer opens. **It does not stop a
+host admin,** who can change both places.
+
+**If WS-10 refuses to start because of the copy, act at once: the whole pipeline depends on it.** Nothing is lost at
+first, because what is not acknowledged stays on the bus. But Redis grows for as long as sealing stands still. At a memory
+limit (homelab: 768 MB, `noeviction`) Redis then refuses writes, and **the whole pipeline stops**: new events wait in the
+collector's spool if there is one, get a 503, or are dropped (`docs/guides/homelab.md`, Redis memory cap). The base compose
+file sets no limit; there Redis grows until the host runs out of memory. How long that takes was not measured. The
+message after `refusing to start:` (exit 2) begins with one of these:
+
+| It begins with | It means | Do |
+|---|---|---|
+| `copy not available` | The copy is not mounted, not set up, cannot be read, holds a link in place of a tenant's directory, or gave no answer for 30 s; or the store has a copy and the setting is gone. **Nothing was compared: this says nothing about the logs** | Mount the copy, or put the setting back, and start again. Only if the copy is lost for good: "The copy is lost", below |
+| `the log does not hold what its copy says` | A verdict, with the tenants, how many leaves are missing, and SIZE and ROOT of the copy's record. Neither the store nor the copy was changed | If a backup of the store was restored: "Restore a backup", below. Otherwise find out first who or what changed the store |
+
+### What is written, and when
+
+- `<SEAL_COPY_DIR>/<tenant directory>/tail.sig`: the bytes of the store's record, in the same two-slot format. No second
+  signature. `copy.mark` in the copy and in the store, one fixed line: in the copy it tells the copy from a directory that is not
+  mounted, in the store it says that there is a copy. The marks are not signed; they guard against mistakes, the records against
+  changes.
+- The store's record is written first, then the copy's, in a thread of its own. Receipts, acks and checkpoint messages wait for
+  the copy, without the service lock. WS-3 reads checkpoint lines directly from the store, so a package can name a checkpoint a
+  moment before the copy counts it.
+- **A copy that is slow, full, read-only or gone does not stop the sealing** (owner decision). A batch waits at most 2 s for the
+  copy, all its tenants together. A tenant whose record is not there by then, or whose write fails, is `behind`: its receipts and
+  acks go on without waiting. While a call to the copy hangs, no tenant waits. Tenants behind are tried again, after an error
+  every 5 s, and are `ok` when the copy has their newest record. What is acknowledged while a tenant is `behind` has no second
+  copy until then.
+- **A slow copy slows the sealing,** by up to those 2 s per batch, and as long as it keeps within them `/health` says `ok`. Measured
+  with an artificial delay for each write to the copy and batches of 100 leaves (Windows laptop, 2026-12-24): one tenant and 0.3 s
+  gave about 300 leaves/s with `ok`; ten tenants and 0.3 s gave 46 leaves/s with `behind`, against 456 without the delay.
+- A file of the copy that is opened again while WS-10 runs needs `copy.mark`, and must hold an earlier state of the open log,
+  in a directory of its own (no link). Otherwise it is left alone, only that tenant stays `behind`, the log says so, and the next start is refused. (If only the
+  older of the file's two records is foreign, and its signature is good, the next start opens: there the newest one decides.)
+- **Watch it:** `/health` stays 200 and has `copy: off | ok | behind` and `copy_behind_tenants`. `/metrics` has
+  `copy_behind_tenants`, `copy_behind_s` (the longest), `copy_errors`, `copy_repairs` and `copy_same_device`. An error is logged when
+  the first tenant falls behind and every hour, also while a call to the copy hangs, and one line when all are up to date.
+- **`ok` means that the last write worked, not that the copy is there now.** Without new entries or checkpoints nothing is
+  written, and nothing looks at the copy: if it vanishes while the sealer is idle, `/health` says `ok` until the next record.
+- **After its drive was unmounted and mounted again, restart the container** (`docker compose restart ws10-sealer`). Docker
+  normally gives a container the mounts of the moment it started, so a running one would not see the new mount and would stay
+  `behind` (expected from Docker's rules, not tested). A sealer that runs without a container goes on by itself.
+
+### What a start does
+
+It reads all of the copy first (8 KB per tenant; while it waits, a log line every 5 s says so), then the store's marker, then compares every log, and only then changes
+anything: with several logs, a refusal of one leaves the files of all of them as they were.
+
+| It finds | It does |
+|---|---|
+| The same record in both places, or the copy's is an earlier state of the log | Opens. The log says by how many leaves the copy was behind. A crash between the two writes leaves this |
+| A record in the store only | Opens, logged: the tenant was new while the copy failed, or the copy's file is damaged |
+| No whole record in the store, or an earlier one | Opens with the copy's record, if the files hold **exactly** what it says; it is put back into the store. Otherwise refused |
+| A tenant that is only in the copy | Refused: its log is missing. (Only the record of an empty log makes a new one) |
+| Each record says more than the other in some number; a record that is no earlier state; a record in either place that fails a check | Refused. For an unknown key in the copy the message names two causes: the copy of another store is mounted, or a retired key is missing from `SEAL_TRUSTED_KEYS_FILE` |
+
+"Earlier state" is shown with a consistency proof from `nodes.bin` against the two signed roots. If the proof does not hold, the log
+is opened in full and the root computed from the leaves; only that is a verdict. After each log the copy gets the record that
+counts. If that write fails, the tenant is `behind` and the start goes on.
+
+### The operator's steps
+
+Every command needs the signing key and a **stopped** WS-10, lists first, and changes something only with `--yes`. If it is interrupted,
+run it again. `docker compose` stands for your usual command with **all** your `-f` files, the overlay last.
+
+**Turn it on**
+1. Make a directory on **another drive** or machine, owned by uid 10001, mode 0700: `install -d -o 10001 -g 10001 -m 0700 <dir>`.
+2. Set `SEAL_COPY_HOST_DIR=<dir>` (an absolute path) where your other variables are, and add
+   `-f infra/docker-compose.seal-copy.yml` to **every** compose command from now on (`make up-hardened SEAL_COPY=1`; the same for
+   `down-hardened` and `rotate-hardened`). It mounts the directory into `ws10-sealer` only and raises `nofile`. Compose stops if
+   the variable is empty, and is told not to create a directory that is missing. **So if that directory is missing because its
+   drive is not mounted, `docker compose up` fails, and other services may not start either;** in the hardened profile none
+   starts, because the volume guard mounts it too (read from the compose files and Docker's rules, not tried on a live stack). Mount the
+   drive, then run the command again.
+3. `docker compose build ws10-sealer`, then `docker compose stop ws10-sealer`. **An older image does not know
+   `--copy`:** one with the signed tail stops with a usage error; one from before it ignores the option and starts as the service
+   (`sealer started` in the log). Stop that with Ctrl-C and get the new image.
+4. `docker compose run --rm ws10-sealer python main.py --copy set-up`, read the list, and answer its questions: is it another drive, who can
+   write there, does one backup job restore both, did this store have a copy before?
+5. The same with `--yes`, then `docker compose up -d ws10-sealer` (not `start`, which takes the old container without the copy).
+   `/health` says `copy: ok`.
+
+**Upgrade a store from before the signed tail:** first `--accept-unsigned` (top of this file), then step 4. `set-up` refuses a store without
+records and names that command. **A new store** needs `--copy set-up --yes` before its first start too; WS-10 never sets a copy
+up by itself.
+
+**Restore a backup of the store.** Leave the copy alone: **never put it into the backup job that saves the store**, because both restored
+together are one earlier state, and nothing shows it. The start refuses and names, per tenant, how many leaves are missing. That is right.
+List what is lost from the receipts in OpenSearch, with SIZE and ROOT from the message, in WS-3's container:
+`python seal_lost.py --tenant ID --upto SIZE ROOT` (`services/ws3-indexer/INTERFACE.md`, "The list of lost entries"). Keep the
+list, then accept each tenant:
+`docker compose run --rm ws10-sealer python main.py --accept-unsigned --tenant ID` prints why a start refuses the log and the number N that
+`--copy-size` needs: the size in the copy's record, 0 if there is no record or one that fails a check. With `--yes --copy-size N` the log gets
+a record of what its files hold now, and then the copy's file is kept as `tail.sig.refused-<ns>`. The log goes on from there and gives
+the lost numbers a second time; WS-3 keeps both receipts. With an unknown key in the copy no N is accepted: correct the mount or
+`SEAL_TRUSTED_KEYS_FILE`.
+
+**A log that `--accept-unsigned` itself refuses** (The signed tail, above): after its directory was moved out of the store, the copy still
+says what is missing. Run the command with `--tenant` and `--copy-size` for it; without files in the store it only sets the copy's file aside.
+
+**Move the copy:** stop WS-10, copy the whole directory, change `SEAL_COPY_HOST_DIR`, `docker compose up -d ws10-sealer`.
+
+**The copy is lost for good:** make a new directory, change the variable, and give the old copy up with `--copy stop`, then with
+`--yes`. Then `--copy set-up`, and with `--yes`. **`set-up` alone refuses,** also with `--yes`, as long as the store's `copy.mark` says
+that there is a copy and the directory is not it: the drive could only be missing, and a store that was put back to an earlier
+state would pass for good. What the old copy held cannot be compared any more. If it turns up later, a start compares it like
+any other.
+
+**Turn it off:** stop WS-10, `--copy stop`, then with `--yes`, remove the overlay and the variable, `docker compose up -d ws10-sealer`. It removes only the store's
+`copy.mark`. Without this step WS-10 refuses to start without the setting, so that a forgotten `-f` does not switch the protection off
+in silence.
+
+### What it does not stop
+
+- **A host admin,** and anyone else who can write to both places: both can be changed to matching earlier states.
+- Entries acknowledged while their tenant was `behind`.
+- **A command that is run on a changed store.** Three accept what is there with nothing to compare it with: `stop` while the copy
+  cannot be read, `set-up` in an empty directory if the store has no `copy.mark` (after such a `stop`, for example), and `--accept-unsigned --tenant`. So the answer to `copy not available` is to
+  mount the copy, never a command.
+- A start without the setting on a store whose `copy.mark` was removed. `/health` then says `copy: off`: check that.
+- An older copy that comes back together with a store of that time or later: what was removed since does not show.
+- Two WS-10 on two copies of one store that share a second copy: the next start refuses one of them.
+- One drive for both. If both directories are on one file system, WS-10 warns, sets `copy_same_device` and goes on, because even that
+  catches a store that is restored alone. Different file systems prove nothing: two partitions, a virtual disk or a share can sit on one
+  drive.
+
+**Cost** (2026-12-24, the laptop named under The signed tail, other work ran at the same time, both directories on one drive; Linux and a
+second drive or a share are not measured): a batch of 100 leaves takes 4.1 to 4.2 ms longer in the median (24 instead of 20 ms;
+`bench_tail.py --copy`, two runs of 1,000 batches each way, in turn). The start of 100 logs of 2,000 leaves took 5.4 to 6.8 s with the copy
+and 2.8 to 5.4 s without it (three starts each), because every log but the first is opened twice.
+
 ## Configuration
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `SEAL_STORE_DIR` | `/var/lib/fengarde/seal` | The per-tenant logs. |
+| `SEAL_COPY_DIR` | unset | The second copy of the tail records, a directory on another volume (The second copy). In Compose: `infra/docker-compose.seal-copy.yml` with `SEAL_COPY_HOST_DIR`. |
 | `SEAL_KEY_FILE` | `/run/fengarde/seal-key/signing-key.pem` | The signing key (PKCS#8 PEM). |
 | `SEAL_TRUSTED_KEYS_FILE` | unset | Retired public keys that still verify. |
 | `SEAL_TICK_S` | `5` | Seconds between checkpoint ticks (finite, above 0, at most 30 days). |
@@ -499,7 +646,7 @@ proven: ADR-013, "Cost on Linux, measured later on a shared cloud machine".
 | `FENGARDE_TENANTS` | unset | Allowed tenant ids, comma-separated; overrides the file. |
 | `FENGARDE_TENANTS_FILE` | `contracts/tenants/allowed-tenants.txt` | The allow-list file; if missing, `default` plus `TENANT_ID`. |
 | `TENANT_ID` | `default` | Added to the built-in list when no file or variable names the tenants. |
-| `PORT` | `8010` | `/health` (bus reachability, plus a stopped service or a stale tick; `ingesting` and `vouching` when healthy) and `/metrics`. |
+| `PORT` | `8010` | `/health` (bus reachability, plus a stopped service or a stale tick; `ingesting`, `vouching` and `copy` when healthy) and `/metrics`. |
 
 The prod gate (`FENGARDE_PROFILE=prod`) also requires the Redis password, like every bus service, and refuses any
 `OPENSEARCH*` variable in the sealer's environment (ADR-013 decision 1: the sealer has no OpenSearch access).

@@ -1,0 +1,37 @@
+# ADR-013 Amendment 4: a second copy of the evidence sealer's newest signed records, on another drive.
+# Opt-in overlay for every profile; add it LAST, and keep it in every later compose command:
+#
+#   docker compose -f infra/docker-compose.yml -f infra/docker-compose.seal-copy.yml up -d
+#   make up-hardened SEAL_COPY=1        # the hardened profile, with SEAL_COPY_HOST_DIR in infra/hardened.env
+#
+# What it is for: whoever puts an earlier state of the volume `seal-log` back (a restored backup, or somebody who
+# can write to that volume only) is then noticed at the next start. A host admin can change both places.
+#
+# SEAL_COPY_HOST_DIR   an absolute path on the host: a directory on ANOTHER DRIVE or machine, owned by uid 10001,
+#                      mode 0700. Compose stops if the variable is empty; `create_host_path: false` keeps it from
+#                      creating a directory that is missing, for example because its drive is not mounted. `up` then
+#                      fails ("bind source path does not exist"), and in the hardened profile no service starts, because
+#                      the volume guard mounts it too: mount the drive, then run the command again.
+#
+# Set it up BEFORE the first start with this file (WS-10 never does it by itself, and refuses to start until then):
+#
+#   docker compose <the same -f files> stop ws10-sealer
+#   docker compose <the same -f files> run --rm ws10-sealer python main.py --copy set-up          # lists, changes nothing
+#   docker compose <the same -f files> run --rm ws10-sealer python main.py --copy set-up --yes
+#
+# Without this file afterwards WS-10 refuses to start too, until `--copy stop --yes`: otherwise a forgotten -f would
+# switch the protection off in silence. A WS-10 that does not start stops the sealing, and Redis grows meanwhile.
+#
+# Never put this directory into the backup job that also saves the volume `seal-log`: restored together, both are
+# the same earlier state, and nothing shows it. Guide: services/ws10-sealer/INTERFACE.md, "The second copy".
+services:
+  ws10-sealer:
+    environment: ["SEAL_COPY_DIR=/var/lib/fengarde/seal-copy"]
+    # Two files stay open per tenant log now (tail.sig in both places): 10,000 tenants need 20,064.
+    ulimits:
+      nofile: { soft: 32768, hard: 32768 }
+    volumes:
+      - type: bind
+        source: "${SEAL_COPY_HOST_DIR:?seal-copy overlay: set SEAL_COPY_HOST_DIR to the absolute path of an existing directory on another drive}"
+        target: /var/lib/fengarde/seal-copy
+        bind: { create_host_path: false }

@@ -243,7 +243,7 @@ class SealerService:
         self.dedupe_window = dedupe_window
         self.clock = clock or (lambda: int(time.time() * 1000))
         self.on_fatal = on_fatal or (lambda reason: None)
-        self.lock = threading.Lock()
+        self.lock = sealer.lock                          # the copy's writer takes it too, to compare
         self.fatal: str | None = None
         self.last_tick_ms: int | None = None
         self.counters = {"leaves_appended": 0, "duplicates_suppressed": 0, "invalid_deadlettered": 0,
@@ -400,8 +400,9 @@ class SealerService:
                     results[i] = err
                 continue
             by_tenant.setdefault(leaf["tenant_id"], []).append((i, leaf))
+        copy_waited = [0.0]                      # by all tenants of this batch together
         for tenant, items in by_tenant.items():
-            err = self._seal_tenant(tenant, items)
+            err = self._seal_tenant(tenant, items, copy_waited)
             if err is not None:
                 for i, _ in items:
                     results[i] = err
@@ -431,7 +432,7 @@ class SealerService:
         self._unknown_log = (start, lines)
         return None
 
-    def _seal_tenant(self, tenant: str, items: list[tuple[int, dict]]) -> Exception | None:
+    def _seal_tenant(self, tenant: str, items: list[tuple[int, dict]], copy_waited: list[float]) -> Exception | None:
         with self.lock:
             if self.fatal is not None:
                 return RuntimeError(f"sealer stopped: {self.fatal}")
@@ -484,7 +485,9 @@ class SealerService:
                 self.counters["tenant_errors"] += 1
                 _log.error("sealing a batch failed; not acked", tenant=tenant, error=repr(exc))
                 return exc
-        # The leaves are durable: publish their receipts (outside the lock).
+        # The leaves are durable: publish their receipts (outside the lock), once the second copy has the record that
+        # counts them, or the tenant is behind (ADR-013 Amendment 4, A2). The runner acks after that.
+        copy_waited[0] += self.sealer.copy_wait([tenant], copy_waited[0])
         try:
             for start in range(0, len(entries), RECEIPT_MAX_LEAVES):
                 chunk = entries[start:start + RECEIPT_MAX_LEAVES]
@@ -558,6 +561,7 @@ class SealerService:
             if err is not None:
                 for i, _ in items:
                     results[i] = err
+        self.sealer.copy_wait(by_tenant)         # before the acks
         return results
 
     # --- checkpoints ----------------------------------------------------------
@@ -566,6 +570,7 @@ class SealerService:
         published. Returns {"written": n, "published": n, "errors": {tenant: repr}}."""
         now = self.clock()
         out: dict[str, Any] = {"written": 0, "published": 0, "errors": {}}
+        self.sealer.copy_remind()
         if self.tenants_allowed is not None:
             was_unsaved = self.tenants_allowed.unsaved
             try:
@@ -617,6 +622,7 @@ class SealerService:
                     self._fail(f"tenant {tenant!r}: {exc}")
                     return out
             self.last_tick_ms = now
+        self.sealer.copy_wait({tenant for tenant, _, _ in todo})
         # In order per tenant; the first failure stops that tenant's run, so the
         # watermark never passes a checkpoint that did not go out.
         stopped: set[str] = set()
@@ -850,8 +856,13 @@ class SealerService:
 
     def health_info(self) -> dict:
         """The /health split: `ingesting` (leaves are taken, fsynced and acked)
-        and `vouching` (every log verified in full, checkpoints are signed)."""
-        return {"ingesting": self.fatal is None, "vouching": self.vouching()}
+        and `vouching` (every log verified in full, checkpoints are signed). With
+        a second copy also `copy` (`ok` or `behind`) and how many tenants are
+        behind; `main.py` adds `copy: off` without one. Never a reason for a 503:
+        a restart would turn a failed copy into a stopped sealer."""
+        info = self.sealer.copy_info()
+        return {"ingesting": self.fatal is None, "vouching": self.vouching(),
+                **{k: info[k] for k in ("copy", "copy_behind_tenants") if k in info}}
 
     # --- health and metrics ---------------------------------------------------
     def health(self, tick_s: float) -> str | None:
@@ -873,7 +884,7 @@ class SealerService:
             last = [self.last_full_verify_ms.get(t) for t in tenants]
             # ADR-013 Amendment 1 owner answer 4: the largest per-tenant map.bin (threshold 1 GB)
             map_bytes = max((self.sealer.tenant(t).index.records * seal_index.st.MAP_REC for t in tenants), default=0)
-        return {"map_bytes": map_bytes,
+        return {"map_bytes": map_bytes, **{k: v for k, v in self.sealer.copy_info().items() if k != "copy"},
                 **self.counters, "tenants": len(tenants), "leaves_total": total, "leaves_pending_checkpoint": pending,
                 "fatal": self.fatal is not None, "store": log_store.STORE_KIND, "warning": log_store.WARNING,
                 "ingesting": self.fatal is None, "vouching": self.fatal is None and unvouched == 0,

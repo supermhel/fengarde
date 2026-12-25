@@ -886,6 +886,25 @@ def evaluate(cfg: dict) -> list[Finding]:
     return found
 
 
+def missing_binds(cfg: dict) -> list[str]:
+    """Host paths that Docker is told not to create and that are not there. One of them keeps `up` from creating its
+    container, and with it everything that waits for that one: for the volume guard, the whole hardened stack."""
+    out = []
+    for name, svc in (cfg.get("services") or {}).items():
+        for vol in svc.get("volumes") or []:
+            if not isinstance(vol, dict) or vol.get("type") != "bind" or (vol.get("bind") or {}).get("create_host_path"):
+                continue
+            source = str(vol.get("source", ""))
+            try:
+                if os.path.isabs(source):
+                    os.stat(source)
+            except (FileNotFoundError, NotADirectoryError):
+                out.append(f"{source} (mounted into {name})")
+            except OSError:
+                pass                             # this user may not look there; Docker may
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="check_open_surfaces", description=__doc__.split("\n\n")[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -907,6 +926,10 @@ def main(argv: list[str] | None = None) -> int:
                      renderer=args.renderer, env_file=env_file, mtls=args.mtls)
     except RenderError as exc:
         print(f"check_open_surfaces: cannot render the {args.profile} profile: {exc}", file=sys.stderr)
+        return 2
+    if missing := missing_binds(cfg):
+        print(f"check_open_surfaces: not there on this host: {', '.join(missing)}. Is its drive mounted? Docker is told not to "
+              "create it, and no service of this profile that waits for that container starts without it", file=sys.stderr)
         return 2
     findings = evaluate(cfg)
     n_open = sum(f.status == "OPEN" for f in findings)
