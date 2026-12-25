@@ -127,7 +127,11 @@ Still planned: raw leaves from `raw.events` (WP-5).
   document's newest leaf and hash), its entry count, and the lowest leaf from which every input is in it.
 - **`seal.catchup`** (WS-3's `seal_catchup.py` -> WS-10, ADR-013 Amendment 1): opt-in, one-shot. Stored
   receipts below WS-10's index start, newest leaf first; WS-10 records one only for the leaf just below the run
-  it holds and only if it hashes to the leaf on disk (gap-free, owner answer 2); the rest is counted and acked.
+  it holds and only if it hashes to the leaf on disk (gap-free, owner answer 2); the rest is counted, logged and
+  acked. A record is not acked while its tenant's log is stopped, or while the record it needs still waits.
+- **A stopped log** (damaged, or not readable) holds back only its own tenant's `seal.leaves` and `seal.catchup`
+  messages: they stay unacked, and after half to all of `BUS_REFUSED_MAX_WAIT_HOURS` go to `<topic>.deadletter`, from
+  which `tools/dlq_peek.py --requeue` puts them back.
 - **`seal.receipts`** (WS-10 -> WS-3, WP-2): the leaf index WS-10 assigned to each leaf, so WS-3 can find a
   document's leaf without calling WS-10. `leaf_kind` is `raw` or `doc`; `doc_type` (`event` or `alert`, on
   `doc` leaves) is there because an event and an alert may share an id. **When (WP-2b):** receipts are

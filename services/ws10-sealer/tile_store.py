@@ -36,6 +36,8 @@ from typing import BinaryIO, Callable
 
 from shared import seal_tiles, sealing
 
+from tail_file import no_follow
+
 H = sealing.HASH_SIZE
 READ_CHUNK = 1 << 20                      # leaves.bin is streamed 1 MiB at a time
 
@@ -54,7 +56,7 @@ node_offset = seal_tiles.node_offset
 
 def _open_or_none(path: Path) -> BinaryIO | None:
     try:
-        return open(path, "rb")
+        return open(path, "rb", opener=no_follow)
     except FileNotFoundError:
         return None
 
@@ -141,7 +143,7 @@ class DiskTree:
         if self._size == n:
             return
         out: list[bytes] = []
-        with open(self.leaves_path, "rb") as f:
+        with open(self.leaves_path, "rb", opener=no_follow) as f:
             f.seek(self._size * H)
             while self._size < n:
                 data = f.read(min(READ_CHUNK, (n - self._size) * H))
@@ -185,7 +187,7 @@ class DiskTree:
             for h in hashes:
                 self._push(h, out)
             if out:
-                with open(self.nodes_path, "ab", buffering=0) as f:
+                with open(self.nodes_path, "ab", buffering=0, opener=no_follow) as f:
                     actual = os.fstat(f.fileno()).st_size
                     if actual != interior_count(size0) * H:
                         raise TreeReadError(f"{self.nodes_path.name} holds {actual} bytes, "
@@ -253,7 +255,7 @@ class DiskTree:
         lo, hi = max(0, lo), min(hi, self._size)
         if lo >= hi:
             return []
-        with open(self.leaves_path, "rb") as f:
+        with open(self.leaves_path, "rb", opener=no_follow) as f:
             f.seek(lo * H)
             data = f.read((hi - lo) * H)
         if len(data) != (hi - lo) * H:
@@ -378,9 +380,9 @@ class TreeStream:
         self._pos = 0
         try:
             if n_leaves:
-                self._leaves = open(tree.leaves_path, "rb")
+                self._leaves = open(tree.leaves_path, "rb", opener=no_follow)
             if tree.nodes_path.exists():
-                self._nodes = open(tree.nodes_path, "rb")
+                self._nodes = open(tree.nodes_path, "rb", opener=no_follow)
         except BaseException:
             self._close()
             raise
@@ -414,7 +416,7 @@ class TreeStream:
             if stored == node:
                 self.nodes_ok += 1
                 return
-            self._out = open(self.rebuild_path, "wb")
+            self._out = open(self.rebuild_path, "wb", opener=no_follow)
         self._out.write(node)
         self.rebuilt += 1
 
@@ -464,10 +466,10 @@ class TreeStream:
         if not had_out and actual == expected:
             return 0
         keep = self.nodes_ok * H
-        with open(self.tree.nodes_path, "ab") as dst:
+        with open(self.tree.nodes_path, "ab", opener=no_follow) as dst:
             dst.truncate(keep)
             if had_out:
-                with open(self.rebuild_path, "rb") as src:
+                with open(self.rebuild_path, "rb", opener=no_follow) as src:
                     while chunk := src.read(READ_CHUNK):
                         dst.write(chunk)
         if had_out:

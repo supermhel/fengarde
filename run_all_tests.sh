@@ -382,6 +382,8 @@ echo "== ws10 tile store (ADR-013: tree and checkpoints on disk, restart restore
 $PY services/ws10-sealer/test_tile_store.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 deferred verify + tenant allow-list (owner decisions 2026-12-15: fast open, nothing signed before the full verify, periodic re-check halts, unknown tenants dead-lettered) =="; LAST_HEADER="== ws10 deferred verify + tenant allow-list =="
 $PY services/ws10-sealer/test_deferred_verify.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 a damaged or unreadable log stops its own tenant only (start, running, crash remnants, catch-up) =="; LAST_HEADER="== ws10 damaged log stops its own tenant only =="
+$PY services/ws10-sealer/test_damaged_log.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 seal index (ADR-013 Amendment 1: per-document map on disk = reference, replay + tamper refusal, crash cuts, gap-free catch-up) =="; LAST_HEADER="== ws10 seal index (ADR-013 Amendment 1) =="
 $PY services/ws10-sealer/test_seal_index.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 tail record (ADR-013 Amendment 3: signed bytes, slot states, newer record, no checkpoint passes as one) =="; LAST_HEADER="== ws10 tail record (ADR-013 Amendment 3) =="

@@ -16,12 +16,14 @@ publishes is WP-2b, after the owner accepts ADR-013's derived points.
 """
 from __future__ import annotations
 
+import errno
 import threading
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
 
 from shared import seal_state, sealing
+from shared.dependency import DependencyUnavailable
 from shared.tail_record import RecordRefused
 
 import insecure_test_signer
@@ -70,6 +72,23 @@ class TickResult(NamedTuple):
     errors: dict[str, Exception]
 
 
+class Stopped(NamedTuple):
+    """A log that is not sealed, while the others are."""
+
+    name: str                     # its directory
+    tenant_id: str | None         # None if the directory does not say
+    reason: str
+    halted: bool                  # False: an I/O error kept it from being read at the start, so it is tried again
+    exc: Exception
+    slots: list[bytes] | None     # what the copy held of it at the start
+
+
+class LogStopped(DependencyUnavailable):
+    """This tenant's log is not sealed now (`Sealer.stopped`), so nothing is written
+    for it, and no new log begins. Its messages wait on the bus, and do not hold
+    up those of others (`shared/dependency.py`)."""
+
+
 class TestSignerRefused(RuntimeError):
     """The sealer was given a test-only signer without the explicit test flag."""
 
@@ -87,8 +106,8 @@ class Sealer:
     """The deployment's sealer: one `TenantLog` per tenant under `root`.
 
     Startup: every tenant log already under `root` is opened and verified at
-    construction (`open_all`), and if any one fails the constructor raises, so
-    the sealer does not start on a log it cannot vouch for. Leaves recovered
+    construction (`open_all`). One that fails is stopped (`stopped`): nothing is
+    written, signed or begun for that tenant, and the others go on. Leaves recovered
     without a covering checkpoint are due at once, so the next `tick` covers
     them even if that tenant stays quiet.
 
@@ -126,6 +145,8 @@ class Sealer:
         self._logs: dict[str, log_store.TenantLog] = {}
         # tenant -> what its log held when `reopen` dropped it, until it is open again
         self._held: dict[str, log_store.Kept] = {}
+        # directory -> why this log is not sealed
+        self._stopped: dict[str, Stopped] = {}
         # tenant -> time of the first leaf not yet covered by a checkpoint
         self._pending_since: dict[str, int] = {}
         # tenant -> time of the first catch-up line not yet applied (ADR-013 Amendment 1)
@@ -150,12 +171,18 @@ class Sealer:
             self._writer.close()
 
     def open_all(self) -> list[str]:
-        """Open and verify every tenant log under `root`; returns the tenant ids.
-        Raises `log_store.LogIntegrityError` if any log fails, so the caller
-        must not start consuming. An entry that looks like a tenant directory
-        but is not one (upper-case hex, or a file) is refused too: on a
-        case-sensitive file system that tenant would otherwise get a fresh,
-        empty log. Every other entry is listed in `skipped_entries`.
+        """Open and verify every tenant log under `root`; returns the tenant ids
+        found. A log that fails is stopped (`stopped`), and the others open. An
+        entry that looks like a tenant directory but is not one (upper-case hex,
+        or a file) stops that tenant: on a case-sensitive file system it would
+        otherwise get a fresh, empty log. Every other entry is listed in
+        `skipped_entries`.
+
+        Raises, so that the caller must not start consuming, for what concerns
+        the whole store: the copy is not available, the marker, too many open
+        files, a signer that fails, and logs of which not one opens, because
+        then the store, its mount or the keys are the likely cause. Without the
+        marker `ready` any log that fails is a reason too.
 
         The store's marker (ADR-013 Amendment 3, `tail_file.MARKER`) is checked
         before any log is opened, and written for a new store.
@@ -177,101 +204,139 @@ class Sealer:
         for d in sorted(self.root.iterdir()):
             if d.name in (tail_file.MARKER, tail_copy.MARK):
                 continue
-            if not log_store.is_tenant_dir_name(d.name):
-                if log_store.is_tenant_dir_name(d.name.lower()):
-                    raise log_store.LogIntegrityError(
-                        f"{d} looks like a tenant directory but its name is not lower-case hex")
+            name = d.name.lower()
+            if not log_store.is_tenant_dir_name(name):
                 self.skipped_entries.append(d.name)
                 continue
-            if not d.is_dir():
-                raise log_store.LogIntegrityError(f"{d} has a tenant directory's name but is not a directory")
-            tid = log_store.read_tenant_id(d)
+            try:
+                tid = self._tenant_at(d)
+            except Exception as exc:  # noqa: BLE001 -- `_stop` raises again what is no matter of one log
+                self._stop(name, None, exc, in_copy.get(name))
+                continue
             if tid is not None:
                 found.append(tid)
-        if self.copy is not None:
-            return self._open_with_copy(self.copy, found, in_copy, same_device)
-        tail_file.check_open_files(len(found))
-        self._check_marker(found)
+        found = [t for t in found if self._name(t) not in self._stopped]      # one name in upper and in lower case
+        for name in sorted(set(in_copy) - {self._name(t) for t in found} - set(self._stopped)):
+            if (slots := in_copy[name]) is not None:
+                try:
+                    found.append(tail_copy.tenant_of(name, slots))
+                except log_store.CopyMismatch as exc:
+                    self._stop(name, None, exc, slots)
+        tail_file.check_open_files(len(found), places=1 if self.copy is None else 2)
+        exact = self._check_marker(found, in_copy)
+        if self.copy is not None and self._writer is None:
+            self._writer = tail_copy.CopyWriter(self.copy, self._copy_not_earlier, threaded=self._copy_threaded)
+            self._writer.same_device = same_device
         for tid in found:
-            if tid not in self._logs:
-                self._open(tid, fast=self.defer_verify)
-        return found
-
-    # --- a start with a second copy (ADR-013 Amendment 4, A3) -----------------------
-    def _open_with_copy(self, copy: Path, found: list[str], in_copy: dict[str, list[bytes] | None],
-                        same_device: bool) -> list[str]:
-        """Every log that is in the store or in the copy. All but one are compared
-        without a write first, so that a refused start leaves both places as they
-        were: A3 says so of the refused log only, but the others would be repaired
-        and written by then. The last one needs no such pass, because its own open
-        writes nothing before it has passed."""
-        bad: dict[str, str] = {}
-        for name in sorted(set(in_copy) - {log_store.tenant_dir(self.root, t).name for t in found}):
-            slots = in_copy[name]
-            if slots is None:
+            if tid in self._logs:
                 continue
             try:
-                found.append(tail_copy.tenant_of(name, slots))
-            except log_store.CopyMismatch as exc:
-                bad[name] = str(exc)
-        tail_file.check_open_files(len(found), places=2)
-        exact = self._marker_with_copy(found, any(in_copy.values()))
-        pairs: dict[str, tail_copy.Pair] = {}
-        todo = [t for t in found if t not in self._logs]
-
-        def compared(tenant: str, **kw: Any) -> log_store.TenantLog | None:
-            """The log, opened (`dry` or not), or None with the verdict in `bad`."""
-            try:
-                return tail_copy.open_compared(self._log, self.root, tenant, pairs[tenant], exact=exact,
-                                               fast=self.defer_verify, **kw)
-            except log_store.CopyMismatch as exc:
-                bad[tenant] = str(exc)
-            except log_store.LogIntegrityError as exc:
-                raise self._inexact(exc) if exact else exc
-            return None
-        for t in todo:
-            try:
-                name = log_store.tenant_dir(self.root, t).name
-                pairs[t] = tail_copy.compare(self.root, t, in_copy.get(name), self.keys)
-            except log_store.CopyMismatch as exc:
-                bad[t] = str(exc)
-        for t in todo[1:] + todo[:1]:
-            if t in pairs and (t != todo[0] or bad):
-                compared(t, dry=True)
-        if not bad:
-            if self._writer is None:
-                self._writer = tail_copy.CopyWriter(copy, self._copy_not_earlier, threaded=self._copy_threaded)
-                self._writer.same_device = same_device
-            for t in todo:
-                if (in_the_copy := pairs[t].copy) is not None:
-                    self._writer.compared(t, in_the_copy)
-                log = compared(t)
-                if log is None:
-                    break                        # the first one: nothing was written yet
-                self._logs[t] = log
-                self.copy_wait([t])
-                if note := pairs[t].note():
-                    self.copy_notes.append((t, note))
-        if bad:
-            shown = list(bad.values())[:MAX_VERDICTS]
-            more = f"; and {len(bad) - len(shown)} more" if len(bad) > len(shown) else ""
-            raise log_store.CopyMismatch(f"{log_store.COPY_VERDICT}: {'; '.join(shown)}{more}")
+                if tid in self._held:            # dropped by `reopen` meanwhile: compared with what it held
+                    self._open(tid)
+                else:
+                    self._open_at_start(tid, in_copy.get(self._name(tid)), exact=exact)
+            except Exception as exc:  # noqa: BLE001 -- as above
+                self._stop(self._name(tid), tid, exc, in_copy.get(self._name(tid)))
+        if self._stopped and not self._logs:
+            self._refuse_all()
         if tail_file.read_marker(self.root) is None:
             tail_file.write_marker(self.root, tail_file.READY)
-        if not tail_copy.store_has_mark(self.root):
+        if self.copy is not None and not tail_copy.store_has_mark(self.root):
             tail_copy.write_mark(self.root)
         return found
 
-    def _marker_with_copy(self, tenants: list[str], records_in_copy: bool) -> bool:
-        """Rows 6 to 8, only read here: whether every log must hold exactly what the
-        record that counts says."""
-        if self._marker_ready():
-            return False
-        dirs = [log_store.tenant_dir(self.root, t) for t in tenants]
-        if records_in_copy or any(tail_file.exists(d) for d in dirs):
-            return True
-        self._no_entries(dirs)
-        return False
+    def _tenant_at(self, d: Path) -> str | None:
+        """The tenant of a directory with a tenant directory's name (`read_tenant_id`)."""
+        if not log_store.is_tenant_dir_name(d.name):
+            raise log_store.LogIntegrityError(f"{d} looks like a tenant directory but its name is not lower-case hex")
+        if not d.is_dir():
+            raise log_store.LogIntegrityError(f"{d} has a tenant directory's name but is not a directory")
+        return log_store.read_tenant_id(d)
+
+    def _open_at_start(self, tenant_id: str, slots: list[bytes] | None, *, exact: bool = False, dry: bool = False
+                       ) -> None:
+        """Open a stored log as a start does, compared with what the copy held of it
+        (`slots`) if there is one. `dry`: only the checks."""
+        kw: dict[str, Any] = {"fast": self.defer_verify, "exact": exact, "dry": dry}
+        if self.copy is None:
+            log = self._log(tenant_id, **kw)
+        else:
+            pair = tail_copy.compare(self.root, tenant_id, slots, self.keys)
+            if pair.copy is not None and not dry and self._writer is not None:
+                self._writer.compared(tenant_id, pair.copy)
+            log = tail_copy.open_compared(self._log, self.root, tenant_id, pair, **kw)
+        if dry:
+            return
+        self._logs[tenant_id] = log
+        if self.copy is not None:
+            self.copy_wait([tenant_id])
+            if note := pair.note():
+                self.copy_notes.append((tenant_id, note))
+
+    # --- logs that are stopped ------------------------------------------------------
+    def _name(self, tenant_id: str) -> str:
+        return log_store.tenant_dir(self.root, tenant_id).name
+
+    def _stop(self, name: str, tenant_id: str | None, exc: Exception, slots: list[bytes] | None) -> None:
+        """This log did not open. A verdict halts it; an I/O error is none, so it is
+        tried again (`retry`). Whatever else happened while it was read halts it
+        too (fail closed). Raises `exc` again if it says nothing about one log."""
+        if isinstance(exc, (log_store.TailNotSigned, TestSignerRefused, MemoryError)) or (
+                isinstance(exc, OSError) and exc.errno in (errno.EMFILE, errno.ENFILE)):
+            raise exc
+        halted = not isinstance(exc, OSError)
+        reason = str(exc) if isinstance(exc, log_store.LogIntegrityError) else repr(exc)
+        self._stopped[name] = Stopped(name, tenant_id, reason, halted, exc, slots)
+
+    def _refuse_all(self) -> None:
+        """Not one log opened: raise the reason, with every verdict of the copy."""
+        excs = [s.exc for s in self._stopped.values()]
+        verdicts = [str(e) for e in excs if isinstance(e, log_store.CopyMismatch)]
+        if not verdicts:
+            raise excs[0]
+        more = f"; and {len(verdicts) - MAX_VERDICTS} more" if len(verdicts) > MAX_VERDICTS else ""
+        raise log_store.CopyMismatch(f"{log_store.COPY_VERDICT}: {'; '.join(verdicts[:MAX_VERDICTS])}{more}")
+
+    def halt(self, tenant_id: str, reason: str) -> None:
+        """Drop a tenant's log and take nothing for it any more, until a restart opens
+        it again. What is on disk stays as it is."""
+        name = self._name(tenant_id)             # noted before it is dropped, for those who read without the lock
+        self._stopped[name] = Stopped(name, tenant_id, reason, True, log_store.LogIntegrityError(reason), None)
+        log = self._logs.pop(tenant_id, None)
+        if log is not None:
+            log.close()
+        for noted in (self._held, self._pending_since, self._catchup_since):
+            noted.pop(tenant_id, None)           # type: ignore[attr-defined]
+
+    def stopped(self) -> list[Stopped]:
+        """Every log that is not sealed: halted, or not readable at the start.
+        Safe to read without the service lock."""
+        return list(self._stopped.values())
+
+    def stopped_log(self, tenant_id: str) -> Stopped | None:
+        return self._stopped.get(self._name(tenant_id))
+
+    def stopped_at(self, name: str) -> Stopped | None:
+        return self._stopped.get(name)
+
+    def retry(self, name: str) -> str | None:
+        """Try again to open a log that could not be read at the start, as the start
+        would have. The tenant once it is open; None if the directory holds no log
+        after all. Raises what keeps it from being opened, with `stopped` updated."""
+        was = self._stopped[name]
+        assert not was.halted
+        tid = was.tenant_id
+        try:
+            if tid is None and (tid := self._tenant_at(self.root / name)) is None and was.slots is not None:
+                tid = tail_copy.tenant_of(name, was.slots)
+            if tid is not None:
+                tail_file.check_open_files(len({*self._logs, *self._held}) + 1, places=1 if self.copy is None else 2)
+                self._open_at_start(tid, was.slots)
+        except Exception as exc:
+            self._stop(name, tid, exc, was.slots)
+            raise
+        del self._stopped[name]
+        return tid
 
     def _copy_not_earlier(self, tenant_id: str, found: seal_state.Found) -> str | None:
         """For the copy's writer, in its thread: why a record it found there is not an
@@ -302,20 +367,29 @@ class Sealer:
         if self._writer is not None:
             self._writer.remind()
 
-    def _check_marker(self, tenants: list[str]) -> None:
-        """Whether this store's logs may be opened (ADR-013 Amendment 3, Part 3)."""
+    def _check_marker(self, tenants: list[str], in_copy: dict[str, list[bytes] | None]) -> bool:
+        """Whether this store's logs may be opened (ADR-013 Amendment 3, Part 3;
+        Amendment 4, rows 6 to 8). True if each must hold exactly what the record
+        that counts says. Without the marker this is a matter of the whole store:
+        every log is checked first, without a write, and one that fails refuses it."""
         if self._marker_ready():
-            return
+            return False
+        if self._stopped:
+            self._refuse_all()
         dirs = [log_store.tenant_dir(self.root, t) for t in tenants]
-        if any(tail_file.exists(d) for d in dirs):
-            for t in tenants:
-                try:
-                    self._log(t, fast=self.defer_verify, dry=True, exact=True)
-                except log_store.LogIntegrityError as exc:
-                    raise self._inexact(exc) from None
-        else:
+        if not any(in_copy.values()) and not any(tail_file.exists(d) for d in dirs):
             self._no_entries(dirs)
-        tail_file.write_marker(self.root, tail_file.READY)
+            return False
+        for t in tenants:
+            try:
+                self._open_at_start(t, in_copy.get(self._name(t)), exact=True, dry=True)
+            except log_store.CopyMismatch as exc:
+                self._stop(self._name(t), t, exc, None)
+            except log_store.LogIntegrityError as exc:
+                raise self._inexact(exc) from None
+        if self._stopped:
+            self._refuse_all()
+        return True
 
     def _marker_ready(self) -> bool:
         """True for `ready`, False without a marker; anything else is refused."""
@@ -369,11 +443,14 @@ class Sealer:
     def tenant(self, tenant_id: str) -> log_store.TenantLog:
         """The tenant's open log. Without one, this creates it: every log under
         `root` was opened at construction, so one that lies there now is
-        refused (`log_store.refuse_existing_log`). A log dropped by `reopen`
-        (`_held`) is opened again."""
+        refused (`log_store.refuse_existing_log`), and one that is stopped raises
+        `LogStopped`. A log dropped by `reopen` (`_held`) is opened again."""
         log = self._logs.get(tenant_id)
         if log is not None:
             return log
+        if (stopped := self.stopped_log(tenant_id)) is not None:
+            raise LogStopped("the log of a tenant, which is halted" if stopped.halted else
+                             "the log of a tenant, which cannot be read")
         if tenant_id not in self._held:
             tail_file.check_open_files(len({*self._logs, *self._held}) + 1,     # those that wait for a reopen too
                                        places=2 if self._writer is not None else 1)
@@ -393,13 +470,8 @@ class Sealer:
         Safe to read without the service lock."""
         return sorted(t for t in list(self._held) if t not in self._logs)
 
-    def reopen(self, tenant_id: str) -> log_store.TenantLog:
-        """Drop a tenant's in-memory log and open it again from disk, which
-        re-reads and re-verifies it: the only way past `LogPoisoned`. Raises
-        `log_store.LogIntegrityError` if the stored log no longer verifies, and
-        `log_store.LogChanged` (one of them) if it no longer holds what the
-        dropped log had fsynced; the tenant then has no open log, and the next
-        use tries again, with the same comparison."""
+    def drop(self, tenant_id: str) -> None:
+        """The first half of `reopen`: the next use opens the log again."""
         old = self._logs.get(tenant_id)
         if old is not None:                      # noted before it is dropped: `awaiting_reopen` never misses it
             self._held[tenant_id] = old.kept()
@@ -407,6 +479,15 @@ class Sealer:
             old.close()
         self._pending_since.pop(tenant_id, None)
         self._catchup_since.pop(tenant_id, None)
+
+    def reopen(self, tenant_id: str) -> log_store.TenantLog:
+        """Drop a tenant's in-memory log and open it again from disk, which
+        re-reads and re-verifies it: the only way past `LogPoisoned`. Raises
+        `log_store.LogIntegrityError` if the stored log no longer verifies, and
+        `log_store.LogChanged` (one of them) if it no longer holds what the
+        dropped log had fsynced; the tenant then has no open log, and the next
+        use tries again, with the same comparison."""
+        self.drop(tenant_id)
         return self.tenant(tenant_id)
 
     def append(self, tenant_id: str, leaf_inputs: list[bytes], now_ms: int) -> list[int]:

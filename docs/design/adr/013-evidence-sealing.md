@@ -1237,6 +1237,12 @@ Refused means exit 2 for the whole service, as for every log that does not verif
 changed; logs opened before it in the same start may have been repaired. It needs no `HALT`: the record stays, so every
 later start refuses too.
 
+**Changed 2026-12-25 (roadmap C6, D7):** a log that is refused, at a start or while WS-10 runs, stops only its own tenant.
+The rules for what is refused are the same. Wherever this document says "exit 2" or "exit 3" because of **one** log, read
+"that tenant is not sealed, the others are". The whole service still stops for what concerns every log: the copy is not
+available, one log is refused while the marker is missing or not `ready`, the signer, too many open files, or no log is
+left. The table of cases: `services/ws10-sealer/INTERFACE.md`, "A log that is stopped".
+
 For a log that opens, in this order; up to here nothing was written:
 
 1. fsync the store's root and the tenant's directory. An entry made just before a crash may not be on disk yet;
@@ -1722,6 +1728,7 @@ least as much** as another if none of its five numbers is smaller (`size`, `inpu
   the copy is from another history. A tenant that is only in the copy needs no row of its own: C counts, and the
   missing files hold exactly what it says only if it is the record of an empty log. So a store whose volume is not
   mounted is refused too; today's WS-10 begins a new one.
+- **Since 2026-12-25** "refused" here stops the one tenant, and the others open (the note in Amendment 3, Part 3).
 - **As without a copy,** a fast open does not read what lies below the last checkpoint. A change there is found by the
   full verify that follows (`HALT`, exit 3), before a checkpoint is signed.
 

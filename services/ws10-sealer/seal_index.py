@@ -68,6 +68,8 @@ from typing import BinaryIO, Callable, NamedTuple
 from shared import seal_tiles as st
 from shared import sealing
 
+from tail_file import no_follow
+
 H = sealing.HASH_SIZE
 NO_INPUT = b"-"
 LOCAL_KEYS = ("catchup_bytes", "inputs_bytes", "map_ptr", "map_records")
@@ -245,7 +247,7 @@ class DocIndex:
 
     def read_header(self) -> None:
         """Read `#from N` (IndexCorrupt if malformed)."""
-        with open(self.inputs_path, "rb") as f:
+        with open(self.inputs_path, "rb", opener=no_follow) as f:
             line = f.readline(64)
         if not line.startswith(st.INPUTS_HEADER) or not line.endswith(b"\n"):
             raise IndexCorrupt(f"{st.INPUTS} has no '#from N' header")
@@ -259,7 +261,7 @@ class DocIndex:
     def first_line_index(self) -> int | None:
         """The leaf of the first input line, None without one. It must be `N`: the
         fast open does not read the lines a checkpoint applied."""
-        with open(self.inputs_path, "rb") as f:
+        with open(self.inputs_path, "rb", opener=no_follow) as f:
             f.seek(self.header_len)
             line = f.readline(st.MAX_INPUT_LINE + 1)
         return st.parse_input_line(line[:-1])[0] if line else None
@@ -335,7 +337,7 @@ class DocIndex:
 
         fwd_upto, fwd_off, gap = self.fwd_upto, self.fwd_off, self.applied_gap
         if tree_size > fwd_upto:
-            with open(self.inputs_path, "rb") as f:
+            with open(self.inputs_path, "rb", opener=no_follow) as f:
                 f.seek(fwd_off)
                 while fwd_upto < tree_size:
                     line = f.readline(st.MAX_INPUT_LINE + 1)
@@ -358,7 +360,7 @@ class DocIndex:
         if catchup_upto < back_off:
             raise IndexCorrupt(f"a checkpoint's {st.CATCHUP} position goes back")
         if catchup_upto > back_off:
-            with open(self.catchup_path, "rb") as f:
+            with open(self.catchup_path, "rb", opener=no_follow) as f:
                 f.seek(back_off)
                 while back_off < catchup_upto:
                     line = f.readline(st.MAX_INPUT_LINE + 1)
@@ -385,7 +387,7 @@ class DocIndex:
 
     def _open_map(self) -> BinaryIO | None:
         try:
-            return open(self.map_path, "rb")
+            return open(self.map_path, "rb", opener=no_follow)
         except FileNotFoundError:
             return None
 
@@ -468,7 +470,7 @@ class DocIndex:
         leaf = self._leaf_reader(leaves)
         isize = self.inputs_path.stat().st_size
         fwd_end, off, last_gap = self.fwd_upto, self.fwd_off, self.applied_gap
-        with open(self.inputs_path, "rb") as f:
+        with open(self.inputs_path, "rb", opener=no_follow) as f:
             f.seek(off)
             while inputs_upto is None or off < inputs_upto:
                 line = f.readline(st.MAX_INPUT_LINE + 1)
@@ -490,7 +492,7 @@ class DocIndex:
         csize = self.catchup_path.stat().st_size if self.catchup_path.exists() else 0
         coff, frontier = self.back_off, self.back_from
         if csize > coff:
-            with open(self.catchup_path, "rb") as f:
+            with open(self.catchup_path, "rb", opener=no_follow) as f:
                 f.seek(coff)
                 while catchup_upto is None or coff < catchup_upto:
                     line = f.readline(st.MAX_INPUT_LINE + 1)
@@ -592,7 +594,7 @@ def create(directory: Path, n: int) -> None:
     """Create `inputs.log` with its `#from n` header: written to a temporary
     file, fsynced, renamed, and the directory fsynced."""
     tmp = Path(directory) / f".{st.INPUTS}.new"
-    with open(tmp, "wb") as f:
+    with open(tmp, "wb", opener=no_follow) as f:
         f.write(st.INPUTS_HEADER + b"%d\n" % n)
         f.flush()
         os.fsync(f.fileno())
@@ -602,7 +604,7 @@ def create(directory: Path, n: int) -> None:
 def _tail_lines(path: Path, end: int) -> list[bytes]:
     """The complete lines ending at or before byte `end` in the last 8 KiB."""
     start = max(0, end - 2 * st.MAX_INPUT_LINE)
-    with open(path, "rb") as f:
+    with open(path, "rb", opener=no_follow) as f:
         f.seek(start)
         chunk = f.read(end - start)
     lines = chunk.split(b"\n")[:-1]          # the part after the last newline is torn or empty

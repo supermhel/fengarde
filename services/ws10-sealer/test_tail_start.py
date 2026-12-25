@@ -756,7 +756,9 @@ def test_first_message(stores: Stores) -> None:
         err = r.service.handle_batch([leaf_msg("n", "t2")])[0]
         if halt:
             now = snapshot(d)
-            check(err is not None and len(r.fatal) == 1 and "may only create a log" in now.pop(str(d / log_store.HALT), b"").decode()
+            stopped = [x.tenant_id for x in r.service.sealer.stopped()]
+            check(err is not None and not r.fatal and stopped == ["t2"]
+                  and "may only create a log" in now.pop(str(d / log_store.HALT), b"").decode()
                   and now == before, f"a first message where there is {what}: HALT, nothing else written ({err!r})")
         else:
             check(err is None and not r.fatal and r.service.sealer.tenant("t2").size == 1,
@@ -768,7 +770,8 @@ def test_first_message(stores: Stores) -> None:
     d.mkdir()
     with mock.patch.object(log_store, "_size", side_effect=OSError(5, "Input/output error")):
         err = r.service.handle_batch([leaf_msg("n", "t2")])[0]
-    check(isinstance(err, OSError) and not r.fatal and not (d / log_store.HALT).exists(), f"an I/O error is no HALT ({err!r})")
+    check(isinstance(getattr(err, "__cause__", None), OSError) and not r.fatal and not (d / log_store.HALT).exists(),
+          f"an I/O error is no HALT ({err!r})")
     close_logs()
 
 
@@ -894,7 +897,8 @@ def test_open_files(stores: Stores) -> None:
     with limit(2):
         check(r.service.handle_batch([leaf_msg("n", "t2")]) == [None], "two logs with room for two")
         got = r.service.handle_batch([leaf_msg("n", "t3"), leaf_msg("m", "t2")])
-        check(isinstance(got[0], OSError) and "`nofile`" in str(got[0]) and got[1] is None and not r.fatal
+        why = getattr(got[0], "__cause__", None)
+        check(isinstance(why, OSError) and "`nofile`" in str(why) and got[1] is None and not r.fatal
               and not tdir(r.root, "t3").exists(), f"no room for a third: only its own messages wait ({got})")
         with mock.patch.object(log_store.TenantLog, "_open", side_effect=OSError(5, "I/O error")), contextlib.suppress(OSError):
             r.service.sealer.reopen("t2")

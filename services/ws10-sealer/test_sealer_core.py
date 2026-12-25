@@ -33,7 +33,7 @@ from shared import sealing  # noqa: E402
 import insecure_test_signer as its  # noqa: E402
 import log_store  # noqa: E402
 import sealer as sl  # noqa: E402
-from fault_disk import close_logs, temp_store  # noqa: E402
+from fault_disk import close_logs, every_log, temp_store  # noqa: E402
 
 FAILS: list[str] = []
 
@@ -73,7 +73,7 @@ def leaves(n: int, start: int = 0) -> list[bytes]:
 
 
 def fresh(root: Path, **kw) -> sl.Sealer:
-    return sl.Sealer(root, make_keys(K1, K2), allow_test_signer=True, **kw)
+    return every_log(sl.Sealer(root, make_keys(K1, K2), allow_test_signer=True, **kw))
 
 
 class StubRealSigner:
@@ -364,7 +364,7 @@ with temp_store() as td:
           f"recovered uncovered leaves are checkpointed by the next tick, without new traffic ({cut})")
     flip_leaf(log_store.tenant_dir(base, "t2"))
     msg = raises(log_store.LogIntegrityError, fresh, base)
-    check(msg is not None and "'t2'" in msg, f"a tampered log of a quiet tenant stops the whole sealer at startup ({msg})")
+    check(msg is not None and "'t2'" in msg, f"a tampered log of a quiet tenant is found at startup ({msg})")
     bare = log_store.tenant_dir(root / "bare", "tx")
     bare.mkdir(parents=True)
     check(fresh(root / "bare")._logs == {}, "a tenant directory a crash left empty (no tenant file) is skipped")

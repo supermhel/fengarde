@@ -38,6 +38,7 @@ def _compare(cmd: _Command) -> dict[str, tail_copy.Pair]:
     verdict; a store without records is sent to `--accept-unsigned` first."""
     if cmd.marker == tail_file.ACCEPTING:
         raise Refused("--accept-unsigned did not finish on this store; run it again first")
+    cmd.refuse_bad()
     tenants, bad = dict(cmd.logs), []
     for name, slots in cmd.in_copy.items():
         if slots is not None and name not in {d.name for d in cmd.logs.values()}:

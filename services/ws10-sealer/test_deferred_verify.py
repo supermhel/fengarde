@@ -86,6 +86,7 @@ import tile_store  # noqa: E402
 FAILS: list[str] = []
 K1 = its.InsecureTestSigner(b"deployment-key")
 T0 = 1_750_000_000_000
+NONE_STOPPED = {"tenants_halted": 0, "tenants_unreadable": 0}
 
 
 def check(cond: Any, msg: str) -> None:
@@ -172,7 +173,7 @@ def test_fast_open_and_acks_during_verify(tmp: Path) -> None:
     service.tick()
     check(unread(bus, svc.TOPIC_CHECKPOINTS) == [] and len(log.checkpoints) == 4,
           "the first tick neither signs nor publishes anything for the unvouched log")
-    check(service.health_info() == {"ingesting": True, "vouching": False},
+    check(service.health_info() == {"ingesting": True, "vouching": False, **NONE_STOPPED},
           f"/health: ingesting, not vouching ({service.health_info()})")
 
     during: dict[str, Any] = {"results": [], "ticks": [], "metrics": None, "health": None}
@@ -203,8 +204,8 @@ def test_fast_open_and_acks_during_verify(tmp: Path) -> None:
     check(m.get("vouching") is False and m.get("ingesting") is True and m.get("tenants_unvouched") == 1
           and 0 < m.get("verify_progress_leaves", 0) <= m.get("verify_total_leaves", 0) == 64,
           f"/metrics shows the progress of the running verify ({shown})")
-    check(during["health"] == {"ingesting": True, "vouching": False}, f"health during the verify ({during['health']})")
-    check(log.vouched and service.health_info() == {"ingesting": True, "vouching": True},
+    check(during["health"] == {"ingesting": True, "vouching": False, **NONE_STOPPED}, f"health during the verify ({during['health']})")
+    check(log.vouched and service.health_info() == {"ingesting": True, "vouching": True, **NONE_STOPPED},
           "after the verify the log is vouched for")
     m = service.metrics()
     check(m["last_full_verify_ms"] == clock.now and m["verify_total_leaves"] == 0 and m["vouching"] is True,
@@ -775,7 +776,7 @@ def test_verify_loop_and_settings(tmp: Path) -> None:
         t = threading.Thread(target=lambda: got.append(service2.health_info()), daemon=True)
         t.start()
         t.join(timeout=2)
-    check(got == [{"ingesting": True, "vouching": True}], f"/health answers while the lock is held ({got})")
+    check(got == [{"ingesting": True, "vouching": True, **NONE_STOPPED}], f"/health answers while the lock is held ({got})")
 
     bad = [(float("inf"), "SEAL_TICK_S"), (float("nan"), "SEAL_TICK_S")]
     for tick_s, name in bad:

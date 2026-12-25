@@ -621,7 +621,8 @@ try:
         clock[0] += 61_000
         ticked = service.tick()
         halt = (mc.dir / log_store.HALT).read_text() if (mc.dir / log_store.HALT).exists() else ""
-        check(ticked["written"] == 0 and list(ticked["errors"]) == ["t1"] and len(mc.s.tenant("t1").checkpoints) == 2
+        check(ticked["written"] == 0 and list(ticked["errors"]) == ["t1"]
+              and (mc.dir / log_store.CHECKPOINTS).read_bytes().count(b"\n") == 2
               and len([t for t, _ in bus.sent if t == svc.TOPIC_CHECKPOINTS]) == published == 2,
               f"{what}: the tick signs and publishes nothing ({ticked}, {mc.d7()})")
         check(len(fatal) == 1 and "checkpoint refused" in fatal[0] and st.MAP in fatal[0] and "'t1'" in fatal[0]
@@ -629,7 +630,7 @@ try:
         m = service.metrics()
         check(m["verify_failures"] == 1 and m["fatal"] is True and m["vouching"] is False and m["ingesting"] is False
               and str(service.health(5.0)).startswith("stopped: ")
-              and service.health_info() == {"ingesting": False, "vouching": False},
+              and service.health_info() == {"ingesting": False, "vouching": False, "tenants_halted": 1, "tenants_unreadable": 0},
               f"{what}: health and metrics as after a failed verify ({m['verify_failures']}, {service.health(5.0)})")
         msg_ = raises(log_store.LogIntegrityError, mc.open, defer_verify=True)
         check(msg_ is not None and "is halted" in msg_, f"{what}: the next start refuses the log ({msg_})")
@@ -991,8 +992,8 @@ try:
         try:
             s.checkpoint("t1", T0)
             check(False, "an I/O error while reading the tree: no checkpoint")
-        except log_store.LogIntegrityError as exc:
-            check(not isinstance(exc, log_store.MapMismatch), f"an I/O error is no verdict, no HALT ({exc!r})")
+        except OSError as exc:                   # no LogIntegrityError: no verdict, and the next tick tries again
+            check(exc.errno == 5, f"an I/O error stays one ({exc!r})")
     s.checkpoint("t1", T0)
     check(latest(root, "t1")["map_from"] == 3, "and the next try signs")
 
@@ -1161,7 +1162,7 @@ try:
                 raise OSError(28, "No space left on device")
             with mock.patch.object(tile_store.DiskTree, "append_hashes", fails):
                 acks = wc.service.handle_batch([leaf_msg(doc("t1", "n", i)) for i in (0, 1)])
-            check(isinstance(acks[0], log_store.LogPoisoned), f"a write that fails is not acked ({acks})")
+            check(isinstance(getattr(acks[0], "__cause__", None), log_store.LogPoisoned), f"a write that fails is not acked ({acks})")
             if damage is None:
                 tl = wc.service.sealer.tenant("t1")
                 check(tl.size == 7 and any("2 leaves not covered by the tail record" in r for r in tl.repairs)

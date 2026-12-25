@@ -308,7 +308,7 @@ def open_compared(open_log: Callable[..., log_store.TenantLog], root: Path, tena
     except log_store.LogIntegrityError as exc:
         because = isinstance(exc, log_store.CopyMismatch) or (
             pair.counts == "copy" and not isinstance(exc, log_store.SignatureUnverified)
-            and not (log_store.tenant_dir(root, tenant) / log_store.HALT).exists())
+            and log_store.halt_reason(log_store.tenant_dir(root, tenant)) is None)
         if pair.copy is None or not because:
             raise
         raise log_store.CopyMismatch(f"{exc}; {copy_says(root, tenant, pair.copy)}") from None

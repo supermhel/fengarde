@@ -60,7 +60,7 @@ def close_logs() -> None:
     """Close the `tail.sig` of every log still alive: Windows does not remove an
     open file."""
     for obj in gc.get_objects():
-        if isinstance(obj, tail_file.TailFile):
+        if isinstance(obj, tail_file.TailFile) and hasattr(obj, "_f"):       # without it, its open failed
             obj.close()
 
 
@@ -89,6 +89,22 @@ def snapshot(root: Path) -> dict[str, bytes]:
             for at, _, names in os.walk(root) for name in names if name != ".lock"}
 
 
+def every_log(sealer: Any) -> Any:
+    """For a test of how a start treats one log: the sealer if every log opened. If
+    one is stopped while others go on, raises why, as a start does that finds no
+    good log; `stopped_dirs` of the exception names the directories."""
+    stopped = sealer.stopped()
+    if not stopped:
+        return sealer
+    try:
+        sealer._refuse_all()
+    except Exception as exc:
+        exc.stopped_dirs = [s.name for s in stopped]        # type: ignore[attr-defined]
+        raise
+    finally:
+        sealer.close()
+
+
 @contextlib.contextmanager
 def temp_store() -> Iterator[str]:
     """`tempfile.TemporaryDirectory`, with `close_logs` before the removal."""
@@ -103,7 +119,7 @@ STORE_MODULES = ("accept_unsigned", "copy_command", "log_store", "seal_index", "
                  "tile_store")
 OPENING = (log_store, seal_index, seal_state, tail_copy, tail_file, tile_store)       # the modules that call `open`
 WRITE_EVENTS = ("os.link", "os.mkdir", "os.remove", "os.rename", "os.rmdir", "os.symlink", "os.truncate")
-EXEMPT = ("write_published", "_no_follow")       # the hint; the opener of a file that `_open` opens
+EXEMPT = ("write_published", "no_follow", "_no_follow")       # the hint; the opener of a file that `_open` opens
 _watched: list[list[str]] = []                   # the layers in use: what went past them
 
 

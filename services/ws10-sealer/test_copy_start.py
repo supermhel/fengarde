@@ -51,7 +51,7 @@ import sealer as sl  # noqa: E402
 import tail_copy  # noqa: E402
 import tail_file  # noqa: E402
 import test_tail_start as starts  # noqa: E402
-from fault_disk import close_logs, make_link, snapshot, temp_store  # noqa: E402
+from fault_disk import close_logs, every_log, make_link, snapshot, temp_store  # noqa: E402
 from test_tail_start import K1, K2, KEYS, T0, TAIL, doc, put_record, record_of, slot_of, tdir  # noqa: E402
 
 FAILS: list[str] = []
@@ -68,7 +68,7 @@ def check(cond: Any, msg: str) -> bool:
 
 
 def start(root: Path, copy: Path | None, fast: bool = True, keys: Any = KEYS) -> sl.Sealer:
-    return sl.Sealer(root, keys, allow_test_signer=True, defer_verify=fast, copy=copy, copy_threaded=False)
+    return every_log(sl.Sealer(root, keys, allow_test_signer=True, defer_verify=fast, copy=copy, copy_threaded=False))
 
 
 def mirror(root: Path, copy: Path) -> None:
@@ -142,11 +142,12 @@ def refused(root: Path, copy: Path | None, who: str, words: str, *more: str, fas
             error: type[Exception] = log_store.CopyMismatch, keys: Any = KEYS) -> str:
     who = f"{who} ({'fast' if fast else 'full'} open)"
     before = [snapshot(d) if d is not None and d.is_dir() else None for d in (root, copy)]
-    said = ""
+    said, only = "", [""]
     try:
         s = start(root, copy, fast, keys)
     except error as exc:
         said = str(exc)
+        only = getattr(exc, "stopped_dirs", only)        # the other logs were opened, and their files written
         begins = log_store.COPY_VERDICT if error is log_store.CopyMismatch else ""
         check(said.startswith(begins), f"{who}: how it begins ({said})")
         for w in (words, *more):
@@ -157,7 +158,9 @@ def refused(root: Path, copy: Path | None, who: str, words: str, *more: str, fas
         check(False, f"{who}: refused (opened with {[(t, s.tenant(t).size) for t in s.tenants()]})")
         s.close()
     after = [snapshot(d) if d is not None and d.is_dir() else None for d in (root, copy)]
-    check(before == after, f"{who}: every file of both places is as before")
+    same = [[{p: b for p, b in files.items() if any(name in p for name in only)} if files is not None else None for files in x]
+            for x in (before, after)]
+    check(same[0] == same[1], f"{who}: every file of both places is as before")
     return said
 
 

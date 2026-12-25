@@ -88,20 +88,30 @@ class _Command:
         self.copy, self.in_copy = copy, in_copy or {}
         self.marker = tail_file.read_marker(root)
         self.logs: dict[str, Path] = {}
+        self.bad: dict[str, Exception] = {}      # directory -> why its log is halted or cannot be looked at
         for d in sorted(root.iterdir()):
             if d.name == tail_file.MARKER or not log_store.is_tenant_dir_name(d.name.lower()):
                 continue
-            if not log_store.is_tenant_dir_name(d.name) or not d.is_dir():
-                raise Refused(f"{d} looks like a tenant directory but is not one")
-            if (d / log_store.HALT).exists():
-                raise Refused(f"{d / log_store.HALT} exists: find out why before anything is accepted")
-            tid = log_store.read_tenant_id(d)
-            if tid is not None:
-                self.logs[tid] = d
+            try:
+                if not log_store.is_tenant_dir_name(d.name) or not d.is_dir():
+                    raise Refused(f"{d} looks like a tenant directory but is not one")
+                if log_store.halt_reason(d) is not None:
+                    raise Refused(f"{d / log_store.HALT} exists: find out why before anything is accepted")
+                tid = log_store.read_tenant_id(d)
+                if tid is not None:
+                    self.logs[tid] = d
+            except (Refused, log_store.LogIntegrityError, OSError) as exc:
+                self.bad[d.name.lower()] = exc
         if self.marker == tail_file.UNKNOWN:
             raise Refused(f"{root / tail_file.MARKER} is not the marker WS-10 writes there")
         self.recorded = [t for t, d in self.logs.items() if tail_file.exists(d)]
         self.tail_lines = [t for t, d in self.logs.items() if _has_tail_line(d)]
+
+    def refuse_bad(self, name: str | None = None) -> None:
+        """Stop if this directory's log is halted or damaged, or without a name if any is."""
+        for bad, exc in self.bad.items():
+            if name is None or name == bad:
+                raise exc
 
     def open(self, tenant: str, **kw: Any) -> log_store.TenantLog:
         return log_store.TenantLog(self.root, tenant, self.keys.verify, lambda: self.keys.signer_for(tenant), fast=True,
@@ -120,6 +130,7 @@ class _Command:
 
     def store(self, yes: bool) -> None:
         """Every log of a store that never had records."""
+        self.refuse_bad()
         if self.marker == tail_file.READY:
             raise Refused("this store has been accepted, or was new; for one log use --tenant ID")
         if self.marker is None and self.recorded:
@@ -156,10 +167,13 @@ class _Command:
             print(f"  tenant {ascii(tenant)}: done: {repair}")
 
     def one(self, tenant: str, yes: bool, copy_size: int | None = None) -> None:
-        """One log that a start refuses because of its record, or that has none."""
+        """One log that a start refuses because of its record, or that has none. A log
+        of another tenant that is halted or damaged is no matter here, once the
+        store has its marker."""
         if self.marker == tail_file.ACCEPTING:
             raise Refused("the command without --tenant did not finish on this store; run that one again first")
         d = log_store.tenant_dir(self.root, tenant)
+        self.refuse_bad(d.name if self.marker == tail_file.READY else None)
         slots = self.in_copy.get(d.name)
         if self.marker is None and not self.recorded and not self.tail_lines and slots is None:
             raise Refused("this store never had tail records; run the command without --tenant")

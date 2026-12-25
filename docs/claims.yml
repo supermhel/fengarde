@@ -1377,6 +1377,8 @@ claims:
       cmd: python services/ws10-sealer/test_tile_store.py
     - path: services/ws10-sealer/test_deferred_verify.py
       cmd: python services/ws10-sealer/test_deferred_verify.py
+    - path: services/ws10-sealer/test_damaged_log.py
+      cmd: python services/ws10-sealer/test_damaged_log.py
     - path: services/shared/test_tenant_allowlist.py
       cmd: python services/shared/test_tenant_allowlist.py
     - path: services/ws3-indexer/test_seal.py
@@ -1390,8 +1392,9 @@ claims:
     PRs #259 (WP-1, library), #264 (WP-2a, sealer core), #294 (WP-2b, the service) and WP-3 (ws3). The
     library matches the Certificate Transparency reference roots, a naive RFC
     implementation up to 70 leaves, and verifies all inclusion and consistency proofs up to
-    40 leaves while rejecting 20,566 tampered variants. The core refuses to start on a
-    tampered log, undoes or poisons a failed write, quarantines torn tails, and passes RFC
+    40 leaves while rejecting 20,566 tampered variants. The core refuses to open a
+    tampered log (since 2026-12-25 that stops only the log's own tenant, and the service stops when no
+    log is left: test_damaged_log.py), undoes or poisons a failed write, quarantines torn tails, and passes RFC
     8032 test vector 1. The service test checks a checkpoint the way a verifier would: the
     signature from the message fields and the public key, an inclusion proof built from
     leaves.bin on disk, and a consistency proof between two checkpoints; the poison and
