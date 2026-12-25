@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -119,8 +120,32 @@ newest = build_job["steps"][-1]
 check(newest.get("id") == "newest" and newest.get("if") == "github.ref == 'refs/heads/main'"
       and build_job["outputs"] == {"newest": "${{ steps.newest.outputs.newest }}"},
       "the build job ends by asking whether its commit is still the head of main")
+
+
+def bash_for(found: str | None, git_core: Path) -> str | None:
+    """A bash that runs the step's script. On Windows the first one is often System32's (or WindowsApps'), which starts
+    WSL and knows neither these paths nor these variables; then it is the one that comes with Git for Windows."""
+    if found and not re.search(r"\\(system32|sysnative|windowsapps)\\", found, re.I):
+        return found
+    own = git_core.parents[2] / "bin/bash.exe" if len(git_core.parents) > 2 else git_core  # <git>/mingw64/libexec/git-core
+    return str(own) if own.is_file() else None
+
+
+bash = bash_for(shutil.which("bash"), Path(subprocess.run(["git", "--exec-path"], check=True, capture_output=True, text=True)
+                                           .stdout.strip()))
+if bash is None:
+    sys.exit("[FAIL] console build check: no bash found, so the last step of pages.yml's build job cannot be tried. On "
+             "Windows it comes with Git for Windows; WSL's bash does not work here")
 with tempfile.TemporaryDirectory() as td:
-    server = Path(td)
+    wsl = r"C:\Windows\System32\bash.exe"
+    core = Path(td) / "Git/mingw64/libexec/git-core"
+    core.mkdir(parents=True)
+    check(bash_for(wsl, core) is None and bash_for("/usr/bin/bash", core) == "/usr/bin/bash", "WSL's bash is not taken")
+    (Path(td) / "Git/bin").mkdir()
+    (Path(td) / "Git/bin/bash.exe").write_text("", encoding="utf-8")
+    check(bash_for(wsl, core) == bash_for(None, core) == str(Path(td) / "Git/bin/bash.exe"), "Git's own bash is taken instead")
+with tempfile.TemporaryDirectory() as td:
+    server, runner = Path(td), str(bash)
     repo = server / "o/r"
     repo.mkdir(parents=True)
 
@@ -128,24 +153,28 @@ with tempfile.TemporaryDirectory() as td:
         return subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
                                *args], check=True, capture_output=True, text=True).stdout.strip()
 
-    def ask(sha: str, name: str = "o/r") -> tuple[int, str]:
+    def ask(sha: str, name: str = "o/r") -> tuple[int, str, str]:
         """The step's own script, run as GitHub runs it (bash -e), with a local folder as the server."""
         out = server / "out"
         out.write_text("", encoding="utf-8")
         env = {**os.environ, "GITHUB_SERVER_URL": server.as_uri(), "GITHUB_REPOSITORY": name, "GITHUB_SHA": sha,
                "GITHUB_OUTPUT": out.as_posix()}
-        code = subprocess.run(["bash", "-e", "-c", newest["run"]], env=env, capture_output=True, text=True).returncode
-        return code, out.read_text(encoding="utf-8").strip()
+        ran = subprocess.run([runner, "-e", "-c", newest["run"]], env=env, capture_output=True, text=True, encoding="utf-8",
+                             errors="replace")
+        said = re.search(r"::(error|notice)::(could not read the head|not published)", ran.stdout)
+        return ran.returncode, out.read_text(encoding="utf-8").strip(), said[2] if said else ran.stdout + ran.stderr
 
     git("init", "-q", "-b", "main")
     git("commit", "-q", "--allow-empty", "-m", "older")
     older = git("rev-parse", "HEAD")
-    check(ask(older) == (0, "newest=yes"), "the head of main is published")
+    check(ask(older)[:2] == (0, "newest=yes"), "the head of main is published")
     git("commit", "-q", "--allow-empty", "-m", "newer")
-    check(ask(older) == (0, ""), "a commit that main has left behind is not published, without a red run")
-    check(ask(git("rev-parse", "HEAD")) == (0, "newest=yes"), "the newer commit is published")
-    code, out = ask(older, "o/missing")
-    check(code != 0 and out == "", "a head that cannot be read is red, not silently unpublished")
+    check(ask(older) == (0, "", "not published"), "a commit that main has left behind is not published, without a red run")
+    check(ask(git("rev-parse", "HEAD"))[:2] == (0, "newest=yes"), "the newer commit is published")
+    # by its own message: a script that did not run at all is red as well
+    code, wrote, why = ask(older, "o/missing")
+    check(code != 0 and wrote == "" and why == "could not read the head",
+          f"a head that cannot be read is red, not silently unpublished ({code}, {why})")
 check(wf["permissions"] == {"contents": "read"} and "permissions" not in build_job
       and deploy_job["permissions"] == {"pages": "write", "id-token": "write"}, "only the deploy job may write, and only Pages")
 

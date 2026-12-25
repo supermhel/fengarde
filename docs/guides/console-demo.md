@@ -172,6 +172,8 @@ start the `Pages` workflow by hand on `main` (Actions, Pages, Run workflow).
 
 - **`deploy` is skipped on `main`:** by the time the site was built, `main` had a newer commit. The run for that commit
   publishes.
+- **`build` failed at "Is this still the newest commit of main?":** GitHub did not say which commit is the newest. Start
+  the workflow by hand on `main` (Run workflow), do not re-run the old run.
 - **`deploy` failed:** start the workflow by hand on `main`. Do not re-run the old run: "Re-run failed jobs" publishes that
   run's commit even if `main` has moved on, and "Re-run all jobs" packs the site a second time under the same name.
 
