@@ -819,6 +819,23 @@ jobs:
             exit 1
           fi
 
+  # The same for the npm packages: every tracked package-lock.json (the console and its browser tests), with the npm that
+  # comes with Node. Any known weakness fails, as in pip-audit. A registry that cannot be reached fails too, and so does
+  # one that answers without knowing anything: see the control in tools/check_npm_audit.py.
+  npm-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "22"
+      - name: Audit all npm lock files
+        run: python tools/check_npm_audit.py
+
   # Build every service image. Nothing else in CI proves the Dockerfiles
   # actually build (the zero-infra gate never touches them; PR#2's live runs
   # did, but only on a developer machine). A broken Dockerfile should fail

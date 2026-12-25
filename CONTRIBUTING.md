@@ -319,8 +319,8 @@ No automatic check enforces all six: the author and the reviewer of the pull req
 heavy dependency, ask the maintainer first ([docs/design/adr/README.md](docs/design/adr/README.md)).
 
 What was in use before that date was **not** checked against the rules one by one. Known gaps, described below: the
-ready-made images and one GitHub Action are pinned by tag (rule 5), and the SBOM and the audit cover only the Python
-packages of the services (rule 6).
+ready-made images and one GitHub Action are pinned by tag (rule 5), the SBOM covers only the Python packages of the
+services, and the audits cover those and the npm packages, but not the CI tools or the images (rule 6).
 
 **How it is obtained.**
 
@@ -339,12 +339,14 @@ packages of the services (rule 6).
   npm packages and the images are not in it.
 - CI runs `pip-audit --strict` over every `services/*/requirements.txt`, so a pinned version with a known vulnerability
   turns the build red.
+- CI runs `npm audit` over every tracked `package-lock.json` (`tools/check_npm_audit.py`, job `npm-audit`). A known
+  vulnerability of any severity turns the job red, in dev packages too. So does a registry that gives no usable answer.
+  The job is not a required check.
 - Dependabot proposes updates each week for the service requirements, `eval/` and GitHub Actions. `PyYAML` and `redis`
   are left out, because every file must pin the same version (`tools/check_lane_coverage.py`); a maintainer bumps them by
   hand. For the CI tools see "Dependabot relocks" above.
-- Not covered by any check in CI today: licences, and vulnerabilities in the npm packages and the images. New versions
-  of npm packages and images are not proposed either. A known vulnerability in an npm package can show up as a GitHub
-  Dependabot alert, which only the maintainer sees.
+- Not covered by any check in CI today: licences, and vulnerabilities in the images. New versions of npm packages and
+  images are not proposed either.
 
 ---
 

@@ -89,6 +89,7 @@ $PY tools/test_check_flaky_quarantine.py || { fail=1; FAILED="${FAILED} ${LAST_H
 echo "== CI gate self-checks: the failure summary names whole sections; container-smoke counts every Prometheus target; the timing wrapper keeps the exit code =="; LAST_HEADER="== CI gate self-checks =="
 $PY tools/test_gate_summary.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_gate_timing.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_check_npm_audit.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_prometheus_target_count.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== B4: rule validation gate (schema, condition parse, operator safety) =="; LAST_HEADER="== B4: rule validation gate (schema, condition parse, operator safety) =="
