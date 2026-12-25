@@ -213,13 +213,18 @@ class StorageAdapter(abc.ABC):
     # as index_cas/get_versioned above; MemoryStore/OpenSearchStore override
     # with a real single-pass/bulk lookup.
 
-    def find_alerts(self, alert_ids) -> list[dict]:
+    def find_alerts(self, alert_ids, *, tenant_id: str | None = None) -> list[dict]:
         """Bulk cross-index lookup of alert docs by id. Missing ids are
-        silently omitted -- same contract as :meth:`find_events`."""
+        silently omitted -- same contract as :meth:`find_events`.
+
+        With `tenant_id`, only docs of that tenant (a doc without one belongs
+        to "default"). The same id can exist in several tenants; this default
+        sees only the copy find_alert() returns, the built-in backends filter
+        before they pick one copy per id."""
         out: list[dict] = []
         for alert_id in alert_ids:
             found = self.find_alert(alert_id)
-            if found is not None:
+            if found is not None and tenant_id in (None, found[1].get("tenant_id") or "default"):
                 out.append(found[1])
         return out
 

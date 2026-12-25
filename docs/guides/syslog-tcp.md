@@ -2,7 +2,7 @@
 
 Point rsyslog, syslog-ng, or any stream-capable sender at ws1's TCP listener.
 Every decoded frame goes through the same dispatcher as the UDP listener. With UDP running, the two transports share one
-rate cap, one set of event counters and per-source metrics (the unprefixed ones), and one spool (`SYSLOG_SPOOL_PATH`, drained
+rate cap, one set of event counters and sender metrics (the unprefixed ones), and one spool (`SYSLOG_SPOOL_PATH`, drained
 by the UDP loop); `SYSLOG_TCP_SPOOL_PATH` and `SYSLOG_TCP_MAX_EVENTS_PER_SEC` apply only when TCP runs alone. The `tcp_syslog_*`
 counters are the transport-specific ones.
 
@@ -72,9 +72,9 @@ key — WS-2 content-routes `generic_syslog` exactly as described in
 
 WS-2 reads `<PRI>1 TIMESTAMP HOST APP PROCID MSGID SD MSG` (the format of syslog-ng's `syslog()` driver) for
 `generic_syslog`, `linux_ssh` (APP `sshd` / `sshd-<x>`, or an `sshd[pid]:` tag in MSG) and `cef`. `cisco_asa`,
-`dns_query` and `siemens_netsyslog` already read their part of such a line. `cisco_asa` and `dns_query` search
-the whole line, so their pattern inside the structured data still picks them, as before. HOST is the sender's
-claim, not a proven sender.
+`dns_query` and `siemens_netsyslog` already read their part of such a line. From `generic_syslog`, a line is read as
+`linux_ssh`, `cisco_asa` or `dns_query` only when APP names that program, or when APP is nil (`-`) or a log forwarder
+and the program's own tag starts MSG. HOST and APP are the sender's claim, not a proven sender.
 `generic_syslog` keeps facility, the timestamp as sent, PROCID, MSGID and the structured data (unparsed text) under
 `unmapped.syslog`.
 
@@ -142,4 +142,5 @@ octet-counting framing. Tested without infrastructure only. Setup:
 | `SYSLOG_TCP_MAX_EVENTS_PER_SEC` | `2000` | per-source token bucket (shared dispatch) |
 | `SYSLOG_TCP_SPOOL_PATH` | unset | bounded on-disk JSONL fallback when the bus is down |
 | `SYSLOG_TCP_SPOOL_MAX_BYTES` | spool default | spool cap |
+| `SYSLOG_METRICS_PER_SOURCE` | off | `1` adds the counters by sender address to `/metrics`, which has no login; without it `/metrics` says only how many senders there are, the largest one's share and how many are rate-limited |
 | `SYSLOG_EXTRA_LISTENERS` | unset | extra UDP/TCP ports with a declared text-line `source_type`, e.g. `5516/udp=cisco_asa,5517/tcp=linux_ssh` ([network-gear.md](shipping/network-gear.md#one-port-per-product-declared-source-type)) |

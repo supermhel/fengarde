@@ -411,7 +411,7 @@ server {
     # uniform GET /metrics -> {service, topics:{topic:{result:count}}, extra?}
     # via services/shared/runner.py's health-port server (services/shared/
     # runner.py:204-212) -- real per-topic acked/failed/deadlettered counters
-    # plus service-specific extras (WS-1 per-source ingest metrics, WS-4
+    # plus service-specific extras (WS-1 ingest and sender metrics, WS-4
     # rule-fire-recency, WS-8 correlator track/promotion counts) -- but these
     # health ports were never published to the host AND never proxied here,
     # so an operator had no path to them short of `docker exec` + curl. Same

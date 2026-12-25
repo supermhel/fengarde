@@ -128,12 +128,21 @@ Neither workflow is a required check: a red run is a finding under the policy ab
 `tools/test_nightly_checks.py` (in the gate) checks that all three can go red. The ratchet's `trend-diff`
 subcommand still exits 0 on a difference; no workflow calls it now.
 
+## Monthly check
+
+- **Age of the CI tool locks** (`tool-lock-age.yml`, `tools/check_lock_markers.py --age`): red when the last
+  `--upgrade` of `.github/ci-requirements/` is more than 30 days old, with the command to run. Not a required check.
+  `tools/test_check_lock_markers.py` (in the gate) shows with fixed dates that day 30 passes and day 31 fails. It
+  trusts the date in `uv-markers.lst`; a date edited by hand goes unnoticed. The job itself has not run on GitHub yet.
+
 ## Found, not yet fixed
 
 The canary runs found more weak spots. They are follow-ups outside this audit's fixes:
 
-- `services/shared/test_runner.py` on real Redis passed while `ack_batch` acked only the first message of each batch.
-  Only `test_ack_batching.py` caught it, so the daemon path has a single guard.
+- `services/shared/test_runner.py` on real Redis passed while `ack_batch` acked only the first message of each batch,
+  and with that fault it passes on the memory bus too. For one-message handlers the daemon path now has two guards,
+  `test_ack_batching.py` and `test_ack_daemon_path.py`. The first runs no `handle_batch` handler. The second does, and
+  has been seen red on the memory bus only.
 - `services/ws2-normalization/test_contract.py` passed with OPC UA writes emitted as OCSF class 3002 instead of 6003.
   It proves the events are schema-valid, not that the class is right; the per-parser test caught it.
 - The hardened live port check is proven only against a fake stack, because the static check stops a published

@@ -38,8 +38,8 @@ class _Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         if length:
             self.rfile.read(length)
-        SEEN.append((self.command, self.path, self.headers.get("Authorization")))
-        if self.path == "/_bulk":
+        SEEN.append((self.command, self.path.split("?")[0], self.headers.get("Authorization")))
+        if self.path.split("?")[0] == "/_bulk":
             body = {"errors": False, "items": [{"index": {"status": 201, "_id": "a1"}}]}
         else:
             body = {"acknowledged": True}

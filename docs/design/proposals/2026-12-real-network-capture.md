@@ -1,7 +1,17 @@
 # Proposal: a real network capture for the causal-link gate
 
-**Status: decided by the owner on 2026-12-23, except the downloads (section 2) and the time of the capture.** No other
-question is open (section 8). No capture exists, nothing was downloaded, and no claim changes with this note.
+**Status, corrected on 2026-12-24: decided by the owner on 2026-12-23, except the downloads (section 2) and the time of
+the capture.** The owner approved the four pinned images on 2026-12-24, and they were pulled that day on the cloud
+machine of the [trials](../../reports/network-lab-trial-2026-12-24.md); when this note was written, nothing had been
+downloaded. Still open: the time of the capture, which waits for the control checks (section 9), and where the second
+copy of its files is kept (the report of the trials). No capture exists, and no claim changes with this note.
+
+**Recorded on 2026-12-24, after all of this was fixed:** the first attempt was complete
+([report](../../reports/network-recording-2026-12.md)). The owner decided that its files are public; they are kept in the
+repository, beside that report.
+
+**Changed on 2026-12-24, before any recording: it runs on a cloud machine, not on the owner's PC. See section 9.**
+Where an earlier section says Docker Desktop, the PC or "own lab", section 9 applies. No pass mark changed.
 
 **What it is for.** Four claims (`why-evidence`, `cap-causal-graph`, `causal-key-linked`, `causal-real-capture`) need
 real captures that pass the ADR-012 gate: at least 40 gradable links, 4 storylines, 2 bases with 15 links each, no
@@ -41,8 +51,8 @@ program runs at a time. Reading a packet file is a normal mode of both sensors, 
 way. The Hyper-V Windows lab VM is planned without a network adapter (the repo does not describe that yet). Setup B
 leaves that VM alone.
 
-**Downloads the owner would have to approve** (sizes, licences and maintainers from memory, **[UNVERIFIED]**; pin
-each image by digest before use):
+**Downloads the owner would have to approve.** The table was written from memory. The licences were looked up on
+2026-12-24, see below it:
 
 | Name | Source | Licence | Size |
 |---|---|---|---|
@@ -50,6 +60,21 @@ each image by digest before use):
 | `jasonish/suricata@sha256:d5a3a178…0bda2c3` (8.0.8, digest in `suricata_eve_real.json`) | Docker Hub, kept by a Suricata developer | GPL-2.0 | about 0.5 GB |
 | `nicolaka/netshoot` (`dig`, `nmap`, `tcpdump`) | Docker Hub, one maintainer | mixed, check first | about 0.5 GB |
 | a DNS server image (Unbound or BIND 9; image not chosen) | the project's own image if there is one | BSD or MPL-2.0 | under 0.2 GB |
+
+**Licences, read on 2026-12-24 in the projects' own repositories.** All four images were pulled together: 506 MB.
+
+| Program | Licence | Read in |
+|---|---|---|
+| Zeek 9.0.1 | BSD, three clauses | [`COPYING`](https://github.com/zeek/zeek/blob/v9.0.1/COPYING) |
+| Suricata 8.0.8 | GPL-2.0 | [`LICENSE`](https://github.com/OISF/suricata/blob/suricata-8.0.8/LICENSE) |
+| build files of the Suricata image | MIT | [`LICENSE.txt`](https://github.com/jasonish/docker-suricata/blob/main/LICENSE.txt) |
+| BIND 9.20.32 | MPL-2.0, some parts under other notices | [`COPYRIGHT`](https://github.com/isc-projects/bind9/blob/v9.20.32/COPYRIGHT) |
+| build files of netshoot 0.17 | Apache-2.0 | [`LICENSE`](https://github.com/nicolaka/netshoot/blob/v0.17/LICENSE) |
+| tcpdump 4.99.6, in netshoot | BSD | [`LICENSE`](https://github.com/the-tcpdump-group/tcpdump/blob/tcpdump-4.99.6/LICENSE) |
+
+An image also holds a Linux system and many other programs under their own licences; netshoot alone has dozens. Those were
+not looked up one by one, and no licence file was found for the build files of the BIND image. The lab only runs the
+images. FENGARDE does not ship them or any part of them.
 
 The two sensor images may still be on the machine from 2026-11-05. I ran no Docker command, so I did not look.
 
@@ -163,9 +188,42 @@ simulation). The gate uses the fixed seed 7, and real key values differ from sim
 | Control | How | Must show |
 |---|---|---|
 | `key_shuffle` | keys permuted inside each storyline, fixed seed 7 | precision and recall at or below 0.25 of the baseline |
-| mirror, swap | `eval/twin/link_order_controls.py`; not wired for real captures yet | direction follows time. On `network_flow` this holds by construction, so it is weak evidence |
+| mirror, swap, shift_1h | `eval/twin/link_order_controls.py` per storyline, in the result's `order_controls`; a `failed` one fails the recording (owner decision 2026-12-24) | `process_tree`: direction follows time and keys. `network_flow`: direction is the time order by construction, so an `ok` is weak and is never counted as evidence for direction |
 | port reuse | FBLAB-N3 | no link across the closed connection |
 | two sensors | Zeek run (counted) and Suricata run (reported) on the same packet file, never pooled | the same links; keys never join across sensors |
+
+**The order controls on captures** (built before any recording; simulated data only so far). Each storyline reads `ok`,
+`failed` or `not testable`, and every planned storyline has a row, also one without a single alert.
+
+**The rule, link by link, with no exception allowed.** In every run (as recorded, mirrored, swapped, shifted by 1 h), each
+truth pair ws8 draws must read what the times of its own key-carrying alerts say: right when the cause is earlier, wrong
+when it is later. A `process_tree` link never turns child to parent. A pair that vanishes after the times were changed
+fails too. A record that contradicts the truth (a child logged before its parent) is already part of what is expected,
+so honest data needs no allowance, and an allowance would only hide a linker. Times are compared as ws8 compares them
+(whole milliseconds of the alert), never through ws8's own `order` label.
+
+A basis is named as evidence for direction only if a key carries the direction there and `mirror` and `swap` both read
+`ok` on every planned storyline. The runs of one attack are one storyline: any failed run fails it, and one testable run
+is enough for `ok`. Limits on real data:
+
+- A tie cannot be mirrored. A linked pair at the same time says nothing about direction, and a storyline with only such
+  pairs is `not testable`. `gradable_pairs.same_time` counts them.
+- The process truth comes from record order, the controls from alert times. A pair whose times run against the record
+  order is expected to read wrong until the times are mirrored. `gradable_pairs.against_truth_order` counts them.
+- `swap` exchanges one truth link per storyline, so it says nothing about the other links. It moves only the alerts that
+  carry the key: ws8 compares those, not every record of a process.
+- On `network_flow` two bursts with exactly the same time can be chained either way. After a mirror one of them can be
+  missing, and `mirror` then reads `failed`.
+
+**What the controls cannot see** (found in review). A source that takes direction from the order of arrival fails when it
+always says `forward`. When its `order` labels follow the clock it passes `mirror` and `swap` on both bases, because
+arrival order is time order in the recording and the runs change only the times. Such a source ignores the keys too;
+`key_shuffle` is the control for that.
+
+**A failed control fails the recording** (owner decision 2026-12-24, fixed before the first recording;
+`FAILED_ORDER_CONTROL_FAILS_GATE`). The verdict is `fail`, also on too little data, and the failed basis leaves
+`claimable_bases`. `not testable` is not a failed control: it changes no verdict, and it is listed openly next to the
+outcome (`gate.order_controls_not_testable`, and on the line under the verdict). The synthetic gate is unchanged.
 
 Both sensors in **one** run spoil each other: they share the rule's 60 s window, so one alert names both sensors and is
 not gradable. The two runs are also **one** piece of evidence. The grader never pools them.
@@ -178,6 +236,9 @@ the packets (wrong or missing links), when bursts do not reach 40 names, or when
 **Floors** (owner decisions of 2026-12-23, ADR-012 amendment). On all links together: Wilson 95 % lower bound of
 precision >= 0.90, recall >= 0.80, direction accuracy >= 0.95. On each basis on its own: precision >= 0.90 as a plain
 rate, recall >= 0.80, direction accuracy >= 0.95, and its own shuffle. Enough data below a floor is `fail`.
+
+**Order controls** (owner decision of 2026-12-24, fixed before the first recording). No `failed` result of `mirror`,
+`swap` or `shift_1h` (section 5); one is `fail`. `not testable` is reported next to the outcome and is not a failure.
 
 Links in one tree, and repeated runs of one tree, are not independent. The Wilson bound is a fixed pass mark (at most 5
 wrong of 118), not 95 % confidence about new attacks. Repeats add links, not evidence.
@@ -203,7 +264,7 @@ the second; the link says they share a connection.
 
 Built on this branch, tested on simulated data only: `eval/real/storyline_gate.py` (split by storyline, `network_flow`
 truth, variants counted as one storyline, the gate with `key_shuffle`) and `eval/real/network_truth.py` (the truth
-file). Left: the capture recipe with a plan file, the packet reader, mirror and swap for real captures, and the capture.
+file), and the order controls of section 5 (`eval/real/test_storyline_order_controls.py`). Left: the capture itself (the recipe in `lab/network` has not run).
 
 ## 8. Decided, and still open
 
@@ -213,9 +274,57 @@ four claims with the label above. The five
 identical Windows storylines do not count as five: the kit now runs four different attacks, and runs of one attack are
 one storyline.
 
+Decided on 2026-12-24, before the first recording: a `failed` order control makes the recording fail; `not testable` is
+reported and is not a failure.
+
 Only the owner can decide or do:
 
-1. The downloads in section 2.
-2. When: start Docker Desktop and run the capture (about 37 minutes of traffic) while the other projects are closed. The PC had
-   about 2.5 GB free when this was written, which is too little.
+1. The downloads in section 2. *Approved by the owner before the trials, for the four images of `lab/network/images.env`.*
+2. *Replaced on 2026-12-24 by section 9:* When: start Docker Desktop and run the capture (about 37 minutes of traffic)
+   while the other projects are closed. The PC had about 2.5 GB free when this was written, which is too little.
 3. The Windows captures from the kit.
+
+## 9. Change of 2026-12-24, before the first recording: a cloud machine
+
+The owner decided on 2026-12-24 that the network recording moves from the PC to a cloud machine: first a trial, then
+the recording, once its control checks in `eval/real/` are merged. **No recording existed when this was decided, and
+none exists now that it is written down.** Two trials ran in between
+([report](../../reports/network-lab-trial-2026-12-24.md)). A trial never counts, and nothing was graded.
+
+| | Before | Now |
+|---|---|---|
+| Machine | the owner's PC with Docker Desktop | a cloud session of the owner (Claude Code): a virtual machine with Linux and Docker Engine, a new one for each session. The trials had 4 CPUs, 15.7 GiB RAM, Ubuntu 24.04 and kernel 6.18. The report of the recording names its own machine |
+| When | when the PC is free | when the control checks are merged |
+| Downloads | to be approved | the four images of `lab/network/images.env`, approved; pulled by digest on every new machine |
+| Label of the recording | "real recording, own lab, not independent" | **"real recording, own cloud lab, not independent"** |
+| A pause of the machine | the PC must not sleep | **a pause during a run ends the attempt.** It is listed as incomplete, never continued and never repaired |
+| List of attempts | `runs/attempts.log` | the same, and each start is also noted outside the machine before it begins: a machine that goes away takes its log with it |
+| The files | stay on the PC | leave the machine in the same session. Their checksum lists are pushed first, before anybody looks at what the sensors found |
+
+**What does not change.** Setup B, the isolated Docker network, the images and their digests, `traffic/plan.py`, the
+planned links, every number of the ADR-012 gate, the floors of section 6, `key_shuffle`, Zeek as the sensor that
+counts, and the rule that the first complete capture counts whatever it shows. **No pass mark is loosened.**
+
+**How a pause is noticed.** A client that does a step more than 2 s late reports `FAILED`, and the run is incomplete.
+That covers only a pause that the machine's own clocks count, and only if a step was due in it. So the machine's
+clocks are read every few seconds beside the run, together with an outside clock, and both are compared before anybody
+looks at the sensor results. *Added later on 2026-12-24, still before the first recording:* the recipe now does this
+itself (`lab/network/clockwatch.py`), and `check.py` calls a run incomplete if
+
+- two readings, taken every second, lie more than 3 s apart on any clock of the machine,
+- the wall clock or the boot clock moves more than 0.5 s against the monotonic clock,
+- the wall clock moves more than 2 s against the `Date` header of a public web server, read every 30 s, or
+- there is no usable outside reading before the first packet or after the last.
+
+These limits were fixed before any recording and make a run harder to complete, never easier. A pause of up to about
+3 s can still slip through; a client step more than 2 s late does not.
+
+**What it means for the evidence.** It is still our own lab: the same people wrote the plan, the reader and FENGARDE,
+and a rented machine makes it no more independent. The machine below it belongs to a provider, so nobody here can see
+why it pauses. And such a recording says nothing about Docker Desktop.
+
+**To follow before the recording.** ADR-012 (amendment of 2026-12-23, "Own lab") says that a capture from the owner's
+lab is enough for the four claims, and gives the label without "cloud". It has to say that this includes the cloud
+lab. The grader prints its own label (`REAL_LABEL` in `eval/real/storyline_gate.py`) and has to follow too. Neither is
+changed here. *Done on 2026-12-24, before the first recording (pull request 390):* ADR-012 names the cloud lab, and the
+grader takes the label from the recording and refuses any other value.

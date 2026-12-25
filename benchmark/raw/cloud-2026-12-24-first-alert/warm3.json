@@ -1,0 +1,74 @@
+{
+ "project": "fgdemo",
+ "t0_epoch": 1798136194.3,
+ "t0_utc": "2026-12-24T18:16:34Z",
+ "watched_s": 36.8,
+ "overlays": [
+  "no-memlock.yml"
+ ],
+ "marks": {
+  "up-returned": {
+   "s": 18.2,
+   "exit": 0
+  },
+  "alert-in-opensearch": {
+   "s": 20.1,
+   "index": "alerts-2026.12.24",
+   "alert_id": "6f1c8a2e-0d3b-4c11-9a21-7b5e2f9a1c01:default:13:198.51.100.23:29968935",
+   "score": 70,
+   "time_ms": 1798136111000
+  },
+  "alert-in-console-api-any-date": {
+   "s": 20.1
+  },
+  "alert-in-console-api-last-24h": {
+   "s": 20.1
+  }
+ },
+ "first_ready_s": {
+  "demo-profile-mark": 1.2,
+  "ws10-seal-init": 2.4,
+  "ws1-spool-init": 2.4,
+  "ws3-indexer-init": 2.4,
+  "ws10-seal-keygen": 3.3,
+  "redis": 7.3,
+  "devkit-feeder": 8.6,
+  "ws4-detection": 13.3,
+  "ws6-inventory": 13.3,
+  "ws8-correlation": 13.3,
+  "ws1-collectors": 14.3,
+  "ws10-sealer": 14.3,
+  "ws2-normalization": 14.3,
+  "ws5-ai": 14.3,
+  "ws9-resolver": 15.3,
+  "opensearch": 18.3,
+  "ws7-dashboard": 19.3,
+  "provision": 20.3,
+  "ws3-indexer": 23.3
+ },
+ "console": [
+  {
+   "s": 13.7,
+   "ev": "console-answers"
+  },
+  {
+   "s": 14.0,
+   "ev": "left-open-shows",
+   "view": "sign-in page"
+  },
+  {
+   "s": 20.4,
+   "ev": "api-has-alert"
+  },
+  {
+   "s": 20.8,
+   "ev": "opened-alarm-row",
+   "row": "highAuthentication brute-force from single sourceTA0006T1110198.51.100.2370new06:15:11 PM",
+   "loads": 1
+  },
+  {
+   "s": 36.8,
+   "ev": "stopped"
+  }
+ ]
+}

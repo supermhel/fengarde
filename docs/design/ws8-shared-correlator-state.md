@@ -21,9 +21,19 @@ Design (`services/ws8-correlation/track_state.py`):
 - Atomicity: one Lua `record` script per alert (HSET entry, first_seen = min, SADD tactic,
   EXPIRE x3). Every write is commutative/idempotent (entry keyed by deterministic member id,
   min, set-add), so replicas racing on one track converge to the union regardless of order.
-- Race rule: read side BEFORE window members (window.hit happens before record, so any entry
-  seen in the side snapshot is already in the later-read window; a replica never prunes a
-  peer's fresh entry as "stale"). Prune (HDEL stale / cap-evict oldest) is idempotent.
+- Race rule: read side BEFORE asking the window (window.hit happens before record, so any entry
+  seen in the side snapshot is in the later window answer unless it aged out or a peer evicted
+  it; a replica never prunes a peer's fresh entry as "stale"). Prune (HDEL stale / cap-evict
+  oldest) is idempotent.
+- Bound: an alert asks the window only about the members in its snapshot, and a member evicted
+  for the cap leaves the window zset and the side hash together. Both therefore hold at most
+  `member_cap` entries plus what other replicas have in flight, and entries read and round trips
+  per alert stop growing at the cap (`test_track_bounds.py` counts them). Eviction order is (time,
+  member id), so the members are the newest `member_cap` of everything seen in any arrival order:
+  a redelivered evicted alert is evicted again, and two replicas evict the same ones. (An alert
+  without a usable time is stamped when it is handled, so it counts as new when it comes again.)
+  The truncated flag is written before the members go. Ids in a zset without a member behind them
+  are never read, and leave with the horizon or with the key's EXPIRE.
 - Incident ids stay deterministic (tenant:type:value:bucket(first_seen)), so two replicas
   that both promote emit the SAME id; WS-3's CAS collapses them to one document. No
   distributed lock needed. `claim_incident` (SET NX EX) makes `is_new`/promotions_total
@@ -264,3 +274,23 @@ ws8 alone, 2 replicas, 3000 alerts injected straight into `alerts` as fast as on
 `achieved` in the load tables is the XADD producer rate. ws8's consume rate and drain time were NOT measured in the full-stack runs (the harness now records them but the runs were not repeated); the only ws8-alone consume figures are the 50-105 alerts/s (spread) and 14-18 alerts/s (hot track) above, so at 200 alerts/s injected ws8 was backlogged and caught up afterwards (every run ended at lag 0 / pending 0); nothing is claimed about ws8 not being the limit.
 
 Not proven: hot-track cost on a quiet host; a mitigation (the cost is the full side-table read per alert, a cap below 200 or an incremental read would change it); ws8 drain time in the full stack.
+
+**Hot track and drain rate measured on a quieter machine (2026-12-24, shared cloud machine).** Full record:
+[`live-checks-2026-12-24-correlation-cloud.md`](../reports/live-checks-2026-12-24-correlation-cloud.md) section 1. The numbers above stay as they
+were measured; these stand next to them. Machine: 4 vCPU (Intel Xeon 2.10 GHz, KVM), 15.7 GiB RAM, nothing else running, CPU steal at most 1.6 % during these runs. WS-8's code changed in between as well as the host, so the difference is not the host's alone. Measured on `d44b158`, before the bound on the window list described at the top of this document; not measured again since.
+
+| Measurement | 2026-10-28, shared host, other load running | 2026-12-24, shared cloud machine, otherwise idle (min / median / max) |
+|---|---|---|
+| ws8 alone, 2 replicas, own actor per alert | 105.5 and 50.2 alerts/s | 1,193 / 1,242 / 1,376 alerts/s (6 x 20,000); 838 / 1,078 / 1,122 (6 x 3,000) |
+| ws8 alone, 2 replicas, one actor (hot track) | 17.9 and 13.7 alerts/s | 164 / 171 / 182 alerts/s (6 x 3,000) |
+| full stack, 1 replica, own actor per alert | not measured | 691 / 788 / 875 alerts/s (6 x 3,000) |
+| full stack, 1 replica, two alerts per actor | not measured | 435 / 513 / 575 alerts/s (6 x 3,000) |
+| full stack, 1 replica, one actor (hot track) | not measured | 91 / 101 / 111 alerts/s (6 x 3,000) |
+
+**Where the time goes** (one process, one Redis, 5 runs of 200 alerts): an alert costs 5.41 / 6.36 / 6.47 ms on a track with 200 alerts and 3.08 / 3.16 / 3.26 ms on a fresh one. Reading the track back and decoding it is 36 % of the 6.36 ms, rebuilding the graph and its signature 23 %, bookkeeping on the track 16 %, sending incident and graph 10 %, taking the alert in 7 %. About 5.1 ms is Python CPU time in ws8, about 0.4 ms is Redis executing commands. The breakdown is for a track with 200 alerts; it does not by itself account for the full-stack hot-track rate (about 10 ms per alert), and the rest was not broken down.
+
+**What would help most (not built, an estimate from these times):** take in all alerts of a read batch first, then read the track, rebuild and send the incident once per track instead of once per alert. The shared runner already supports batch handlers. It gains nothing when every alert has its own actor. A lower member cap helps less (medians 3.74 ms at 100 and 3.43 ms at 50, against 6.39 ms at 200 in the same loop) and drops older members from the incident.
+
+This closes two of the open points above for one shared cloud machine: the hot-track cost on a quiet host and the ws8 drain time in the full stack. Which stage is slowest depends on the mix: with made-up bursts of new alerts ws3 needed 2.2 to 4.7 times as long as ws8, in the only recorded mix (mostly repeats of 27 alerts, from a load generator) ws8 was the slowest, and on a hot track it is too.
+
+Still not proven: other hardware; more than one ws8 replica in the full stack; a hot track beside normal traffic; any mitigation.

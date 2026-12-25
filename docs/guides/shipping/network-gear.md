@@ -87,14 +87,34 @@ with documentation-range IPs and invented values; the sshd line is modelled on t
 ## One port per product (declared source type)
 
 The main ports label every line `generic_syslog` and WS-2 picks the parser from the line's content. That works when a
-line carries a product marker (`sshd[`, `%ASA-`, `CEF:`, dnsmasq `query[`). When it does not, or when you want the
-product fixed by configuration rather than guessed, give that product a port of its own and declare what arrives there:
+line carries a product marker (`sshd[`, `%ASA-`, `CEF:`, dnsmasq `query[`) where the writing program puts it: at the
+start of the line, or right after the syslog header, a relay's header or a log forwarder's tag. A marker further on in
+the message does not count. A `CEF:` record is the exception: it is read whenever it is the whole message, whichever
+program's tag stands in front of it, because forwarders send CEF that way. When a line has none, when WS-2 does not know
+the form of its header (list below), or when you want the product fixed by configuration rather than guessed, give that
+product a port of its own and declare what arrives there:
 
 ```sh
 # ws1 environment: every line on 5516/udp is cisco_asa, every frame on 5517/tcp is linux_ssh
 SYSLOG_EXTRA_LISTENERS=5516/udp=cisco_asa,5517/tcp=linux_ssh
 ```
 
+- **Header forms that are not read on the main ports.** Declare the port for these: a date with slashes or dots
+  (`2026/12/24`), a full month name in English (`December`) or one in a language other than English, German, French,
+  Spanish, Italian, Portuguese, Dutch, Polish, Swedish and Danish, kernel uptime (`[   12.3]`), a file path in front of
+  the line, a time without minutes or seconds, a colon behind the host name (`gw1: sshd[7]: ...`, which looks like a
+  program's tag; only `%ASA-` lines are read in that form), a host named like a log level (`info`, `error`) and, in a
+  line without a timestamp, a host name that is one plain word (`gateway`; `gw1`, `gw-1` and `gw.example.net` are
+  read). Behind a relay's or forwarder's own header, only English and German month names are read, without a German
+  weekday and without the year in front.
+- **What happens to a line whose header is not read.** A logon in it does not count for logon alerts. The line is stored as a
+  general syslog event, or, when the general parser cannot read it either, it goes to the dead letters
+  (`raw.events.deadletter`, counted as `dropped` in the metrics of ws2). A requeue (`tools/dlq_peek.py --requeue`)
+  reads the line under the type it arrived with: it helps after an update that reads the form, not after declaring a
+  port, which counts for new lines only.
+- **Lines that name no program.** A message without a program tag cannot be told from a header: in `user1 sshd[7]: ...`
+  the first word is read as the host, and after a timestamp any first word is. If an application sends such lines and
+  its text can hold what others typed, give it a port of its own, or let its sender add a tag.
 - **By port, not by sender address.** Behind a relay (this page's rsyslog/syslog-ng relays, a NAT, a published Docker
   port) every line arrives from the relay's address, so the port is the only thing that still says which product sent
   it. On the relay, route each appliance to its own FENGARDE port, for example in rsyslog:
@@ -165,15 +185,24 @@ one of the rsyslog / syslog-ng relays above. Keep two things intact on the way:
 
 ws1 labels every syslog line `generic_syslog`; WS-2 then routes a Siemens line to the parser
 `services/ws2-normalization/parsers/siemens_netsyslog.py` by its content. The SCALANCE firewall record, the RUGGEDCOM
-`login failed,` record and its session line have shapes no other source writes, so a full parse is enough. A plain
-SCALANCE sentence such as `Console: User <u> logged in.` is claimed only if all three hold: the parser fully parses
+`login failed,` record and its session line have shapes no other source writes, but the line must also come from the
+device itself: a SCALANCE line names no program, and a RUGGEDCOM line names none, `confd` or `rmfmgr`, on facility
+auth, authpriv or daemon. (The two names are those of this repository's synthetic lines; if your device writes
+another one, declare the port as `siemens_netsyslog`.) A plain SCALANCE sentence such as `Console: User <u> logged in.`
+is claimed only if all four hold: the line names no program, the parser fully parses
 it, its PRI facility is local0, and its interface word is one the documented templates use (Console, WBM, UDP, TCP,
 Telnet, SSH, PNIO, PB, OPC). Anything else stays a generic event. The parser reads the event messages listed in
 Siemens Industry Online Support doc 109805218 ("Syslog Security Events - SCALANCE & RUGGEDCOM Network components",
 V1.0, 12/2021). `services/ws2-normalization/test_siemens_syslog_e2e.py` proves the whole path in-process: lines
 handed to ws1's syslog dispatcher come out of WS-4 as alerts from both rules.
 
-HTTP ingest does not accept `source_type=siemens_netsyslog` (400): send these devices' syslog to a syslog port. A
+Since 2026-12-24 an account lockout (`User <u> account is locked for <n> minutes after <m> unsuccessful login attempts.`)
+is Authentication (3002), activity Other (99) named `Lockout`, and `Device configuration changed.` is Device Config
+State Change (5019). Which device family writes these two, and with which `<iface>:` prefix, is not recorded here: both
+forms are read, and from the syslog listener only with a documented interface word on local0.
+
+These devices send syslog; a relay that can only post JSON can hand the same lines to
+[HTTP ingest](../ingest-http.md) with `source_type=siemens_netsyslog`, syslog header included. On the syslog side, a
 device on a facility other than local0, or one that writes another interface word, is not claimed by the content
 sniff. Give it a port of its own declared `siemens_netsyslog`
 ([One port per product](#one-port-per-product-declared-source-type)), for example
@@ -196,21 +225,42 @@ stricter setting drops them. If a relay re-sends the lines with an RFC 5424 head
 the relay leaves APP-NAME nil (`-`) and does not leave the old header inside MSG. This was not run with a relay.
 
 WS-2 routes a ROS line to `services/ws2-normalization/parsers/ruggedcom_ros.py` by its content, whatever the
-facility: the documented templates carry a quoted account next to ROS wording (`logged in with admin level`,
-`Failed SSH user '<u>' login attempt <ip>`, `cmd: Logged out`, `Passwords Admin Password - MODIFIED`), and the
-line is claimed only when the parser fully parses it. A port of its own declared `ruggedcom_ros` also works
-(`SYSLOG_EXTRA_LISTENERS=5519/udp=ruggedcom_ros`). HTTP ingest refuses `source_type=ruggedcom_ros` (400).
+facility: most documented templates carry a quoted account next to ROS wording (`logged in with admin level`,
+`Failed SSH user '<u>' login attempt <ip>`, `cmd: Logged out`, `Passwords Admin Password - MODIFIED`), the two
+802.1X ones say `port <n> authorized addr` or `auth failed, addr`, and a line is claimed only when the parser fully
+parses it. `Configuration changed` is claimed only
+behind ROS's own level and temperature (`WARN 37C`). A port of its own declared `ruggedcom_ros` also works
+(`SYSLOG_EXTRA_LISTENERS=5519/udp=ruggedcom_ros`). [HTTP ingest](../ingest-http.md) accepts
+`source_type=ruggedcom_ros` too, for a relay that posts the lines as JSON with their header.
 
 What is mapped: console and network logons (password or SSH public key), failed logons and logouts, manual or
 timed out (Authentication, 3002; ROS prints the console session-locked-after-inactivity entry with the logout's own
 text, so it maps as a logout), password changes per access level and an account deleted by emptying its user name
-(Account Change, 3003). The brute-force lockout (`Excessive failed ... service locked.`), `closing connection`, 802.1X,
-RADIUS, `clearlogs`,
-configuration, firmware and backup messages are not mapped yet: no class in `contracts/ocsf-classes.md` fits them.
+(Account Change, 3003). Since 2026-12-24 also the two 802.1X port-security messages, port authorized and
+authentication failed (Authentication, 3002): they name no account, the client's MAC is `src_endpoint.mac`, and the
+port and VLAN are in `unmapped.siemens`. The manual prints `port 1` and `{VLAN ID}` where these go, so reading both
+as plain numbers is inferred, not proven. A locked login service (`Excessive failed <proto> access/login attempts,
+service locked.`) is Authentication (3002), activity Other (99) named `Lockout`, with no account and no address. `Configuration
+changed` is Device Config State Change (5019): it says neither who changed nor what, and the event carries the switch as
+`device`. No rule in `contracts/rules/` fires on either.
+OCSF 5019 requires `device`: it is the line's hostname, else the sender's address (`meta.ip`; behind a relay that is
+the relay's). A line with neither gives a 5019 event with no `device`, so it lacks that required attribute. The same holds
+for `Device configuration changed.` above.
+
+What is dropped, and why:
+
+| ROS message | Why it is not mapped |
+|---|---|
+| Factory defaults, `... - MODIFIED` on a setting | Their exact wording is not recorded in this repository; only `Configuration changed` is read. |
+| `Secure port <n> learned addr` | Written next to `authorized addr` for the same admission; counting both would count one device twice. |
+| User rename, `'<level>' level password changed` | No activity fits a rename; the second line repeats a password change and names no acting user. |
+| `closing connection`, RADIUS unreachable, `clearlogs`, firmware signature, backups | No class in the table fits them. |
+
 The device's hostname goes to `unmapped.siemens.device` like the SCALANCE lines. Since 2026-12-16
 `ot_netdevice_failed_logon_burst` counts ROS failed logons on that key too (5 in 300 s on one device, console
-attempts included); `ot_netdevice_default_credential_logon` still selects `siemens_netsyslog` only. ROS failures that
-carry a source address are also counted by `common_bruteforce`.
+attempts included) and leaves 802.1X port failures out, since a refused device on a switch port is not a login to
+the switch; no rule in `contracts/rules/` fires on the 802.1X events. `ot_netdevice_default_credential_logon` still
+selects `siemens_netsyslog` only. ROS failures that carry a source address are also counted by `common_bruteforce`.
 
 The templates come from the public "RUGGEDCOM ROS v5.5 Configuration Manual" (C79000-G8976-1472-01, 10/2020,
 section 1.3 "Logged Security Events"; remote logging in section 4.6.4). The manual prints no concrete date or time
@@ -219,7 +269,8 @@ parser accepts the message with or without that prefix.
 
 **Not verified:** no ROS device was available. The parser and its routing are tested on synthetic lines written from
 the manual's templates (`parsers/test_ruggedcom_ros.py`, `test_contract.py`, and `test_ruggedcom_ros_e2e.py` for
-ws1's syslog dispatcher -> WS-2 -> WS-4 with `common_bruteforce` firing), not on real firmware output.
+ws1's syslog dispatcher -> WS-2 -> WS-4: `common_bruteforce` fires on logon failures, 802.1X failures raise no
+alert), not on real firmware output.
 
 ## Not covered
 

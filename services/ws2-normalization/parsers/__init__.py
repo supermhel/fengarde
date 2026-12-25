@@ -15,9 +15,9 @@ from .base import Parser
 from .cisco_asa import CiscoAsaParser
 from .active_directory import ActiveDirectoryParser
 from .vmware_vsphere import VmwareVsphereParser
-from .linux_ssh import LinuxSshParser, is_sshd_app
+from .linux_ssh import LinuxSshParser, sshd_message
 from .generic_syslog import GenericSyslogParser, _unwrap_syslog_message
-from .rfc5424 import read_header
+from .origin import first_program, tag_places
 from .windows_eventlog import WindowsEventLogParser
 from .db_audit import DbAuditParser
 from .mcp_agent import McpAgentParser
@@ -34,7 +34,7 @@ from .mail_gateway import MailGatewayParser
 from .m365_audit import M365AuditParser
 from .suricata_eve import SuricataEveParser, looks_like_eve
 from .zeek_json import ZeekJsonParser
-from .siemens_netsyslog import SCALANCE_PREFIXES, SiemensNetSyslogParser, claimable_from_generic
+from .siemens_netsyslog import SCALANCE_PREFIXES, SiemensNetSyslogParser, claimable_from_generic, record_start
 from .ruggedcom_ros import RuggedcomRosParser
 from .plugins import discover_plugin_parsers
 
@@ -75,17 +75,57 @@ _SIEMENS_SNIFF_RE = re.compile(
 # stays generic. Plain substring tests, not a regex: this runs on every generic_syslog line, and a lazy
 # "user '...'" regex here cost about 128 steps per character on a line repeating "user '" (PR #326 review r2, #7).
 _ROS_SNIFF_WORDS = ("logged in with", "login attempt", "logged out", "loggd out", "passwords")
+# the two 802.1X port-security templates name no user
+_ROS_PORT_SNIFF_WORDS = ("auth failed, addr ", "authorized addr ")
+
+
+# "Configuration changed" is two ordinary words, so from generic_syslog it is read as ROS only behind ROS's own
+# level and temperature ("WARN 37C Configuration changed").
+_ROS_CONFIG_SNIFF_RE = re.compile(r"(?:info|warn|note|erro)[ \t]{0,4}-?\d{1,3}c[ \t]{0,4}configuration changed")
 
 
 def _ros_sniff(raw: str) -> bool:
     low = raw[:4096].lower()
+    if "access/login attempts" in low or ("configuration changed" in low and _ROS_CONFIG_SNIFF_RE.search(low)):
+        return True
+    if any(word in low for word in _ROS_PORT_SNIFF_WORDS):
+        return True
     return "user" in low and any(word in low for word in _ROS_SNIFF_WORDS)
 
 
 # Pre-filter for the plain SCALANCE sentences: one of the documented interface words, then "User " or
 # "Default user ". Only a pre-filter; _claimed_scalance_sentence decides.
 _SCALANCE_SENTENCE_RE = re.compile(
-    r"(?:^|[\s>])(?:" + "|".join(sorted(SCALANCE_PREFIXES)) + r"):\s+(?:Default user|User)\s")
+    r"(?:^|[\s>])(?:" + "|".join(sorted(SCALANCE_PREFIXES))
+    + r"):\s+(?:Default user\s|User\s|Device configuration changed)")
+
+# Markers that say "this product wrote the line", each matched only at the start of a place where a program tag stands
+# (origin.tag_places), and the RFC 5424 APP-NAMEs that may stand in front of it. linux_ssh has its own check
+# (sshd_message). cef and siemens_netsyslog are not here: their record is the whole message, whatever program sends it.
+#: source_type -> (APP-NAME, marker)
+_OWN_MARKER = {
+    # Cisco writes "<time> <device> : %ASA-..."; a program called asa is what some relays name it
+    "cisco_asa": (
+        re.compile(r"(?i:(?:cisco[-_]?)?asa)"),
+        re.compile(r"(?:[^\s:]{1,255}\s{1,4}:\s{0,4}|:\s{0,4}|(?i:(?:cisco[-_]?)?asa)(?:\[[0-9]{1,10}\])?:\s{0,4})?"
+                   + _ASA_TAG_RE.pattern)),
+    # log-queries=extra puts "<serial> <address>/<port> " in front of the query, =proto also "UDP " / "TCP "
+    "dns_query": (
+        re.compile(r"dnsmasq[\w.-]{0,32}|pihole-FTL"),
+        re.compile(r"(?:(?:dnsmasq[\w.-]{0,32}|pihole-FTL)(?:\[[0-9]{1,10}\])?:\s{0,4})?"
+                   r"(?:(?:UDP |TCP )?[0-9]{1,10} [0-9A-Fa-f.:]{2,45}/[0-9]{1,5} )?query\[")),
+}
+
+
+def _wrote(source_type: str, places: tuple) -> bool:
+    """Does the line's own program tag say ``source_type``? True for a type that is not told by a tag."""
+    if source_type == "linux_ssh":
+        return sshd_message(places) is not None
+    if source_type not in _OWN_MARKER:
+        return True
+    app, marker = _OWN_MARKER[source_type]
+    return any((p.program is None or app.fullmatch(p.program)) and marker.match(p.text) for p in places)
+
 
 # M4.5: external pip packages can register additional parsers (docs/plugin-
 # development.md) via the "fengarde.parsers" entry-point group. Purely
@@ -219,15 +259,18 @@ def _resolve_structured(rec: dict) -> Optional[Parser]:
 
 
 def _sniffed(raw: str) -> list[Parser]:
-    """Every product parser whose content sniff matches a text (syslog) line, in precedence order."""
+    """Every product parser whose content sniff matches a text (syslog) line, in precedence order.
+
+    The searches below only pre-filter. A marker somewhere in the line may be text that another program quotes, so
+    what decides is whether it stands where the writing program puts its tag (``_wrote``)."""
     out = []
     if raw.startswith("CEF:") or _unwrap_syslog_message(raw).startswith("CEF:"):
         out.append(_REGISTRY["cef"])
     # sshd is checked first: a bare "%ASA" substring (no strict tag) can
     # appear inside attacker-controlled content (e.g. a crafted SSH
     # username) and must never outrank a real sshd marker.
-    five = read_header(raw)
-    if (five is not None and is_sshd_app(five.app)) or "sshd[" in raw or "pam_unix(sshd:" in raw:
+    # Any name of the sshd family (sshd, sshd-session, ...), as a tag or an APP-NAME: _wrote decides.
+    if "sshd" in raw:
         out.append(_REGISTRY["linux_ssh"])
     if _ASA_TAG_RE.search(raw):
         out.append(_REGISTRY["cisco_asa"])
@@ -235,13 +278,28 @@ def _sniffed(raw: str) -> list[Parser]:
         out.append(_REGISTRY["dns_query"])
     if _SIEMENS_SNIFF_RE.search(raw[:4096]):
         out.append(_REGISTRY["siemens_netsyslog"])
-    return out
+    if not out:
+        return out
+    places, _ = tag_places(raw)
+    return [parser for parser in out if _wrote(parser.SOURCE_TYPE, places)]
 
 
 def _sniff_text(raw: str) -> Optional[Parser]:
-    """Product-specific parser for a text (syslog) line, or None."""
-    hits = _sniffed(raw)
-    return hits[0] if hits else None
+    """Product-specific parser for a text (syslog) line, or None. siemens_netsyslog is reached only through a claim:
+    its sniff alone is a shape somewhere in the line, and routing on it would dead-letter a line that quotes one."""
+    return next((p for p in _sniffed(raw) if p.SOURCE_TYPE != "siemens_netsyslog"), None)
+
+
+def _claim(candidate: Parser, raw_payload: dict, raw: str) -> Optional[dict]:
+    """The event of ``candidate`` for a line nobody declared, or None when it does not claim the line."""
+    try:
+        event = candidate.parse(raw_payload)
+        if event is not None and candidate.SOURCE_TYPE == "siemens_netsyslog" \
+                and not claimable_from_generic(event, first_program(raw, record_start(raw))):
+            return None
+        return event
+    except Exception:  # noqa: BLE001 -- hostile line must not escape the sniff
+        return None
 
 
 def _claim_candidates(raw: str) -> list[Parser]:
@@ -264,11 +322,8 @@ def _claiming_text_parser(raw_payload: dict, raw: str) -> Optional[Parser]:
     revisit only if WS-2 profiling shows it.
     """
     for candidate in _claim_candidates(raw):
-        try:
-            if candidate.parse(raw_payload) is not None:
-                return candidate
-        except Exception:  # noqa: BLE001 -- hostile line must not escape resolve()
-            continue
+        if _claim(candidate, raw_payload, raw) is not None:
+            return candidate
     return None
 
 
@@ -279,12 +334,7 @@ def _claimed_scalance_sentence(raw_payload: dict, raw: str) -> Optional[Parser]:
     if not _SCALANCE_SENTENCE_RE.search(raw[:4096]):
         return None
     candidate = _REGISTRY["siemens_netsyslog"]
-    try:
-        event = candidate.parse(raw_payload)
-        claimed = event is not None and claimable_from_generic(event)
-    except Exception:  # noqa: BLE001 -- hostile line must not escape resolve()
-        claimed = False
-    return candidate if claimed else None
+    return candidate if _claim(candidate, raw_payload, raw) is not None else None
 
 
 def resolve(raw_payload: dict) -> Optional[Parser]:
@@ -349,12 +399,9 @@ def resolve_declined(raw_payload: dict, declined: Parser) -> Optional[tuple]:
     for candidate in _claim_candidates(raw):
         if candidate is declined:
             continue
-        try:
-            event = candidate.parse(raw_payload)
-            if event is not None:
-                return candidate, event
-        except Exception:  # noqa: BLE001 -- hostile line must not escape the fallback
-            continue
+        event = _claim(candidate, raw_payload, raw)
+        if event is not None:
+            return candidate, event
     return _REGISTRY["generic_syslog"], None
 
 

@@ -38,7 +38,7 @@ affected, how the events relate, and what evidence supports the conclusion.**
 Built for the European industrial Mittelstand: open source, self-hosted, Apache-2.0, with a draft NIS2
 incident-notification path, a deterministic German/English report generator, opt-in
 RBAC/MFA/audit-log/multi-tenancy for MSP-style deployments, an opt-in HA profile (live-kill-tested, not just
-wired), and AI triage that never leaves your network.
+wired), and an optional AI triage helper that never leaves your network and whose quality is not proven.
 
 Logs are collected, normalized to one schema ([OCSF](https://schema.ocsf.io/); the events name OCSF 1.10.0 but do not yet
 validate against it, see the FENGARDE mapping in [`contracts/ocsf-classes.md`](contracts/ocsf-classes.md#fengarde-mapping-deviations)),
@@ -65,12 +65,13 @@ MITRE-tagged rule fires on its own sample (`eval/attack/fire_check.py`).
 - **OT and IT in one pipeline.** OPC UA and Modbus/TCP normalize into the same schema as Active Directory,
   Windows and your firewall, so the plant floor runs through the same detection engine, console and report
   path as the office network, not a second toolchain.
-- **AI triage that never leaves your network.** Local Ollama when `OLLAMA_URL` is set; otherwise a labelled
-  deterministic stub. Alert data is never piped through a third-party LLM API, and the console names which
-  engine actually ran. Verdict quality is poor in the three models measured (`qwen2.5:3b` 1 of 54 labelled
-  alerts correct, `qwen2.5:7b` 7 of 54, mostly `suspicious` answers; `llama3.1:8b` 7 and 9 of 54 in two runs
-  (production / `--direct`), calling most real attacks benign); see
-  [`eval/llm_triage/RESULTS.md`](eval/llm_triage/RESULTS.md). **AI triage is a seam, not a feature** until a
+- **AI triage that never leaves your network.** An optional helper: local Ollama when `OLLAMA_URL` is set;
+  otherwise a labelled deterministic stub. Alert data is never piped through a third-party LLM API, and the
+  console names which engine actually ran. **Its quality is not proven: all four models measured, from 3B to
+  14B, miss the bar.** Of 54 labelled alerts `qwen2.5:3b` got 1 right, `qwen2.5:7b` 7, `llama3.1:8b` 7 and 9
+  and `qwen2.5:14b` 5 and 6 (two passes: production / `--direct`). The stub gets 13, always answering malicious
+  gets 44. `qwen2.5:14b` abstained on 46 of the 54 (`--direct`); `llama3.1:8b` called most real attacks benign.
+  See [`eval/llm_triage/RESULTS.md`](eval/llm_triage/RESULTS.md). **AI triage is a seam, not a feature** until a
   model clears the stated bar (defined in `eval/llm_triage/README.md`, § The bar): on the committed 54-case
   evaluation it must beat BOTH the always-malicious baseline AND the score-driven stub in accuracy, keep
   abstain under 20 % and error under 5 %, and carry 0 % stub share when measured `--direct`. Until then the
@@ -163,8 +164,9 @@ register (what else is checked: end of this section). Detection numbers: **[`ben
 
 **Fails its bar, or not done:**
 
-- [AI triage quality](docs/guides/capabilities.md#analyst-workflow) **fails its bar**: every model measured does worse than always
-  answering malicious. Treat it as a seam, not a feature.
+- [AI triage quality](docs/guides/capabilities.md#analyst-workflow) **fails its bar**: all four models measured do worse than always
+  answering malicious, and the largest, `qwen2.5:14b`, abstained on 46 of 54 alerts (`--direct`). It is an
+  optional helper whose quality is not proven. Treat it as a seam, not a feature.
 - [Not done](docs/guides/capabilities.md#not-done): SNMP, NetFlow, custom-JSON, proxy and S7/PROFINET parsers, and a live run of RFC 5424 syslog.
 - Throughput is measured at laptop scale only, and nothing is hardened for internet exposure
   ([Security](#security)).
@@ -184,8 +186,8 @@ entities), plus `ws10-sealer` for evidence sealing. The **only** coupling betwee
 message bus; every source format is absorbed at the edge (one parser per source in WS-2), so the interior
 handles a single schema (OCSF). The console (WS-7) reaches WS-3/WS-6 over HTTP via nginx and never touches the
 bus. The full diagram with bus topics, and each service's role:
-**[docs/design/architecture.md](docs/design/architecture.md)**. Current status and roadmap:
-**[SSOT.md](SSOT.md)** (read that first).
+**[docs/design/architecture.md](docs/design/architecture.md)**. Current status:
+**[SSOT.md](SSOT.md)** (read that first). Plan for the next 12 months: **[ROADMAP.md](ROADMAP.md)**.
 
 ## Contributing
 
@@ -205,7 +207,8 @@ is not a demo, use the **hardened profile** (`make up-hardened`,
 **[docs/guides/hardened-profile.md](docs/guides/hardened-profile.md)**): TLS at a Caddy edge, console login
 (RBAC), OpenSearch and Dashboards security on, prod start-up gate. The hardened profile has no open surface in
 the configuration check (`tools/check_open_surfaces.py`); it was booted by hand on 2026-12-02, twice, and CI
-boots it on every PR (job `hardened-boot`). The RBAC session store is single-process, not yet HA. The
+boots it on every PR (job `hardened-boot`). RBAC sessions live in the WS-3 process by default; several replicas
+need the Redis session backend ([SECURITY.md](SECURITY.md) §2). The
 detection engine executes rule files — only run rules you trust. Threat boundary and how to report a
 vulnerability: **[SECURITY.md](SECURITY.md)**.
 

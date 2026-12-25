@@ -465,12 +465,14 @@ def route_get_report(self, alert_id: str):
     session = self._require_role("read_only")
     if session is None:
         return
+    # both lookups before the first answer: a failing or slow one then looks the same with and without a report
     report = self.deps.store.find_report(alert_id)
+    found_alert = self.deps.store.find_alert(alert_id)
     if report is None:
         return self._send(404, {"error": "report not found"})
-    found_alert = self.deps.store.find_alert(alert_id)
     if found_alert is not None:
-        if not self._tenant_gate(session, found_alert[1]):
+        # the same words as for a missing report: the answer must not say that one exists
+        if not self._tenant_gate(session, found_alert[1], "report not found"):
             return
     elif session is not True and session.role != "admin":
         # The backing alert doc is gone (aged out under independent retention,
@@ -580,9 +582,10 @@ def _build_incident_evidence(self, incident):
     # ADR-013 WP-4 and Amendment 1: package v3 (v2 before WS-10's first v2
     # checkpoint). Each alert and event block cites its version in WS-10's log,
     # read from WS-10's store mounted read-only at WS3_SEAL_TILES_DIR (its
-    # checkpoint, per-document map, inputs and tiles). WS-3 checks no signature;
-    # fengarde-verify --trusted-key does. A block whose stored content WS-10 has
-    # no record of fails verify_evidence_package below: the route answers 409.
+    # checkpoint, per-document map, inputs and tiles). plan() runs the offline
+    # verifier's own check before a block reads `sealed` (WS3_SEAL_TRUSTED_KEYS);
+    # `invalid` and `unverified` carry a reason and still answer 200. A block whose
+    # stored content WS-10 has no record of fails verify_evidence_package below: 409.
     plan = evidence_seal.plan(self.deps.store, tenant,
                               [("alert", a) for a in alerts] + [("event", e) for e in events])
     pkg = evidence_package.build_evidence_package_v2(
@@ -691,7 +694,7 @@ def route_post_incident_report(self, incident_id: str):
         return self._send(409, {"error": "evidence package failed verification",
                                 "detail": EVIDENCE_409_DETAIL, "failures": failures})
 
-    report = nis2_template.build_incident_report(pkg, verified=True, lang=lang)
+    report = nis2_template.build_incident_report(pkg, chain_intact=True, lang=lang)
     report_index = reporting._report_index()
     self.deps.store.index(report_index, report["report_id"], report)
     self._audit("incident_report_generated",
