@@ -15,7 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 CANCEL = "${{ github.event_name == 'pull_request' }}"
 # The one job that has to wait for its own earlier runs: Pages refuses a second deployment while one is running. It runs
-# on main only and never cancels a running deployment; one that still waits is replaced by the newer one.
+# on main only and never cancels a running deployment. One that still waits is replaced by whichever arrives later; that
+# this is never an older commit is the work of the build job's last step (tools/test_check_console_build.py).
 SERIAL_JOBS = {("pages", "deploy"): {"group": "pages-deploy", "cancel-in-progress": False}}
 
 

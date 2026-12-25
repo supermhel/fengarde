@@ -3,8 +3,8 @@
 #
 # A pull request builds the same site and does not publish it. Only main publishes.
 #
-# Needs the repository setting Pages -> Source "GitHub Actions". Before that switch the deploy job is expected to fail. The
-# order of the switch, and the way back: docs/guides/console-demo.md, "How the site is published".
+# Needs the repository setting Pages -> Source "GitHub Actions". What the deploy job does before that switch is not known.
+# The order of the switch, and the way back: docs/guides/console-demo.md, "How the site is published".
 #
 # Only actions published by GitHub, pinned by commit (tools/verify_action_pins.py runs in ci.yml).
 name: Pages
@@ -28,6 +28,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      newest: ${{ steps.newest.outputs.newest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -50,10 +52,24 @@ jobs:
           path: ${{ runner.temp }}/site
           include-hidden-files: true   # docs/.nojekyll is published today, so it stays
           retention-days: 7
+      # Two merges close together: the build of the older one may finish last, and would then publish last. So a build
+      # whose commit is no longer the head of main does not publish. This has to be decided here, before the deploy job
+      # queues: a job that waits there is replaced by the next one to arrive, whichever commit that belongs to.
+      - name: Is this still the newest commit of main?
+        id: newest
+        if: github.ref == 'refs/heads/main'
+        run: |
+          head=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)
+          [ -n "$head" ] || { echo "::error::could not read the head of main, so nothing is published"; exit 1; }
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo "newest=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::not published: main is at $head by now, and the run for that commit publishes the site"
+          fi
 
   deploy:
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && needs.build.outputs.newest == 'yes'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

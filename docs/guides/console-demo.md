@@ -163,8 +163,16 @@ change: a setting that only the owner can change, and this workflow on `main`. I
    `/console/?scenario=ai-ot` and `/demo/`.
 
 Merged before the setting was changed: GitHub publishes `/docs` from the branch once more, now without the console, so
-`/console/` answers 404 and the landing page shows an empty frame. The `deploy` job is expected to fail. Change the
-setting, then start the `Pages` workflow by hand on `main` (Actions, Pages, Run workflow).
+`/console/` answers 404 and the landing page shows a 404 page in its frame. What the `deploy` job does in that state is
+not known: it may fail, or it may publish as well, and then the site is what was published last. Change the setting, then
+start the `Pages` workflow by hand on `main` (Actions, Pages, Run workflow).
+
+### When a run did not publish
+
+- **`deploy` is skipped on `main`:** by the time the site was built, `main` had a newer commit. The run for that commit
+  publishes.
+- **`deploy` failed:** start the workflow by hand on `main`. Do not re-run the old run: "Re-run failed jobs" publishes that
+  run's commit even if `main` has moved on, and "Re-run all jobs" packs the site a second time under the same name.
 
 ### The way back
 

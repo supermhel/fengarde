@@ -2,12 +2,14 @@
 """tools/check_console_build.py: the demo console builds, a broken build is red, and the site is complete.
 
 Runs the real build (Node and npm are needed, as for the console's type check in the same gate tier), then plants
-defects in copies of it. Also checks that pages.yml publishes only from main and builds on every pull request.
+defects in copies of it. Also checks that pages.yml publishes only the newest commit of main
+and builds on every pull request.
 """
 from __future__ import annotations
 
 import contextlib
 import io
+import os
 import shutil
 import subprocess
 import sys
@@ -110,8 +112,40 @@ build_job, deploy_job = wf["jobs"]["build"], wf["jobs"]["deploy"]
 check("pull_request" in wf[True] and wf[True]["push"] == {"branches": ["main"]}, "it runs on pull requests and on main")
 check("if" not in build_job and any("check_console_build.py --site" in s.get("run", "") for s in build_job["steps"]),
       "the build job always builds the site")
-check(deploy_job["needs"] == "build" and deploy_job["if"] == "github.ref == 'refs/heads/main'",
-      "only main publishes (a pull request's ref is refs/pull/N/merge)")
+check(deploy_job["needs"] == "build"
+      and deploy_job["if"] == "github.ref == 'refs/heads/main' && needs.build.outputs.newest == 'yes'",
+      "only main publishes (a pull request's ref is refs/pull/N/merge), and only its newest commit")
+newest = build_job["steps"][-1]
+check(newest.get("id") == "newest" and newest.get("if") == "github.ref == 'refs/heads/main'"
+      and build_job["outputs"] == {"newest": "${{ steps.newest.outputs.newest }}"},
+      "the build job ends by asking whether its commit is still the head of main")
+with tempfile.TemporaryDirectory() as td:
+    server = Path(td)
+    repo = server / "o/r"
+    repo.mkdir(parents=True)
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+                               *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    def ask(sha: str, name: str = "o/r") -> tuple[int, str]:
+        """The step's own script, run as GitHub runs it (bash -e), with a local folder as the server."""
+        out = server / "out"
+        out.write_text("", encoding="utf-8")
+        env = {**os.environ, "GITHUB_SERVER_URL": server.as_uri(), "GITHUB_REPOSITORY": name, "GITHUB_SHA": sha,
+               "GITHUB_OUTPUT": out.as_posix()}
+        code = subprocess.run(["bash", "-e", "-c", newest["run"]], env=env, capture_output=True, text=True).returncode
+        return code, out.read_text(encoding="utf-8").strip()
+
+    git("init", "-q", "-b", "main")
+    git("commit", "-q", "--allow-empty", "-m", "older")
+    older = git("rev-parse", "HEAD")
+    check(ask(older) == (0, "newest=yes"), "the head of main is published")
+    git("commit", "-q", "--allow-empty", "-m", "newer")
+    check(ask(older) == (0, ""), "a commit that main has left behind is not published, without a red run")
+    check(ask(git("rev-parse", "HEAD")) == (0, "newest=yes"), "the newer commit is published")
+    code, out = ask(older, "o/missing")
+    check(code != 0 and out == "", "a head that cannot be read is red, not silently unpublished")
 check(wf["permissions"] == {"contents": "read"} and "permissions" not in build_job
       and deploy_job["permissions"] == {"pages": "write", "id-token": "write"}, "only the deploy job may write, and only Pages")
 
@@ -119,4 +153,4 @@ if FAILS:
     print(f"[FAIL] console build check: {len(FAILS)} check(s) failed")
     sys.exit(1)
 print("[OK] console build check: the site builds with every tracked page; a missing file, a path from the server root, a "
-      "dropped label, a failing build and committed build output all fail; only main publishes")
+      "dropped label, a failing build and committed build output all fail; only the newest commit of main publishes")
