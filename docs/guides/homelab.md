@@ -169,15 +169,21 @@ keep its newest signed records a second time on another drive and refuse a store
 default; it does not stop somebody with root on the host). Mount a second drive, make a directory on it for uid 10001 with
 mode 0700, set `SEAL_COPY_HOST_DIR` to it, and add `-f infra/docker-compose.seal-copy.yml` as the last file to **every** compose
 command. Then follow "Turn it on" in `services/ws10-sealer/INTERFACE.md`: the sealer does not start until
-`--copy set-up --yes` has run once. **Never put that directory into the backup job that saves `seal-log`.** The overlay has not
-run on a live stack yet.
+`--copy set-up --yes` has run once. **Never put that directory into the backup job that saves `seal-log`.** Run on a live
+stack with this override on 2026-12-25, with the copy on a file system of its own but not on a second drive
+([report](../reports/second-copy-live-2026-12-25.md)).
+
+**Stop the sealer before you unplug the drive** (`docker compose stop ws10-sealer`, then `umount`): while it runs, `umount`
+succeeds, but the container goes on using the drive, and `/health` goes on saying `ok`.
 
 If the second drive fails while the sealer runs, sealing goes on, and `/health` on port 8010 says `copy: behind`
 (when it writes the next record; an idle sealer does not notice). Once the drive is mounted again, run
-`docker compose restart ws10-sealer` (expected to be needed, not tested). If the sealer
-is started while the drive is missing, it refuses to start, and Redis fills up (below): mount the drive first. If the directory
-itself is gone with the drive, `docker compose up` fails with `bind source path does not exist`, and other services may not start
-either.
+`docker compose restart ws10-sealer`: a drive that was lost comes back as a new mount, which a running container does not see.
+If the sealer is started while the drive is missing, it refuses to start, and Redis fills up (below): mount the drive first. If
+the directory itself is gone with the drive, `docker compose up` fails with `bind source path does not exist`, and from a
+stopped stack no other service starts either. **After a reboot without the drive** the other services run, the sealer is
+`Exited (127)`, and Docker does not start it when the drive is back: mount it, then `docker compose up -d`. If Redis is full by then,
+see the end of the next section.
 
 ## Redis memory cap
 
@@ -191,10 +197,12 @@ Tested on a throwaway Redis started from this override, filled with 100 KB strea
 was not killed. What the services do on that error is from reading the code, **not run**: ws1's syslog and HTTP paths treat
 any bus write error like an outage (spool the line if a spool is on, else count it dropped / answer HTTP 503 so the shipper
 retries); downstream services leave the message unacked, retry every 30 s at most, and count no redelivery for it. The cap is a
-safety net, not capacity planning: if you hit it, find the stalled consumer (`docker compose ... logs`), do not just raise the
-limit. One such consumer is an evidence sealer that refuses to start (`docker compose ... logs ws10-sealer`,
-`refusing to start:`): every stored event waits for it on the bus, so act on it at once. Caveat found while testing: one large
-Lua script can overshoot `maxmemory` (Redis checks before a script starts); FENGARDE's scripts are small.
+safety net, not capacity planning: if you hit it, find the stalled consumer (`docker compose ... logs`) and put that right
+first; raising the limit alone only buys time (when a full Redis needs it for the catch-up: end of this section). One such
+consumer is an evidence sealer that refuses to start (`docker compose ... logs ws10-sealer`, `refusing to start:`): its small
+leaf messages for every stored event wait on the bus (about 2.4 of them and 0.7 KB for each short event; the events themselves
+are still trimmed), so act on it at once. Caveat found while testing: one large Lua script can overshoot `maxmemory` (Redis
+checks before a script starts); FENGARDE's scripts are small.
 
 **When OpenSearch is down**, events and alerts wait in Redis until it is back, so the cap decides how long that can last. Each
 event waits twice (normalized and scored), about 1.6 KB together for the short events of the test suite, more for long log
@@ -219,14 +227,16 @@ more leaves you more time to unblock the index, and needs more memory. From the 
 back once the index takes writes.
 
 **If Redis is already full when OpenSearch comes back, the indexer cannot go on by itself**: before it may release a message it
-has to write a small sealing record to Redis, which is refused too. Nothing is lost, but Redis needs room. Raise the limit for
-the time of the catch-up, inside the 1 GiB of the container (not run against a real installation):
+has to write a small sealing record to Redis, which is refused too. **The same holds for the evidence sealer when its second
+copy is back:** it starts, but cannot write its receipts. Nothing is lost, but Redis needs room. Raise the limit for
+the time of the catch-up, inside the 1 GiB of the container (run for the sealer on a live stack at the full 768 MB, 2026-12-25:
+stuck without it, caught up in 36 s with it; not run for the indexer):
 
 ```sh
 docker compose <your -f files> exec redis redis-cli CONFIG SET maxmemory 900mb     # with a password: redis-cli -a "$REDIS_PASSWORD"
 ```
 
-A restart of the container brings the 768 MB back.
+Afterwards set it back with `CONFIG SET maxmemory 768mb`; a restart of the container does the same.
 
 ## Retention
 

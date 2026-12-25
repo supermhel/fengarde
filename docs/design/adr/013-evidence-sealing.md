@@ -1655,8 +1655,10 @@ checkpoint would save little and leave acknowledged entries that are in no copy.
 
 **Open files.** As in the store, each tenant's file in the copy stays open, so WS-10 needs two per tenant. The check
 that #363 added (`tail_file.py:46`) has to count them twice, and the overlay sets `nofile` to 32,768: 10,000 tenants
-need 20,064, and the base file allows 16,384. To open the file anew for each record would cost about 2.7 ms more per
-record **[measured on the laptop above: 3 x 300 records]**; not measured on Linux.
+need 20,064, and the base file allows 16,384. (Changed 2026-12-25 after a live run: a host with a lower hard limit did not start the
+container, so the overlay sets nothing any more; 16,384 is enough for 8,160 tenants, and `SEAL_NOFILE` raises it.) To open the
+file anew for each record would cost about 2.7 ms more per record **[measured on the laptop above: 3 x 300 records]**; not
+measured on Linux.
 
 Entries acknowledged while `behind` have no second copy: they can be removed as today, until the tenant is `ok` again.
 Everything of Amendment 3 still holds for them, which is more than a document waiting on the bus has.
@@ -1671,8 +1673,8 @@ log at the change and every hour, and one line when it ends.
 A start that is refused because of the copy exits with 2. After `refusing to start:` its message begins with one of
 these:
 
-- **`copy not available`:** nothing was compared, so this **says nothing about the log**. Nothing was changed. Mount
-  the copy and start again.
+- **`copy not available`:** nothing was compared, so this **says nothing about the log**. Nothing was changed. The
+  message ends with what helps: mount the copy, put the setting back, or repair its owner or what stands in a wrong place.
 - **`the log does not hold what its copy says`:** a verdict. The refused log and its file in the copy are not changed.
 
 **First: is the copy there?** WS-10 reads all of it before it opens a log (8 KB per tenant).
