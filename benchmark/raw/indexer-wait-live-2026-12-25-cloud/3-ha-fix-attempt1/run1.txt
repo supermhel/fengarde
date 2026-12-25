@@ -1,0 +1,23 @@
+=== 3-ha-fix run 1, commit ee1ef94327eb58ecbdaabe74b8c0bd11611ad8e1, 2026-12-25T06:13:24Z
+volumes of the project before the start: 0, containers: 0
+up -d: exit 0 after 35 s
+console answers 36 s after the start
+sent: 12 sshd + 48 DNS from 203.0.113.77, 4 ASA, 2 CEF -> 127.0.0.1:5514
+06:14:04.625 sent marker=3-ha-fix-r1 events=36 addresses=3
+06:14:29.696 snap 3-ha-fix-r1-early
+  provision siem-provision-ha: exited started=2026-12-25T06:13:56.944 finished=2026-12-25T06:13:59.541 exit=0 restarts=0 container=055af139f5bf created=2026-12-25T06:13:25.305
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T06:13:59.671 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=b7fb19823e9b created=2026-12-25T06:13:25.462
+  indexer started after the setup had ended with 0: True
+  data indices: 0, without a deletion policy: []
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'pending': 62}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "3-ha-fix-r1-early", "indexer_after_setup": true, "receipt_types_right": null, "evidence_http": [200], "indices_without_policy": []}
+06:15:35.099 count marker=3-ha-fix-r1 sent=36 stored=0 missing=36 doubled=0 addresses_with_alert=0/3 alerts=0
+06:15:35.177 snap 3-ha-fix-r1-late
+  provision siem-provision-ha: exited started=2026-12-25T06:13:56.944 finished=2026-12-25T06:13:59.541 exit=0 restarts=0 container=055af139f5bf created=2026-12-25T06:13:25.305
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T06:13:59.671 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=b7fb19823e9b created=2026-12-25T06:13:25.462
+  indexer started after the setup had ended with 0: True
+  data indices: 0, without a deletion policy: []
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'unverified': 46, 'superseded': 16}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "3-ha-fix-r1-late", "indexer_after_setup": true, "receipt_types_right": null, "evidence_http": [200], "indices_without_policy": []}

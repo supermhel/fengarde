@@ -1,0 +1,86 @@
+=== point 5, case racy, from 311db01e530e5d9273ec660f594cb8086b07a878 to ee1ef94327eb58ecbdaabe74b8c0bd11611ad8e1, 2026-12-25T06:48:18Z
+main: up -d exit 0
+console answers
+06:48:41.219 sent marker=p5racy-1 events=48 addresses=4
+sent: 12 sshd + 48 DNS from 203.0.113.77, 4 ASA, 2 CEF -> 127.0.0.1:5514
+06:50:14.011 count marker=p5racy-1 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+06:50:14.077 snap p5racy-before
+  provision siem-provision: exited started=2026-12-25T06:48:38.976 finished=2026-12-25T06:48:41.500 exit=0 restarts=0 container=3c20d7cbb8de created=2026-12-25T06:48:21.660
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T06:48:38.848 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=568673958b5b created=2026-12-25T06:48:21.714
+  indexer started after the setup had ended with 0: False
+  seal-receipts-2026.12.25: WRONG {'tenant_id': 'text', 'leaf_kind': 'text', 'doc_type': 'text', 'doc_id': 'text', 'sha256': 'text', 'leaf_index': 'long', 'tree_size': 'long'}
+  data indices: 8, without a deletion policy: ['alerts-2026.12.25', 'entities-2026.12.25', 'reports-2026.12.25']
+    alerts-2026.12.25 docs=22 created=2026-12-25T06:48:39.762Z uuid=7cL7SnqTTtqrRkxLvysusg
+    entities-2026.12.25 docs=29 created=2026-12-25T06:48:39.810Z uuid=z7Hu8LLQT2SphaY6kbdpUA
+    events-common-2026.12.25 docs=128 created=2026-12-25T06:48:39.661Z uuid=gIrbTsyhRT6ONFX01Qmexw
+    incident-graphs-2026.12.25 docs=1 created=2026-12-25T06:48:43.533Z uuid=blOwmTQsTR6ULUHYSEgcWA
+    incidents-2026.12.25 docs=1 created=2026-12-25T06:48:43.456Z uuid=-Huxpx2LQQGOR_SlWTWDPg
+    reports-2026.12.25 docs=0 created=2026-12-25T06:48:39.427Z uuid=5omsoGjXRLGEViSptaYoKg
+    seal-checkpoints-2026.12.25 docs=1 created=2026-12-25T06:49:40.511Z uuid=AY_x8cJ4QAGIM56J3xf0OQ
+    seal-receipts-2026.12.25 docs=285 created=2026-12-25T06:48:40.385Z uuid=0qhf2YZ-TZeYphk32hqaXQ
+  evidence default:ip:203.0.113.77:20812: HTTP 409 blocks={} body={"error": "evidence package failed verification", "detail": "changed after sealing (WS-10 has no record of this version)", "failures": ["block 'event:b495ef5a-5041-439f-adb3-981ce22609a5' (event): its content matches none of the 1 sealed version(s) of this document: changed after sealing (WS-10 has no record of this version)", "block 'event:fa46bad2-4cd5-4115-ad20-9e5789557a42' (event): its conten
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "p5racy-before", "indexer_after_setup": false, "receipt_types_right": false, "evidence_http": [409], "indices_without_policy": ["alerts-2026.12.25", "entities-2026.12.25", "reports-2026.12.25"]}
+
+--- 06:50:14 guide step 1: note the sealer's volume, down
+sealer's volume: infra_seal-log
+ Network infra_default Removed 
+
+--- 06:50:26 guide step 2: copies and backup.py (the guide's commands, <project> = infra)
+infra_ws3-indexer-data
+infra_inventory-data
+infra_ws1-spool
+ws3 copy: exit 0
+inventory copy: exit 0
+spool copy: exit 0
+volume: infra_seal-log
+copied
+ws3 store holds: 
+[FAIL] backup aborted: --audit-log WORK/stage/ws3/audit.jsonl does not exist -- refusing to create an archive that silently omits the configured store (file renamed, never initialized, or it lives in a Docker volume this host-side script cannot see?)
+
+--- 06:50:28 guide step 3: checkout, up -d --build
+ee1ef94327eb58ecbdaabe74b8c0bd11611ad8e1
+exit 0 after 21 s
+ Container siem-provision Exited 
+ Container infra-ws3-indexer-1 Starting 
+ Container infra-ws3-indexer-1 Started 
+infra-ws7-dashboard-1 | running | Up 5 seconds (healthy)
+infra-ws3-indexer-1 | running | Up Less than a second (health: starting)
+infra-ws4-detection-1 | running | Up 12 seconds (healthy)
+infra-ws1-collectors-1 | running | Up 12 seconds (healthy)
+siem-provision | exited | Exited (0) Less than a second ago
+siem-bus | running | Up 18 seconds (healthy)
+siem-store | running | Up 18 seconds (healthy)
+
+--- 06:50:50 guide step 4: verify
+console answers
+ops/ws1 HTTP 200
+ops/ws2 HTTP 200
+ops/ws3 HTTP 200
+ops/ws4 HTTP 200
+ops/ws5 HTTP 200
+ops/ws8 HTTP 200
+CONTAINER                   REPOSITORY                                TAG                 PLATFORM            IMAGE ID            SIZE                CREATED
+infra-ws3-indexer-1         infra-ws3-indexer                         latest              linux/amd64         cc8fd4280ed5        234MB               56 minutes ago
+infra-ws7-dashboard-1       infra-ws7-dashboard                       latest              linux/amd64         ed8710bc96f6        94.9MB              55 minutes ago
+siem-ws3-indexer-init       busybox                                   1.36                linux/amd64         73aaf090f3d8        6.76MB              3 years ago
+06:50:52.319 sent marker=p5racy-4 events=48 addresses=4
+06:52:22.440 count marker=p5racy-1 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+06:52:22.544 count marker=p5racy-4 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+06:52:22.613 snap p5racy-after
+  provision siem-provision: exited started=2026-12-25T06:50:47.647 finished=2026-12-25T06:50:49.412 exit=0 restarts=0 container=cc51f543aae2 created=2026-12-25T06:50:30.856
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T06:50:49.773 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=aa1c30d7f8c8 created=2026-12-25T06:50:30.921
+  indexer started after the setup had ended with 0: True
+  seal-receipts-2026.12.25: WRONG {'tenant_id': 'text', 'leaf_kind': 'text', 'doc_type': 'text', 'doc_id': 'text', 'sha256': 'text', 'leaf_index': 'long', 'tree_size': 'long'}
+  data indices: 8, without a deletion policy: ['alerts-2026.12.25', 'entities-2026.12.25', 'reports-2026.12.25']
+    alerts-2026.12.25 docs=40 created=2026-12-25T06:48:39.762Z uuid=7cL7SnqTTtqrRkxLvysusg
+    entities-2026.12.25 docs=53 created=2026-12-25T06:48:39.810Z uuid=z7Hu8LLQT2SphaY6kbdpUA
+    events-common-2026.12.25 docs=190 created=2026-12-25T06:48:39.661Z uuid=gIrbTsyhRT6ONFX01Qmexw
+    incident-graphs-2026.12.25 docs=1 created=2026-12-25T06:48:43.533Z uuid=blOwmTQsTR6ULUHYSEgcWA
+    incidents-2026.12.25 docs=1 created=2026-12-25T06:48:43.456Z uuid=-Huxpx2LQQGOR_SlWTWDPg
+    reports-2026.12.25 docs=0 created=2026-12-25T06:48:39.427Z uuid=5omsoGjXRLGEViSptaYoKg
+    seal-checkpoints-2026.12.25 docs=2 created=2026-12-25T06:49:40.511Z uuid=AY_x8cJ4QAGIM56J3xf0OQ
+    seal-receipts-2026.12.25 docs=433 created=2026-12-25T06:48:40.385Z uuid=0qhf2YZ-TZeYphk32hqaXQ
+  evidence default:ip:203.0.113.77:20812: HTTP 409 blocks={} body={"error": "evidence package failed verification", "detail": "changed after sealing (WS-10 has no record of this version)", "failures": ["block 'event:b495ef5a-5041-439f-adb3-981ce22609a5' (event): its content matches none of the 1 sealed version(s) of this document: changed after sealing (WS-10 has no record of this version)", "block 'event:fa46bad2-4cd5-4115-ad20-9e5789557a42' (event): its conten
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "p5racy-after", "indexer_after_setup": true, "receipt_types_right": false, "evidence_http": [409], "indices_without_policy": ["alerts-2026.12.25", "entities-2026.12.25", "reports-2026.12.25"]}

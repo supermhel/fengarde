@@ -1,0 +1,104 @@
+=== point 4, case b, commit ee1ef94327eb58ecbdaabe74b8c0bd11611ad8e1, 2026-12-25T06:33:24Z, volumes before: 0
+
+--- 06:33:24 OpenSearch first, alone; then the whole cluster is set read-only: it refuses every write
+ Container siem-store Healthy 
+{"acknowledged":true,"persistent":{"cluster":{"blocks":{"read_only":"true"}}},"transient":{}}
+
+--- 06:33:36 docker compose ... up -d
+exit 1 after 14 s; last lines:
+ Container infra-ws7-dashboard-1 Started 
+ Container siem-provision Error service "provision" didn't complete successfully: exit 1
+ Container infra-ws3-indexer-1 not started: condition "service_completed_successfully" of service "provision" not met 
+service "provision" didn't complete successfully: exit 1
+
+--- 06:33:50 state
+infra-ws7-dashboard-1 | running | Up Less than a second (health: starting)
+infra-ws4-detection-1 | running | Up 6 seconds (healthy)
+infra-ws3-indexer-1 | created | Created
+infra-ws1-collectors-1 | running | Up 6 seconds (healthy)
+siem-bus | running | Up 13 seconds (healthy)
+siem-provision | exited | Exited (1) Less than a second ago
+siem-store | running | Up 25 seconds (healthy)
+
+--- 06:33:50 the guide's command, word for word: docker compose -f infra/docker-compose.yml logs provision
+siem-provision  | Waiting for OpenSearch at http://opensearch:9200 ...
+siem-provision  | Installing ISM retention policies ...
+siem-provision  | provision: FAILED: policy events-common-90d: curl: (22) The requested URL returned error: 403
+siem-provision  | {"error":{"root_cause":[{"type":"cluster_block_exception","reason":"index [.opendistro-ism-config] blocked by: [FORBIDDEN/6/cluster read-only (api)];"}],"type":"cluster_block_exception","reason":"index [.opendistro-ism-config] blocked by: [FORBIDDEN/6/cluster read-only (api)];"},"status":403}
+siem-provision  | provision: ws3-indexer starts only after this job has succeeded. Unless it is already running, no event
+siem-provision  | provision: or alert is stored; they wait on the bus. Fix the cause, then run the same 'up -d' again.
+
+--- 06:33:51 events that arrive now
+06:33:52.197 sent marker=p4b-1 events=48 addresses=4
+
+--- 06:34:12 what the console answers
+  GET /                HTTP 200 <!doctype html><html lang="en"><head>  <meta charset="utf-8">  <meta name="viewport" c
+  GET /api/incidents   HTTP 502 <html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</
+  GET /api/dashboard   HTTP 404 <html><head><title>404 Not Found</title></head><body><center><h1>404 Not Found</h1><
+  GET /api/alerts      HTTP 200 {"hits":{"hits":[]},"_fengarde_proxy":"opensearch_unavailable"}
+  GET /api/rules       HTTP 502 <html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</
+  GET /api/ops/ws3     HTTP 500 <html><head><title>500 Internal Server Error</title></head><body><center><h1>500 Int
+
+--- 06:34:12 bus
+  bus normalized.events: length 64   (no group cg-index on normalized.events)
+  bus alerts: length 44   (no group cg-index on alerts)
+  bus incidents: length 0   (no group cg-index on incidents)
+  bus seal.receipts: length 0   (no group cg-index on seal.receipts)
+06:34:54.126 sent marker=p4b-2 events=48 addresses=4
+
+--- 06:34:59 65 s later
+infra-ws7-dashboard-1 | running | Up About a minute (healthy)
+infra-ws4-detection-1 | running | Up About a minute (healthy)
+infra-ws3-indexer-1 | created | Created
+infra-ws1-collectors-1 | running | Up About a minute (healthy)
+siem-bus | running | Up About a minute (healthy)
+siem-provision | exited | Exited (1) About a minute ago
+siem-store | running | Up About a minute (healthy)
+
+--- 06:34:59 fix the cause
+{"acknowledged":true,"persistent":{},"transient":{}}
+
+--- 06:34:59 the same up -d again
+exit 0 after 3 s; last lines:
+ Container siem-provision Exited 
+ Container infra-ws3-indexer-1 Starting 
+ Container infra-ws3-indexer-1 Started 
+console answers
+06:35:04.055 sent marker=p4b-3 events=48 addresses=4
+sent: 12 sshd + 48 DNS from 203.0.113.77, 4 ASA, 2 CEF -> 127.0.0.1:5514
+
+--- 06:36:36 after
+infra-ws7-dashboard-1 | running | Up 2 minutes (healthy)
+infra-ws4-detection-1 | running | Up 2 minutes (healthy)
+infra-ws3-indexer-1 | running | Up About a minute (healthy)
+infra-ws1-collectors-1 | running | Up 2 minutes (healthy)
+siem-bus | running | Up 2 minutes (healthy)
+siem-provision | exited | Exited (0) About a minute ago
+siem-store | running | Up 3 minutes (healthy)
+06:36:36.971 count marker=p4b-1 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+06:36:37.068 count marker=p4b-2 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+06:36:37.172 count marker=p4b-3 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+  bus normalized.events: length 236 name cg-index consumers 1 pending 0 last-delivered-id 1798180506640-0 entries-read 236 lag 0
+  bus alerts: length 145 name cg-index consumers 1 pending 0 last-delivered-id 1798180506483-0 entries-read 145 lag 0
+  bus incidents: length 9 name cg-index consumers 1 pending 0 last-delivered-id 1798180506486-0 entries-read 9 lag 0
+  bus seal.receipts: length 160 name cg-index consumers 1 pending 0 last-delivered-id 1798180506654-0 entries-read 160 lag 0
+06:36:37.975 snap p4b-after
+  provision siem-provision: exited started=2026-12-25T06:35:00.644 finished=2026-12-25T06:35:02.031 exit=0 restarts=0 container=ef931b918d4d created=2026-12-25T06:33:36.836
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T06:35:02.300 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=18c41fa04e80 created=2026-12-25T06:33:36.952
+  indexer started after the setup had ended with 0: True
+  seal-receipts-2026.12.25: right {'tenant_id': 'keyword', 'leaf_kind': 'keyword', 'doc_type': 'keyword', 'doc_id': 'keyword', 'sha256': 'keyword', 'leaf_index': 'long', 'tree_size': 'long'}
+  data indices: 8, without a deletion policy: []
+    alerts-2026.12.25 docs=58 created=2026-12-25T06:35:03.248Z uuid=GqjZoQtxROmZGP2iwKO0uQ
+    entities-2026.12.25 docs=77 created=2026-12-25T06:35:03.132Z uuid=b8_wBl-CQ9CbvYnYJNNxXg
+    events-common-2026.12.25 docs=236 created=2026-12-25T06:35:03.048Z uuid=KagRY1NxQKuW5WaMsha4MQ
+    incident-graphs-2026.12.25 docs=1 created=2026-12-25T06:35:06.383Z uuid=OvKloWU1RFuJxBJmOTx7vw
+    incidents-2026.12.25 docs=1 created=2026-12-25T06:35:06.306Z uuid=uu5rKa7PQM2Gou9GalMjRg
+    reports-2026.12.25 docs=0 created=2026-12-25T06:35:02.851Z uuid=cP0AGoszR_aCT7BoJa2K9A
+    seal-checkpoints-2026.12.25 docs=1 created=2026-12-25T06:36:04.386Z uuid=kXtoeEIDSgemav46omO5UQ
+    seal-receipts-2026.12.25 docs=539 created=2026-12-25T06:35:03.429Z uuid=mIMWCsdDRv2cO39tgvhLXA
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'unverified': 66, 'superseded': 5}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "p4b-after", "indexer_after_setup": true, "receipt_types_right": true, "evidence_http": [200], "indices_without_policy": []}
+siem-provision  |  - template seal-checkpoints ok
+siem-provision  |  - template seal-receipts ok
+siem-provision  | Provisioning complete.
