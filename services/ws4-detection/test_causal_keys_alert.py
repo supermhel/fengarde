@@ -56,6 +56,13 @@ def alert_for(ev):
     return ws4.make_alert(ev, matched[0], ev["siem"].get("score", 0))
 
 
+def test_triage_is_always_new():
+    """The event's own `triage` field, whoever put it there, never reaches the alert."""
+    for theirs in ({"status": "closed", "note": "x", "updated_at": 9_999_999_999_999}, {"status": "new", "by": "x"}, "closed"):
+        got = alert_for(op({"triage": theirs}))["triage"]
+        check(got == {"status": "new"}, f"an event with triage {theirs!r}: the alert starts as new, got {got!r}")
+
+
 def keyed():
     return op(
         {"actor": {"process": {"uid": GUID_A, "parent_process": {"uid": GUID_P}},
@@ -243,6 +250,7 @@ def run():
     json.dumps(alert_for(keyed()))
 
 
+test_triage_is_always_new()
 run()
 if FAILS:
     print("[FAIL] causal keys alert tests:")

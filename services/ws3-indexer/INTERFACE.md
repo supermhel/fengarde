@@ -166,11 +166,27 @@ OpenSearch refuses new ones for everybody.
   - **Lists still show both copies** (`GET /alerts`, the console feed, dashboards), the second as `new`. Changing
     its status in the console does not help: that changes the triaged copy. The second one can hold the newer
     version of the alert until the next version arrives.
-  - What to do: after the warning "answers without some shards", bring the shard back (`GET _cat/shards`), then list
-    the ids stored twice: `POST alerts-*/_search` with
-    `{"size":0,"aggs":{"twice":{"terms":{"field":"alert_id","min_doc_count":2,"size":1000}}}}`. For each, compare the
-    copies and, if you do not need the one without `triage.updated_at`, delete that document by its index and id.
-    WS-3 deletes nothing itself. If the shard is lost for good, the triage on it is lost too, unless a snapshot has it.
+  - What to do, after the warning "answers without some shards":
+    1. Bring the shard back (`GET _cat/shards`) and wait 5 minutes, until WS-3 no longer remembers the second copy.
+    2. List the alerts stored twice: `docker compose exec ws3-indexer python alerts_twice.py`. It reads every alert id
+       and names each copy: `WS-3 uses` is the one that look-ups by id, triage and later versions go to, `extra` the
+       other. Exit code 3: some were found, 0: none, 2: no answer (a shard is still missing, for example).
+    3. Compare the copies (`GET <index>/_doc/<id>`).
+       - **One was triaged:** WS-3 uses that one. The extra one can be deleted if it is not the newer version. If it is
+         (later `time`, more `event_ids`), save it first: its content is not in the triaged copy.
+       - **Both were triaged:** the one triaged last is used. Copy the other's note over by hand before you delete it.
+       - **None was triaged:** WS-3 uses the one in the index of the newest day. No analyst's work is at stake, so delete the extra
+         one, or save it first if it is the newer version. Or triage the alert in the console: that marks the
+         copy WS-3 uses, and the extra one stays in the lists as `new`.
+    4. Delete the extra copy by its index and id (`DELETE <index>/_doc/<id>`). WS-3 deletes nothing itself.
+
+    If the shard is lost for good, the triage on it is lost too, unless a snapshot has it.
+  - **The limit of that list:** a copy written in the last second or while it runs can be missing, so run it again if
+    in doubt. An index whose `alert_id` is not a keyword (made before the index templates) ends it with exit code 2.
+    500,000 alerts took 14 s on a cloud machine with 4 CPUs and one OpenSearch node.
+    Do not use a `terms` aggregation with `min_doc_count: 2` instead: from about 1,500 alerts in a daily index on it
+    misses some without an error (each shard sends only its first 1,510 ids). Measured on OpenSearch 2.13 with 20 alerts
+    stored twice among 40,020: that query found 2, the command 20.
 
 Tests: `test_index_window.py` (memory store and the OpenSearch request), `test_store_outage.py` (a missing shard through
 the real worker); `storage/test_opensearch_live.py` has a check for the lookup on a real cluster. Run once on a real

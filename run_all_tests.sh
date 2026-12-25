@@ -118,6 +118,8 @@ $PY tools/test_ism_coverage.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws3-indexer/test_canonical_bucketing.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws3-indexer/test_canonical_locate.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws3-indexer/test_index_window.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws3 the list of alerts stored twice (all pages, incomplete answers) =="; LAST_HEADER="== ws3 alerts stored twice =="
+$PY services/ws3-indexer/test_alerts_twice.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== WP-3.1 TLS profile: plaintext publishes removed, caddy 443/local-CA only =="; LAST_HEADER="== WP-3.1 TLS profile =="
 $PY tools/test_tls_profile.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

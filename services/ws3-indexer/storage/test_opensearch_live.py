@@ -394,8 +394,7 @@ def _test_late_event_sent_again(store: OpenSearchStore):
 
 def _test_triaged_copy_counts_first(store: OpenSearchStore):
     """Two copies of one alert, as after a missing shard: the older one closed by an analyst, the newer
-    one untouched. Look-ups by id and the next version go to the closed one; and the query that
-    INTERFACE.md gives the operator lists the id."""
+    one untouched. Look-ups by id and the next version go to the closed one."""
     import canonical
     import main as ws3
     from router import route
@@ -419,14 +418,52 @@ def _test_triaged_copy_counts_first(store: OpenSearchStore):
               f"by id: the closed copy in {old}, got {by_id}")
         check([a["triage"] for a in store.find_alerts([aid])] == [closed], "find_alerts: the closed copy")
         check(store.locate_dated(f"alerts-{tenant}", [aid]) == {aid: old}, "placement: the closed copy")
-        twice = store._request("POST", "/alerts-*/_search", {"size": 0, "aggs": {"twice": {
-            "terms": {"field": "alert_id", "min_doc_count": 2, "size": 1000}}}})["aggregations"]["twice"]["buckets"]
-        check(aid in [b["key"] for b in twice], f"the operator's query lists the id: {twice}")
         canonical._LOCATORS.clear()
         results = ws3.BatchIndexHandler(store).handle_batch([alert(now, "v3", {"status": "new"})])
         got = store.get_versioned(old, aid)
         check(results == [None] and got is not None and got[0]["rule_title"] == "v3" and got[0]["triage"] == closed,
               f"the next version updates the closed copy and keeps its triage: {results} {got}")
+    finally:
+        for name in (old, new):
+            try:
+                store._request("DELETE", f"/{name}")
+            except urllib.error.HTTPError:
+                pass
+
+
+def _test_alerts_twice_finds_all(store: OpenSearchStore):
+    """The operator's list of alerts stored twice is complete with many alerts in a daily index, where
+    a `terms` aggregation with `min_doc_count: 2` misses some without an error."""
+    import alerts_twice
+
+    base = f"alerts-livetest{uuid.uuid4().hex[:8]}"
+    old, new = f"{base}-2026.01.01", f"{base}-2026.01.02"
+    many, copies = 20_000, 20
+    # the copies are spread over all ids in sort order, so a cut-off at either end does not find them all
+    twice = [f"{i * (many // copies) + 500:06d}-{base}" for i in range(copies)]
+
+    def write(index: str, ids: list[str], triage: dict) -> None:
+        for at in range(0, len(ids), 5000):
+            got = store.bulk_index([(index, i, {"alert_id": i, "time": 1_767_225_600_000, "triage": triage})
+                                    for i in ids[at:at + 5000]])
+            check(not got["errors"], f"writing the alerts: {got['errors'][:2]}")
+    try:
+        write(old, [f"{i:06d}-{base}" for i in range(many)], {"status": "new"})
+        closed = {"status": "closed", "note": "", "updated_at": 5}
+        write(new, [*(f"{i:06d}-{base}x" for i in range(many)), *twice[1:]], {"status": "new"})
+        write(new, twice[:1], closed)
+        store._request("POST", f"/{base}-*/_refresh")
+        naive = store._request("POST", f"/{base}-*/_search", {"size": 0, "aggs": {"twice": {
+            "terms": {"field": "alert_id", "min_doc_count": 2, "size": 1000}}}})["aggregations"]["twice"]["buckets"]
+        check(len(naive) < copies, f"the set is large enough for the plain query to miss some, it found {len(naive)}")
+        began = time.monotonic()
+        found = {a["alert_id"]: a for a in alerts_twice.stored_twice(store) if a["indices"] == base}
+        print(f"  alerts stored twice: {len(found)} of {copies} found among {2 * many + copies} alerts in "
+              f"{time.monotonic() - began:.1f} s; the plain query: {len(naive)}")
+        check(sorted(found) == twice, f"every alert stored twice is listed, and nothing else: {sorted(found)}")
+        check(all([c["index"] for c in a["copies"]] == [old, new] for a in found.values()), "both copies are named")
+        check({a["used"] for a in found.values()} == {new} and found[twice[0]]["copies"][1]["status"] == "closed",
+              "the copy that WS-3 uses is named")
     finally:
         for name in (old, new):
             try:
@@ -517,6 +554,7 @@ def main() -> None:
     _test_index_is_idempotent_upsert(store, index)
     _test_index_if_absent_create_only(store, index)
     _test_cas_conflict_on_stale_version(store)
+    store._request("DELETE", "/alerts-livetest")    # older than the templates: `alert_id` would be no keyword there
     _test_permanent_error_not_retried(store)
     _test_migrate_live(store)
     _test_ism_policies_install_and_attach(store)
@@ -525,6 +563,7 @@ def main() -> None:
     _test_one_record_across_buckets(store)
     _test_late_event_sent_again(store)
     _test_triaged_copy_counts_first(store)
+    _test_alerts_twice_finds_all(store)
     _test_bulk_index_round_trips(store)
 
     if FAILS:

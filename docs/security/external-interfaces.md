@@ -83,6 +83,7 @@ These run with the rights of the person who starts them; none asks for a login o
 | `services/ws6-inventory/manage_keys.py` | create, list and revoke inventory keys | the WS-6 key database |
 | `services/ws3-indexer/seal_catchup.py`, `services/ws10-sealer/keygen.py`, `accept_unsigned.py` | sealing maintenance ([WS-10 INTERFACE.md](../../services/ws10-sealer/INTERFACE.md)) | Redis and OpenSearch; the sealer's volumes |
 | `services/ws3-indexer/seal_lost.py` | list the sealed entries that the sealer's log no longer holds ([WS-3 INTERFACE.md](../../services/ws3-indexer/INTERFACE.md)) | reads OpenSearch and the sealer's log; writes to neither |
+| `services/ws3-indexer/alerts_twice.py` | list the alerts stored more than once ([WS-3 INTERFACE.md](../../services/ws3-indexer/INTERFACE.md)) | reads OpenSearch; writes nothing |
 | `make` targets | shortcuts for the above and for Docker Compose (`make help`) | Docker |
 
 The other scripts in `tools/` and `eval/` are for development and measurement.

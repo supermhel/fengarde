@@ -763,9 +763,10 @@ def make_alert(event, rule, score, lineage=None):
         # OpenSearch (MemoryStore.List_alerts defaults a missing triage to
         # "new", which is why the offline suite stayed green). Stamp the
         # initial triage here so the prod read path and MemoryStore agree.
-        # Only set it when absent from a redelivered envelope so an
-        # analyst's saved triage on a pre-existing alert is never reset.
-        "triage": event.get("triage") or {"status": "new"},
+        # Never taken from the event: an event has no triage, and a value a sender put
+        # there could make a new alert look closed. WS-3 keeps the triage an analyst saved
+        # when the same alert comes again (`_index_alert_preserving_triage`).
+        "triage": {"status": "new"},
     }
     # ADR-012 WP 5: hashed causal evidence keys of the TRIGGER event only (<= 6).
     # Omitted when the event has none, so a keyless alert is byte-identical to

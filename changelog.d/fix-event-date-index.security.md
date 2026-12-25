@@ -26,6 +26,10 @@
   for bank events: `events-bank-*` indices become read-only after 30 days and refuse them. Existing indices are not changed.
 - WS-3 no longer drops an event because its `time` is a number no calendar can name: it goes to the index of the day it
   arrived. A `time` that is not a number (text, NaN, infinity) is still dropped. OpenSearch can still reject a number outside its own date range.
+- WS-3: new read-only command `services/ws3-indexer/alerts_twice.py` lists every alert that is stored more than once and
+  which copy WS-3 uses. It reads all alert ids page by page, so none is missed when there are many.
+- WS-4: a new alert always starts with triage `new`. Before, a `triage` field in the event that fired the rule was copied
+  into the alert.
 - Proven by `services/ws3-indexer/test_index_window.py` (in-memory store and the OpenSearch request),
   `services/ws3-indexer/test_store_outage.py` (the wait uses up no redelivery) and two runs on a real OpenSearch 2.13
   with one node, a missing shard included: `docs/reports/index-window-2026-12-25-cloud.md`.
