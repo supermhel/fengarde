@@ -16,6 +16,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent.parent), str(HERE.parent)]
 
 import main as ws2  # noqa: E402
+from shared.bus import Bus  # noqa: E402
 from parsers import resolve  # noqa: E402
 from parsers.origin import tag_places  # noqa: E402
 
@@ -191,6 +192,24 @@ class TestOwnPlace(unittest.TestCase):
                      "2026/12/24 10h web01 ", "web01 "):
             self.assertEqual(logon(read(head + SSHD, "linux_ssh")), ("linux_ssh", 4, "root", REAL, 51000), head)
         self.assertEqual(resolve({"source_type": "cisco_asa", "raw": f"{AT} web01 {SSHD}"}).SOURCE_TYPE, "cisco_asa")
+
+    def test_header_forms_that_need_a_declared_port(self):
+        # docs/guides/shipping/network-gear.md: no logon on the main ports, but never lost without a trace
+        for head, kept in (("<38>Dec 25 2026 05: web01 ", False), ("<38>Dec 25 05:37 web01 ", False),
+                           ("<38>Dec 25 2026 05:37:56 web01: ", False), ("<38>Dec 25 05:37:56 web01: ", True),
+                           ("<38>web01: ", False)):
+            payload = {"source_type": "generic_syslog", "raw": head + SSHD, "meta": {"received_at": 1798099541}}
+            bus, stats = Bus(), {"normalized": 0, "dropped": 0}
+            ws2.make_handler(bus, stats=stats)(dict(payload))
+            self.assertEqual(stats, {"normalized": int(kept), "dropped": int(not kept)}, head)
+            if kept:
+                self.assertEqual(kind(read(head + SSHD)), "generic_syslog", head)
+            else:
+                dead = bus.drain("raw.events.deadletter")[-1].payload
+                self.assertEqual({k: dead[k] for k in payload}, payload, head)  # a requeue reads the same line again
+            self.assertEqual(logon(read(head + SSHD, "linux_ssh")), ("linux_ssh", 4, "root", REAL, 51000), head)
+        for head in ("<38>Dec 25 2026 05:37:56 web01 ", "<38>Dec  5 05:37:56 web01 "):
+            self.assertEqual(logon(read(head + SSHD)), ("linux_ssh", 4, "root", REAL, 51000), head)
 
     def test_writer(self):
         for raw, writer in ((f"{AT} web01 nginx[7]: x", "nginx"), (f"<13>1 {ISO} web01 app 1 - - x", "app"),

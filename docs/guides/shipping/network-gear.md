@@ -102,9 +102,16 @@ SYSLOG_EXTRA_LISTENERS=5516/udp=cisco_asa,5517/tcp=linux_ssh
 - **Header forms that are not read on the main ports.** Declare the port for these: a date with slashes or dots
   (`2026/12/24`), a full month name in English (`December`) or one in a language other than English, German, French,
   Spanish, Italian, Portuguese, Dutch, Polish, Swedish and Danish, kernel uptime (`[   12.3]`), a file path in front of
-  the line, a host named like a log level (`info`, `error`) and, in a line without a timestamp, a host name that is one
-  plain word (`gateway`; `gw1`, `gw-1` and `gw.example.net` are read). Behind a relay's or forwarder's own header, only
-  English and German month names are read, without a German weekday and without the year in front.
+  the line, a time without minutes or seconds, a colon behind the host name (`gw1: sshd[7]: ...`, which looks like a
+  program's tag; only `%ASA-` lines are read in that form), a host named like a log level (`info`, `error`) and, in a
+  line without a timestamp, a host name that is one plain word (`gateway`; `gw1`, `gw-1` and `gw.example.net` are
+  read). Behind a relay's or forwarder's own header, only English and German month names are read, without a German
+  weekday and without the year in front.
+- **What happens to a line whose header is not read.** A logon in it does not count for logon alerts. The line is stored as a
+  general syslog event, or, when the general parser cannot read it either, it goes to the dead letters
+  (`raw.events.deadletter`, counted as `dropped` in the metrics of ws2). A requeue (`tools/dlq_peek.py --requeue`)
+  reads the line under the type it arrived with: it helps after an update that reads the form, not after declaring a
+  port, which counts for new lines only.
 - **Lines that name no program.** A message without a program tag cannot be told from a header: in `user1 sshd[7]: ...`
   the first word is read as the host, and after a timestamp any first word is. If an application sends such lines and
   its text can hold what others typed, give it a port of its own, or let its sender add a tag.
