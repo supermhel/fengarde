@@ -278,6 +278,41 @@ def _test_ism_record_buckets_attach(store: OpenSearchStore):
                 pass
 
 
+def _test_incident_that_moves_keeps_its_document(store: OpenSearchStore):
+    """Roadmap E34: a late alert moves an incident's first_seen to an earlier day. The batch path finds the stored
+    document (one terms search) and updates it there; the look-up by id returns that one."""
+    import canonical
+    import main as ws3
+    from router import route
+
+    tenant = f"livetest{uuid.uuid4().hex[:8]}"
+    now = int(time.time() * 1000)
+    iid = f"{tenant}:actor:mallory:1"
+
+    def incident(first: int, marker: str) -> dict:
+        return {"incident_id": iid, "tenant_id": tenant, "entity_type": "actor", "entity_value": "mallory",
+                "first_seen": first, "last_seen": now, "member_alert_ids": ["a"], "severity": 1, "marker": marker}
+
+    first, late = incident(now - 2 * 86_400_000, "first"), incident(now - 3 * 86_400_000, "late")
+    names = {str(route(d)[0]) for d in (first, late)}
+    try:
+        for doc in (first, late):
+            canonical._LOCATORS.clear()  # as after a restart: only the cluster knows where the record is
+            check(ws3.BatchIndexHandler(store).handle_batch([doc]) == [None], "batch write of an incident")
+            store._request("POST", f"/incidents-{tenant}-*/_refresh")
+        hits = store._request("POST", f"/incidents-{tenant}-*/_search", {"query": {"term": {"_id": iid}}})["hits"]["hits"]
+        check(len(names) == 2 and [(h["_index"], h["_source"]["marker"]) for h in hits] == [(route(first)[0], "late")],
+              f"one incident must be one document, updated in its first index: {hits}")
+        found = store.find_incident(iid)
+        check(found is not None and found[1]["marker"] == "late", f"the look-up by id returns {found}")
+    finally:
+        for name in names:
+            try:
+                store._request("DELETE", f"/{name}")
+            except urllib.error.HTTPError:
+                pass
+
+
 def _test_one_record_across_buckets(store: OpenSearchStore):
     """S7b: the id lookup across day buckets on a real cluster: a later version
     lands where the record is, and a record near retention moves to today."""
@@ -443,6 +478,7 @@ def main() -> None:
     _test_migrate_live(store)
     _test_ism_policies_install_and_attach(store)
     _test_ism_incidents_policy_attach(store)
+    _test_incident_that_moves_keeps_its_document(store)
     _test_ism_record_buckets_attach(store)
     _test_one_record_across_buckets(store)
     _test_bulk_index_round_trips(store)

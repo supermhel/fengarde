@@ -308,6 +308,27 @@ What to expect:
   Treat incidents that were open during the rollback as not recorded. The old ws3 leaves the new index and the topic
   alone.
 
+### One document per incident (first release after 2026-12-25)
+
+When an alert arrived a day late, ws3 stored its incident a second time, in the index of that earlier day, and evidence
+packages, graphs and reports went on reading the older document. ws3 now updates an incident where it is.
+
+- Nothing is converted, and incidents stored twice before the upgrade stay twice: the console lists them twice, until
+  the 365-day policy deletes them. An incident that is still open gets its newest state in the later index with its next
+  alert, and that is the one that is read.
+- To find them (hardened profile: with user, password and `https`):
+
+  ```bash
+  curl -s 'http://localhost:9200/incidents-*/_search' -H 'Content-Type: application/json' -d '{"size": 0, "aggs": {"twice": {"terms": {"field": "incident_id", "min_doc_count": 2, "size": 1000}}}}'
+  ```
+
+- For an incident that gets no more alerts, look at both documents. The one with the earlier `first_seen` is the newer
+  one; if both have the same `first_seen`, it is the one in the later index. Reads take the one in the later index. If
+  that is the older one and the incident matters, delete it:
+  `DELETE /<index>/_doc/<incident_id>`, with every `:` of the id written as `%3A` and every `/` as `%2F`. Take a
+  snapshot first.
+- **Rollback:** the old ws3 stores such incidents twice again. Nothing else changes.
+
 ## Documented rollback
 
 Two independent layers; use the one that matches why you are backing out.

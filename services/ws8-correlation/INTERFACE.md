@@ -388,8 +388,7 @@ unchanged by this view.
   - Limits: the graph and the severity cover only the live members. A track whose whole state was lost (Redis
     data lost, or a restart with `BUS_BACKEND=memory`) and that starts again in the same time bucket gets the same id
     and can read `members_recorded: true`. An alert or a record in the dead letters is missing without a sign on the
-    incident. Several ws3 replicas can store two messages of one incident in the wrong order. When a late alert moves
-    `first_seen` to an earlier day, ws3 stores the incident in that day's index as well and the older document stays.
+    incident. Several ws3 replicas can store two messages of one incident in the wrong order.
   - **An incident id can come twice.** After a horizon without an alert the track is gone; alerts with event times in
     the same bucket then begin a new track with the same id, and its incident replaces the older document in WS-3. Older
     than the records; `members_recorded` is false in that case. Open, see the proposal.

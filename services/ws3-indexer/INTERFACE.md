@@ -63,11 +63,11 @@ Same list, variables and order as ws10-sealer: `FENGARDE_TENANTS` (comma-separat
   multi-tenancy) gets its own index per family: `events-{family}-{tenant}-
   YYYY.MM.DD`, `alerts-{tenant}-YYYY.MM.DD` (`router.py`, `tenant_id` validated
   and rejected — never normalized — before it reaches an index name).
-- The other families (`router.py` `route()`): `incidents-YYYY.MM.DD` /
-  `incidents-{tenant}-YYYY.MM.DD` (WS-8 incidents, dated by `first_seen`),
-  and two one-document-per-id stores, `entities[-{tenant}]-YYYY.MM.DD`
-  (WS-9 `entity.updates`) and `incident-graphs[-{tenant}]-YYYY.MM.DD`
-  (WS-8 `incident.graph`), bucketed by first-seen when an id is new; an existing
+- The other families (`router.py` `route()`) are one-document-per-id stores:
+  `incidents[-{tenant}]-YYYY.MM.DD` (WS-8 incidents, dated by `first_seen`),
+  `entities[-{tenant}]-YYYY.MM.DD` (WS-9 `entity.updates`) and
+  `incident-graphs[-{tenant}]-YYYY.MM.DD` (WS-8 `incident.graph`),
+  bucketed by first-seen when an id is new; an existing
   record is updated where it lives, including the flat pre-S7b indices, and is
   moved to today's bucket when its own nears retention; a new id whose
   first-seen bucket is already that old (a backfill) starts in today's bucket (`canonical.py`,
