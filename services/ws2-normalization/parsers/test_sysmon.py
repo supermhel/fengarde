@@ -84,6 +84,12 @@ class TestSysmonParser(unittest.TestCase):
         self.assertEqual(event["dst_endpoint"]["hostname"], "evil.example")
         self.assertEqual(validate(event), [])
 
+    def test_network_dash_hostname_is_no_host(self):
+        # Sysmon writes "-" when a reverse lookup gave nothing (a real EventID 3 from a runner, 2026-12-25).
+        event = PARSER.parse(_raw(dict(REC_NETWORK, SourceHostname="-", DestinationHostname="-", Computer="wks-jdoe")))
+        self.assertEqual(event["src_endpoint"]["hostname"], "wks-jdoe")
+        self.assertNotIn("hostname", event["dst_endpoint"])
+
     def test_process_terminate_maps_to_kernel_process_distinct_activity(self):
         """Added 2026-09-10: EventID 5 is a clean sibling of EventID 1 under
         the SAME class (1002) -- must get its OWN activity_id, not collide
