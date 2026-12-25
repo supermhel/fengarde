@@ -14,6 +14,8 @@ row's claim says, so the public text and the register have to change in the same
                       is still used in the source of that view
   intro-limits        every throughput section of benchmark/loadtest.md is classified as laptop, CI runner or
                       shared cloud machine, none as server hardware
+  why-honest          PASS exactly when no row runs outside gate and CI
+  notdone-kafka       the bus module has a memory bus and Redis Streams, no Kafka backend
 
 Zero infra; pyyaml only (already the gate's one dependency).
 """
@@ -165,7 +167,7 @@ def static_demo_bundle_labels_recorded_data():
 
 @case
 def upgrade_table_says_what_the_compose_persists():
-    """upgrade-persistence: per store, is its setting set, passed but empty, or not passed by the base compose?"""
+    """upgrade-persistence: per store, is its setting set, passed but empty, or not passed by image and base compose?"""
     doc = yaml.load((ROOT / "infra" / "docker-compose.yml").read_text(encoding="utf-8"), Loader=_ComposeLoader)  # noqa: S506
     stores = {  # first words of the table row: (service, the settings its store needs, the mount the file goes into)
         "WS-3 audit log": ("ws3-indexer", ["FENGARDE_AUDIT_LOG"], "ws3-indexer-data:/app/ws3-indexer/data"),
@@ -185,6 +187,8 @@ def upgrade_table_says_what_the_compose_persists():
         service, variables, mount = stores[name]
         env = dict(str(e).partition("=")[::2] for e in doc["services"][service]["environment"])
         # what an operator gets who sets nothing: ${VAR:-x} is x
+        image = (ROOT / "services" / service / "Dockerfile").read_text(encoding="utf-8")
+        env = dict(re.findall(r"^ENV (\w+)=(\S+)$", image, re.M)) | env
         shipped = {v: re.sub(r"\$\{\w+:-([^}]*)\}", r"\1", env[v]) for v in variables if v in env}
         state = "not passed" if not shipped else "set" if any(shipped.values()) else "off"
         assert default.startswith(f"**{state}**"), f"upgrade.md, {store}: the compose says {state!r} ({shipped}): {default!r}"
@@ -299,6 +303,27 @@ def sealer_verify_times_are_the_committed_ones():
             assert abs(shown_per - cpu_s * 1e6 / leaves) <= 0.51, f"{row[:3]}: per million {row[5]}, measured {cpu_s * 1e6 / leaves}"
     cold = runs["100000 --cold"]
     assert f"With the files read from disk: {span([v for v, _ in cold])}" in " ".join(guide.split()), span([v for v, _ in cold])
+
+
+@case
+def honest_status_waits_for_the_last_row_outside_ci():
+    # Row why-honest: PASS exactly when every row's evidence runs in the gate or a CI job.
+    rows = yaml.safe_load((ROOT / "docs/claims.yml").read_text(encoding="utf-8"))["claims"]
+    outside = [r["id"] for r in rows if r["runs_in"] not in ("gate", "live-ci")]
+    status = next(r["status"] for r in rows if r["id"] == "why-honest")
+    assert (status == "PASS") == (not outside), f"why-honest is {status}, rows outside gate and CI: {outside}"
+
+
+@case
+def kafka_is_no_bus_backend():
+    # Row notdone-kafka. A name Bus() does not know must not become a bus of its own kind either.
+    sys.path.insert(0, str(ROOT / "services"))
+    from shared import bus  # noqa: PLC0415
+    kinds = {n for n, c in vars(bus).items() if isinstance(c, type) and hasattr(c, "produce") and hasattr(c, "consume")}
+    assert kinds == {"_MemoryBus", "_RedisBus", "_RedisSentinelBus"}, kinds
+    code = [ln.split("#")[0] for ln in (ROOT / "services/shared/bus.py").read_text(encoding="utf-8").splitlines()]
+    names = set(re.findall(r'backend (?:==|in) \(?"([a-z-]+)"', "\n".join(code)))
+    assert names == {"redis", "redis-sentinel"}, names
 
 
 def main() -> int:

@@ -8,7 +8,7 @@ fastest, highest-value contribution is **adding a parser**.
 ## The zero-infra inner loop
 
 **You do NOT need Docker or OpenSearch to add a parser.** The entire inner loop is
-one command that runs in seconds on plain Python:
+one command that runs in seconds on Python with PyYAML (`pip install pyyaml`):
 
 ```sh
 cd services/ws2-normalization && python test_contract.py
@@ -19,13 +19,14 @@ OCSF schema (Contract A), and runs the full bus loop on the in-memory bus — no
 no OpenSearch, no containers. Write your parser, run that command, see it pass. That's
 the whole loop.
 
-The repo-wide gate is just as light:
+The repo-wide gate needs no Docker either, but it takes longer (the full run is about half an hour) and needs Node.js and
+the Python packages in `.github/ci-requirements/yaml-hypothesis-redis.txt`:
 
 ```sh
 make test          # or: ./run_all_tests.sh
 ```
 
-It runs the contract validator plus every workstream's `test_contract.py` on the
+It runs the contract validator, every workstream's tests and the evaluation harness on the
 memory bus / in-memory stores / stub LLM. No infrastructure required.
 
 Want to watch the whole pipeline produce a real alert end-to-end (still no Docker)?
@@ -53,8 +54,8 @@ touches an existing parser. Good candidates still open:
 - NetFlow *(binary format — bigger lift)*
 - Proxy / web-gateway logs *(DNS query log already ships — this is the HTTP-proxy sibling)*
 - Custom JSON
-- S7/PROFINET *(deferred on an access gap, not a doc gap — the vocabulary needed sits behind a
-  Siemens support login; see `docs/archive/superpowers/specs/2026-07-21-s7-profinet-decision-gate.md`)*
+- S7/PROFINET *(deferred: S7-1200/1500 messages are defined in each PLC program, so there is no fixed
+  vocabulary to parse; see the [capability table](docs/guides/capabilities.md#not-done))*
 
 **Step-by-step walkthrough:** [docs/guides/adding-a-parser.md](docs/guides/adding-a-parser.md).
 
@@ -172,9 +173,10 @@ Artifacts move between jobs with `actions/upload-artifact` / `download-artifact`
 `eval/twin/fingerprint.py`, so a stale one fails loudly. The eval jobs run when the diff (both sides of a
 rename) touches anything `eval/twin/fingerprint.py` hashes (`contracts/` data, `services/**/*.py`, `eval/`
 sources, `tools/validate_contract.py`, `tools/validate_rules.py`, `tools/check_rule_producers.py`, ...), the whole
-`eval/` tree, `README.md` / `SSOT.md` (linted by the scorecard), `tools/generate_scorecard.py`,
-`run_all_tests.sh`, the CI workflow, or the filter itself. The list is DERIVED from the fingerprint in
-`tools/ci_eval_filter.py`, and its test fails if they diverge. A PR that touches none of those (docs, console
+`eval/` tree, `README.md` / `SSOT.md` / `docs/guides/capabilities.md` (linted by the scorecard),
+`contracts/detection-coverage.md`, `tools/generate_scorecard.py`, `run_all_tests.sh`, the CI workflow and its
+`.github/ci-requirements/`, or the filter itself. The list is DERIVED from the fingerprint in
+`tools/ci_eval_filter.py`, and its test fails if they diverge. A PR that touches none of those (other docs, console
 sources, tests outside `eval/`) skips them and `contract-tests` still goes green; `main` runs the
 full gate regardless. Run one tier locally with `GATE_TIER=eval-layers bash run_all_tests.sh`
 (tiers `eval-report` and `eval-gates` need the earlier tiers' artifacts in the same checkout).
@@ -238,15 +240,17 @@ off on 2026-12-22; while it is off, an advisory shows only as an alert under Sec
    the services: bump them in the `.in` files and all `requirements.txt` files in one PR. Without `-o`, uv only prints
    the result and the lock stays as it was.
 
-   `cryptography` is pinned in `yaml-hypothesis-redis.in` too, at the version ws10-sealer ships, and
+   `cryptography` is pinned in `yaml-hypothesis-redis.in` too, at the version ws10-sealer and ws3-indexer ship, and
    `tools/check_lane_coverage.py` (A6) fails when a CI lock and a service differ on any package both pin. So a PR
-   that bumps it in ws10-sealer alone is red until the CI lock follows: `--upgrade-package` cannot move a pin that
+   that bumps it in one service alone is red until the other service and the CI lock follow:
+   `--upgrade-package` cannot move a pin that
    stands in the `.in` file. Edit the version in `yaml-hypothesis-redis.in` and regenerate
    `services/ws10-sealer/requirements.txt` in the same PR, then relock. The command in that file's header writes
    the versions out itself (`printf 'cryptography==...\nredis==...\n' | uv pip compile -`), so change
    `cryptography==` there first, or it resolves the old version again. It has no `-o` and only prints the result:
    replace the pins below the header with the printed pins and hashes, keep the header (with its new version), and
-   keep redis's two hash lines in the order the header asks for.
+   keep redis's two hash lines in the order the header asks for. Then copy the `cffi`, `cryptography` and
+   `pycparser` pins with their hashes into `services/ws3-indexer/requirements.txt`.
 
    `cffi` and `pycparser` come with `cryptography`. Neither is pinned in the `.in` file or named in that command, so
    each lock resolves them on its own. When one differs, relock the CI lock with `--upgrade-package cffi` or
@@ -302,7 +306,7 @@ files are not uv locks and are not covered.
 State of 2026-12-24. FENGARDE uses few outside packages on purpose: HTTP servers, password hashing, TOTP and webhook
 signatures come from the Python standard library.
 
-**What is used at runtime.** The Python services need `redis` and, where they read YAML, `PyYAML`. WS-10 also needs
+**What is used at runtime.** The Python services need `redis` and, where they read YAML, `PyYAML`. WS-10 and WS-3 also need
 `cryptography` (with `cffi` and `pycparser`). The console needs `react`, `react-dom` and two font packages.
 
 **How a dependency is chosen.** These six rules apply to every new dependency; the owner approved them on 2026-12-24:

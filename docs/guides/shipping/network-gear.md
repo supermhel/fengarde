@@ -167,7 +167,7 @@ ws1 labels every syslog line `generic_syslog`; WS-2 then routes a Siemens line t
 `services/ws2-normalization/parsers/siemens_netsyslog.py` by its content. The SCALANCE firewall record, the RUGGEDCOM
 `login failed,` record and its session line have shapes no other source writes, so a full parse is enough. A plain
 SCALANCE sentence such as `Console: User <u> logged in.` is claimed only if all three hold: the parser fully parses
-it, its PRI facility is local0, and its interface word is one the documented templates use (Console, WBM, UDP, TCP,
+it, its PRI facility, when the line has a PRI, is local0, and its interface word is one the documented templates use (Console, WBM, UDP, TCP,
 Telnet, SSH, PNIO, PB, OPC). Anything else stays a generic event. The parser reads the event messages listed in
 Siemens Industry Online Support doc 109805218 ("Syslog Security Events - SCALANCE & RUGGEDCOM Network components",
 V1.0, 12/2021). `services/ws2-normalization/test_siemens_syslog_e2e.py` proves the whole path in-process: lines

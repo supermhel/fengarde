@@ -26,7 +26,8 @@ GET  /alerts/{alert_id}/report
 
 Same host/port as the WS-3 triage API (`TRIAGE_PORT`, default `8013`) — WS-3
 already owns the alert document; no new service. Subject to the same auth as
-the triage API (`FENGARDE_API_KEY`, see `SECURITY.md` §2).
+the triage API (`FENGARDE_API_KEY`, or with RBAC on a login: `read_only` for GET, `analyst`
+for POST; see `SECURITY.md` §2).
 
 ## Backend seam
 
@@ -106,8 +107,9 @@ non-empty today.
 
 `POST /alerts/{alert_id}/report` accepts three OPTIONAL query parameters
 that select a second, purely additive rendering mode — the response
-envelope above is unchanged, only `body`/`disclaimer`/`backend`/`citations`
-differ:
+envelope above keeps its fields, `body`/`disclaimer`/`backend`
+(`template-nis2-de`)/`citations` differ, and `stage`, `language`, `entity` and `incident`
+are added (`contracts/nis2-de-schema.json`):
 
 | Param | Values | Default | Effect |
 |---|---|---|---|
@@ -136,8 +138,8 @@ discipline as the alert's own `alert_id` (Contract, T7).
 
 `services/ws3-indexer/evidence_package.py` builds an **immutable,
 hash-chained evidence package** per incident (Merkle-style: incident genesis
-block → per-alert blocks → per-event blocks → optional graph block, each
-committing to the prior chain via `prev_hash`; `package_id` deterministic per
+block → per-alert blocks → per-event blocks → optional graph block → manifest
+block in the served v2/v3 packages, each committing to the prior chain via `prev_hash`; `package_id` deterministic per
 incident content, so redelivery/building twice yields the same id). Its
 `to_reporting_payload()` returns exactly the **request payload** schema above
 (keys `alert`, `triage`, `events`, `requested_at`), with `events` populated

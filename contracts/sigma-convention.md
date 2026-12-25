@@ -170,7 +170,8 @@ applied: a `critical` rule guarantees score ≥ 80.
 | `20–59`    | light classifier (WS-5 layer 2)                       |
 | `>= 60`    | enqueue to `ai.requests` → LLM analysis (WS-5 layer 3)|
 
-These two numbers (20, 60) are defined once in `scoring.yaml` and consumed by WS-4/WS-5.
+These two numbers (20, 60) are defined once in `scoring.yaml` and read by WS-4; WS-5 follows the `tier` WS-4
+puts on `ai.requests`.
 
 ### `siem.llm_gate: false` — decoupling funnel cost from displayed severity
 

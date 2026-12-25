@@ -18,13 +18,16 @@ breaking WS-3's contract at call time, not at a reviewable boundary).
 
 Seven workstreams under `services/` when this was decided (WS-1 collectors, WS-2 normalization,
 WS-3 indexer, WS-4 detection, WS-5 AI, WS-6 inventory, WS-7 dashboard); WS-8 correlation
-(ADR 007) and WS-9 resolver (ADR 009) were added later under the same rule, so there are nine today,
+(ADR 007) and WS-9 resolver (ADR 009) were added later under the same rule, and WS-10 sealer (ADR 013) after them, so there are ten today,
 coupled **only** through the message bus (ADR 001) — no service imports or
 calls another directly. Bus topics, payloads, and partition keys are frozen
 contracts (`contracts/bus-topics.md`), not implicit agreements discovered by
 reading another service's code. This is enforced, not just documented: a grep
 for cross-workstream imports has been run and re-checked twice (independently)
-with zero hits (`SSOT.md` §2, "Bus-only coupling" row).
+with zero hits (`docs/status/log/2026-08-13-claim-bus-only-coupling.md`).
+Checked 2026-12-25: that file also records that the grep had missed one real
+import from 2026-08-07 to 2026-08-13 (`shared/users.py` reached into WS-6; fixed).
+The grep is run by hand; no CI gate repeats it.
 
 ## Consequences
 

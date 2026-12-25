@@ -16,6 +16,7 @@ repo is validated today by a combination of: `contracts/ocsf-event.schema.json`
 validator), `tools/validate_rules.py` (Contract D), and hand-written
 tolerant-reader `dict.get(...)` access throughout every workstream. None of
 the 8 services import pydantic; none declare it in a `requirements.txt`.
+(Checked 2026-12-25: ten services now; still true of all of them.)
 
 ## Decision
 
@@ -30,7 +31,8 @@ Reasoning:
   of their `requirements.txt` files, in a codebase whose own M2 quality pass
   went out of its way to keep runtime dependencies minimal (the M7
   observability pass, for example, explicitly avoided the `prometheus_client`
-  dependency for the same reason — see `infra/prometheus.yml`'s design note).
+  dependency for the same reason — see `render_prometheus()` in
+  `services/shared/runner.py`).
 - **The existing validation already works and is exercised.** `tools/
   validate_contract.py` gates every OCSF fixture in CI; `check_rule_producers.py`
   and `fire_check.py` prove producer/consumer satisfiability end-to-end. A

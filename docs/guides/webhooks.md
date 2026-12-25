@@ -30,7 +30,12 @@ the `alerts` bus topic is dispatched, not `normalized.events`/`scored.events`.
    export FENGARDE_WEBHOOK_SECRET_MSP_TICKETING="$(openssl rand -hex 32)"
    ```
 
-3. Restart `ws3-indexer`. `main.py` loads every `contracts/webhooks/*.yml` at
+   In the Docker stack an `export` on the host is not enough: the compose file
+   does not pass this variable on, so add it to `ws3-indexer`'s `environment:`
+   in an override file.
+
+3. Restart `ws3-indexer` (in the Docker stack rebuild it, `up -d --build
+   ws3-indexer`: `contracts/` is copied into the image). `main.py` loads every `contracts/webhooks/*.yml` at
    startup; if the list is non-empty it starts one extra daemon thread
    consuming the `alerts` bus topic under consumer group `cg-webhook` —
    independent of the `cg-index` group WS-3 already uses to write to

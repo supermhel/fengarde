@@ -1,7 +1,7 @@
 # Running the stack: prerequisites, make targets, ports, the console
 
-These sections were in the README's Quickstart until 2026-12-16, when the README was shortened; the
-wording is unchanged. The short path (clone, `make preflight`, `make demo`, or the zero-infra
+These sections were in the README's Quickstart until 2026-12-16, when the README was shortened, and
+have been extended since. The short path (clone, `make preflight`, `make demo`, or the zero-infra
 `fengarde-demo`) stays in the [README Quickstart](../../README.md#quickstart).
 
 ## Prerequisites
@@ -185,7 +185,8 @@ not reachable and asks again every 2 seconds. New alerts appear by themselves; t
 asks for them every 10 seconds.
 
 The burst of `make demo` carries the current time, so its alert is in every time range
-of the console: visible 20-21 s after `docker compose up -d` on a shared cloud machine
+of the console: visible 20-21 s after `docker compose up -d` on a shared cloud machine,
+up to about 29 s on a page that was already open
 (`docs/reports/first-alert-2026-12-24-cloud.md`). To send another burst later (needs the
 demo stack running):
 

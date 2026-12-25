@@ -83,8 +83,9 @@ MITRE-tagged rule fires on its own sample (`eval/attack/fire_check.py`).
   is identified by its own ingest token, never by its address (ADR-012 amendment S2, proposed; or, opt-in, by
   a client certificate ws1 verified itself, gate-tested only). Measured on synthetic, builder-authored data
   (61 of 61 links; a shuffled-key control collapses it); keyed coverage is 161 of 297 attack alerts (~54%),
-  143 (~48%) with a key ws8 can link (17 of them an agent key the agent declares, never causal); no real
-  capture yet. Everything else is entity- or time-linked, not causal (see SSOT.md).
+  143 (~48%) with a key ws8 can link (17 of them an agent key the agent declares, never causal). The two
+  real captures graded so far are too small to count (verdict `insufficient_n`). Everything else is entity- or
+  time-linked, not causal (see SSOT.md).
 - **Honest status.** What is proven, what is claimed and what is stubbed is written down in [SSOT.md](SSOT.md)
   and enforced by tests; this README only summarizes it.
 
@@ -98,8 +99,8 @@ MITRE-tagged rule fires on its own sample (`eval/attack/fire_check.py`).
 |---|---|---|
 | **`pip install -e .` then `fengarde-demo`** (in a venv, see Quickstart) | Python 3.11+ and a clone; installs only PyYAML | One command, a few seconds: 32 raw log lines (**synthetic**, written by the script: a Cisco ASA port scan and an SSH brute force from one IP) become OCSF events, two alerts, one WS-8 incident (two MITRE tactics), a hash-chained evidence package that is built and then verified, and a German and an English NIS2 incident draft. AI triage is the offline **stub**; no model runs. No Docker, Redis or OpenSearch. A test fails if any stage is skipped ([`tools/fengarde_demo.py`](tools/fengarde_demo.py)). |
 | **[The project page](https://supermhel.github.io/fengarde/)** | A browser | The real console on a *recording* of a lab run with two replays (a recorded attack and a generated AI-to-OT chain), pages for technical evaluators, Mittelstand IT/OT and MSSPs, every claim with its register status, the architecture, the rule list generated from the rule files (all 60 rules the repo ships today) and four recorded walkthroughs. Static; writes stay in your browser ([`docs/guides/console-demo.md`](docs/guides/console-demo.md) says exactly what is real). |
-| **`fengarde-verify FILE`** (installed with the line above) | Python 3.11+ and a clone | Checks an exported evidence package offline: every block hash, link and the chain head recompute, or it names the block that does not. **Internal consistency only, not proof the stored data is unchanged since ingest** (nothing is signed or anchored yet), and the top-level metadata (`tenant_id`, `built_at_ms`, `provenance`, ...) is not hashed at all. See [Checking an evidence package offline](docs/guides/reproduce.md#checking-an-evidence-package-offline). |
-| **`make e2e`** | Python 3 | SSH brute-force to a real alert, idempotent under replay. No Docker, Redis or OpenSearch. |
+| **`fengarde-verify FILE`** (installed with the line above) | Python 3.11+ and a clone | Checks an exported evidence package offline: every block hash, link and the chain head recompute, or it names the block that does not. **Internal consistency only, not proof the stored data is unchanged since ingest**, unless you give `--trusted-key` and the package carries seals from a running stack: then the signature and each sealed alert and event block are checked too. In an old v1 package the top-level metadata (`tenant_id`, `built_at_ms`, `provenance`, ...) is not hashed at all. See [Checking an evidence package offline](docs/guides/reproduce.md#checking-an-evidence-package-offline). |
+| **`make e2e`** | Python 3 with PyYAML | SSH brute-force to a real alert, idempotent under replay. No Docker, Redis or OpenSearch. |
 | **`make demo`** | Docker | The full live stack; a real brute-force alert appears in the console within about a minute. |
 
 Ran one of these? Tell us how it went, **failed runs included**: [TESTING.md](docs/guides/testing.md) lists
@@ -158,9 +159,13 @@ register (what else is checked: end of this section). Detection numbers: **[`ben
 
 - [Causal links](docs/guides/capabilities.md#pipeline-and-detection) hold only for Sysmon process trees and Suricata/Zeek flows from an
   identified sender, proven on synthetic data only. All other links are entity- or time-linked.
-- [Evidence sealing](docs/guides/capabilities.md#analyst-workflow) has not run on a live stack, and its log is not write-once.
+- [Evidence sealing](docs/guides/capabilities.md#analyst-workflow) has run on a live stack only by hand
+  ([2026-12-24](docs/reports/sealer-upgrade-live-2026-12-24.md)), and its log is not write-once.
 - [TLS syslog](docs/guides/capabilities.md#pipeline-and-detection) with client certificates is opt-in and not booted live.
-- The [date-bucket retention delete](docs/guides/capabilities.md#operating-it) has not been exercised.
+- The [date-bucket retention delete](docs/guides/capabilities.md#operating-it) has run only with the age set to 5 minutes
+  ([2026-12-24](docs/reports/live-checks-2026-12-24-correlation-cloud.md)), not at the real 365 days. On the base compose, indices
+  of the very first start can miss their policy and are then kept until you add it
+  ([sizing](docs/guides/sizing.md)).
 
 **Fails its bar, or not done:**
 

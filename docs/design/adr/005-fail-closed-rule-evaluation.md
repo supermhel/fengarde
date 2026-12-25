@@ -30,9 +30,18 @@ never raises, and never silently fires wide**:
 - A non-numeric/NaN/inf or implausibly-far-future event time is rejected by
   `_valid_window_time` (a bounded `_MAX_CLOCK_SKEW_MS`) rather than poisoning
   the sliding window or crashing the worker.
+  Checked 2026-12-25: since 2026-10-21 the default (`FENGARDE_WINDOW_TIME_SOURCE=clamp`)
+  counts an event whose time is too far from its receipt time at the receipt
+  time and flags it `siem.time_clamped`. A non-numeric/NaN/inf time is still
+  rejected; a far-future one only where no receipt time is used (none stamped,
+  `event` mode, or a periodicity rule).
 - An unknown operator, malformed operator dict, or missing field returns
   `False` (no match), never raises (`engine.py`'s condition evaluator,
   documented inline at each such branch).
+  Checked 2026-12-25: two operators match on a missing field by design, `exists: false`
+  and `not_in`. And "no match" is per selection: a broken selection used under
+  `not` lets the rule fire (it is logged when the rule loads). `glob` and
+  `exists` were added to the operators listed above.
 - A missing/malformed `not_in` allowlist file fails the **rule** open (keeps
   firing — a broken suppression list must never silently disable detection)
   but fails **suppression** closed (never suppresses on a broken list) — the
@@ -52,6 +61,9 @@ never raises, and never silently fires wide**:
   engine's tokenizer/operator set to reject a rule at contribution time if it
   uses an operator the runtime doesn't implement — "valid" means exactly "the
   runtime will evaluate this," not a separate, driftable schema.
+  Checked 2026-12-25: the tokenizer and the numeric operators are imported from the
+  engine; the names of the other operators are a second list in the validator
+  (`_KNOWN_OPS`), the same as the engine's today.
 - **Cost:** a fail-closed rule can silently under-fire on an edge case a
   fail-open design would have caught (e.g., a genuinely ambiguous but
   real event that hits a "no match" branch). This is the accepted trade-off
