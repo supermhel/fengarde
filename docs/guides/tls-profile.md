@@ -60,8 +60,13 @@ Back to the plaintext default:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.tls.yml --profile tls down
-docker compose -f docker-compose.yml up -d --remove-orphans
+docker compose -f docker-compose.yml up -d
 ```
+
+The first command removes Caddy, because it names both files and the profile. If you skipped it, Compose warns about
+"orphan containers (infra-caddy-1)" and Caddy keeps running: run both commands now, in this order. **Do not use
+`--remove-orphans`, which that warning suggests:** the Compose project is called `infra` after the folder, and the
+option also deletes the containers of any other Compose project on the machine whose folder is called `infra`.
 
 ## What "only over TLS" means (and how it's enforced)
 
