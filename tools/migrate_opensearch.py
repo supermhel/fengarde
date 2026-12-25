@@ -13,7 +13,7 @@ upgrade step calls.
 in ``contracts/opensearch-mappings/`` -- as of 2026-08-18: ``events-bank``,
 ``events-common``, ``events-dc``, ``assets``, ``alerts``, ``reports``,
 ``incidents``, since S7b follow-up F5 ``entities`` and ``incident-graphs``, and since
-ADR-013 WP-3 ``seal-checkpoints`` and ``seal-receipts``;
+ADR-013 WP-3 ``seal-checkpoints`` and ``seal-receipts``, and since 2026-12-24 ``incident-members``;
 auto-discovered by ``load_templates()``, not hand-listed
 here). The ``ism-*.json`` files in the same directory are ISM *retention
 policies*
