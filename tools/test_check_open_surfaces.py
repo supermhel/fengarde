@@ -545,8 +545,8 @@ def test_mutations() -> None:
         "ingest dev loopback outside prod": (lambda c: env_of(c, "ws1-collectors").update(
             {"FENGARDE_INGEST_TOKEN": "", "FENGARDE_INGEST_DEV_LOOPBACK": "1", "FENGARDE_PROFILE": "dev"}),
             "http-ingest-auth"),
-        **{f"ingest dev loopback {v!r} outside prod": (lambda c, v=v: env_of(c, "ws1-collectors").update(
-            {"FENGARDE_INGEST_TOKEN": "", "FENGARDE_INGEST_DEV_LOOPBACK": v, "FENGARDE_PROFILE": ""}),
+        **{f"ingest dev loopback {v!r} outside prod": ((lambda v: lambda c: env_of(c, "ws1-collectors").update(
+            {"FENGARDE_INGEST_TOKEN": "", "FENGARDE_INGEST_DEV_LOOPBACK": v, "FENGARDE_PROFILE": ""}))(v),
             "http-ingest-auth") for v in ("0", "on", "false", " ")},
         "unknown service on loopback": (lambda c: c["services"].__setitem__(
             "mystery", {"ports": ["127.0.0.1:9999:9999"]}), "port mystery 127.0.0.1:9999/tcp"),
