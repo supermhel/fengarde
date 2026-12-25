@@ -5,8 +5,8 @@ A dated self-review of repository commit `d44b1581`, corrected after an outside 
 assessment by OpenSSF or anyone outside the project, and **no form was submitted**. The project holds the
 level **passing** only.
 
-**Result:** of 55 criteria, **30 are met, 17 not met, 3 need the owner and 5 do not apply**.
-Silver is not reached. Among the open ones, 13 are MUST, 6 SHOULD and 1 SUGGESTED.
+**Result:** of 55 criteria, **31 are met, 17 not met, 2 need the owner and 5 do not apply**.
+Silver is not reached. Among the open ones, 12 are MUST, 6 SHOULD and 1 SUGGESTED.
 A MUST has to be met (or N/A where the form allows it); a SHOULD may be left unmet with a written reason.
 
 **How it was judged.** Criteria from <https://www.bestpractices.dev/en/criteria/1> (read 2026-12-24, short
@@ -80,7 +80,7 @@ below. They change evidence and next steps, not the status of any criterion.
 | Criterion | Level | Status | Evidence | Smallest step |
 |---|---|---|---|---|
 | `implement_secure_design` | MUST | Needs owner | Some principles are visible (fail-closed rules, ADR-005; least-privilege workflow tokens; hardened profile). The demo profile leaves authentication off by default (`SECURITY.md`), which goes against fail-safe defaults. No document goes through the principles. | Owner: decide whether the demo default is an accepted justification; then write the mapping as part of the assurance case. |
-| `crypto_weaknesses` | MUST | Needs owner | TOTP uses HMAC-SHA1 (`services/shared/mfa.py`), the default of RFC 6238. The criterion names SHA-1 as an example of a known weakness. | Owner: either justify it on the form (HMAC use, authenticator compatibility) or have SHA-256 added. |
+| `crypto_weaknesses` | MUST | Met, by justification | One-time codes (TOTP) use HMAC-SHA-1 (`services/shared/mfa.py`), the default of RFC 6238. The criterion names SHA-1 as an example of a known weakness. Owner decision of 2026-12-25: keep it and explain it. The reasons are [below](#answer-for-crypto_weaknesses). Whether the form's reviewers accept them is open until it is filled in. | Copy the text below into the form. |
 | `crypto_algorithm_agility` | SHOULD | Not met | One algorithm each was found for TOTP (HMAC-SHA1) and password hashing (scrypt); no switch is offered. | Answer "unmet" with a reason, or store an algorithm name with each secret and accept a second one. |
 | `crypto_credential_agility` | MUST | Met | Secrets come from environment variables, key files and a separate user database, not from code; `tools/rotate_hardened.py` rotates the hardened ones. | - |
 | `crypto_used_network` | SHOULD | Not met | The demo profile, which is the default, serves plain HTTP and syslog without TLS (`SECURITY.md`). TLS is opt-in. | Answer "unmet" with a reason, or make the hardened profile the default. |
@@ -102,7 +102,47 @@ None of these is counted as met.
 | Criterion | Question for the owner |
 |---|---|
 | `implement_secure_design` | The demo install has no login. Do you accept that and want it justified in writing, or should login be on by default? |
-| `crypto_weaknesses` | One-time login codes use SHA-1, as authenticator apps expect. Should that be justified on the form, or changed to SHA-256? |
 | `build_preserve_debug` | The console is built minified. How should the form question about keeping debug information be answered? |
 | `documentation_roadmap` | What do you plan, and not plan, for the next 12 months, and may it be published? |
 
+## Answer for `crypto_weaknesses`
+
+To copy into the form. No form was submitted.
+
+> The one security mechanism of the software that uses SHA-1 is the second login factor, time-based one-time codes (RFC
+> 6238; optional, required for administrators in the hardened profile). SHA-1 is used there inside HMAC with a random 160-bit secret per account, not as a plain hash and not
+> for signatures. HMAC-SHA-1 is the default of RFC 6238, and we keep it so that common authenticator apps work.
+>
+> The known weakness of SHA-1 concerns collisions. RFC 6194 (2011) says in section 3.3: "As of today, there is no
+> indication that attacks on SHA-1 can be extended to HMAC-SHA-1", and in section 4: "HMAC-SHA-1 remains secure". RFC
+> 4226, appendix B.2, gives the reason: "HMAC was designed so that collisions in the hash function (here SHA-1) do not
+> yield forgeries for HMAC."
+>
+> What limits the guessing of a six-digit code does not depend on the hash. A login needs the password as well. After 5
+> failed logins within 5 minutes, wrong codes included, further attempts for that account are refused until the
+> failures are older than 5 minutes. A code is valid for its own 30-second step and the ones directly before and after,
+> and a code that was accepted once is refused the second time.
+
+Where each statement comes from, checked on 2026-12-25:
+
+- **Code:** `services/shared/mfa.py` (HMAC with SHA-1, 30-second step, 6 digits, 20 random bytes, one step to either
+  side), `services/shared/users.py` `verify_totp` (last accepted step stored per account), `services/shared/rbac.py`
+  `LoginRateLimiter` (5 in 300 s). `services/ws3-indexer/test_fix_mfa.py` tests all three:
+  `test_totp_clock_skew_window`, `test_totp_replay_is_rejected`, `test_login_wrong_totp_codes_lock_out_like_wrong_passwords`.
+- **Other uses:** a search of the Python code found one more, in `services/ws4-detection/engine.py`: a shortened SHA-1
+  serves as the identifier of an event that arrives without one, so that a repeated delivery gives the same alert. It is
+  not a login, signature or encryption mechanism. Libraries and ready-made images were not searched.
+- **RFC 6194, 6238 and 4226:** read in full text from Ubuntu's package `doc-rfc-informational` (20230121). RFC 6238
+  recommends the 30-second step (section 5.2) and demands that a code is accepted once only (same section). RFC 4226
+  demands a limit on attempts (section 7.3).
+- **Authenticator apps:** Google's description of the setup link says "Currently, the algorithm parameter is ignored by
+  the Google Authenticator implementations"
+  ([Key Uri Format](https://github.com/google/google-authenticator/wiki/Key-Uri-Format), last edited in 2018, since
+  archived). With SHA-256 such an app would show wrong codes. Today's versions and other apps were not tried.
+
+Limits:
+
+- RFC 6194 is from 2011. Newer research on HMAC-SHA-1 was not searched.
+- The attempt counter lives in the memory of one WS-3 process. A restart clears it, and several copies of WS-3 count
+  separately.
+- One fixed algorithm is a different criterion, `crypto_algorithm_agility`. It stays not met.
