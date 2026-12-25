@@ -414,6 +414,11 @@ LIVE_TEST_ALLOWLIST: dict[str, str] = {
         "run in the ws4 container by tools/sentinel_failover_live.py (make ha-verify, CI job ha-live), "
         "not by a workflow line directly."
     ),
+    # Starts its own redis-server, so it needs no CI service container. run_all_tests.sh runs it in the fast tier.
+    "tools/test_redis_rights_live.py": (
+        "run by run_all_tests.sh (fast tier) wherever a redis-server program is installed, and skipped without one; "
+        "path to yes: a CI step with redis-server on the path."
+    ),
 }
 
 
