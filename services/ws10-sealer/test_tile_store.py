@@ -376,6 +376,40 @@ def test_memory_bounded():
               f"the disk tree peaks at {peak_b // 1024} KiB to reopen them")
 
 
+def test_checkpoint_leaves_nothing_for_the_garbage_collector():
+    """A finished checkpoint frees its data at once. Data in a reference cycle waits for a full pass of
+    Python's cyclic garbage collector, which looks at the number of objects and not at their size: under
+    load the process then grows by hundreds of megabytes before one comes (benchmark/loadtest.md, 11h)."""
+    clock = [T0]
+    with temp_store() as tmp:
+        service = svc.SealerService(fresh(Path(tmp)), Bus(), clock=lambda: clock[0])
+
+        def seal(first: int) -> None:                      # one new document and one new version of it per pair
+            check(not any(service.handle_batch([dict(_leaf_msg(i), doc_id=f"e{i // 2}") for i in range(first, first + 400)])),
+                  "the leaves are acked")
+            clock[0] += 60_000
+            check(service.tick()["written"] == 1, "one checkpoint per round")
+
+        seal(0)                                            # what is set up once does not count
+        gc.collect()
+        gc.disable()
+        try:
+            for i in range(1, 5):
+                seal(400 * i)
+            gc.set_debug(gc.DEBUG_SAVEALL)                 # keep what only the collector can free, to name it
+            gc.collect()
+            left = list(gc.garbage)
+        finally:
+            gc.set_debug(0)
+            gc.garbage.clear()
+            gc.enable()
+        ours = [o for o in left if getattr(o, "__module__", None) in ("seal_index", "tile_store", "log_store", "sealer", "service")]
+        names = sorted({getattr(o, "__qualname__", type(o).__name__) for o in ours})
+        data = sum(len(b) for o in left if isinstance(o, (list, tuple)) for b in o if isinstance(b, bytes))
+        check(not ours and data == 0, f"four checkpoints left {len(left)} objects in reference cycles, with {data} bytes of "
+                                      f"records and leaves: {names}")
+
+
 # --- 6. the service across a restart --------------------------------------------------------
 
 def _leaf_msg(i: int) -> dict:
@@ -512,7 +546,8 @@ def main() -> int:
         return 1
     print("[OK] ws10 tile store: same hashes and proofs as the in-memory reference, restart restores the log, "
           "nodes.bin rebuilt at open, refused log left as found, checkpoints read from the file, "
-          "memory bounded at 4x the leaves (open, reopen, append), service dedupe and capped republish after a restart")
+          "memory bounded at 4x the leaves (open, reopen, append), a checkpoint leaves no reference cycle, "
+          "service dedupe and capped republish after a restart")
     return 0
 
 
