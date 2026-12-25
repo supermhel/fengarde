@@ -6,6 +6,12 @@ Each one is copied to a temporary folder, a package version with published advis
 and that same answer has to name the control. If it does not, the result is "could not be checked", never "none". The
 copy is package.json and package-lock.json only: an .npmrc beside them (offline mode, another registry) has no say.
 
+What one control cannot show: that the registry knows the advisories of every other package. An answer that names the
+control and leaves out advisories for others passes here.
+
+Only package-lock.json is read. A tracked npm-shrinkwrap.json, yarn.lock or pnpm-lock.yaml therefore ends in 2, instead
+of being passed over.
+
 Any known weakness fails, whatever its severity and in dev packages too: pip-audit draws no line either, the dev
 packages build the console that ships, and on 2026-12-25 there were none to excuse.
 
@@ -22,11 +28,12 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTROL = ("lodash", "4.17.20")  # GHSA-35jh-r3h4-6jhm (high), fixed in 4.17.21
 ALIAS = "npm-audit-control"
+UNREAD_LOCKS = ("npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml")
 CONTROL_PATH = f"node_modules/{ALIAS}"
 # Dev, optional and peer packages are named, so that NODE_ENV=production or an .npmrc cannot leave them out.
 ARGS = ["audit", "--package-lock-only", "--json", "--audit-level=info",
@@ -49,12 +56,24 @@ def run_npm(folder: Path) -> tuple[int, str, str]:
     return p.returncode, p.stdout, p.stderr
 
 
+def read_object(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:  # missing, no permission, not UTF-8, not JSON
+        raise CouldNotCheck(f"{path} cannot be read: {exc}") from None
+    if not isinstance(data, dict):
+        raise CouldNotCheck(f"{path} is not a JSON object")
+    return data
+
+
 def with_control(folder: Path, copy: Path) -> int:
     """Write ``folder``'s package files into ``copy`` with the control added; the number of packages npm must look at."""
     name, version = CONTROL
-    manifest = json.loads((folder / "package.json").read_text(encoding="utf-8"))
-    lock = json.loads((folder / "package-lock.json").read_text(encoding="utf-8"))
-    packages = lock["packages"]
+    manifest, lock = (read_object(folder / file) for file in ("package.json", "package-lock.json"))
+    packages = lock.get("packages")
+    if not isinstance(packages, dict) or not isinstance(packages.get(""), dict):
+        raise CouldNotCheck(f"{folder}/package-lock.json has no 'packages' table with the project in it "
+                            f"(lockfileVersion {lock.get('lockfileVersion')}); this check needs version 2 or 3")
     locked = sum(1 for path in packages if path)  # the entry with the empty path is the project itself
     if not locked or CONTROL_PATH in packages:
         raise CouldNotCheck(f"{folder}/package-lock.json lists no packages, or already has {CONTROL_PATH}")
@@ -83,7 +102,8 @@ def audit(folder: Path, run: Run) -> dict[str, Any]:
         raise CouldNotCheck(f"npm audit gave no report we can read (exit {code}): {said}") from None
     if CONTROL_PATH not in where.get(CONTROL[0], set()):
         raise CouldNotCheck(f"npm audit does not name {' '.join(CONTROL)}, which has published advisories and was added "
-                            "to the lock file: no advisory data is reaching it, so its 'none' means nothing")
+                            "to the lock file: no advisory data is reaching it, so its 'none' means nothing. If that advisory "
+                            "was withdrawn, choose another CONTROL")
     if total != len(found) or code == 0:
         raise CouldNotCheck(f"npm audit contradicts itself: exit {code}, total {total}, {sorted(found)}")
     if seen != expected:
@@ -91,9 +111,14 @@ def audit(folder: Path, run: Run) -> dict[str, Any]:
     return {name: v for name, v in found.items() if where[name] != {CONTROL_PATH}}
 
 
+def tracked(*names: str) -> list[Path]:
+    """Every tracked file with one of these names, in any folder."""
+    out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8")
+    return [ROOT / line for line in out.stdout.split("\0") if line.rpartition("/")[2] in names]
+
+
 def lock_folders() -> list[Path]:
-    out = subprocess.run(["git", "ls-files", "*package-lock.json"], cwd=ROOT, check=True, capture_output=True, text=True)
-    return [(ROOT / line).parent for line in out.stdout.splitlines()]
+    return [path.parent for path in tracked("package-lock.json")]
 
 
 def lines(found: dict[str, Any]) -> list[str]:
@@ -108,7 +133,10 @@ def lines(found: dict[str, Any]) -> list[str]:
     return out
 
 
-def check(folders: list[Path], run: Run) -> int:
+def check(folders: list[Path], run: Run, unread: Sequence[Path] = ()) -> int:
+    if unread:
+        print(f"[FAIL] could not be checked: this check reads package-lock.json only, not {', '.join(map(str, unread))}")
+        return 2
     if not folders:
         print("[FAIL] could not be checked: no package-lock.json is tracked")
         return 2
@@ -132,4 +160,4 @@ def check(folders: list[Path], run: Run) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(check(lock_folders(), run_npm))
+    sys.exit(check(lock_folders(), run_npm, tracked(*UNREAD_LOCKS)))

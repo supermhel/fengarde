@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -92,13 +93,44 @@ for what, answer in (
 ):
     code, said, _ = verdict(answer)
     ok(code == 2 and "NOT 'no known weaknesses'" in said and "[OK]" not in said, f"could not be checked: {what}")
-code, said, _ = verdict(report(CONTROL, seen=1), lock={"packages": {"": {}}})
-ok(code == 2, "could not be checked: a lock file that lists no packages")
+    if "not named" in what:
+        ok("choose another CONTROL" in said, "the message says what to do if the control's advisory was withdrawn")
+for what, lock in (
+    ("a lock file that lists no packages", {"packages": {"": {}}}),
+    ("a lock file of version 1", {"lockfileVersion": 1, "dependencies": {"a": {"version": "1.0.0"}}}),
+    ("a lock file without the project's own entry", {"packages": {"node_modules/a": {}}}),
+    ("a lock file that is a list", []),
+):
+    code, said, asked = verdict(report(CONTROL, seen=1), lock=lock)
+    ok(code == 2 and not asked and "NOT 'no known weaknesses'" in said, f"could not be checked: {what}")
+for what, files in (("a missing lock file", {"package.json": b"{}"}),
+                    ("a missing package.json", {"package-lock.json": json.dumps(LOCK).encode()}),
+                    ("a lock file that is not JSON", {"package.json": b"{}", "package-lock.json": b"<<<<<<< HEAD"}),
+                    ("a lock file that is not text", {"package.json": b"{}", "package-lock.json": b"\xff\xfe\x00"})):
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
+        for file, content in files.items():
+            (Path(tmp) / file).write_bytes(content)
+        code = cna.check([Path(tmp)], lambda where: report(CONTROL))
+    ok(code == 2 and "cannot be read" in out.getvalue(), f"could not be checked: {what}")
 
 with contextlib.redirect_stdout(io.StringIO()):
     ok(cna.check([], lambda where: report(CONTROL)) == 2, "no lock file at all is not a pass")
 ok({p.relative_to(ROOT).as_posix() for p in cna.lock_folders()} >= {"services/ws7-dashboard/app", "tools/console_e2e"},
    "the console's lock file and the console test's lock file are both covered")
+with contextlib.redirect_stdout(io.StringIO()) as out:
+    code = cna.check(cna.lock_folders(), lambda where: report(CONTROL), [ROOT / "x/yarn.lock"])
+ok(code == 2 and "x/yarn.lock" in out.getvalue(), "a lock file this check does not read is red, not passed over")
+real_root = cna.ROOT
+with tempfile.TemporaryDirectory() as tmp:
+    cna.ROOT = Path(tmp)
+    subprocess.run(["git", "init", "-q", tmp], check=True)
+    for file in ("npm-shrinkwrap.json", "a/yarn.lock", "a/b/pnpm-lock.yaml", "a/package-lock.json", "a/not-yarn.lock"):
+        (Path(tmp) / file).parent.mkdir(parents=True, exist_ok=True)
+        (Path(tmp) / file).write_text("x", encoding="utf-8")
+    subprocess.run(["git", "-C", tmp, "add", "."], check=True)
+    ok({p.name for p in cna.tracked(*cna.UNREAD_LOCKS)} == set(cna.UNREAD_LOCKS)
+       and cna.lock_folders() == [Path(tmp) / "a"], "lock files are found by exact name, at the root and in folders")
+    cna.ROOT = real_root
 
 workflow = yaml.safe_load((ROOT / ".github/workflows/npm-audit.yml").read_text(encoding="utf-8"))
 job = workflow["jobs"]["npm-audit"]
