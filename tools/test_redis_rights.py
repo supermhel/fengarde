@@ -514,7 +514,8 @@ def test_compose_gives_each_service_its_own_user() -> None:
     for service in rr.SERVICES:
         if service.user == "shipper":
             continue
-        env = _environment(base[service.user])
+        check(service.user in base, f"docker-compose.yml has no service {service.user}")
+        env = _environment(base.get(service.user, {}))
         user, pw = f"${{REDIS_PASSWORD:+{service.user}}}", f"${{REDIS_PASSWORD:+${{{service.secret}:-}}}}"
         check(env.get("REDIS_USERNAME") == user and env.get("REDIS_PASSWORD") == pw
               and env.get("REDIS_URL") == f"redis://{user}:{pw}@redis:6379/0", f"{service.user}: not its own Redis login")
