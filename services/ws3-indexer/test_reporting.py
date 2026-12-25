@@ -8,6 +8,7 @@ the daily reports-* index (cold-start 504 fix).
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import sys
@@ -169,6 +170,68 @@ def test_http_backend_degrades_to_template_on_bad_response():
     finally:
         os.environ.pop("REPORT_BACKEND", None)
         os.environ.pop("FENGARDE_SEC_REPORT_URL", None)
+
+
+def test_backend_report_without_the_right_id_falls_back_over_http():
+    """A backend answer with no report_id used to end as KeyError -> 500 "internal error" in the route; one with
+    another alert's id was stored over that alert's report. Both are refused like any other invalid answer."""
+    alert_id = _ALERT["alert_id"]
+    good = {"alert_id": alert_id, "status": "draft", "disclaimer": "x", "body": "from the backend"}
+    answers = {"missing": {}, "null": {"report_id": None}, "empty": {"report_id": ""}, "a number": {"report_id": 7},
+               "a list": {"report_id": [f"{alert_id}:report"]}, "another alert's": {"report_id": "other:report"}}
+    real = (reporting.no_redirect_urlopen, reporting.is_unsafe_target_url)
+    os.environ["REPORT_BACKEND"] = "http"
+    os.environ["FENGARDE_SEC_REPORT_URL"] = "http://backend.example/report"
+    answer: dict = {}
+    reporting.no_redirect_urlopen = lambda req, timeout: io.BytesIO(json.dumps(answer).encode())
+    reporting.is_unsafe_target_url = lambda url: False
+    store = MemoryStore()
+    store.index("alerts-2026.07.10", alert_id, dict(_ALERT))
+    store.index(reporting._report_index(), "other:report", {"report_id": "other:report", "body": "keep me"})
+    srv, port = _serve(store)
+    try:
+        for label, ident in answers.items():
+            answer = {**good, **ident}
+            code, body = _post(port, f"/alerts/{alert_id}/report")
+            check(code == 200 and body.get("backend") == "template" and body.get("backend_degraded") is True,
+                  f"report_id {label}: want the template with backend_degraded, got {code} {str(body)[:120]}")
+            check(body.get("report_id") == f"{alert_id}:report", f"report_id {label}: got {body.get('report_id')!r}")
+        check(store.find_report("other")["body"] == "keep me", "another alert's report must not be overwritten")
+        answer = {**good, "report_id": f"{alert_id}:report"}
+        code, body = _post(port, f"/alerts/{alert_id}/report")
+        check(code == 200 and body["body"] == "from the backend", f"a valid answer must be served, got {code} {body}")
+    finally:
+        srv.shutdown(); srv.server_close()
+        reporting.no_redirect_urlopen, reporting.is_unsafe_target_url = real
+        os.environ.pop("REPORT_BACKEND", None)
+        os.environ.pop("FENGARDE_SEC_REPORT_URL", None)
+
+
+def test_routes_answer_502_when_a_renderer_returns_no_id():
+    """The routes themselves, whatever produced the report: a clear 502 and nothing stored, not KeyError -> 500."""
+    alert_id = _ALERT["alert_id"]
+    nis2 = triage_api.nis2_template
+    real = (reporting.generate_report, nis2.build_report, nis2.build_incident_report, triage_api._build_incident_evidence)
+    store = MemoryStore()
+    store.index("alerts-2026.07.10", alert_id, dict(_ALERT))
+    store.index("incidents-2026.07.10", "inc-1", {"incident_id": "inc-1", "tenant_id": "default"})
+    srv, port = _serve(store)
+    try:
+        triage_api._build_incident_evidence = lambda self, incident: ({"incident_id": "inc-1"}, [])
+        for bad in ({"status": "draft"}, {"report_id": None}, {"report_id": "None:report"}, None):
+            reporting.generate_report = lambda *a, bad=bad, **k: bad
+            nis2.build_report = nis2.build_incident_report = reporting.generate_report
+            for path, want in ((f"/alerts/{alert_id}/report", f"{alert_id}:report"),
+                               (f"/alerts/{alert_id}/report?template=nis2", f"{alert_id}:report"),
+                               ("/incidents/inc-1/report", "inc-1:incident-report")):
+                code, body = _post(port, path)
+                check(code == 502 and "report_id" in body.get("error", "") and body.get("expected_report_id") == want,
+                      f"{path} with {bad}: want a 502 that names report_id, got {code} {body}")
+        check(store.find_report(alert_id) is None, "a report without its id must not be stored")
+    finally:
+        srv.shutdown(); srv.server_close()
+        (reporting.generate_report, nis2.build_report, nis2.build_incident_report,
+         triage_api._build_incident_evidence) = real
 
 
 def _serve(store, users_db=None):
@@ -430,6 +493,8 @@ def main():
     test_validator_rejects_missing_disclaimer()
     test_validator_accepts_missing_citations_as_additive()
     test_http_backend_degrades_to_template_on_bad_response()
+    test_backend_report_without_the_right_id_falls_back_over_http()
+    test_routes_answer_502_when_a_renderer_returns_no_id()
     test_api_generate_store_and_fetch()
     test_api_report_not_found_for_missing_alert()
     test_api_report_malformed_content_length_is_400()

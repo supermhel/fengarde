@@ -205,6 +205,32 @@ def _parse_hhmm(s) -> int | None:
     return int(m.group(1)) * 60 + int(m.group(2))
 
 
+def _parse_outside_hours(spec):
+    """``(start, end, tz, days)`` of an ``outside_hours`` spec, None when it is malformed
+    (unknown key or day name, bad HH:MM, empty window, offset out of range)."""
+    if not isinstance(spec, dict) or not spec:
+        return None
+    start = _parse_hhmm(spec.get("start"))
+    end = _parse_hhmm(spec.get("end"))
+    if start is None or end is None or start == end:
+        return None
+    tz = spec.get("tz_offset_minutes", 0)
+    if isinstance(tz, bool) or not isinstance(tz, int) or not -14 * 60 <= tz <= 14 * 60:
+        return None
+    days_raw = spec.get("days", _WEEKDAYS)
+    if not isinstance(days_raw, list) or not days_raw:
+        return None
+    days: set[int] = set()
+    for d in days_raw:
+        if not isinstance(d, str) or d.lower() not in _DAY_NAMES:
+            return None
+        days.add(_DAY_NAMES[d.lower()])
+    for key in spec:
+        if key not in ("start", "end", "days", "tz_offset_minutes"):
+            return None  # unknown key -> malformed spec
+    return start, end, tz, days
+
+
 def _time_outside_hours(spec, actual) -> bool:
     """True when epoch-ms `actual` falls OUTSIDE the business-hours window in
     `spec` ({start: "HH:MM", end: "HH:MM", days: [mon..], tz_offset_minutes: N}).
@@ -214,28 +240,12 @@ def _time_outside_hours(spec, actual) -> bool:
     Fail closed: a malformed spec or non-numeric event time returns False (the
     selection doesn't match), never raises -- untrusted contributor rules.
     """
-    if not isinstance(spec, dict) or not spec:
-        return False
     if isinstance(actual, bool) or not isinstance(actual, (int, float)):
         return False
-    start = _parse_hhmm(spec.get("start"))
-    end = _parse_hhmm(spec.get("end"))
-    if start is None or end is None or start == end:
+    parsed = _parse_outside_hours(spec)
+    if parsed is None:
         return False
-    tz = spec.get("tz_offset_minutes", 0)
-    if isinstance(tz, bool) or not isinstance(tz, int) or not -14 * 60 <= tz <= 14 * 60:
-        return False
-    days_raw = spec.get("days", _WEEKDAYS)
-    if not isinstance(days_raw, list) or not days_raw:
-        return False
-    days: set[int] = set()
-    for d in days_raw:
-        if not isinstance(d, str) or d.lower() not in _DAY_NAMES:
-            return False
-        days.add(_DAY_NAMES[d.lower()])
-    for key in spec:
-        if key not in ("start", "end", "days", "tz_offset_minutes"):
-            return False  # unknown key -> malformed spec -> fail closed
+    start, end, tz, days = parsed
     local_minutes = int(actual) // 60000 + tz
     # Epoch day 0 (1970-01-01) was a Thursday; Python floor-division keeps this
     # correct for pre-1970 (negative) timestamps too.
@@ -270,6 +280,78 @@ def _numeric_compare(op: str, actual, expected) -> bool:
     except TypeError:
         return False
     return False
+
+
+def _operator_problem(op, arg) -> str | None:
+    """Why ``{op: arg}`` can never be evaluated, or None when it is well formed."""
+    if op in _NUMERIC_OPS:
+        if isinstance(arg, bool) or not isinstance(arg, (int, float)) or arg != arg:
+            return f"operator {op!r} needs a number, got {arg!r}"
+    elif op == "not_in":
+        if not isinstance(arg, str):
+            return f"'not_in' needs an allowlist name (string), got {arg!r}"
+    elif op == "outside_hours":
+        if _parse_outside_hours(arg) is None:
+            return f"'outside_hours' has a malformed window {arg!r}"
+    elif op == "in":
+        if not isinstance(arg, list) or not arg:
+            return f"'in' needs a non-empty list, got {arg!r}"
+    elif op in ("contains", "glob"):
+        cap = _CONTAINS_MAX if op == "contains" else _GLOB_MAX
+        if not isinstance(arg, str) or not 0 < len(arg) <= cap:
+            return f"{op!r} needs a string of 1 to {cap} characters"
+    elif op == "exists":
+        if not isinstance(arg, bool):
+            return f"'exists' needs a boolean, got {arg!r}"
+    else:
+        return f"unknown operator {op!r} (known: {sorted(_KNOWN_OPS)})"
+    return None
+
+
+def detection_problems(raw) -> "list[str]":
+    """Every word in a rule's ``detection`` block that the engine does not understand.
+
+    Each of these used to count as "no match" while events were evaluated. Under a ``not`` that turned into
+    "match": a typo'd operator, operator argument or selection name in an exclusion made the rule fire on
+    everything the rest of the condition let through. ``load_rules`` refuses such a rule, and a ``Rule`` built
+    directly never fires. A condition that does not parse is not listed: it fails closed as a whole, so no ``not``
+    can invert it. Two things only the rule gate can judge: a field no parser produces
+    (tools/check_rule_producers.py) and a missing allowlist (tools/validate_rules.py; ``not_in`` fails open)."""
+    if not isinstance(raw, dict):
+        return [f"the rule must be a mapping, got {type(raw).__name__}"]
+    det = raw.get("detection", {})
+    if not isinstance(det, dict):
+        return [f"'detection' must be a mapping, got {type(det).__name__}"]
+    problems = []
+    selections = {k: v for k, v in det.items() if k != "condition"}
+    for name, sel in selections.items():
+        if not isinstance(sel, dict):
+            problems.append(f"selection {name!r} must be a mapping, got {type(sel).__name__}")
+            continue
+        for path, expected in sel.items():
+            if not isinstance(path, str) or not path:
+                problems.append(f"selection {name!r}: field {path!r} is not a non-empty string")
+            elif isinstance(expected, dict):
+                if not expected:
+                    problems.append(f"selection {name!r}, field {path!r}: empty operator mapping")
+                for op, arg in expected.items():
+                    problem = _operator_problem(op, arg)
+                    if problem:
+                        problems.append(f"selection {name!r}, field {path!r}: {problem}")
+    condition = det.get("condition", "")
+    if not isinstance(condition, str):
+        return [*problems, f"condition must be a string, got {condition!r}"]
+    expr = condition.strip() or " and ".join(map(str, selections))
+    # findall() skips what the grammar has no token for, so "!a" would be read as "a".
+    leftover = "".join(_CONDITION_TOKEN_RE.sub(" ", expr).split())
+    if leftover:
+        problems.append(f"condition has characters outside the grammar: {leftover!r}")
+    unknown = {t for t in _CONDITION_TOKEN_RE.findall(expr)
+               if t not in ("(", ")", "and", "or", "not") and t not in selections}
+    if unknown:
+        problems.append(f"condition names undefined selection(s) {sorted(unknown)} "
+                        f"(defined: {sorted(map(str, selections))}; and/or/not are lower case)")
+    return problems
 
 
 def _event_fingerprint(event: dict) -> str:
@@ -441,26 +523,17 @@ class Rule:
             name: [(tuple(path.split(".")), expected) for path, expected in sel.items()]
             for name, sel in self.selections.items()
         }
-        # Load-time unknown-operator check (gap-hunt 2026-09-04): an
-        # operator-shaped selection value (e.g. {gt: 60}) whose key
-        # `_operator_matches` doesn't recognize fail-closes to no-match on
-        # every event, silently, forever -- same class of blackout the
-        # condition-parse warning above exists to catch, and for the same
-        # reason done here rather than only in `_operator_matches`: a rule
-        # bucketed under a class_uid that never sees a matching event would
-        # never reach the runtime check at all.
-        for sel in self.selections.values():
-            for expected in sel.values():
-                if isinstance(expected, dict):
-                    bad = set(expected) - _KNOWN_OPS
-                    if bad:
-                        _log.warn(
-                            f"rule {self.id}: selection uses unrecognized "
-                            f"operator key(s) {sorted(bad)}; that predicate "
-                            f"will fail closed to no-match on every event "
-                            f"until this rule is fixed and reloaded -- it "
-                            f"will show as 'active' via /rules but never fire"
-                        )
+        # A word the engine does not know (operator, operator argument, selection
+        # name) is "no match" to the evaluator, which a `not` turns into "match".
+        # load_rules() refuses such a rule; one built directly never fires. Checked
+        # here, not per event: a rule bucketed under a class_uid that never sees an
+        # event would never reach a runtime check.
+        problems = detection_problems(raw)
+        if problems:
+            self._condition_fn = lambda values: False
+            self._condition_error_warned = True  # this warning covers the parse warning below
+            _log.warn(f"rule {self.id} ({self.title}): {'; '.join(problems)}; "
+                      f"this rule will never fire until it is fixed")
         # B1: bucket this rule under class_uid X only when X is provably
         # NECESSARY for any match -- i.e. the condition is UNSATISFIABLE when
         # every selection carrying a plain equality class_uid==X is False and
@@ -489,14 +562,15 @@ class Rule:
                 raise ValueError(
                     f"{end} unconsumed token(s) after parsing condition")
         except (ValueError, IndexError, RecursionError) as exc:
-            self._condition_error_warned = True  # suppress duplicate runtime warn
-            _log.warn(
-                f"rule {self.id}: condition has a load-time parse problem "
-                f"({type(exc).__name__}: {exc}); it will fail closed to "
-                f"no-match on every event until this rule is fixed and "
-                f"reloaded -- it will show as 'active' via /rules but "
-                f"never fire"
-            )
+            if not self._condition_error_warned:
+                self._condition_error_warned = True  # suppress duplicate runtime warn
+                _log.warn(
+                    f"rule {self.id}: condition has a load-time parse problem "
+                    f"({type(exc).__name__}: {exc}); it will fail closed to "
+                    f"no-match on every event until this rule is fixed and "
+                    f"reloaded -- it will show as 'active' via /rules but "
+                    f"never fire"
+                )
         siem = raw.get("siem", {})
         self.sector = siem.get("sector", "common")
         self.score_weight = int(siem.get("score_weight", 0))
@@ -1419,7 +1493,8 @@ def _validate_loaded_rule(raw: dict, path: Path) -> None:
     # to "medium", and a malformed rule fails CLOSED at evaluate -- it never
     # refuses to load. So applying the full gate here would reject rules that
     # are perfectly valid AT RUNTIME (e.g. a rule missing an optional `level`
-    # field). The one error class that MUST stop a load is a poison-pill
+    # field). Words the engine does not know are refused by load_rules itself
+    # (detection_problems). From this gate, the one error class that MUST stop a load is a poison-pill
     # window -- a non-numeric window_seconds/threshold that would crash the
     # stateful path (guarded anyway by FIX 2(a)/(b), but far better to reject
     # the rule here with a clear file+field message). Surface only that class.
@@ -1462,6 +1537,10 @@ def load_rules(rules_dir: Path, allowlists_dir: Path | None = None, *, strict_em
             empty_files.append(path.name)
             continue
         _validate_loaded_rule(raw, path)  # FIX 2(c): reject bad rules at load time
+        problems = detection_problems(raw)
+        if problems:
+            who = f"rule {raw.get('id')} ({raw.get('title', 'untitled')})" if isinstance(raw, dict) else "rule"
+            raise ValueError(f"rule file {path.name}: {who} refused: {'; '.join(problems)}")
         rules.append(Rule(raw, allowlists_dir=resolved_allowlists))
     if strict_empty and empty_files:
         raise ValueError(f"rule file(s) parsed empty (zero-byte or truncated?): {empty_files}")

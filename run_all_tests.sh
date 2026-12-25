@@ -55,6 +55,7 @@ echo
 echo "== Doc links: every repo-internal link in the docs resolves (relative, repo URLs, site {gh}/ links) =="; LAST_HEADER="== Doc links =="
 $PY tools/check_doc_links.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_check_doc_links.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_console_e2e_readme.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== CHANGELOG fragments (changelog.d/ names and format, release fold, CI guard) =="; LAST_HEADER="== CHANGELOG fragments =="
 $PY tools/changelog.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -476,6 +477,7 @@ $PY services/ws4-detection/test_window_perf.py || { fail=1; FAILED="${FAILED} ${
 echo
 echo "== ws4 boolean evaluator + alert id (T4/T7) =="; LAST_HEADER="== ws4 boolean evaluator + alert id (T4/T7) =="
 $PY services/ws4-detection/test_engine_boolean.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY services/ws4-detection/test_unknown_word_under_not.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ws4 detect hot path (2026-12-08 perf regression): compiled short-circuit conditions = parser, no per-event allowlist resolve() =="; LAST_HEADER="== ws4 detect hot path (2026-12-08 perf regression): compiled short-circuit conditions = parser, no per-event allowlist resolve() =="
 $PY services/ws4-detection/test_detect_hot_path.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

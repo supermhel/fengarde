@@ -41,7 +41,7 @@ sys.path.insert(0, str(ROOT / "services" / "ws4-detection"))
 # Reuse the REAL engine internals so the gate can never drift from runtime.
 from engine import (  # noqa: E402
     _NUMERIC_OPS, _parse_or, _parse_hhmm, _time_outside_hours,
-    _CONDITION_TOKEN_RE,
+    _CONDITION_TOKEN_RE, detection_problems,
 )
 
 _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
@@ -367,6 +367,7 @@ def validate_rule(rule: dict, rules_index: "dict[str, dict] | None" = None) -> l
     else:
         selections = {k: v for k, v in detection.items() if k != "condition"}
         selection_names = set(selections)
+        before = len(errors)
         if not selections:
             errors.append("'detection' has no selections")
         for name, sel in selections.items():
@@ -378,6 +379,9 @@ def validate_rule(rule: dict, rules_index: "dict[str, dict] | None" = None) -> l
         }
         _validate_condition(detection.get("condition"), selection_names, errors,
                             not_in_selection_names)
+        if len(errors) == before:
+            # what load_rules() refuses beyond the checks above (characters the grammar skips, over-long patterns, NaN)
+            errors.extend(f"detection: {p}" for p in detection_problems(rule))
 
     siem = rule.get("siem", {})
     if not isinstance(siem, dict):

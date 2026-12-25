@@ -98,7 +98,10 @@ non-empty today.
    or depends on its contents — this is the additive-field discipline
    (`fengarde-sec`'s Track C3). A template-backend report has no citations and
    is still a complete, valid report.
-4. **`body` is markdown, rendered as text in the dashboard** (never
+4. **`report_id` is `"<alert_id>:report"` of the requested alert.** WS-3 stores
+   the report under it, so a response with a missing or different `report_id` is
+   rejected the same way, with a log line that names both ids.
+5. **`body` is markdown, rendered as text in the dashboard** (never
    `innerHTML`) — the backend is external input; the existing stored-XSS
    discipline (`SECURITY.md`) applies here identically.
 

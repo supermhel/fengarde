@@ -644,6 +644,20 @@ def route_get_incident_evidence(self, incident_id: str):
     return self._send(200, pkg)
 
 
+def _store_report(self, report: dict, expected_id: str) -> bool:
+    """Index a generated report under ``expected_id``. A report without that id is not stored: the client gets a
+    502 that says so (never a KeyError, never a report filed under another alert's id) and this returns False."""
+    got = report.get("report_id") if isinstance(report, dict) else None
+    if got != expected_id:
+        _LOG.error("generated report has no valid report_id, not stored", report_id=repr(got)[:200], expected=expected_id)
+        self._send(502, {"error": "report has no valid report_id",
+                         "detail": "The report was not stored. Its report_id is missing or is not the expected one.",
+                         "expected_report_id": expected_id})
+        return False
+    self.deps.store.index(reporting._report_index(), expected_id, report)
+    return True
+
+
 def route_post_incident_report(self, incident_id: str):
     """POST /incidents/{id}/report -- an event-time-ordered NIS2-style draft for
     a whole incident (Phase 5, 2026-09-04). A genuinely SEPARATE surface
@@ -695,8 +709,8 @@ def route_post_incident_report(self, incident_id: str):
                                 "detail": EVIDENCE_409_DETAIL, "failures": failures})
 
     report = nis2_template.build_incident_report(pkg, chain_intact=True, lang=lang)
-    report_index = reporting._report_index()
-    self.deps.store.index(report_index, report["report_id"], report)
+    if not _store_report(self, report, f"{incident_id}:incident-report"):
+        return
     self._audit("incident_report_generated",
                 actor=self._audit_actor(session),
                 tenant_id=incident.get("tenant_id"),
@@ -1088,8 +1102,8 @@ def route_post_report(self, report_alert_id: str):
     else:
         report = reporting.generate_report(
             reporting.attach_ai(self.deps.store, alert_doc), triage)
-    report_index = reporting._report_index()
-    self.deps.store.index(report_index, report["report_id"], report)
+    if not _store_report(self, report, f"{report_alert_id}:report"):
+        return
     self._audit("report_generated",
                 actor=self._audit_actor(session),
                 tenant_id=alert_doc.get("tenant_id"),

@@ -190,6 +190,15 @@ def _call_http_backend(alert: dict, triage: dict, events: list, requested_at: fl
         return None
     if not _validate_backend_response(body):
         return None
+    # The report is stored under this id, so a missing one cannot be stored and a foreign one would overwrite
+    # another alert's report. The contract fixes it to "<alert_id>:report".
+    expected = f"{alert.get('alert_id')}:report"
+    if body.get("report_id") != expected:
+        import logging
+        logging.getLogger("ws3-indexer").warning(
+            "reporting backend response refused, using the template: report_id is %.200r, expected %.200r",
+            body.get("report_id"), expected)
+        return None
     body.setdefault("backend", "fengarde-sec")
     body.setdefault("backend_degraded", False)
     return body
