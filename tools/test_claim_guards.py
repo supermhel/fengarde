@@ -12,6 +12,7 @@ row's claim says, so the public text and the register have to change in the same
   upgrade-persistence  which stores persist on the shipped compose (docs/guides/upgrade.md)
   console-views       the guide's table of console views is the console's navigation, and what it names in brackets
                       is still used in the source of that view
+  harmless-logon-alerts  the two rules, their ids and their thresholds in running-the-stack.md are those of the rule files
   intro-limits        every throughput section of benchmark/loadtest.md is classified as laptop, CI runner or
                       shared cloud machine, none as server hardware
 
@@ -299,6 +300,27 @@ def sealer_verify_times_are_the_committed_ones():
             assert abs(shown_per - cpu_s * 1e6 / leaves) <= 0.51, f"{row[:3]}: per million {row[5]}, measured {cpu_s * 1e6 / leaves}"
     cold = runs["100000 --cold"]
     assert f"With the files read from disk: {span([v for v, _ in cold])}" in " ".join(guide.split()), span([v for v, _ in cold])
+
+
+@case
+def harmless_logon_alerts_name_the_rules_and_thresholds():
+    """harmless-logon-alerts: that the rules fire at these numbers is services/ws4-detection/test_failed_logon_sources.py."""
+    page = (ROOT / "docs" / "guides" / "running-the-stack.md").read_text(encoding="utf-8")
+    table = next(t for t in md_tables.tables(page) if t.header == ["What happens", "Rule that fires", "Rule id"])
+    said = {}
+    for what, stem, rule_id in table.rows:
+        count = re.search(r"\b(\d+) or more", what)
+        window = re.search(r"(\d+) (s|minutes)\b(?!.*\d)", what)
+        assert count and window, f"no count or window in {what!r}"
+        said[stem.strip("`")] = (rule_id.strip("`"), int(count[1]), int(window[1]) * (60 if window[2] == "minutes" else 1),
+                                 "accounts" in what, "from one address" in what)
+    real = {}
+    for stem in ("common_bruteforce", "common_password_spray_by_source"):
+        rule = yaml.safe_load((ROOT / "contracts" / "rules" / f"{stem}.yml").read_text(encoding="utf-8"))
+        siem = rule["siem"]
+        real[stem] = (rule["id"], siem["threshold"], siem["window_seconds"],
+                      siem.get("distinct_field") == "actor.user.name", siem["group_by"] == "src_endpoint.ip")
+    assert said == real, f"the page says {said}, the rule files {real}"
 
 
 def main() -> int:
