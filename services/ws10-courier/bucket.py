@@ -52,8 +52,8 @@ _log = get_logger("ws10-courier")
 
 class BucketError(Exception):
     """An object did not get there, or the bucket did not answer a question. The
-    text is fit for a log. `down`: the server as a whole does not answer, so there
-    is no point in trying the next object now."""
+    text is fit for a log. `down`: no answer, or one that says the server itself has a
+    problem (5xx, 429). Perhaps only with this object, so the caller counts them."""
 
     def __init__(self, reason: str, *, down: bool = False):
         super().__init__(reason)
@@ -307,7 +307,7 @@ class S3Bucket:
             return MISSING
         why = self._refused("question whether an object is there", status, data)
         if status == 403:
-            why += ("; without s3:ListBucket on the bucket S3 answers like this also for an object that is gone, so these "
+            why += ("; without s3:ListBucket on the bucket AWS S3 answers like this also for an object that is gone, so these "
                     "credentials cannot tell")
         raise BucketError(why)
 

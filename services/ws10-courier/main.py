@@ -212,7 +212,11 @@ class Loop:
         if self.refused:
             return 0.0
         self.courier.run_once()
-        wait = 0.0 if self.courier.more else next_wait(max(self.courier.failures, self.lock_failures))
+        wait = next_wait(max(self.courier.failures, self.lock_failures))
+        if self.lock is not None and not self.lock_failures:
+            wait = min(wait, LOCK_RECHECK_S)     # the storage answers: one object it fails on does not hold up the others
+        if self.courier.more:
+            wait = 0.0
         self.beat(wait)
         return wait
 

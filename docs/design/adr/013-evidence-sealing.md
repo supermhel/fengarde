@@ -1943,7 +1943,7 @@ second history then lies next to the first, where the auditor finds it.
 **If the storage loses objects** (added after the live run, owner's decision of 2026-12-25): once an hour the courier
 reads back the newest object of each tenant. Gone or changed is a state of its own, which stays until that object is found
 again; without an answer it is "not checked". It sends nothing again by itself, and it says nothing about older objects:
-`--outside` does. For this the courier's credentials also need the right to list the bucket, or S3 does not say that an
+`--outside` does. For this the courier's credentials also need the right to list the bucket, or S3 may not say that an
 object is gone.
 
 #### B3. What leaves the deployment

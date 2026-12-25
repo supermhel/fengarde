@@ -31,8 +31,10 @@ It repairs nothing and prevents nothing on the host. Without the overlay nothing
 2. **Credentials for the courier:** `s3:PutObject` and `s3:GetObject` on the objects, and
    `s3:GetBucketObjectLockConfiguration` and `s3:ListBucket` on the bucket. Nothing else: no delete, no `PutObjectRetention`, no
    `BypassGovernanceRetention`, no change of the bucket's configuration or lifecycle. The courier lists nothing, but
-   without `s3:ListBucket` S3 answers 403 instead of 404 for an object that is not there. Then a lost object is only `not
-   checked`, never `missing`, and a storage that does not know conditional writes (`If-None-Match`) takes nothing.
+   without `s3:ListBucket` AWS S3 is documented to answer 403 instead of 404 for an object that is not there
+   **[UNVERIFIED]**. A lost object is then only `not checked`, not `missing`, and a product that answers like this and does
+   not know conditional writes (`If-None-Match`) gets nothing. MinIO says 404 also without that right, so there a lost
+   object is `missing` all the same (seen, "The live run").
    **Other credentials for the auditor:** `s3:ListBucketVersions`, `s3:GetObjectVersion`.
 3. **A directory on the host,** mounted read-only, readable by uid 10001:
 
@@ -96,8 +98,11 @@ what is outside cannot be taken back.
   bytes are there, somebody else wrote them: the courier's object goes in as another version next to them, and an error
   says so. A product without conditional writes is asked first whether the name is there.
 
-It looks every 10 s. After a failure it waits twice as long each time, at most an hour. Up to 200 waiting lines of one
-tenant go in one pass, so that a long backlog does not hold up the others.
+It looks every 10 s. After a failure it waits twice as long each time, at most a minute as long as the storage answers the
+question about its lock, else at most an hour. One object that the storage fails on (5xx) holds up only its own tenant: the
+others go on, and only three failures in a row, each for another tenant, count as an outage for that round. **Limit:** within
+that tenant the older checkpoints after the bad one wait; new ones still go. Up to 200 waiting lines of one tenant go in one
+pass, so that a long backlog does not hold up the others.
 
 ## States
 
@@ -134,7 +139,7 @@ every start, it reads back the newest object that it sent for each tenant and co
 | `ok` | The newest object of every tenant was there, as it was sent, at the last check |
 | `missing` | The storage says that it has no such object (deleted, or hidden by a delete marker), or no such bucket |
 | `different` | The newest version under that name has other content. If the bucket locked it, the one that was sent is still there as an older version |
-| `not checked` | No answer, not allowed, an answer that is not understood, or not asked yet. Neither `missing` nor `ok`; the log has the reason. It asks again after five minutes |
+| `not checked` | No answer, not allowed, an answer that is not understood, or not asked yet. Neither `missing` nor `ok`; the log has the reason. It asks again after five minutes. Also: a note about a lost object that cannot be read (step 3) |
 | `nothing sent`, `off` | No tenant has an object yet; the interval is 0 |
 
 **What `ok` proves:** that one object per tenant was there. Not the older ones, not the lock, not that nothing was added.
@@ -149,7 +154,10 @@ deliveries go on, and nothing is uploaded again by itself. What to do:
 2. If the objects are gone: stop the courier, keep a copy of the volume `seal-outside`, because the comparison with the
    last record sent starts anew, empty it, and start the courier. It offers everything again under the same names. The
    arrival times are then new.
-3. An object of a history that is no longer in the store cannot be sent again. When you have looked into it, stop the
+3. "The note about it cannot be read": `newest-lost.json` is damaged, so an object was missing or different, but nobody
+   knows which. The state stays `not checked`, whatever is found meanwhile. Check a full download with `--outside`; when
+   that is settled, stop the courier, move the file away and start it.
+4. An object of a history that is no longer in the store cannot be sent again. When you have looked into it, stop the
    courier, remove `newest-lost.json` in the tenant's directory on `seal-outside`, and start it.
 
 **A new installation, or a store that you deleted on purpose, needs a new prefix in the bucket** and an empty
@@ -293,7 +301,7 @@ image and MinIO, without the stack, on a store with two tenants made by the seal
 | (3) Every object deleted by the admin with a bypass | `missing` for both tenants with the next check; it stayed while a newer checkpoint arrived, over a restart and while the storage was down. After `seal-outside` was emptied and the courier started: `ok`, 8 objects with 1 version each |
 | (3) A delete marker on the newest object; other content on top of it | `missing`; `different`; `ok` after the marker or the version was removed |
 | (3) Storage stopped | `not checked`, never `missing`; `ok` after it came back |
-| (3) Credentials without `s3:ListBucket` | MinIO says all the same that the object is missing. AWS S3 is documented to answer 403 **[UNVERIFIED]**; that is `not checked` |
+| (3) Credentials without `s3:ListBucket` | MinIO answers 404 all the same, so a lost object is `missing`. AWS S3 is documented to answer 403 **[UNVERIFIED]**; that would be `not checked` |
 | The logs of courier and sealer searched for the three passwords | none |
 
 MinIO answers for a bucket that does not exist as for one without a lock, so the courier then refuses with "no object lock".

@@ -50,6 +50,7 @@ OK, BEHIND, CONFLICT = "ok", "behind", "conflict"
 SENT = "sent.json"
 CONFLICT_FILES = "conflict-*.json"
 MAX_PER_PASS = 200               # lines of one tenant after its newest one, so that no backlog holds up the others
+GIVE_UP = 3                      # failures of the storage in a row, each for another tenant: it is down
 POLL_S = 10.0
 MAX_WAIT_S = 3600.0
 
@@ -253,7 +254,7 @@ class Courier:
         self.clock = clock
         self.hold: str | None = None         # set: check everything, send nothing, and say this
         self.failures = 0                    # passes in a row in which the bucket failed
-        self.more = False                    # the last pass left lines for the next one, with no failure
+        self.more = False                    # the last pass left lines that the next one can send at once
         self.sent_objects = 0
         self.reasons: dict[str, str] = {}    # tenant -> why it is not ok
         self.states: dict[str, str] = {}     # tenant -> what the last pass returned
@@ -263,13 +264,22 @@ class Courier:
         self._readers: dict[str, IndexReader] = {}
         self._bad: dict[str, dict[str, Any]] = {}    # tenant -> lines that will never go: {"lines", "why"}
         self._down: str | None = None
+        self._in_a_row = 0
+        self._failed_in: dict[str, int] = {}         # tenant -> the last pass in which the storage failed on it
+        self._pass = 0
         self._failed = False
 
     # --- one pass -------------------------------------------------------------
     def run_once(self) -> dict[str, str]:
         """Look at every tenant's log, send what is missing, and say how each one
         stands: `ok` (everything its record counts is there), `behind`, or
-        `conflict`. An error is that tenant's reason; no error ends the pass."""
+        `conflict`. An error is that tenant's reason; no error ends the pass.
+
+        One object that the storage fails on says nothing about the others: the next
+        tenant is tried. After GIVE_UP failures in a row the storage is taken as down
+        for the rest of the round. Tenants that failed come last in the next pass, so a
+        few bad objects do not keep the others from their turn."""
+        self._pass += 1
         self._down, self._failed, self.more = self.hold, False, False
         try:
             tenants = [_Tenant(t, self.outside / tenant_dir_name(t)) for t in self._tenants()]
@@ -277,14 +287,15 @@ class Courier:
             return self._store_unreadable(f"the store cannot be read ({type(exc).__name__})")
         for t in tenants:
             self._guarded(t, self._look)
-        for t in tenants:
-            self._guarded(t, self._send_newest)
-        for t in tenants:
-            self._guarded(t, self._send_rest)
+        tenants.sort(key=lambda t: self._failed_in.get(t.tenant_id, 0))
+        for step in (self._send_newest, self._send_rest):
+            self._down, self._in_a_row = self.hold, 0
+            for t in tenants:
+                self._guarded(t, step)
         self.failures = self.failures + 1 if self._failed else 0
         states = {t.tenant_id: self._finish(t) for t in tenants}
         self._say_what_changed(states)
-        self.more = self.more and not self._failed
+        self.more = self.more and self._down is None
         return states
 
     def _guarded(self, t: _Tenant, step: Callable[[_Tenant], None]) -> None:
@@ -420,7 +431,7 @@ class Courier:
         for lo, hi in missing(skip, t.count - 1):
             budget = self._send_range(t, lo, hi, budget)
             if budget <= 0:
-                self.more = True
+                self.more = self.more or t.sendable      # not after a failure: that one waits
                 break
         if t.reason is None and self._bad.get(t.tenant_id):
             t.reason = self._bad[t.tenant_id]["why"]
@@ -454,7 +465,10 @@ class Courier:
                     except BucketError as exc:
                         self._failed, t.sendable, t.reason = True, False, str(exc)
                         if exc.down:
-                            self._down = str(exc)
+                            self._failed_in[t.tenant_id] = self._pass
+                            self._in_a_row += 1
+                            if self._in_a_row >= GIVE_UP:
+                                self._down = str(exc)
                         return 0
             prev = cp
         if seen < hi:
@@ -482,6 +496,7 @@ class Courier:
             body = sealing.canonical_json(checkpoint_message(cp, prev, t.reader))
             name = object_name(t.tenant_id, size, body)
             self.bucket.put(name, body)
+            self._in_a_row = 0
             if t.sent.newest is None or number > t.sent.newest[0]:
                 t.sent = t.sent._replace(newest=(number, name))
             self.sent_objects += 1

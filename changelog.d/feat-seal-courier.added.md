@@ -7,7 +7,7 @@
   it was sent (`FENGARDE_SEAL_OBJECT_CHECK_S`, 0 = never), and shows `missing`, `different` or `not checked`; older objects
   are for `fengarde-verify --outside`. Its credentials need `s3:PutObject`, `s3:GetObject`,
   `s3:GetBucketObjectLockConfiguration` and `s3:ListBucket`; whoever set up a bucket with an earlier state adds the last
-  one, without which S3 does not say that an object is gone. Setup and limits: `services/ws10-courier/INTERFACE.md`.
+  one, without which S3 may not say that an object is gone. Setup and limits: `services/ws10-courier/INTERFACE.md`.
 - `fengarde-verify --outside DIR`: compares an evidence package with the copies an auditor downloaded from that bucket.
   Another history fails (exit 1); what cannot be compared says "cannot be checked" (exit 3), never that it is in order.
   That includes a download that is not complete by the bucket's own list (version ids and sizes), or has no such list.

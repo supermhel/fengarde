@@ -108,6 +108,7 @@ class S3Server:
         self.mode = "ok"
         self.lock_answer: tuple[int, bytes] = (200, DAY_LOCK)
         self.conditional = True                            # knows If-None-Match
+        self.broken: set[str] = set()                      # names that it fails on, and only on these
         self.may_list = True                               # else 403 for a name that is not there, as S3
         self.bad: list[str] = []                           # requests that are not as S3 wants them
         server = self
@@ -161,6 +162,8 @@ class S3Server:
                     return self.error(403, "AccessDenied")
                 if server.mode == "redirect":
                     return self.answer(307, headers={"Location": f"{server.url}/elsewhere"})
+                if name in server.broken:
+                    return self.error(500, "InternalError")
                 if url.query == "object-lock=":
                     return self.answer(*server.lock_answer)
                 if self.command == "GET":
@@ -833,7 +836,7 @@ def test_outage(tmp: Path) -> None:
         check(results == [{"acme": "behind", "beta": "behind"}] * 2 and c.failures == 2, f"{mode}: behind: {results}")
         check(took < 8, f"{mode}: it does not wait for long ({took:.1f} s)")
         if mode not in ("refuse", "redirect"):
-            check(len(w.server.requests) <= 2, f"{mode}: one try a pass, not one for every line: {len(w.server.requests)}")
+            check(len(w.server.requests) <= 4, f"{mode}: one try a pass and tenant, not one for every line: {len(w.server.requests)}")
         check(files(w.store) == before, f"{mode}: the store did not change")
         check(c.reasons["acme"] and SECRET not in out.getvalue() + str(c.reasons) and KEY_ID not in out.getvalue() + str(c.reasons),
               f"{mode}: a reason without the server's text: {c.reasons}")
@@ -1139,8 +1142,7 @@ def test_newest_object(tmp: Path) -> None:
         said = tick(k)
         check(k.state() == "not checked" and k.counts()["not checked"] == 2 and "NOT CHECKED" in said and "NOT IN" not in said
               and not note.exists(), f"{mode}: {k.counts()} {said}")
-        if mode not in ("refuse", "redirect"):
-            check(len(w.server.requests) == 1, f"{mode}: one question, not one for every tenant: {w.server.requests}")
+        check(len(w.server.requests) == 2, f"{mode}: one question for each: {w.server.requests}")
         check("NOT CHECKED" not in tick(k, 1), f"{mode}: said once")
     w.server.mode, w.server.may_list = "ok", False
     said = tick(k)
@@ -1182,6 +1184,186 @@ def test_newest_object(tmp: Path) -> None:
     tick(k)
     check(k.counts()["missing"] == 1 and json.loads(note.read_bytes())["object"] == gone, "a conflict does not hide it")
     check(not w.server.bad, f"every request is as S3 wants it: {w.server.bad[:3]}")
+    w.close()
+
+
+def test_unreadable_note_about_a_lost_object(tmp: Path) -> None:
+    """After a restart it is a finding that nobody can read, not none. Only an operator ends that."""
+    w = World(tmp)
+    w.seal()
+    w.seal("beta")
+    w.courier().run_once()
+    clock = [0.0]
+
+    def restart() -> tuple[newest.Checker, str]:
+        k = newest.Checker(w.outside, w.bucket(), clock=lambda: T0, now=lambda: clock[0])
+        with logged() as out:
+            k.tick()
+            k.tick()
+        return k, out.getvalue()
+
+    del w.server.objects[w.names()[-1]]
+    restart()
+    note = w.outside / seal_tiles.tenant_dir_name("acme") / "newest-lost.json"
+    good = note.read_bytes()
+    w.seal()
+    w.courier().run_once()                                 # a newer object, and that one is there
+    obj = json.loads(good)
+    for what, data in (("empty", b""), ("cut", good[:-9]), ("a list", b"[]"), ("nested", b"[" * 100_000), ("not text", b"\xff"),
+                       ("another state", sealing.canonical_json({**obj, "what": "ok"})),
+                       ("another object", sealing.canonical_json({**obj, "object": w.names("beta")[-1]})),
+                       ("another tenant", sealing.canonical_json({**obj, "tenant_id": "beta"})),
+                       ("no tenant", sealing.canonical_json({**obj, "tenant_id": 7}))):
+        note.write_bytes(data)
+        k, said = restart()
+        check(k.state() == "not checked" and k.counts()["not checked"] == 1 and k.counts()["ok"] == 1, f"{what}: {k.counts()}")
+        check(said.count("cannot be read") == 1 and note.parent.name in said and "operator" in said, f"{what}: said once, why: {said}")
+        clock[0] += 3600
+        with logged():
+            k.tick()
+        check(k.state() == "not checked" and note.read_bytes() == data, f"{what}: it stays, and so does the file")
+    # the newest one is lost as well: that is shown, and the file still waits for the operator
+    newer = w.server.objects.pop(w.names()[-1])
+    clock[0] += 3600
+    with logged():
+        k.tick()
+    check(k.state() == "missing" and note.read_bytes() == data, "a finding that is known comes first")
+    w.server.objects[w.names()[-1]] = newer
+    clock[0] += 3600
+    with logged():
+        k.tick()
+    check(k.state() == "not checked" and note.read_bytes() == data, "and when it is there again, the other one is still open")
+    # sent.json is gone, too: still not in order
+    sent = (note.parent / "sent.json").read_bytes()
+    (note.parent / "sent.json").unlink()
+    k, _ = restart()
+    check(k.counts()["not checked"] == 1, f"without sent.json: {k.counts()}")
+    (note.parent / "sent.json").write_bytes(sent)
+    # only for a moment unreadable: then the finding is known again
+    note.write_bytes(good)
+    with mock.patch.object(Path, "read_bytes", side_effect=PermissionError(13, "x")), logged():
+        k = newest.Checker(w.outside, w.bucket(), clock=lambda: T0, now=lambda: clock[0])
+        k.tick()
+    check(k.state() == "not checked", "no right to read it")
+    with logged():
+        k.tick()
+    check(k.state() == "missing", "readable again")
+    # the operator has looked, and takes it away
+    note.write_bytes(b"{")
+    k, _ = restart()
+    note.unlink()
+    with logged():
+        k.tick()
+    check(k.state() == "ok", "settled")
+    w.close()
+
+
+def test_newest_one_object_fails(tmp: Path) -> None:
+    """5xx for one object is not an outage: the others are asked, wherever it stands in
+    the row. An outage costs three questions, not one for each tenant."""
+    w = World(tmp)
+    tenants = [f"t{i}" for i in range(8)]
+    for t in tenants:
+        w.seal(t, leaves=1)
+    w.courier().run_once()
+    clock = [0.0]
+    names = {t: w.names(t)[-1] for t in tenants}
+    row = sorted(names.values())
+    kept = dict(w.server.objects)
+
+    def fresh() -> newest.Checker:
+        for note in w.outside.glob("*/newest-lost.json"):
+            note.unlink()
+        w.server.objects = dict(kept)
+        return newest.Checker(w.outside, w.bucket(), clock=lambda: T0, now=lambda: clock[0])
+
+    with logged():
+        for i, bad in enumerate(row):
+            k = fresh()
+            w.server.broken = {bad}
+            gone = row[(i + 3) % 8]
+            del w.server.objects[gone]
+            k.tick()
+            check(k.counts() == {"missing": 1, "different": 0, "not checked": 1, "ok": 6}, f"number {i} fails: {k.counts()}")
+        # more bad ones than a round tries: the others are asked in the next ones
+        k = fresh()
+        w.server.broken = set(row[:5])
+        del w.server.objects[row[-1]]
+        w.server.requests.clear()
+        k.tick()
+        check(len(w.server.requests) == 3 and k.counts()["not checked"] == 8, f"three in a row: taken as down: {k.counts()}")
+        k.tick()
+        check(len(w.server.requests) == 3, "then it waits")
+        clock[0] += 300
+        k.tick()
+        check(k.counts() == {"missing": 1, "different": 0, "not checked": 5, "ok": 2}, f"five minutes later the others: {k.counts()}")
+        # an outage of everything
+        w.server.broken = set()
+        clock[0] += 3600
+        k = fresh()
+        k.tick()
+        check(k.state() == "ok", "all there")
+        w.server.mode = "503"
+        w.server.requests.clear()
+        clock[0] += 3600
+        k.tick()
+        check(len(w.server.requests) == 3 and k.counts()["not checked"] == 8, f"down: {len(w.server.requests)} {k.counts()}")
+    w.close()
+
+
+def test_sending_one_object_fails(tmp: Path) -> None:
+    """The same for sending: one object that the storage fails on, old or new, holds up its
+    own tenant only."""
+    w = World(tmp)
+    tenants = [f"t{i}" for i in range(6)]
+    for t in tenants:
+        for _ in range(3):
+            w.seal(t, leaves=1)
+    every = {t: w.names(t) for t in tenants}
+    for which in (0, 2):                                   # an old one, and the newest
+        for bad in tenants:
+            shutil.rmtree(w.outside)
+            w.outside.mkdir()
+            w.server.objects.clear()
+            w.server.broken = {every[bad][which]}
+            c = w.courier()
+            with logged():
+                states = c.run_once()
+            check(states == {t: "behind" if t == bad else "ok" for t in tenants}, f"{bad}, line {which + 1}: {states}")
+    # more bad ones than a pass tries: the others have their turn in the next pass
+    shutil.rmtree(w.outside)
+    w.outside.mkdir()
+    w.server.objects.clear()
+    w.server.broken = {every[t][2] for t in tenants[:4]}
+    c = w.courier()
+    with logged():
+        w.server.requests.clear()
+        c.run_once()
+        tried = {p.removeprefix("/seals/") for _, p in w.server.requests} & w.server.broken
+        check(len(tried) == 3, f"it gives up after three in a row: {len(tried)}")
+        c.run_once()
+        states = c.run_once()
+    check(states["t4"] == states["t5"] == "ok", f"{states}")
+    # a backlog of the others goes on at once; the loop looks again within a minute as long as the storage answers
+    shutil.rmtree(w.outside)
+    w.outside.mkdir()
+    w.server.objects.clear()
+    w.server.broken = {every["t0"][0]}
+    b = w.bucket()
+    lp = entry.Loop(w.courier(b), b)
+    with mock.patch.object(cr, "MAX_PER_PASS", 1), logged():
+        waits = [lp.step() for _ in range(6)]
+    check(waits[0] == 0 and 0 < waits[-1] <= 60 and max(waits) <= 60, f"{waits}")
+    with logged():
+        for _ in range(6):
+            last = lp.step()
+    check(last == 60 and lp.courier.failures > 6, f"never more than a minute: {last}")
+    # no answer about the lock and a backlog: it waits, it does not run in circles
+    w.server.lock_answer = (503, b"")
+    lp = entry.Loop(w.courier(b), b)
+    with logged():
+        waits = [lp.step() for _ in range(3)]
+    check(waits == [20, 40, 80], f"waits: {waits}")
     w.close()
 
 
