@@ -1,6 +1,6 @@
 # Real Windows records for docs/claims.yml (shipping-windows-channels, shipping-windows-dst, input-adapters-table): runs the
-# shippers on a throw-away GitHub-hosted Windows machine and uploads what they emit. Never on main or a pull request: run by
-# hand, and on a push to one of the two branches named below if this file, tools/windows_samples/ or the Windows recipe changed.
+# shippers on a throw-away GitHub-hosted Windows machine and uploads what they emit. Run by hand only, on a branch: the job
+# skips itself on the default branch, and nothing starts it on a push or a pull request.
 # No secrets; the only downloads are the shippers below (Fluent Bit in two versions, Winlogbeat), pinned by version and SHA-256.
 # What leaves the machine (log, notices, artifact) is scrubbed of its name and addresses first; receive.py refuses to publish
 # otherwise. The captured records are read by hand before anything from them is committed.
@@ -10,19 +10,13 @@ name: Windows samples
 
 on:
   workflow_dispatch:
-  push:
-    branches: [test/windows-samples, fix/windows-utc-time]
-    paths:
-      - '.github/workflows/windows-samples.yml'
-      - 'tools/windows_samples/**'
-      - 'docs/guides/shipping/configs/fluent-bit-windows.conf'
-      - 'docs/guides/shipping/configs/windows_utc.lua'
 
 permissions:
   contents: read
 
 jobs:
   capture:
+    if: github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: windows-2025
     timeout-minutes: 20
     env:
