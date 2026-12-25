@@ -89,8 +89,9 @@ alerts. To ship a file into a running pipeline, use the Redis-bus route in the n
 
 ## Pointing it at your live stack
 
-With the full Docker stack up (`make up`), set `BUS_BACKEND=redis` and the
-same `REDIS_URL` the stack uses, then either:
+With the full Docker stack up (`make up`), set `BUS_BACKEND=redis` and
+`REDIS_URL=redis://127.0.0.1:6379/0` (with Redis passwords:
+`redis://shipper:<REDIS_SHIPPER_PASSWORD>@127.0.0.1:6379/0`, [redis-users.md](redis-users.md)), then either:
 
 - **One-shot**: `python tools/agent_log_shipper.py --file /path/to/your.jsonl`
   ships whatever's currently in the file and exits.

@@ -5,7 +5,7 @@
   same source IP) -> WS-8 ip track -> incidents -> WS-3 -> OpenSearch incidents-<tenant>
 
 Stack bring-up is in infra/docker-compose.ws8-ha-proof.yml's header. Run:
-  COMPOSE_PROJECT_NAME=ws8haproof REDIS_PASSWORD=proofpw python tools/ws8_ha_stack_proof.py
+  COMPOSE_PROJECT_NAME=ws8haproof python tools/ws8_ha_stack_proof.py
 Exit 1 on failure.
 """
 from __future__ import annotations
@@ -17,8 +17,9 @@ import sys
 import time
 import uuid
 
+import redis_admin
+
 PROJ = os.environ.setdefault("COMPOSE_PROJECT_NAME", "ws8haproof")
-os.environ.setdefault("REDIS_PASSWORD", "proofpw")
 SRC_IP = "203.0.113.9"
 
 
@@ -37,8 +38,8 @@ def log(*a):
 def produce(events):
     code = ("import json,sys;from shared.bus import Bus;b=Bus();evs=json.loads(sys.stdin.read());"
             "[b.produce('raw.events',key=e['meta'].get('ip'),payload=e) for e in evs];print('ok',len(evs))")
-    r = subprocess.run(["docker", "exec", "-i", cname("ws2-normalization"), "python", "-c", code],
-                       input=json.dumps(events), capture_output=True, text=True, timeout=120)
+    r = redis_admin.docker_exec(cname("ws2-normalization"), "python", "-c", code, flags=("-i",),
+                                input=json.dumps(events), timeout=120)
     assert r.returncode == 0 and "ok" in r.stdout, r.stderr[-300:]
 
 
@@ -78,8 +79,7 @@ def main():
         return 1
     h = json.loads(health.stdout)
     log(f"OpenSearch cluster: status={h['status']} nodes={h['number_of_nodes']}")
-    s = sh("docker", "exec", "siem-sentinel-ha-1", "redis-cli", "-p", "26379", "sentinel", "get-master-addr-by-name", "mymaster")
-    log("Redis master via Sentinel:", s.stdout.split()[0] if s.stdout.split() else s.stderr[-100:])
+    log("Redis master via Sentinel:", redis_admin.sentinel_master() or "(no answer)")
     ws8_log = sh("docker", "logs", cname("ws8-correlation")).stdout
     startup = [ln for ln in ws8_log.splitlines() if "window counter selected" in ln]
     log("ws8 startup:", startup[-1][-140:] if startup else "(no startup line)")

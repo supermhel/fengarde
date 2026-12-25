@@ -66,7 +66,7 @@
 - `BUS_BACKEND=redis` or `redis-sentinel` gives every stateful rule a Redis-backed
   global window counter (`RedisWindowCounter`) instead of a per-process deque, so
   the threshold count is correct across multiple WS-4 replicas. Sentinel mode
-  (`REDIS_SENTINEL_HOSTS`, `REDIS_SENTINEL_MASTER`, `REDIS_PASSWORD`) resolves the
+  (`REDIS_SENTINEL_HOSTS`, `REDIS_SENTINEL_MASTER`, `REDIS_USERNAME`, `REDIS_PASSWORD`) resolves the
   current master via `Sentinel.master_for()` on every reconnect, so a real
   failover doesn't leave the counter pinned to a demoted read-only replica —
   live-kill-tested, see `SSOT.md`.
@@ -112,7 +112,7 @@
 
 ## Environment (read by `main.py` / `engine.py`)
 - `PORT` (default `8004`, `main.py`) — health/metrics listener port.
-- `BUS_BACKEND` / `REDIS_URL` / `REDIS_PASSWORD` / `REDIS_SENTINEL_HOSTS` /
+- `BUS_BACKEND` / `REDIS_URL` / `REDIS_USERNAME` / `REDIS_PASSWORD` / `REDIS_SENTINEL_HOSTS` /
   `REDIS_SENTINEL_MASTER` — bus backend (memory / redis / redis-sentinel).
 - `FENGARDE_TENANTS` / `FENGARDE_TENANTS_FILE` / `FENGARDE_TENANT_DEADLETTER_MAX` — the tenant allow-list (see Multi-tenancy).
 - `FENGARDE_TENANT_FAIR_CONSUME` — per-tenant fair consume ordering (PR #55).

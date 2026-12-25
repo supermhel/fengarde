@@ -43,6 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import chaos_failover_test as cft  # noqa: E402
 import ha_promotion  # noqa: E402
 import ha_recovery_probe as probe  # noqa: E402
+import redis_admin  # noqa: E402
 
 SCENARIOS = ("failover", "cluster-restart", "restart-node-down", "stack-restart")
 FIRST_MASTER_IP = "172.28.0.11"
@@ -236,9 +237,7 @@ def _env(name: str) -> dict[str, str]:
 
 
 def _redis_cli(node: str, *args: str) -> str:
-    quoted = " ".join(args)
-    r = cft.sh("docker", "exec", node, "sh", "-c", f'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning {quoted}')
-    return r.stdout.strip()
+    return redis_admin.redis_cli(node, *args).stdout.strip()
 
 
 def stop_all(names: list[str]) -> None:
@@ -271,8 +270,7 @@ def first_node_leads(deadline_s: float = 120.0) -> bool:
         end = time.monotonic() + deadline_s
         while time.monotonic() < end:
             time.sleep(11)   # Sentinel reads a replica's priority with INFO, every 10 s
-            cft.sh("docker", "exec", ha_promotion.SENTINELS[0], "redis-cli", "-p", "26379", "sentinel", "failover",
-                   os.getenv("REDIS_SENTINEL_MASTER", "mymaster"))
+            redis_admin.redis_cli(ha_promotion.SENTINELS[0], "sentinel", "failover", redis_admin.SENTINEL_MASTER, port=26379)
             for _ in range(20):
                 time.sleep(0.5)
                 if cft.discover_master() == FIRST_MASTER_IP:
@@ -322,11 +320,12 @@ def _exec_json(*args: str, timeout: int = 400):
 
 
 def _start_probe(tag: str, slot: int) -> None:
-    env = {**_env(cft.WS4), "OPENSEARCH_URL": _env(container("ws3-indexer")).get("OPENSEARCH_URL", "")}
+    env = {**_env(cft.WS4), **redis_admin.admin_login(cft.WS4),
+           "OPENSEARCH_URL": _env(container("ws3-indexer")).get("OPENSEARCH_URL", "")}
     network = next(n for n in _inspect(cft.WS4, "{{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}}")
                    .split() if n.endswith("_ha"))
-    passed = [k for k in ("BUS_BACKEND", "REDIS_URL", "REDIS_PASSWORD", "REDIS_SENTINEL_HOSTS", "REDIS_SENTINEL_MASTER",
-                          "OPENSEARCH_URL") if k in env]
+    passed = [k for k in ("BUS_BACKEND", "REDIS_URL", "REDIS_USERNAME", "REDIS_PASSWORD", "REDIS_SENTINEL_HOSTS",
+                          "REDIS_SENTINEL_MASTER", "OPENSEARCH_URL") if k in env]
     cft.sh("docker", "rm", "-f", PROBE)
     # -e NAME without a value: the password stays out of the process list.
     subprocess.run(["docker", "create", "--name", PROBE, "--network", network, "--read-only", "--tmpfs", "/tmp",

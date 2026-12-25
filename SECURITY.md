@@ -185,7 +185,12 @@ with actual per-user identity and roles:
   override (nginx `auth_basic` + htpasswd). The main compose file ships this
   **off by default** so `docker compose up` stays zero-prerequisite.
 - **Redis `AUTH`** — opt-in via `REDIS_PASSWORD`; unset = no password,
-  matching prior behavior.
+  matching prior behavior. When set, each service logs in as its own Redis
+  user, which may use only the streams, key prefixes and commands it needs
+  (`tools/redis_rights.py`); the `default` user is off, and a missing or
+  shared password stops the start. A service can still fill its own streams or
+  empty them (`XADD` with a length limit). Rights, update steps and limits:
+  [docs/guides/redis-users.md](docs/guides/redis-users.md).
 - **Ingest sender identity** (ADR-012 S2, S2-M) — opt-in, ws1 only. A
   per-sender HTTP ingest token (`FENGARDE_INGEST_SENDER_TOKENS_FILE`) or, with
   the `infra/docker-compose.mtls.yml` overlay, a TLS client certificate that

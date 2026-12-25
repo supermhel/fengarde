@@ -21,7 +21,7 @@ help:
 	@echo "  make rotate-hardened - rotate the hardened secrets of the running stack (ROTATE_ARGS=--dry-run to preview)"
 	@echo "  make check-surfaces - list open surfaces of the demo and hardened profiles (reads config, starts nothing)"
 	@echo "  make down       - stop the stack and remove volumes"
-	@echo "  make ha-up      - OPT-IN: Sentinel + 3-node OpenSearch HA profile (needs REDIS_PASSWORD)"
+	@echo "  make ha-up      - OPT-IN: Sentinel + 3-node OpenSearch HA profile (needs the Redis passwords, docs/guides/redis-users.md)"
 	@echo "  make ha-recovery - kill and restart the HA stack under traffic, count losses (about 40 min)"
 	@echo "  make ha-down    - stop the HA profile and remove its volumes"
 	@echo "  make chaos      - M1 correctness gate: kill each service mid-replay,"

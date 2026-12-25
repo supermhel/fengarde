@@ -129,12 +129,11 @@ def replicas_attached(ws4: str, want: int = 2, wait_s: float = 90.0, run: Runner
     """Wait until the current master lists `want` replicas with link state `online`, asked from inside `ws4`
     (the HA Redis nodes are not host-published). Returns the last count seen, or None if it could never be read."""
     code = (
-        "import os;from redis.sentinel import Sentinel;"
+        "import os;from redis.sentinel import Sentinel;from shared.redis_login import sentinel_login;"
         "h=[(p.split(':')[0],int(p.split(':')[1])) "
         "for p in os.environ['REDIS_SENTINEL_HOSTS'].split(',')];"
-        "pw=os.environ.get('REDIS_PASSWORD') or None;"
-        "s=Sentinel(h,password=pw,socket_timeout=1);"
-        "m=s.master_for(os.getenv('REDIS_SENTINEL_MASTER','mymaster'),password=pw,socket_timeout=2);"
+        "s=Sentinel(h,**sentinel_login(),socket_timeout=1);"
+        "m=s.master_for(os.getenv('REDIS_SENTINEL_MASTER','mymaster'),socket_timeout=2);"
         "i=m.info('replication');"
         "print(sum(1 for k,v in i.items() if k.startswith('slave') and isinstance(v,dict) and v.get('state')=='online'))"
     )

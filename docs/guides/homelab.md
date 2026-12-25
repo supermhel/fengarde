@@ -35,13 +35,15 @@ setting `vm.max_map_count` must be >= 262144 or OpenSearch will not boot (`infra
 it is a POSIX script and fails on native Windows shells).
 
 ```sh
-# once: create infra/.env (git-ignored). The ingest token is REQUIRED, the other two are strongly recommended.
+# once: create infra/.env (git-ignored). The ingest token is REQUIRED, the others are strongly recommended.
 # The guard matters: `>` truncates, and a second run would rotate the token and API key (every shipper then
 # gets 401) and wipe LAN-bind settings you added later.
 if [ -e infra/.env ]; then echo "infra/.env exists: leaving it alone"; else
-  ( umask 077; printf 'FENGARDE_INGEST_TOKEN=%s\nREDIS_PASSWORD=%s\nFENGARDE_API_KEY=%s\n' \
-    "$(openssl rand -hex 24)" "$(openssl rand -hex 16)" "$(openssl rand -hex 24)" > infra/.env )
+  ( umask 077; printf 'FENGARDE_INGEST_TOKEN=%s\nFENGARDE_API_KEY=%s\n' \
+    "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > infra/.env )
 fi
+# one Redis password per service (adds what is missing; run again, it changes nothing)
+python tools/hardened_env.py --redis-users infra/.env
 
 # start (builds the images the first time)
 docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml up -d --build
@@ -227,7 +229,8 @@ has to write a small sealing record to Redis, which is refused too. Nothing is l
 the time of the catch-up, inside the 1 GiB of the container (not run against a real installation):
 
 ```sh
-docker compose <your -f files> exec redis redis-cli CONFIG SET maxmemory 900mb     # with a password: redis-cli -a "$REDIS_PASSWORD"
+docker compose <your -f files> exec redis \
+  sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user admin CONFIG SET maxmemory 900mb'     # without a password: redis-cli CONFIG SET ...
 ```
 
 A restart of the container brings the 768 MB back.

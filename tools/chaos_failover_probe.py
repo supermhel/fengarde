@@ -45,6 +45,7 @@ def main() -> int:
 
     from redis.sentinel import Sentinel  # type: ignore
     from shared.bus import Bus  # noqa: E402
+    from shared.redis_login import sentinel_login  # noqa: E402
 
     hosts = []
     for part in os.getenv("REDIS_SENTINEL_HOSTS", "").split(","):
@@ -53,9 +54,8 @@ def main() -> int:
             continue
         host, _, port = part.partition(":")
         hosts.append((host.strip(), int(port.strip()) if port.strip() else 26379))
-    password = os.getenv("REDIS_PASSWORD", "") or None
     master_name = os.getenv("REDIS_SENTINEL_MASTER", "mymaster")
-    sentinel = Sentinel(hosts, password=password, socket_timeout=1,
+    sentinel = Sentinel(hosts, **sentinel_login(), socket_timeout=1,
                         decode_responses=True)
 
     try:
@@ -128,8 +128,7 @@ def main() -> int:
     # state, not anything cached on the producer's connection.
     survivors: set[str] = set()
     try:
-        client = sentinel.master_for(master_name, password=password,
-                                     decode_responses=True)
+        client = sentinel.master_for(master_name, decode_responses=True)
         for _, fields in client.xrange(topic, "-", "+"):
             key = fields.get("key") or fields.get("k")
             if key:

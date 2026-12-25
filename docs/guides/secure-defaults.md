@@ -13,8 +13,9 @@ FENGARDE_PROFILE=prod                        # exact values: prod | dev | demo (
 FENGARDE_API_KEY=<random, ≥ 24 chars>        # ws3 write-surface auth (24 is enforced)
 FENGARDE_RBAC_DB=/path/to/users.sqlite       # role-based access ON (refusal without it)
 FENGARDE_ADMIN_PASSWORD=<non-default, ≥ 12>  # OR FENGARDE_FIRST_BOOT_FILE (below)
-REDIS_PASSWORD=<random, ≥ 16 chars>           # required when BUS_BACKEND=redis or redis-sentinel (16 is enforced)
-REDIS_URL=redis://:<same password>@redis:6379/0   # plain redis bus: must carry the SAME password
+REDIS_USERNAME=<the service's own user>       # required when BUS_BACKEND=redis or redis-sentinel; not default, not admin
+REDIS_PASSWORD=<that user's, ≥ 16 chars>      # 16 is enforced
+REDIS_URL=redis://<same user>:<same password>@redis:6379/0   # plain redis bus: must carry the SAME login
 ```
 
 `FENGARDE_PROFILE` accepts exactly `prod`, `dev` or `demo` (case-insensitive;
@@ -24,9 +25,13 @@ makes every gated service refuse to start** with a clear message (the value is
 not echoed): a typo must never silently run the open demo. Minimums are
 checked by length only; the values are never echoed or logged. The plain
 `redis` bus connects with `REDIS_URL` (not `REDIS_PASSWORD`), so the gate also
-requires the URL to carry a password and to equal `REDIS_PASSWORD`
+requires the URL to carry a login equal to `REDIS_USERNAME` and `REDIS_PASSWORD`
 (percent-decoded; use a URL-safe password such as `openssl rand -hex 16`).
-The `redis-sentinel` bus reads `REDIS_PASSWORD` only.
+The `redis-sentinel` bus reads those two only.
+
+These are the variables **inside a service's container**. One Redis password for all services is refused: the compose files
+give each service its own user from `REDIS_WS1_PASSWORD` and so on, which
+`python tools/hardened_env.py --redis-users infra/.env` creates ([redis-users.md](redis-users.md)).
 
 ## Passing the variables through compose
 
@@ -179,7 +184,7 @@ services:
 
 `tools/test_prodcheck.py` (fast tier, zero-infra) asserts each refusal
 (aggregation, defaults, short passwords, API-key and Redis-password minimums,
-REDIS_URL/REDIS_PASSWORD consistency, missing RBAC, case-insensitive
+REDIS_URL/REDIS_PASSWORD consistency, a Redis login shared by all services, missing RBAC, case-insensitive
 redis-bus password, misspelt profiles), the first-boot file (atomic 0600 under
 a hostile umask, no overwrite, symlink refusal, Windows refusal), the ws3
 bootstrap (file password == admin password, never logged, non-empty-store

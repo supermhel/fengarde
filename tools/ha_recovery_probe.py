@@ -213,8 +213,9 @@ class Sampler(threading.Thread):
         import redis
         from redis.backoff import NoBackoff
         from redis.retry import Retry
+        from shared.redis_login import redis_login
         # redis.Redis() retries inside the client with back-off by default; a sample must be one attempt.
-        opts = {"password": os.getenv("REDIS_PASSWORD") or None, "retry": Retry(NoBackoff(), 0),
+        opts = {**redis_login(), "retry": Retry(NoBackoff(), 0),
                 "socket_timeout": 0.4, "socket_connect_timeout": 0.3, "decode_responses": True}
         name = os.getenv("REDIS_SENTINEL_MASTER", "mymaster")
         sentinels: dict = {}

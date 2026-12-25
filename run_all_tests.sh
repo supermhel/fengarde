@@ -779,6 +779,12 @@ echo
 echo "== HA Redis node entrypoint: a restarted node keeps the role Sentinel gave it =="; LAST_HEADER="== HA Redis node entrypoint =="
 $PY tools/test_redis_node_entrypoint.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== Redis users: every topic, group and command in the code has a right, every right is used =="; LAST_HEADER="== Redis users: rights table =="
+$PY tools/test_redis_rights.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== Redis users on a real redis-server: refused exactly what the table does not grant (skips without one) =="; LAST_HEADER="== Redis users: real server =="
+$PY tools/test_redis_rights_live.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== demo console AI-to-OT fixture (real WS-2/4/5/8/9/3 on the twin chain; not stale) =="; LAST_HEADER="== demo console AI-to-OT fixture (real WS-2/4/5/8/9/3 on the twin chain; not stale) =="
 $PY tools/test_build_ai_ot_fixtures.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo

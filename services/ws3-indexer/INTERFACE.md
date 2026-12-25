@@ -23,9 +23,9 @@ Same list, variables and order as ws10-sealer: `FENGARDE_TENANTS` (comma-separat
   unwraps it, and every other group on the topic skips it (`shared/deadletter.py`, applied by the runner).
 - **`seal.checkpoints` and `seal.receipts` are not checked against the list**, so that a tenant taken off it
   keeps the proof of what was already sealed. WS-10 is their only producer in the code and applies the list
-  to what it seals. The bus does not enforce that: Redis has no per-service accounts here, so any client
-  that can reach it (with `REDIS_PASSWORD` where one is set) can write these topics, for any well-formed
-  tenant id, and each new id can add `seal-*` indices. This is as it was before the list.
+  to what it seals. With Redis passwords set, the bus enforces that: only WS-10's user may write these topics
+  (docs/guides/redis-users.md). Without them any client that can reach Redis can, for any well-formed
+  tenant id, and each new id can add `seal-*` indices.
 - While a list is enforced, a message is judged by `tenant or "default"`: one with no tenant passes only if
   `default` is listed; a malformed or non-string tenant is refused. Without a list they are handled as before.
   A webhook is judged by the alert's `tenant_id`, the value the webhook filter reads.
@@ -440,7 +440,7 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   wiring (see `shared/runner.py`).
 - `OPENSEARCH_URL` — storage endpoint (else `http://localhost:9200`); may be a
   comma-separated node list (multi-node write failover, FIX H6).
-- `BUS_BACKEND` / `REDIS_URL` / `REDIS_PASSWORD` / `REDIS_SENTINEL_HOSTS` /
+- `BUS_BACKEND` / `REDIS_URL` / `REDIS_USERNAME` / `REDIS_PASSWORD` / `REDIS_SENTINEL_HOSTS` /
   `REDIS_SENTINEL_MASTER` — bus backend (memory / redis / redis-sentinel).
 - `FENGARDE_API_KEY`, `FENGARDE_REQUIRE_AUTH`, `FENGARDE_RBAC_DB`,
   `FENGARDE_ADMIN_PASSWORD` — auth (see SECURITY.md §2).
