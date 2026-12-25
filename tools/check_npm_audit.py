@@ -9,14 +9,17 @@ copy is package.json and package-lock.json only: an .npmrc beside them (offline 
 What one control cannot show: that the registry knows the advisories of every other package. An answer that names the
 control and leaves out advisories for others passes here.
 
-Only package-lock.json is read. A tracked npm-shrinkwrap.json, yarn.lock or pnpm-lock.yaml therefore ends in 2, instead
-of being passed over.
+Only package-lock.json is read. A tracked lock file of another kind (UNREAD_LOCKS: npm-shrinkwrap, Yarn, pnpm, Bun, Deno)
+therefore ends in 2, instead of being passed over.
 
 Any known weakness fails, whatever its severity and in dev packages too: pip-audit draws no line either, the dev
 packages build the console that ships, and on 2026-12-25 there were none to excuse.
 
-Exit codes: 0 no known weakness, 1 known weaknesses found, 2 could not be checked. Needs npm and the npm registry, so
-it is a CI job and not part of run_all_tests.sh; its logic is tested there by tools/test_check_npm_audit.py.
+Exit codes: 0 no known weakness, 1 known weaknesses found, 2 could not be checked, also after an error nobody foresaw
+(Python's own exit code for that would be 1). Paths are printed with forward slashes on every system.
+
+Needs npm and the npm registry, so it is a CI job and not part of run_all_tests.sh; its logic is tested there by
+tools/test_check_npm_audit.py.
 
 Run: python tools/check_npm_audit.py
 """
@@ -27,13 +30,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
+import traceback
+from pathlib import Path, PurePath
 from typing import Any, Callable, Sequence
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTROL = ("lodash", "4.17.20")  # GHSA-35jh-r3h4-6jhm (high), fixed in 4.17.21
 ALIAS = "npm-audit-control"
-UNREAD_LOCKS = ("npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml")
+UNREAD_LOCKS = ("npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb", "deno.lock")
 CONTROL_PATH = f"node_modules/{ALIAS}"
 # Dev, optional and peer packages are named, so that NODE_ENV=production or an .npmrc cannot leave them out.
 ARGS = ["audit", "--package-lock-only", "--json", "--audit-level=info",
@@ -60,9 +64,10 @@ def read_object(path: Path) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:  # missing, no permission, not UTF-8, not JSON
-        raise CouldNotCheck(f"{path} cannot be read: {exc}") from None
+        why = exc.strerror if isinstance(exc, OSError) else exc  # str(OSError) repeats the path, with backslashes on Windows
+        raise CouldNotCheck(f"{path.as_posix()} cannot be read: {why}") from None
     if not isinstance(data, dict):
-        raise CouldNotCheck(f"{path} is not a JSON object")
+        raise CouldNotCheck(f"{path.as_posix()} is not a JSON object")
     return data
 
 
@@ -72,14 +77,17 @@ def with_control(folder: Path, copy: Path) -> int:
     manifest, lock = (read_object(folder / file) for file in ("package.json", "package-lock.json"))
     packages = lock.get("packages")
     if not isinstance(packages, dict) or not isinstance(packages.get(""), dict):
-        raise CouldNotCheck(f"{folder}/package-lock.json has no 'packages' table with the project in it "
+        raise CouldNotCheck(f"{folder.as_posix()}/package-lock.json has no 'packages' table with the project in it "
                             f"(lockfileVersion {lock.get('lockfileVersion')}); this check needs version 2 or 3")
     locked = sum(1 for path in packages if path)  # the entry with the empty path is the project itself
     if not locked or CONTROL_PATH in packages:
-        raise CouldNotCheck(f"{folder}/package-lock.json lists no packages, or already has {CONTROL_PATH}")
+        raise CouldNotCheck(f"{folder.as_posix()}/package-lock.json lists no packages, or already has {CONTROL_PATH}")
     # an alias, so that the control stands beside a lodash of the project's own
-    for root in (manifest, packages[""]):
-        root.setdefault("dependencies", {})[ALIAS] = f"npm:{name}@{version}"
+    for file, root in (("package.json", manifest), ("package-lock.json", packages[""])):
+        dependencies = root.setdefault("dependencies", {})
+        if not isinstance(dependencies, dict):
+            raise CouldNotCheck(f"{folder.as_posix()}/{file}: the project's 'dependencies' is not a table")
+        dependencies[ALIAS] = f"npm:{name}@{version}"
     packages[CONTROL_PATH] = {"name": name, "version": version,
                               "resolved": f"https://registry.npmjs.org/{name}/-/{name}-{version}.tgz"}
     (copy / "package.json").write_text(json.dumps(manifest), encoding="utf-8")
@@ -133,9 +141,10 @@ def lines(found: dict[str, Any]) -> list[str]:
     return out
 
 
-def check(folders: list[Path], run: Run, unread: Sequence[Path] = ()) -> int:
+def check(folders: list[Path], run: Run, unread: Sequence[PurePath] = ()) -> int:
     if unread:
-        print(f"[FAIL] could not be checked: this check reads package-lock.json only, not {', '.join(map(str, unread))}")
+        print("[FAIL] could not be checked: this check reads package-lock.json only, not "
+              + ", ".join(p.as_posix() for p in unread))
         return 2
     if not folders:
         print("[FAIL] could not be checked: no package-lock.json is tracked")
@@ -159,5 +168,14 @@ def check(folders: list[Path], run: Run, unread: Sequence[Path] = ()) -> int:
     return 0
 
 
+def main() -> int:
+    try:
+        return check(lock_folders(), run_npm, tracked(*UNREAD_LOCKS))
+    except Exception as exc:  # Python would exit with 1, which means "weaknesses found" here
+        traceback.print_exc()
+        print(f"[FAIL] could not be checked, this is NOT 'no known weaknesses': {type(exc).__name__}: {exc}")
+        return 2
+
+
 if __name__ == "__main__":
-    sys.exit(check(lock_folders(), run_npm, tracked(*UNREAD_LOCKS)))
+    sys.exit(main())
