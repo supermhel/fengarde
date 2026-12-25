@@ -24,10 +24,20 @@ import json
 NAMESPACE = "ws8:state"
 
 #: One atomic record step. KEYS: side hash, meta hash, tactics set.
-#: ARGV: member, entry json, tactic ('' = none), entry time (ms), ttl seconds.
+#: ARGV: member, entry json, tactic ('' = none), entry time (ms), ttl seconds, now (ms).
+#: Meta `recorded` = when the track was created, by a ws8 that records every member that leaves. Taken
+#: away when the member table was gone while the rest was not: nobody knows what it held.
 _RECORD_LUA = """
-redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+local added = redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
 local fs = redis.call('HGET', KEYS[2], 'first_seen')
+if added == 1 and redis.call('HLEN', KEYS[1]) == 1 then
+  if fs then
+    redis.call('HDEL', KEYS[2], 'recorded')
+  else
+    redis.call('HSET', KEYS[2], 'recorded', ARGV[6])
+  end
+end
+redis.call('HINCRBY', KEYS[2], 'rev', 1)  -- every change of the track, see Correlator.superseded
 if (not fs) or tonumber(ARGV[4]) < tonumber(fs) then
   redis.call('HSET', KEYS[2], 'first_seen', ARGV[4])
 end
@@ -56,10 +66,14 @@ class MemoryTrackState:
     def record(self, key: str, member: str, entry: dict, now_ms: int) -> None:
         self.sides.setdefault(key, {})[member] = entry
         meta = self.metas.setdefault(
-            key, {"first_seen": entry["time"], "tactics": set(), "truncated": False})
+            key, {"first_seen": entry["time"], "tactics": set(), "truncated": False,
+                  "left": False, "recorded_since": now_ms})
         meta["first_seen"] = min(meta["first_seen"], entry["time"])
         if entry["tactic"]:
             meta["tactics"].add(entry["tactic"])
+
+    def revision(self, key: str) -> int:
+        return 0    # one process, one alert at a time: nobody can change a track in between
 
     def snapshot(self, key: str) -> tuple[dict, dict]:
         return dict(self.sides.get(key, {})), self.metas[key]
@@ -75,6 +89,9 @@ class MemoryTrackState:
 
     def is_truncated(self, key: str) -> bool:
         return self.metas[key]["truncated"]
+
+    def mark_left(self, key: str) -> None:
+        self.metas[key]["left"] = True
 
     def claim_incident(self, incident_id: str) -> bool:
         if incident_id in self._claimed:
@@ -111,7 +128,11 @@ class RedisTrackState:
         payload = json.dumps(entry, separators=(",", ":"), sort_keys=True)
         self.r.eval(_RECORD_LUA, 4, self._k("side", key), self._k("meta", key),
                     self._k("tac", key), self._k("cid", key), member, payload, entry["tactic"] or "",
-                    int(entry["time"]), self.ttl_s)
+                    int(entry["time"]), self.ttl_s, int(now_ms))
+
+    def revision(self, key: str) -> int:
+        """How often the track was changed; 0 when it is gone."""
+        return int(self.r.hget(self._k("meta", key), "rev") or 0)
 
     def snapshot(self, key: str) -> tuple[dict, dict]:
         pipe = self.r.pipeline()
@@ -132,7 +153,12 @@ class RedisTrackState:
         first_seen = int(fs) if fs is not None else min((e["time"] for e in side.values()), default=0)
         meta = {"first_seen": first_seen,
                 "tactics": set(tactics),
-                "truncated": raw_meta.get("truncated") == "1"}
+                "truncated": raw_meta.get("truncated") == "1",
+                "left": raw_meta.get("left") == "1",
+                "rev": int(raw_meta.get("rev") or 0),
+                # Set by _RECORD_LUA when it creates the track. A track that an older ws8 began has no
+                # mark: members may have left it without a record.
+                "recorded_since": int(raw_meta["recorded"]) if raw_meta.get("recorded") else None}
         return side, meta
 
     def prune(self, key: str, member_ids) -> None:
@@ -145,6 +171,9 @@ class RedisTrackState:
 
     def is_truncated(self, key: str) -> bool:
         return self.r.hget(self._k("meta", key), "truncated") == "1"
+
+    def mark_left(self, key: str) -> None:
+        self.r.hset(self._k("meta", key), "left", "1")
 
     def claim_incident(self, incident_id: str) -> bool:
         k = self._k("inc", incident_id)

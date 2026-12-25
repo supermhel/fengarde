@@ -125,6 +125,13 @@ def test_shape_dispatch_order_is_collision_free():
     check(idx4.startswith("incidents-") and doc_id4 == "inc-2",
           f"an incident_id-only doc (no nodes) must route to incidents, got {idx4}/{doc_id4}")
 
+    # An alert that left the incident: it names both, and must reach neither document.
+    member = {"v": 1, "incident_id": "inc-2", "alert_id": "a-5", "tenant_id": "default",
+              "alert_time": 1750000000000, "incident_day": 1749945600000}
+    idx6, doc_id6 = route(member)
+    check(idx6 == "incident-members-2025.06.15" and doc_id6 not in ("inc-2", "a-5"),
+          f"a member record must route to incident-members under its own id, got {idx6}/{doc_id6}")
+
     alert = {"alert_id": "a-5", "time": 1750000000000, "level": "high", "tenant_id": "default"}
     idx5, doc_id5 = route(alert)
     check(idx5.startswith("alerts-") and doc_id5 == "a-5",

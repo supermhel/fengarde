@@ -23,10 +23,11 @@ All default paths below are under the git-ignored `eval/real/` area.
 4. scrub         python tools/alert_labeller.py scrub \
                    --dir eval/real/review/ --labels eval/real/labels.jsonl
                  (-> eval/real/out/scrubbed/)
-5. publish       python tools/alert_labeller.py publish
+5. publish       python tools/alert_labeller.py publish --review
                  (eval/real/out/scrubbed/ -> eval/real/out/published/;
                   re-scans every line and REFUSES on any unstamped, tampered
-                  or private-looking record)
+                  or private-looking record, then asks you about every word
+                  it does not know, one after the other)
 6. grade         python eval/real/grade.py \
                    --review-dir eval/real/out/published/ \
                    --labels eval/real/out/published/labels.jsonl
@@ -210,10 +211,69 @@ is refused as well, and so is a scrubbed `failed.\nuser=name` (`failed.\n` reads
 domain). To publish after a refusal, correct that text in the **review**
 file and run `scrub` again (editing the scrubbed copy breaks its digest).
 
+### Every unknown word gets an answer
+
+The patterns above know what an address or a name looks like. They do not know that `zedmann` in `backup for zedmann
+failed` is a person. So `publish` then looks at every word that is left, with the same code and the same list of public
+words as the lab scrubber ([`scrub_public_words.txt`](../../tools/scrub_public_words.txt): words of Windows messages,
+commands and programs). A word that is neither on the list nor a pseudonym stops it: nothing is published, the exit code
+is 3, and each such word is listed with a count and the first three places. **That list can hold names and passwords:
+do not share it.**
+
+`publish --review` shows one word after the other, with the text around it, and takes one answer for each:
+
+| Answer | Effect |
+|---|---|
+| `a` | harmless: the word stays, here and in every later run |
+| `r` | replaced everywhere by a pseudonym `word-<h>`, here and in every later run; the scrubbed source stays as it is |
+| `q` | stop; the answers so far are kept |
+
+There is no answer for all words. The question needs a terminal, and what was typed or pasted before a question is on the
+screen does not count.
+
+The answers are in `eval/real/words.jsonl` (`--words`), so the next run asks only about new words. The file is
+git-ignored, and `publish` refuses a place that is not. **It can hold names in clear text: keep it private.** To take an
+answer back, delete its line. An answer is about the word as it is written: `Mark` and `mark` are two words. It holds
+wherever that word stands later, so accept a word only if it is harmless everywhere.
+
+A word that cannot be replaced where it stands (in encoded text, one sign in each of several fields, in a file name)
+stops `publish` too. Correct it in the review file and scrub again.
+
+Expect a long list the first time: numbers of three digits and more, product names and the names of log sources are
+unknown words too. A word that holds a replaced one (`svc-zedmann`) needs no answer of its own; what is left of it does.
+
+Not listed, because the form and the place say what it is:
+
+| Not listed | Where |
+|---|---|
+| keys of the event schema and of the review record | anywhere |
+| numbers within their range: times from 2000 to 2099 in milliseconds, scores to 100, ports to 65535, process ids to 4194304, class and type numbers | only in the schema's own field of an event, or at the top of the record (`time`, `score`, `src_endpoint.port`, the two counts of event ids to 99999) |
+| ids: a UUID, or 16, 32 or 64 hex digits | only under `siem.ingest_id` and `siem.trace_id` of an event, and `missing_event_ids`, `alerts_digest` and `scrub_digest` of the record; not if it has no letter, or is text written as hex |
+| ids and titles of the rules in `contracts/rules`, the fixed values of `level`, `verdict`, `kind` and `deck` | only at the top of the record |
+| a date with its time | in any text |
+| a number to 65535 behind `port` | in any text |
+| a process id to 4194304 (`sshd[4021]:`) | only in front of `]:`, at the start of a text or behind a date and one word |
+
+**A private value that has such a form, at such a place, is not listed either.** For example: a five-digit postal code
+or staff number behind the word `port`; a number of up to seven digits in brackets at the start of a text (`Haus[10115]:`);
+a number of up to nine digits written as the fraction of a second; a 13-digit number under a time field that is also a
+time from 2000 to 2099; a card number with a letter added, or a short name written as hex among other bytes, under an id field.
+
+What the list does not show:
+
+- a value made only of public words, or of single letters and numbers of one or two digits with fewer than four of
+  these in a row;
+- a name that is also a public word: many common names (`Mark`, `Rose`, `Schwarz`) are taken off the list and are asked
+  about, but not every name;
+- a name cut into pieces that are all public or accepted words, or one letter per record;
+- a word that the reader takes for harmless.
+
 ### What can still get through
 
 **Neither `scrub` nor `publish` is proof that a file holds nothing private. Read
-the published files before you share them.** Known to pass:
+the published files before you share them.** The patterns let the following pass.
+Most of it then stands on the list of unknown words, so there it depends on your
+answer; what that list does not show is above.
 
 - **not looked for at all:** passwords, tokens, API and access keys and other
   secrets, GUIDs (a MachineGuid too), phone numbers, base64 or otherwise encoded
@@ -262,7 +322,7 @@ the published files before you share them.** Known to pass:
 - a real host name that looks like a pseudonym (`host-20261222`).
 
 **A set that an earlier version of this tool accepted is not proven clean.**
-Run `publish` on it again, and read it.
+Run `publish --review` on it again, and read it.
 
 ## Grading
 
@@ -276,11 +336,13 @@ review instead of printing an empty table.
 ## Git hygiene
 
 `.gitignore` covers `eval/real/review/`, `eval/real/labels.jsonl`,
+`eval/real/words.jsonl`,
 `eval/real/out/`, `eval/real/latest.{json,md}`. The committed code
-(`tools/alert_labeller.py`, `eval/real/grade.py`) is fully synthetic-testable:
+(`tools/alert_labeller.py`, `tools/label_words.py`, `eval/real/grade.py`) is fully synthetic-testable:
 `python tools/test_alert_labeller.py` (wired into the fast tier) exercises the
 export join, label safety, scrubbing, the publish gate, the output-path guard
-and grading on code-generated fixtures.
+and grading on code-generated fixtures; `tools/test_label_words.py` does so for
+the word check.
 
 ## Workflow note
 

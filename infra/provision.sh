@@ -88,7 +88,7 @@ install_policy() {
     -H 'Content-Type: application/json' \
     --data-binary "@/mappings/ism-$1.json"
 }
-for pol in events-common-90d events-90d events-400d-pci alerts-365d reports-365d incidents-365d incident-graphs-365d entities-365d seal-400d; do
+for pol in events-common-90d events-90d events-400d-pci alerts-365d reports-365d incidents-365d incident-members-365d incident-graphs-365d entities-365d seal-400d; do
   retry "policy $pol" install_policy "$pol"
   echo " - policy $pol installed"
 done
@@ -109,7 +109,7 @@ install_template() {
   printf '%s' "$body" | grep -q '"acknowledged"[[:space:]]*:[[:space:]]*true' ||
     { echo "not acknowledged by OpenSearch: $body"; return 1; }
 }
-for tmpl in events-common events-bank events-dc assets alerts reports incidents entities incident-graphs seal-checkpoints seal-receipts; do
+for tmpl in events-common events-bank events-dc assets alerts reports incidents incident-members entities incident-graphs seal-checkpoints seal-receipts; do
   retry "template $tmpl" install_template "$tmpl"
   echo " - template $tmpl ok"
 done
