@@ -297,7 +297,9 @@ def test_incident_report_causal_order_not_alert_arrival_order():
               f"report_id must be '{{incident_id}}:incident-report', got {body.get('report_id')!r}")
         check(body.get("incident_id") == "inc-2",
               f"response must name the incident it was built for, got {body.get('incident_id')!r}")
-        check(body.get("evidence_verified") is True, "a clean build must report evidence_verified: true")
+        # no sealer here: the chain is intact, but nothing proves the stored documents (test_seal_status.py)
+        check(body.get("evidence_chain_intact") is True and body.get("evidence_verified") is False,
+              f"a clean build without seals: chain intact, not verified: {body.get('evidence_seals')}")
         check(body.get("format") == "markdown" and body.get("status") == "draft",
               "must match this repo's report-envelope conventions (format/status)")
         text = body.get("body", "")

@@ -243,6 +243,13 @@ per stored event and alert version (ADR-013 WP-3, `WS3_SEAL_LEAVES`, on by defau
   never overwrites one that exists. The sealer mounts that volume read-only. The key is never in the env file
   or any container's environment and is never logged; keygen prints only its key id and public key.
   `ws10-seal-init` (busybox, no network) first gives both sealer volumes to uid 10001 with mode 0700.
+- **Give WS-3 the public key.** Copy the value after `public_key=` from the log of `ws10-seal-keygen` into
+  `WS3_SEAL_TRUSTED_KEYS` in the env file and recreate `ws3-indexer`. Until then the evidence API reports
+  `unverified` instead of `sealed`, because it cannot check who signed the checkpoint. Keep the same value outside
+  this host: `fengarde-verify --trusted-key` needs it.
+- **Before you change the signing key, add the new public key first.** Put it into `WS3_SEAL_TRUSTED_KEYS` next to
+  the old one, separated by a comma, and recreate `ws3-indexer`; only then let the sealer sign with the new key. In the
+  other order the evidence API reports `invalid` and logs an error for genuine checkpoints until the key is listed.
 - **The sealer has no OpenSearch access** (ADR-013 decision 1). In prod it refuses to start with any
   `OPENSEARCH*` variable in its environment, or with a key file that has any permission for group or others.
 - **The logs live on the named volume `seal-log`.** That store is local, not write-once: it detects changes

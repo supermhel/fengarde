@@ -1,0 +1,8 @@
+{"t":1798139175975,"ev":"console-answers"}
+{"t":1798139176675,"ev":"left-open-shows","view":"blank"}
+{"t":1798139176962,"ev":"left-open-shows","view":"sign-in page"}
+{"t":1798139180662,"ev":"left-open-shows","view":"console"}
+{"t":1798139181623,"ev":"api-has-alert"}
+{"t":1798139182233,"ev":"opened-alarm-row","row":"highAuthentication brute-force from single sourceTA0006T1110198.51.100.2370new07:05:11 PM","loads":1}
+{"t":1798139191020,"ev":"left-open-alarm-row","row":"highAuthentication brute-force from single sourceTA0006T1110198.51.100.2370new07:05:11 PM"}
+{"t":1798139191020,"ev":"both-seen"}

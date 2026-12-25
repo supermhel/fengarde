@@ -26,7 +26,7 @@ await record("fengarde-chapter-triage", out, async ({ page, sleep, clickOn, type
   await nav("incidents", 2000);
   await clickOn(page.locator("table.data tbody tr.clk").first(), 2200);
   await clickOn(page.locator("button.btn", { hasText: /build/i }).first(), 600);
-  await showVerified(page, sleep);                                                       // "Verified · N blocks" on screen
+  await showVerified(page, sleep);                                                       // "Hash chain intact · N blocks" on screen
   await page.locator('select[aria-label*="eport"], select.ctl').last().selectOption("de").catch(() => {});
   await clickOn(page.locator("button.btn", { hasText: /^Report$/ }).last(), 3400);
 

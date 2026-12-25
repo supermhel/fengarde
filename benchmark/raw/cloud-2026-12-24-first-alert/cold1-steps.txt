@@ -1,0 +1,8 @@
+clone                              3.3 s  exit 0
+commit 5f8e5bb66b94b5dc14c096bc74f9f3bc89b07de0
+make-preflight                     0.6 s  exit 0
+pull-third-party-images           19.8 s  exit 0
+base-images-plus-proxy-ca          9.7 s  exit 0
+build                             22.2 s  exit 0
+make-preflight-again               0.3 s  exit 0
+clone start to compose up: 55.939 s

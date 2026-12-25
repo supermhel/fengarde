@@ -195,6 +195,43 @@ class TestRuggedcom(_Base):
         self.assertIn("198.18.0.1", ev["actor"]["user"]["name"])
 
 
+class TestDeviceState(unittest.TestCase):
+    """Account lockout and configuration change, with or without an interface prefix."""
+
+    LOCKED = "User svc account is locked for 30 minutes after 5 unsuccessful login attempts."
+
+    def test_lockout(self):
+        for line, routed in ((HDR + self.LOCKED, "generic_syslog"), (HDR + "WBM: " + self.LOCKED, "siemens_netsyslog"),
+                             (self.LOCKED, "generic_syslog")):
+            ev = _parse(line)
+            self.assertIsNotNone(ev, line)
+            self.assertEqual(validate(ev), [], line)
+            self.assertEqual((ev["class_uid"], ev["activity_id"], ev["activity_name"], ev["status"]),
+                             (3002, 99, "Lockout", "Failure"), line)
+            self.assertEqual(ev["actor"]["user"]["name"], "svc", line)
+            self.assertEqual(ev.get("dst_endpoint"), {"hostname": "sw-cell3"} if line.startswith("<") else None, line)
+            self.assertEqual(_routed(line), routed, line)
+
+    def test_configuration_changed(self):
+        ev = _parse(HDR + "Console: Device configuration changed.")
+        self.assertEqual(validate(ev), [])
+        self.assertEqual((ev["class_uid"], ev["activity_id"], ev["type_uid"]), (5019, 1, 501901))
+        self.assertEqual(ev["device"], {"type_id": 0, "hostname": "sw-cell3"})
+        for absent in ("actor", "src_endpoint", "dst_endpoint"):
+            self.assertNotIn(absent, ev)
+        self.assertEqual(_routed(HDR + "Console: Device configuration changed."), "siemens_netsyslog")
+        self.assertIsNotNone(_parse(HDR + "Device configuration changed."))
+        self.assertEqual(_routed("<14>Dec  8 10:00:00 app01 Console: Device configuration changed."), "generic_syslog")
+
+
+    def test_change_without_hostname(self):
+        line = "Console: Device configuration changed."
+        ev = _parse(line, {"ip": "192.0.2.9"})
+        self.assertEqual(ev["device"], {"type_id": 0, "ip": "192.0.2.9"})
+        self.assertNotIn("device", ev["unmapped"]["siemens"])
+        self.assertNotIn("device", _parse(line))
+
+
 class TestHonestNone(unittest.TestCase):
     """Lines the parser does not model return None (WS-2 dead-letters them); nothing is guessed."""
 
@@ -203,8 +240,6 @@ class TestHonestNone(unittest.TestCase):
             RC + "confd[812]: audit user: tech9/0 Provided bad password",          # companion of login failed
             RC + "confd[812]: audit user: ghost/0 no such local user",
             RC + "confd[812]: audit user: tech2/0 logged in over ssh from 198.51.100.7 with authmeth: password",
-            HDR + "User svc account is locked for 30 minutes after 5 unsuccessful login attempts.",
-            HDR + "Console: Device configuration changed.",
             HDR + "VAP1.1: Client 02:00:5e:10:00:09 failed to authenticate, status (Invalid group cipher).",
             RC + "confd[812]: audit user: admin/1000 WebUI action '/rmf_admin:admin/interfaces/set-mtu'",
             HDR + "Console: something else happened.",

@@ -6,8 +6,7 @@
   lines. Lines it does not model return None and are dead-lettered. Ingest: the ws1 syslog listener (directly or
   through a relay that keeps the facility and hostname). WS-2 routes a line from `generic_syslog` by content: the
   firewall record and the RUGGEDCOM records by their distinct shapes, a plain SCALANCE sentence only when the
-  parser fully parses it, its facility is local0 and its interface word is a documented one. HTTP ingest does not
-  accept this source type (400; these devices ship over syslog). Proven by `parsers/test_siemens_netsyslog.py` (every mapped
+  parser fully parses it, its facility is local0 and its interface word is a documented one. Proven by `parsers/test_siemens_netsyslog.py` (every mapped
   category plus negatives, routing, look-alike lines that stay generic, multi-SD framing, a forged-field case),
   `test_siemens_syslog_e2e.py` (ws1 syslog dispatcher -> WS-2 -> WS-4, both rules fire) and the WS-2 contract
   test. Not covered: every line is synthetic (documentation and reserved addresses, made-up users); no device

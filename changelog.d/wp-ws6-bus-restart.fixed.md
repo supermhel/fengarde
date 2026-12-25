@@ -10,6 +10,6 @@
   when a worker thread ends, instead of blocking with no consumer. Only ws6 turns it on. Proven
   zero-infra by `services/ws6-inventory/test_bus_supervisor.py`: a killed worker is restarted and
   consumes again, `/health` is closed during the back-off, a message in flight is announced exactly
-  once after the restart, the back-off is capped, the give-up exits the process. Not yet proven live
-  against Redis Sentinel: the ha-live CI job kills nodes after a clean start, and does not kill ws6's
-  consumer.
+  once after the restart, the back-off is capped, the give-up exits the process. Against a live Redis
+  Sentinel, ws6 was measured across a master kill and full restarts on 2026-12-24
+  (`docs/reports/ha-recovery-2026-12-24.md`); no CI job repeats that yet.
