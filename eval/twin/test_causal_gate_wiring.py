@@ -76,7 +76,8 @@ def test_pipeline_equivalence() -> None:
            for iid in ids for lk in (corr.incident_graph(iid) or {}).get("links") or []}
     ctl = {(lk["from_event_id"], lk["to_event_id"], lk["basis"]) for lk in kc.run_correlation(alerts)}
     _check("(a) the links report._grade_ws8's own Correlator emits equal the links the key controls grade",
-           own == ctl and len(own) == len(oracle["causal_links"]), f"{len(own)} vs {len(ctl)}")
+           own == ctl and len(cl.graded_links([{"from_event_id": f, "to_event_id": t, "basis": b} for f, t, b in own]))
+           == len(oracle["causal_links"]), f"{len(own)} vs {len(ctl)}")
 
 
 def test_storyline() -> None:
@@ -211,7 +212,10 @@ def test_observed(section: dict) -> None:
     t = op["trust"]
     _check("(e) scope_trust is REALLY observed: every graded key and every emitted link carries it (not just the env)",
            t["scope_verified"] and set(t["keys"]) == {"observed"} and set(t["links"]) == {"observed"}
-           and t["links"]["observed"] == P["n_predicted"], str(t))
+           # the census counts every emitted link; same_process links are emitted but never graded
+           and t["links"]["observed"] == P["n_predicted"]
+           + sum(v["baseline"]["same_process_excluded"] for v in obs["scenarios"].values() if v["status"] == "graded"),
+           str(t))
     at = ap["trust"]
     _check("(e) ... and the asserted pass is REALLY asserted on every key and link (the default stays as it was)",
            at["scope_verified"] and set(at["keys"]) == {"asserted"} and set(at["links"]) == {"asserted"}, str(at))

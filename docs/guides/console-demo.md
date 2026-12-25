@@ -80,11 +80,11 @@ carries no ADR-012 key, and the AI-to-OT chain only a self-declared agent-sessio
   `asserted` and the console shows them as **key-linked, not causal**, with the reason. The demo never shows an
   `observed` link: that needs each sender authenticated by its own credential (ADR-012 amendment S2), which a
   static demo cannot honestly do.
-- Two incidents (the actor and the workstation, same 15 member alerts) carry 8 `process_tree` links each; the third
+- Two incidents (the actor and the workstation, same 15 member alerts) carry 8 `process_tree` links and 1 `same_process` link (two alerts of one program) each; the third
   (the workstation's IP) carries none: only one of its 5 member alerts holds a key, so there is no pair to link.
 - **Per-alarm reports and NIS2 drafts are not part of this scenario** (the demo shows its plain note); the incident
-  report and the evidence package are. The incident report's timeline names each of the 8 links `key-linked`
-  (process tree, scope asserted), and nothing in it says causal. The 60 s between steps replay 12x faster, as in the AI-to-OT scenario.
+  report and the evidence package are. The incident report's timeline names each of the 9 links `key-linked`
+  (scope asserted), and nothing in it says causal. The 60 s between steps replay 12x faster, as in the AI-to-OT scenario.
 - Regenerate with `python tools/build_keyed_fixtures.py`; `tools/test_build_keyed_fixtures.py` fails when the committed
   `fixtures-keyed.json` is stale, when a link has no key, or when any key or link is not `asserted`.
 
