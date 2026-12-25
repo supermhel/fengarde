@@ -75,9 +75,10 @@ def make_handler(bus, correlator: Correlator):
         for incident in correlator.ingest_alert(payload):
             publish(incident)
 
-    def publish(incident: "dict | None") -> None:
-        # Never leave a state on the bus behind a newer one of another replica (`superseded`).
-        while incident is not None and not correlator.superseded(incident["incident_id"]):
+    def publish(incident: dict) -> None:
+        # Every alert sends its incident at once, whatever other replicas do: steady alerts must not
+        # hold it back. Only a repeat may be left to another replica (`superseded` says why).
+        while True:
             bus.produce("incidents", key=incident["incident_id"], payload=incident)
             # WP-2-C / ADR-009: emit the incident's relationship graph on its
             # own topic so consumers (WS-9, WS-3) can actually see it. The
@@ -90,7 +91,10 @@ def make_handler(bus, correlator: Correlator):
                             key=incident["incident_id"], payload=graph)
             if not correlator.superseded(incident["incident_id"]):
                 return
-            incident = correlator.rebuild(incident["incident_id"])
+            again = correlator.rebuild(incident["incident_id"])
+            if again is None or correlator.superseded(incident["incident_id"]):
+                return
+            incident = again
     return handle_alert
 
 

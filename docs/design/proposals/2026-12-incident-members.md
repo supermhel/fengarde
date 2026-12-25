@@ -125,7 +125,8 @@ Cost of an alert that pushes another one out, cap 200, memory backend, one track
 
 - On the Redis stand-in (cap 20) the round trips are 8 before and after with an incident, and 6 before, 7 after
   without one. The number of member entries read does not change. `test_member_records.py` holds the cost flat.
-- Sending an incident takes two more reads on Redis (the counter of the track, before and after), none in memory.
+- Sending an incident takes one more read on Redis (the counter of the track), none in memory. Replicas that are
+  busy on the same track at the same moment repeat some messages (in the test 1.2 to 1.5 messages per alert).
 - An alert that pushes nothing out costs what it did otherwise. An alert has up to three tracks, so up to three records.
 - WS-3 stores one more small document per record. Run time was not compared: this PC was too busy.
 
@@ -137,8 +138,8 @@ Cost of an alert that pushes another one out, cap 200, memory backend, one track
   unless the `first_seen` or tactic check notices. Sealing the records would be a separate step.
 - With two ws8 replicas the older of two incident messages could land last: in the script two of three alerts were
   listed until the next alert. Step 1 closes this in ws8 with a counter per track (`Correlator.superseded`); it is
-  tested with two and three replicas in many orders of their calls. Several ws3 replicas can still store two messages
-  in the wrong order. Lost Redis state has a similar effect.
+  tested with two, three and five replicas in many orders of their calls. Several ws3 replicas can still store two
+  messages in the wrong order. Lost Redis state has a similar effect.
 - When a late alert moves `first_seen` to an earlier day, ws3 stores the incident in that day's index as well. The
   older document stays, and `find_incident` on OpenSearch prefers it (latest `first_seen`). Older than step 1.
 - The graph and the severity still cover only the live members.

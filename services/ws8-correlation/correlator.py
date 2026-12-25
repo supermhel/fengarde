@@ -1700,10 +1700,11 @@ class Correlator:
         """Did another replica record an alert on the track since this replica built the incident?
 
         The last message about an incident is the one that stays (WS-3), so it must carry the newest
-        state. The sender (main.make_handler) asks twice. Before it sends: if yes, it sends nothing,
-        because the replica that made the change sends after its change, hence later. After it sent:
-        if yes, the other message may be on the bus already, before this one, so it builds the
-        incident again and starts over. Whoever sends last has therefore seen no newer change."""
+        state. The sender (main.make_handler) sends the incident of its alert in any case, then asks.
+        If yes, the other message may be on the bus already, before this one, so it builds the
+        incident again. If the track changed once more until then, it stops: that alert came after
+        this message, and its replica sends after it. Otherwise it sends again and asks again.
+        Whoever sends last has therefore seen no newer change."""
         args, rev = self._built_from[incident_id]
         return self.state.revision(args[0]) > rev
 

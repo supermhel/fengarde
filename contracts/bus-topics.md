@@ -84,8 +84,8 @@ That holds when the incident reads `members_recorded: true`, see below.
   - a late alert moves `first_seen` to an earlier day: the incident is then stored in that day's index as well, and the
     older document stays in the other one.
 - With several WS-8 replicas the last message about an incident carries the newest state of its track, on `incidents`
-  and on `incident.graph`. A replica whose state is out of date sends nothing or sends again
-  (`services/ws8-correlation/INTERFACE.md`), so not every alert has a message of its own.
+  and on `incident.graph`. Every alert that belongs to an incident sends one message
+  at once; a replica that finds its message out of date sends another (`services/ws8-correlation/INTERFACE.md`).
 - **Limit: an `incident_id` can come twice.** A track expires after one horizon without an alert. If alerts with event
   times in the same bucket come later (a daily log upload, a device clock that stands still), the new track gets the
   same id and its incident replaces the older document, with the older list of members. `members_recorded` is then

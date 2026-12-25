@@ -287,6 +287,7 @@ def _play(base, per_replica, pick):
         def run(step):
             handle = make_handler(_Out(step), _replica(Counting(store, before=step), member_cap=4))
             for al in alerts:
+                out.append(("start", al["alert_id"]))
                 handle(al)
         return run
 
@@ -325,13 +326,41 @@ def test_last_message_is_the_newest_state():
 
                 out, graph = _play(base, [[a], [b]], pick)
                 _check_last_message(f"track of {size}, A {i} calls, B {j} calls", base + [a, b], out, graph)
-    for seed in range(250):                                    # three replicas, three alerts each, any order
-        rnd = random.Random(seed)
-        base = _stream(3)
-        each = [[_alert(f"r{r}-{n}", "TA0006", t=T0 + 500_000 + rnd.randrange(50)) for n in range(3)]
-                for r in range(3)]
-        out, graph = _play(base, each, rnd.choice)
-        _check_last_message(f"seed {seed}", base + sum(each, []), out, graph)
+    for replicas, seeds in ((2, 100), (3, 200), (5, 100)):      # three alerts each, any order
+        for seed in range(seeds):
+            rnd = random.Random(seed)
+            base, each = _stream(3), _load(replicas, 3, rnd)
+            out, graph = _play(base, each, rnd.choice)
+            _check_last_message(f"{replicas} replicas, seed {seed}", base + sum(each, []), out, graph)
+
+
+def _load(replicas, n, rnd):
+    return [[_alert(f"r{r}-{i}", "TA0006", t=T0 + 500_000 + rnd.randrange(50)) for i in range(n)]
+            for r in range(replicas)]
+
+
+def test_steady_alerts_do_not_hold_incidents_back():
+    """Replicas that are busy on one track without a pause: whoever makes alerts all the time must not
+    be able to delay the incident. Between two incident messages every replica begins one alert at most."""
+    for replicas in (2, 3, 5):
+        turn = [0]
+
+        def in_turn(ready, turn=turn):
+            turn[0] += 1
+            return ready[turn[0] % len(ready)]
+
+        for who, pick in (("in turn", in_turn), *((f"seed {s}", random.Random(s).choice) for s in range(5))):
+            base, each = _stream(3), _load(replicas, 30, random.Random(1))
+            out, graph = _play(base, each, pick)
+            who = f"{replicas} replicas, {who}"
+            gap = longest = 0
+            for topic, _payload in out:
+                gap = 0 if topic == "incidents" else gap + (topic == "start")
+                longest = max(longest, gap)
+            sent = sum(topic == "incidents" for topic, _payload in out)
+            check(longest <= replicas and sent >= 30 * replicas,
+                  f"{who}: {sent} messages for {30 * replicas} alerts, {longest} alerts begun without one")
+            _check_last_message(who, base + sum(each, []), out, graph)
 
 
 def test_one_message_per_alert_without_a_second_replica():

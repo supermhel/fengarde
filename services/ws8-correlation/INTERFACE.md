@@ -377,10 +377,11 @@ unchanged by this view.
     in a bucket's last 10 minutes therefore read false. The rule assumes that the clocks of the replicas differ by at
     most 5 minutes.
   - **The last message is the newest state**, also with several replicas (`Correlator.superseded`). Every alert raises a
-    counter on its track in the same atomic step. A replica reads it before it sends an incident and its graph: if
-    another replica has changed the track since, it sends nothing, because that replica sends after its change. It
-    reads it again after sending: if the track changed meanwhile, it builds the incident again and starts over. Cost
-    on Redis: two reads per incident message. The payload has no new field, and one replica sends what it always did.
+    counter on its track in the same atomic step. Every alert sends its incident and graph at once, so steady
+    alerts cannot hold an incident back. Then the replica reads the counter: if another replica has changed the track
+    since, it builds the incident again and sends it again, unless the track changed once more until then; the replica
+    that made that change sends later. Cost on Redis: one read per incident message, and with several replicas busy on
+    one track some repeated messages. The payload has no new field, and one replica sends what it always did.
   - Cost of an alert that pushes one out: one more bus message (155 bytes in the test) per track, and one more call to
     bind the id on a track without an incident. `ws8_members_left_total` counts records sent, repeats included.
   - Limits: the graph and the severity cover only the live members. A track whose whole state was lost (Redis

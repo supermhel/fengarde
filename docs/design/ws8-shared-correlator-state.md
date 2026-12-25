@@ -27,9 +27,10 @@ Design (`services/ws8-correlation/track_state.py`):
   seen in the side snapshot is in the later window answer unless it aged out or a peer evicted
   it; a replica never prunes a peer's fresh entry as "stale"). Prune (HDEL stale / cap-evict
   oldest) is idempotent.
-- Order of messages: an incident is sent only if `rev` is still the one it was built from, and built and sent again if
-  `rev` rose while it was sent (`Correlator.superseded`). So the last message on the bus is never older than the track.
-  A lower or missing `rev` (failover, expiry) does not hold a message back.
+- Order of messages: every alert sends its incident at once. If `rev` rose since the incident was built, it is built
+  and sent again, unless `rev` rose once more until then: that alert's replica sends later (`Correlator.superseded`).
+  So the last message on the bus is never older than the track, and steady alerts do not hold messages back. A lower
+  or missing `rev` (failover, expiry) counts as unchanged.
 - Bound: an alert asks the window only about the members in its snapshot, and a member evicted
   for the cap leaves the window zset and the side hash together. Both therefore hold at most
   `member_cap` entries plus what other replicas have in flight, and entries read and round trips
