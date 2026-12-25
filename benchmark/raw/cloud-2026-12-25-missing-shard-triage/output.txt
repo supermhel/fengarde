@@ -1,0 +1,39 @@
+== fix/event-date-index with this change, then ddfea8f0 (before it) ==
+-- case B, both
+# B: shard returns between lookup and write
+   shard away  ['UNASSIGNED', 'UNASSIGNED']
+   the lookup went on without the shard: {}
+   shard back 
+   v2 acked after 142 s: [('alerts-new2b-2026.12.22', 'v2', 'closed'), ('alerts-new2b-2026.12.24', 'other', 'new')]
+   v3 at once: [None] [('alerts-new2b-2026.12.22', 'v3', 'closed'), ('alerts-new2b-2026.12.24', 'other', 'new')] leaves 2
+# B: shard returns between lookup and write
+   shard away  ['UNASSIGNED', 'UNASSIGNED']
+   the lookup went on without the shard: {}
+   shard back 
+   v2 acked after 143 s: [('alerts-old2b-2026.12.22', 'v1', 'closed'), ('alerts-old2b-2026.12.24', 'other', 'new')]
+   v3 at once: [None] [('alerts-old2b-2026.12.22', 'v1', 'closed'), ('alerts-old2b-2026.12.24', 'other', 'new')] leaves 0
+-- case A, both
+# A: shard away for the write too
+   closed by the analyst: closed
+   shard away  ['UNASSIGNED', 'UNASSIGNED']
+   v2 stored after 131 s, seen now: [('alerts-new3a-2026.12.24', 'other', 'new'), ('alerts-new3a-2026.12.25', 'v2', 'new')]
+   API triage while away: new
+   shard back 
+   both copies: [('alerts-new3a-2026.12.22', 'v1', 'closed'), ('alerts-new3a-2026.12.24', 'other', 'new'), ('alerts-new3a-2026.12.25', 'v2', 'new')]
+   API triage once back: closed
+   GET /alerts: [('v2', 'new'), ('other', 'new'), ('v1', 'closed')]
+   operator's query: ['new3a-1']
+   waiting 300 s: the memory of places ends without a restart
+   v3: [('alerts-new3a-2026.12.22', 'v3', 'closed'), ('alerts-new3a-2026.12.24', 'other', 'new'), ('alerts-new3a-2026.12.25', 'v2', 'new')]
+# A: shard away for the write too
+   closed by the analyst: closed
+   shard away  ['UNASSIGNED', 'UNASSIGNED']
+   v2 stored after 128 s, seen now: [('alerts-old3a-2026.12.24', 'other', 'new'), ('alerts-old3a-2026.12.25', 'v2', 'new')]
+   API triage while away: new
+   shard back 
+   both copies: [('alerts-old3a-2026.12.22', 'v1', 'closed'), ('alerts-old3a-2026.12.24', 'other', 'new'), ('alerts-old3a-2026.12.25', 'v2', 'new')]
+   API triage once back: new
+   GET /alerts: [('v2', 'new'), ('other', 'new'), ('v1', 'closed')]
+   operator's query: ['old3a-1']
+   waiting 300 s: the memory of places ends without a restart
+   v3: [('alerts-old3a-2026.12.22', 'v1', 'closed'), ('alerts-old3a-2026.12.24', 'other', 'new'), ('alerts-old3a-2026.12.25', 'v3', 'new')]

@@ -112,8 +112,11 @@ OpenSearch refuses new ones for everybody.
   would keep every alert from being stored. Complete answers in between do not prolong the 2 minutes,
   because all messages of a tenant and family share them. After 2 minutes without a partial answer the next one
   starts a new wait: each outage gets its own, and with a shard lost for good an alert that follows a quiet spell
-  is stored about 2 minutes late. The waiting uses up none of the message's redeliveries: to the runner it is
-  "no answer in time" (see "When OpenSearch does not take a message" below).
+  is stored about 2 minutes late. The 2 minutes apply only while at least one shard answers. If every index of
+  that tenant and family is on a missing shard, for example a tenant with one alert index, OpenSearch answers with
+  HTTP 503, the same as during an outage, and the messages wait until a shard is back. The waiting uses up none of the
+  message's redeliveries: to the runner it is "no answer in time" (see "When OpenSearch does not take a message"
+  below).
 - **The rule rewrites nothing and drops only a `time` that is not a number** (text, NaN, infinity: a breach of the
   event contract; WS-3 cannot route such a document). `time` stays the sender's date, and `siem.received_ms` and
   `siem.clock_skew_ms` stand beside it. All reads search `events-*`, `alerts-*` and so on and filter on `time`,

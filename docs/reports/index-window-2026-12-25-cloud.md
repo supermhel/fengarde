@@ -35,6 +35,24 @@ with 1 of 2 shards. After that came the second version and one new alert.
 - **Shard gone:** both alerts were stored after 128 s, with the warning "answers without some shards for 120 s, going on
   without them; a record may be stored twice".
 
+## A triaged alert on the missing shard
+
+A second run on the same day, OpenSearch 2.13.0 with one node and Redis 7, WS-3 started from the checkout instead of its
+image. An alert that was closed by an analyst lies on the missing shard; then a new version of it arrives. "Before" is
+commit ddfea8f0. Script and output: `benchmark/raw/cloud-2026-12-25-missing-shard-triage/`.
+
+| Case | Before | Now |
+|---|---|---|
+| The shard comes back between the lookup and the write | the new version and the next one were acknowledged but not stored, and got no seal leaf | both stored in the place of the closed alert, still closed, 2 leaves |
+| The shard is away for the write too: the new version is stored after 131 s (before: 128 s) as a second document, status `new` | the same | the same |
+| ... shard back: status by id (`GET /alerts/{id}/triage`) | `new` | `closed` |
+| ... shard back: `GET /alerts` | both copies | both copies |
+| ... the next version, after the 300 s memory has ended | goes to the second document | goes to the closed one, which stays closed |
+
+In the first case the script brought the shard back inside the lookup call, because that moment cannot be hit from outside.
+If the missing shard holds the only index of a tenant and family, OpenSearch answers with HTTP 503 and the 2 minutes do not
+apply: the message was still waiting after 11 minutes, when that try was stopped.
+
 ## How
 
 - WS-1 did not run. The script wrote to `raw.events` and `alerts` itself and set the receipt time (`meta.received_at`),

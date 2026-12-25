@@ -27,5 +27,5 @@
 - WS-3 no longer drops an event because its `time` is a number no calendar can name: it goes to the index of the day it
   arrived. A `time` that is not a number (text, NaN, infinity) is still dropped. OpenSearch can still reject a number outside its own date range.
 - Proven by `services/ws3-indexer/test_index_window.py` (in-memory store and the OpenSearch request),
-  `services/ws3-indexer/test_store_outage.py` (the wait uses up no redelivery) and one run on a real OpenSearch 2.13 with
-  one node: `docs/reports/index-window-2026-12-25-cloud.md`.
+  `services/ws3-indexer/test_store_outage.py` (the wait uses up no redelivery) and two runs on a real OpenSearch 2.13
+  with one node, a missing shard included: `docs/reports/index-window-2026-12-25-cloud.md`.
