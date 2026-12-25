@@ -31,6 +31,7 @@ REPORT = ROOT / "docs" / "reports" / "shipping-proof-2026-12-25.md"
 SAMPLE = ROOT / "docs" / "guides" / "shipping" / "samples" / "docker-sshd-stderr.fluentbit.json"
 WINDOWS_ONLY = {"fluent-bit-windows.conf"}
 
+DOWN: tuple[str, ...] = ("down",)
 #: README outage table: start of the row -> (run, case, phases) whose `x of y` the row must state
 OUTAGE_ROWS: dict[str, list[tuple[str, str, tuple[str, ...]]]] = {
     "Fluent Bit `http`, **before**": [("outage-refused", "fluent-bit-n8n-plain", ("down",)),
@@ -44,7 +45,7 @@ OUTAGE_ROWS: dict[str, list[tuple[str, str, tuple[str, ...]]]] = {
         for run, names in (("outage-refused", ("n8n", "docker", "journald", "dnsmasq")),
                            ("outage-dropped", ("n8n", "docker", "journald")))
         for c in names for r in ("", "-restart")] + [("outage-dropped", "fluent-bit-dnsmasq", ("down",))],
-    "Vector `socket` sink": [(run, f"vector-{c}", ("down",)) for run in ("outage-refused", "outage-dropped")
+    "Vector `socket` sink": [(run, f"vector-{c}", DOWN) for run in ("outage-refused", "outage-dropped")
                              for c in ("dnsmasq", "docker", "journald")]
     + [("outage-refused-vector-0.61.0", "vector-dnsmasq", ("down",)), ("outage-refused", "vector-dnsmasq-restart", ("down",))],
     "Vector `http` sink (n8n": [("outage-refused", "vector-n8n", ("down",)), ("outage-dropped", "vector-n8n", ("down",)),
