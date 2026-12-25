@@ -8,7 +8,7 @@ row's claim says, so the public text and the register have to change in the same
   callout-opensearch  every compose file stores in OpenSearch; no Elasticsearch image, no Elastic client
   notdone-parsers     no SNMP, NetFlow, custom-JSON or proxy parser is registered; SNMP/NetFlow read mock files
   notdone-s7          no S7/PROFINET parser is registered; siemens_netsyslog covers the network components
-  cap-static-demo     the committed demo bundle (docs/console) labels its data as recorded, EN and DE
+  cap-static-demo     the console's demo bar labels its data as recorded, EN and DE
   intro-limits        every throughput section of benchmark/loadtest.md is classified as laptop, CI runner or
                       shared cloud machine, none as server hardware
 
@@ -23,6 +23,10 @@ from pathlib import Path
 from typing import Callable
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import check_console_build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES: list[Callable[[], None]] = []
@@ -146,16 +150,12 @@ def s7_profinet_parser_is_deferred_and_netsyslog_covers_siemens_network_gear():
 
 
 @case
-def static_demo_bundle_labels_recorded_data():
-    """cap-static-demo: docs/console is a built console whose demo bar says the data is recorded (EN and DE)."""
-    console = ROOT / "docs" / "console"
-    assert (console / "index.html").is_file(), "docs/console/index.html missing: the static demo is not built"
-    bundle = "".join(p.read_text(encoding="utf-8") for p in sorted((console / "assets").glob("*.js")))
-    for label in ("recorded lab data", "Recorded from a local lab run", "aufgezeichnete Labordaten",
-                  "Aufzeichnung eines lokalen Laborlaufs"):
-        assert label in bundle, f"the built demo no longer says {label!r}: the 'labelled as recorded data' claim breaks"
+def static_demo_labels_recorded_data():
+    """cap-static-demo: the demo bar's source says the data is recorded, EN and DE. The built demo is checked by
+    tools/check_console_build.py (fast tier, CI job console), for the same labels."""
     src = (ROOT / "services" / "ws7-dashboard" / "app" / "src" / "demo" / "DemoBar.tsx").read_text(encoding="utf-8")
-    assert "recorded lab data" in src and "aufgezeichnete Labordaten" in src, "DemoBar.tsx dropped the recorded label"
+    for label in check_console_build.LABELS:
+        assert label in src, f"DemoBar.tsx no longer says {label!r}: the 'labelled as recorded data' claim breaks"
 
 
 # benchmark/loadtest.md: every numbered measurement section and the host it ran on. A new section must be

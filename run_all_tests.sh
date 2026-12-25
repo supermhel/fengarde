@@ -893,7 +893,7 @@ else
 fi
 
 echo
-echo "== Console demo: docs/console matches its recorded build of services/ws7-dashboard/app (no silent drift) =="; LAST_HEADER="== Console demo: docs/console matches its recorded build of services/ws7-dashboard/app (no silent drift) =="
+echo "== Console demo: the project site and its demo console build from source, no build output is committed =="; LAST_HEADER="== Console demo: the project site and its demo console build from source, no build output is committed =="
 $PY tools/test_check_console_build.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 fi  # tier: fast
 

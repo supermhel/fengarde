@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""tools/check_console_build.py: docs/console must match its recorded build of the console source.
+"""tools/check_console_build.py: the demo console builds, a broken build is red, and the site is complete.
 
-Covers: the repository itself passes; a changed, added or removed source file fails with the rebuild command; a
-changed docs/console file with unchanged source fails; a rebuild that rewrote the stamp passes; the stamp
-round-trips; a malformed stamp line is refused; CRLF in a working-tree text file does not change its blob id
-(the stamp is the same on Windows and Linux).
+Runs the real build (Node and npm are needed, as for the console's type check in the same gate tier), then plants
+defects in copies of it. Also checks that pages.yml publishes only from main and builds on every pull request.
 """
 from __future__ import annotations
 
+import contextlib
+import io
+import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+import yaml
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -27,76 +30,93 @@ def check(cond, msg):
         print(f"  [FAIL] {msg}")
 
 
-# --- the repository itself -------------------------------------------------------------------------------------
-check(ccb.main([]) == 0, "the repository's docs/console matches its recorded build")
-actual = ccb.current()
-check(len(actual["input"]) > 10 and any(p.endswith("/package-lock.json") for p in actual["input"]),
-      "the inputs are the tracked console source, including the lock file")
-check("docs/console/index.html" in actual["output"], "the outputs are the files under docs/console")
-
-# --- compare ---------------------------------------------------------------------------------------------------
-rec = {"input": {"app/src/a.ts": "1" * 40, "app/src/demo/f.json": "2" * 40},
-       "output": {"docs/console/index.html": "3" * 40, "docs/console/assets/index-x.js": "4" * 40}}
-
-
-def variant(**changes):
-    v = {k: dict(d) for k, d in rec.items()}
-    for kind, edits in changes.items():
-        for path, blob in edits.items():
-            if blob is None:
-                v[kind].pop(path)
-            else:
-                v[kind][path] = blob
-    return v
+def main_with(build) -> tuple[int, str]:
+    """main() with another build step; its exit code and output."""
+    real, said = ccb.build, io.StringIO()
+    ccb.build = build
+    try:
+        with contextlib.redirect_stdout(said):
+            return ccb.main([]), said.getvalue()
+    finally:
+        ccb.build = real
 
 
-check(ccb.compare(rec, variant()) == [], "an unchanged listing passes")
-probs = ccb.compare(rec, variant(input={"app/src/demo/f.json": "9" * 40}))
-check(len(probs) == 1 and "app/src/demo/f.json" in probs[0] and "build:demo" in probs[0] and "--write" in probs[0],
-      f"a changed demo fixture with the old bundle fails and names the fix ({probs})")
-probs = ccb.compare(rec, variant(input={"app/src/new.ts": "5" * 40}))
-check(len(probs) == 1 and "app/src/new.ts" in probs[0], f"an added source file fails ({probs})")
-probs = ccb.compare(rec, variant(input={"app/src/a.ts": None}))
-check(len(probs) == 1 and "app/src/a.ts" in probs[0], f"a removed source file fails ({probs})")
-probs = ccb.compare(rec, variant(output={"docs/console/assets/index-x.js": "6" * 40}))
-check(len(probs) == 1 and "although the source did not change" in probs[0],
-      f"a hand-edited docs/console with unchanged source fails ({probs})")
-probs = ccb.compare(rec, variant(input={"app/src/a.ts": "7" * 40}, output={"docs/console/index.html": "8" * 40}))
-check(len(probs) == 1 and "source changed" in probs[0], f"a rebuild without --write fails once, on the source ({probs})")
-rebuilt = variant(input={"app/src/a.ts": "7" * 40}, output={"docs/console/index.html": "8" * 40})
-check(ccb.compare(ccb.parse(ccb.render(rebuilt)), rebuilt) == [], "a rebuild that rewrote the stamp passes")
-
-# --- the stamp format ------------------------------------------------------------------------------------------
-check(ccb.parse(ccb.render(rec)) == rec, "the stamp round-trips")
-check(ccb.parse(ccb.render(rec) + "\n# a comment\n") == rec, "blank and comment lines are ignored")
-try:
-    ccb.parse("input 1111\n")
-    bad = "accepted"
-except ValueError as exc:
-    bad = str(exc)
-check("line 1" in bad, f"a malformed stamp line is refused ({bad})")
-
-# --- line endings: the blob id is what git would store ---------------------------------------------------------
 with tempfile.TemporaryDirectory() as td:
-    root = Path(td)
-    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-    (root / ".gitattributes").write_bytes(b"* text=auto eol=lf\n")
-    app = root / ccb.APP
-    app.mkdir(parents=True)
-    (root / ccb.OUT).mkdir(parents=True)
-    (app / "a.ts").write_bytes(b"export const a = 1;\n")
-    (root / ccb.OUT / "index.html").write_bytes(b"<html></html>\n")
-    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
-    lf = ccb.current(root)
-    (app / "a.ts").write_bytes(b"export const a = 1;\r\n")
-    crlf = ccb.current(root)
-    check(lf == crlf and len(lf["input"]) == 1 and len(lf["output"]) == 1,
-          f"CRLF in a working-tree text file gives the same blob ids ({lf} vs {crlf})")
-    (app / "a.ts").write_bytes(b"export const a = 2;\n")
-    check(ccb.compare(lf, ccb.current(root)) != [], "a real content change is still seen")
+    tmp = Path(td)
+
+    # --- the real site -----------------------------------------------------------------------------------------
+    site = tmp / "site"
+    check(ccb.main(["--site", str(site)]) == 0, "the repository's site builds and passes")
+    good = site / "console"
+    built = {p.relative_to(site).as_posix() for p in site.rglob("*") if p.is_file()}
+    pages = {p.removeprefix("docs/") for p in ccb.tracked("docs")}
+    check(pages <= built, f"every tracked file under docs/ is in the site (missing: {sorted(pages - built)[:5]})")
+    check(all(p.startswith("console/") for p in built - pages - {"console.build-stamp"}),
+          "nothing else is in the site but the console and its stamp")
+    check((site / "index.html").read_bytes() == (ccb.ROOT / "docs/index.html").read_bytes(), "pages are copied unchanged")
+    lines = (site / "console.build-stamp").read_text(encoding="utf-8").splitlines()
+    check(any(x.startswith("input ") and x.endswith("/package-lock.json") for x in lines)
+          and sum(x.startswith("output ") for x in lines) == sum(p.startswith("console/") for p in built),
+          "the stamp lists the lock file as an input and every built file")
+    check(ccb.main(["--site", str(site)]) == 1, "a folder that is not empty is refused, old files cannot be published")
+
+    # --- defects in a build ------------------------------------------------------------------------------------
+    def planted(change) -> tuple[int, str]:
+        def fake(out: Path) -> None:
+            shutil.copytree(good, out)
+            change(out)
+        return main_with(fake)
+
+    def edit(path: Path, old: str, new: str) -> None:
+        text = path.read_text(encoding="utf-8")
+        assert old in text, (path.name, old)
+        path.write_text(text.replace(old, new), encoding="utf-8")
+
+    def one(out: Path, pattern: str) -> Path:
+        return next(iter(sorted((out / "assets").glob(pattern))))
+
+    check(planted(lambda out: None)[0] == 0, "control: an untouched copy of the build passes")
+    for what, change, want in (
+        ("no page", lambda out: (out / "index.html").unlink(), "no index.html"),
+        ("a missing script", lambda out: one(out, "index-*.js").unlink(), "was not built"),
+        ("a missing chunk that only the script names", lambda out: one(out, "adapter-*.js").unlink(), "was not built"),
+        ("a missing font", lambda out: one(out, "*.woff2").unlink(), "was not built"),
+        ("paths from the server root", lambda out: edit(out / "index.html", "./assets/", "/assets/"), "not a path inside"),
+        ("a dropped German label",
+         lambda out: edit(one(out, "DemoBar-*.js"), "aufgezeichnete Labordaten", "Labordaten"), "labelled as recorded"),
+    ):
+        code, said = planted(change)
+        check(code == 1 and want in said, f"{what} fails ({said.strip()[:200]})")
+
+    def broken(out: Path) -> None:
+        raise subprocess.CalledProcessError(2, ["npx", "tsc", "--noEmit"])
+    code, said = main_with(broken)
+    check(code == 1 and "does not build" in said, "a failing type check or build fails")
+
+    # --- build output in git -----------------------------------------------------------------------------------
+    check(ccb.committed() == [], "no build output is tracked")
+    repo = tmp / "repo"
+    (repo / ccb.OUT / "assets").mkdir(parents=True)
+    (repo / ccb.OUT / "assets" / "index-x.js").write_text("x", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    check(ccb.committed(repo) == ["docs/console/assets/index-x.js"], "tracked build output is found")
+    check(subprocess.run(["git", "check-ignore", "-q", f"{ccb.OUT}/index.html"], cwd=ccb.ROOT).returncode == 0,
+          "a local build in docs/console is git-ignored")
+
+# --- the workflow ----------------------------------------------------------------------------------------------
+wf = yaml.safe_load((ccb.ROOT / ".github/workflows/pages.yml").read_text(encoding="utf-8"))
+build_job, deploy_job = wf["jobs"]["build"], wf["jobs"]["deploy"]
+check("pull_request" in wf[True] and wf[True]["push"] == {"branches": ["main"]}, "it runs on pull requests and on main")
+check("if" not in build_job and any("check_console_build.py --site" in s.get("run", "") for s in build_job["steps"]),
+      "the build job always builds the site")
+check(deploy_job["needs"] == "build" and deploy_job["if"] == "github.ref == 'refs/heads/main'",
+      "only main publishes (a pull request's ref is refs/pull/N/merge)")
+check(wf["permissions"] == {"contents": "read"} and "permissions" not in build_job
+      and deploy_job["permissions"] == {"pages": "write", "id-token": "write"}, "only the deploy job may write, and only Pages")
 
 if FAILS:
     print(f"[FAIL] console build check: {len(FAILS)} check(s) failed")
     sys.exit(1)
-print("[OK] console build check: docs/console matches its recorded build; changed, added or removed source, a "
-      "hand-edited bundle and a rebuild without --write all fail; stamp round-trips; line endings do not matter")
+print("[OK] console build check: the site builds with every tracked page; a missing file, a path from the server root, a "
+      "dropped label, a failing build and committed build output all fail; only main publishes")

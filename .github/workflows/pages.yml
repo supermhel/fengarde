@@ -1,0 +1,72 @@
+# The project site, https://supermhel.github.io/fengarde/, built by GitHub: the files under docs/ as they are, plus the
+# demo console built from services/ws7-dashboard/app (tools/check_console_build.py --site). No build output is committed.
+#
+# A pull request builds the same site and does not publish it. Only main publishes.
+#
+# Needs the repository setting Pages -> Source "GitHub Actions". Before that switch the deploy job is expected to fail. The
+# order of the switch, and the way back: docs/guides/console-demo.md, "How the site is published".
+#
+# Only actions published by GitHub, pinned by commit (tools/verify_action_pins.py runs in ci.yml).
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Least privilege: only the deploy job below may write, and only to Pages.
+permissions:
+  contents: read
+
+# A new push to a PR cancels that PR's older run; runs on main and manual runs are never cancelled.
+concurrency:
+  group: pages-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "22"
+      - name: Install PyYAML (pinned, hash-checked)
+        run: pip install --require-hashes -r .github/ci-requirements/yaml.txt
+      - name: The site pages are what their sources generate
+        run: python tools/build_site.py --check
+      - name: Build the site (docs/ plus the demo console)
+        run: python tools/check_console_build.py --site "$RUNNER_TEMP/site"
+      # On a pull request too: the reviewer can download the site, and the packing step is tried before it matters.
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf  # v5.0.1
+        with:
+          path: ${{ runner.temp }}/site
+          include-hidden-files: true   # docs/.nojekyll is published today, so it stays
+          retention-days: 7
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write      # create the Pages deployment
+      id-token: write   # prove to Pages that this workflow made it
+    # One at a time: Pages refuses a second deployment while one is running.
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1

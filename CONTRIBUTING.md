@@ -162,10 +162,12 @@ script as **tiers** (`GATE_TIER=<name>`; stanzas are wrapped in `tier_on` blocks
 | `eval-report` | tier `eval-report`; downloads `eval-layers`' `matrix.latest.json` | after `eval-layers` |
 | `eval-gates` | ratchet check + baseline guard + scorecard check/lint; downloads every artifact above | after all four |
 | `full-gate` | the unmodified `bash run_all_tests.sh` | every push to `main`, and manual runs |
+| `pages.yml`: `build`, `deploy` | builds the project site and its demo console; publishes it ([guide](docs/guides/console-demo.md#how-the-site-is-published)) | `build` on every PR and push to `main`; `deploy` on `main` only |
 | `contract-tests` | aggregator and the **required** check name: green only if every tier that should have run is green | always |
 
 A new push to a PR cancels the runs for its previous commit. Runs on `main`, scheduled and manual runs are never
-cancelled (`tools/test_ci_concurrency.py`).
+cancelled (`tools/test_ci_concurrency.py`). The site's `deploy` job runs one at a time; a waiting one gives way to a
+newer one.
 
 Artifacts move between jobs with `actions/upload-artifact` / `download-artifact`
 (`eval/adversarial/out/`, `eval/twin/out/`, `eval/twin/report.latest.json`); they are stamped with

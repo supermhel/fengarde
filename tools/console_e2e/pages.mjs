@@ -1,5 +1,6 @@
 // Checks the GitHub Pages site (docs/: landing, three audience pages, /claims, /reproduce, /demo, /rules, /attack) from a
-// local static server, including the embedded demo console (docs/console/) and both replays.
+// local static server, including the embedded demo console (docs/console/, git-ignored:
+// run `npm run build:demo` in services/ws7-dashboard/app first) and both replays.
 //   python -m http.server 8737 --directory docs      (in another shell)
 //   node pages.mjs [shotDir]
 // What CI checks without a browser lives in tools/build_site.py --check (strings complete in both languages,

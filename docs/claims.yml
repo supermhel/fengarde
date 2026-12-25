@@ -886,22 +886,23 @@ claims:
   runs_in: gate
   evidence:
     - path: docs/guides/console-demo.md
-    - path: docs/console
+    - path: services/ws7-dashboard/app/src/demo/DemoBar.tsx
     - path: tools/test_claim_guards.py
       cmd: python tools/test_claim_guards.py
     - path: tools/check_console_build.py
       cmd: python tools/check_console_build.py
     - path: .github/workflows/ci.yml
       cmd: "CI job console (step: demo build, labelled as recorded)"
+    - path: .github/workflows/pages.yml
   note: >-
-    H1, 2026-12-15: gate-checked (tier fast). tools/test_claim_guards.py fails when the
-    committed bundle in docs/console no longer carries the demo bar's recorded-data
-    labels (EN "recorded lab data", DE "aufgezeichnete Labordaten", and both chip
-    titles); tools/check_console_build.py (via its test, tier fast) fails when the
-    console source or docs/console changed without a rebuild. CI job console builds the
-    demo mode from source on every PR into a scratch folder and checks the same labels
-    there. Not shown by either: that docs/console is byte for byte what the source
-    builds to (the owner reproduces that before a merge).
+    Gate-checked (tier fast). tools/test_claim_guards.py fails when the demo bar's source
+    drops one of its recorded-data labels (EN "recorded lab data", DE "aufgezeichnete
+    Labordaten", and both chip titles). tools/check_console_build.py (via its test, tier
+    fast, and in CI job console) builds the demo from source and fails when it does not
+    build, names a file that was not built, or lacks one of the labels. The build is no
+    longer committed: .github/workflows/pages.yml makes the published one with the same
+    script. Not shown by either: that the demo works in a browser
+    (tools/console_e2e/demo.mjs, run by hand).
   exit: "The demo build breaks or stops labelling recorded data (tools/test_claim_guards.py or CI job console goes red)."
 
 - id: cap-triage

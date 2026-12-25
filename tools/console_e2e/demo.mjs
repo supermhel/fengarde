@@ -1,4 +1,5 @@
-// Checks the static demo build (docs/console) from a local static server, no backend needed.
+// Checks the static demo build (docs/console, git-ignored: run `npm run build:demo` in services/ws7-dashboard/app first)
+// from a local static server, no backend needed.
 //   python -m http.server 8737 --directory docs      (in another shell)
 //   node demo.mjs [shotDir]
 import { launch, sleep } from "./lib.mjs";

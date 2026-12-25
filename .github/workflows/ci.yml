@@ -726,16 +726,12 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
-      # H1 (register row cap-static-demo): the static demo (docs/console) is the demo-mode build. Build it from
-      # source into a scratch folder (the committed docs/console is left alone) and check that it still labels
-      # its data as recorded, in English and German.
-      - name: Demo build (npm run build:demo's vite command, into a scratch folder), labelled as recorded
-        run: |
-          npx vite build --mode demo --outDir "$RUNNER_TEMP/console-demo" --emptyOutDir
-          for label in "recorded lab data" "Recorded from a local lab run" "aufgezeichnete Labordaten" "Aufzeichnung eines lokalen Laborlaufs"; do
-            grep -rqF "$label" "$RUNNER_TEMP/console-demo/assets" || { echo "demo build lacks the label: $label"; exit 1; }
-          done
-          echo "demo build carries the recorded-data labels (EN, DE)"
+      # H1 (register row cap-static-demo): the project site's demo is the demo-mode build, made by pages.yml with this
+      # same script. Build it here too, because this job is a required check: a demo that does not build, names a file
+      # that is not there, or no longer labels its data as recorded (English and German) fails.
+      - name: Demo build, labelled as recorded
+        working-directory: .
+        run: python3 tools/check_console_build.py
 
   # M2 code-quality floor (PLAN_C Tier 2.3). Lint blocks; coverage blocks at the
   # MEASURED baseline (see tools/coverage_gate.py) not the unmet-for-WS-3 85%

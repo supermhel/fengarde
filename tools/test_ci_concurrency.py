@@ -14,6 +14,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 CANCEL = "${{ github.event_name == 'pull_request' }}"
+# The one job that has to wait for its own earlier runs: Pages refuses a second deployment while one is running. It runs
+# on main only and never cancels a running deployment; one that still waits is replaced by the newer one.
+SERIAL_JOBS = {("pages", "deploy"): {"group": "pages-deploy", "cancel-in-progress": False}}
 
 
 def problems(name: str, workflow: dict) -> list[str]:
@@ -21,7 +24,8 @@ def problems(name: str, workflow: dict) -> list[str]:
     rule = workflow.get("concurrency")
     # a rule on one job would apply to its runs on main as well
     found = [f"{name}: job {job} has its own concurrency rule"
-             for job, spec in (workflow.get("jobs") or {}).items() if "concurrency" in spec]
+             for job, spec in (workflow.get("jobs") or {}).items()
+             if "concurrency" in spec and spec["concurrency"] != SERIAL_JOBS.get((name, job))]
     if "pull_request_target" in triggers:
         found.append(f"{name}: pull_request_target is not covered by the rule")
     if "pull_request" not in triggers:
@@ -56,6 +60,9 @@ def main() -> int:
     assert problems("nightly", {"on": {"schedule": []}, "concurrency": rule})
     assert problems("ci", {**good, "jobs": {"full-gate": {"concurrency": "main"}}})
     assert problems("ci", {"on": {"pull_request_target": None}})
+    serial = SERIAL_JOBS[("pages", "deploy")]
+    assert problems("ci", {**good, "jobs": {"deploy": {"concurrency": serial}}})        # allowed in pages.yml only
+    assert problems("nightly", {"on": {}, "jobs": {"deploy": {"concurrency": serial}}})
 
     for line in bad:
         print(f"[FAIL] {line}")

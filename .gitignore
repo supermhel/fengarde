@@ -37,6 +37,9 @@ Thumbs.db
 tools/fuzz/corpus/
 tools/fuzz/crash-*
 
+# The demo console built locally by `npm run build:demo`; GitHub builds the published one (.github/workflows/pages.yml)
+docs/console/
+
 # coverage.py output (M2 quality floor)
 .coverage
 .coverage.*

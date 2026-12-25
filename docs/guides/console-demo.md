@@ -1,13 +1,14 @@
 # The console demo (static build on a recording)
 
-`docs/console/` is the real console, built for static hosting. The project site's landing page embeds it and the
+`console/` on the project site is the real console, built for static hosting. The project site's landing page embeds it and the
 board on that page follows it; `/demo` shows the recordings, view tiles and architecture. (Until roadmap P1 the
 console lived at `docs/demo/`; old `demo/#/...` and `demo/?scenario=...` links forward to `console/`.) This file says exactly what is real in it and what is not.
 
 ## What it is
 
 - The same React app as the live console (`services/ws7-dashboard/app`), built with `npm run build:demo`
-  (`vite build --mode demo`, output `docs/console/`). The normal build contains none of the demo code or data
+  (`vite build --mode demo`, local output `docs/console/`, git-ignored). GitHub builds the published one
+  ([How the site is published](#how-the-site-is-published)). The normal build contains none of the demo code or data
   (`import.meta.env.VITE_DEMO` is a compile-time constant).
 - Every `/api/*` call is answered in the browser by `src/demo/adapter.ts` from `src/demo/fixtures.json`.
 
@@ -30,7 +31,7 @@ proven ...", because that package carries no seals), and the recording's own not
 
 ## The second scenario: AI agent to OT (generated, not recorded)
 
-Pick it in the demo bar's scenario list, or open `docs/console/?scenario=ai-ot`. The project's headline story: an n8n
+Pick it in the demo bar's scenario list, or open `console/?scenario=ai-ot`. The project's headline story: an n8n
 webhook exposed out of hours, an agent tool call carrying a prompt-injection indicator that reaches a non-allowlisted
 domain and reads credential material, then a Modbus/TCP write outside the PLC address range.
 
@@ -66,7 +67,7 @@ domain and reads credential material, then a Modbus/TCP write outside the PLC ad
 
 ## The third scenario: key-linked process tree (generated, not recorded)
 
-Pick it in the demo bar's scenario list, or open `docs/console/?scenario=keyed`. It exists so the incident graph's
+Pick it in the demo bar's scenario list, or open `console/?scenario=keyed`. It exists so the incident graph's
 **edge and link evidence panel** (ADR-012 work package 9) has process-tree key links to show: the lab recording
 carries no ADR-012 key, and the AI-to-OT chain only a self-declared agent-session key.
 
@@ -117,24 +118,62 @@ node close_alarms.mjs                                     # earlier lab alarms c
 python ../console_tour_traffic.py 127.0.0.1 5514 203.0.113.50   # one fresh attack, wait ~45 s
 node record_fixtures.mjs 203.0.113.50                    # writes src/demo/fixtures.json
 cd ../../services/ws7-dashboard/app && npm run build:demo
-node ../../../tools/console_e2e/demo.mjs                 # checks against docs/console (scenarios, EN and DE)
+node ../../../tools/console_e2e/demo.mjs                 # checks the local build in docs/console (scenarios, EN and DE)
 node ../../../tools/console_e2e/pages.mjs                # checks against docs/ (every site page, both replays, EN/DE, light/dark, phone width)
 ```
 
 Needs a running stack with RBAC and the three test accounts (see `tools/console_e2e/README.md`). Local lab
 stacks only: these scripts create users, add devices and send unauthenticated UDP syslog.
 
-## Rebuilding docs/console
+## How the site is published
 
-Any change under `services/ws7-dashboard/app` (source, fixtures, lock file) needs a rebuild of `docs/console`
-in the same pull request. Record the rebuild afterwards:
+`.github/workflows/pages.yml` builds the whole site and publishes it with GitHub's own Pages actions. The site is
+
+- every file under `docs/` that git tracks, unchanged,
+- `console/`, the demo console, built from `services/ws7-dashboard/app`,
+- `console.build-stamp`, the git blob ids of the build's inputs and of the files it made.
+
+No build output is committed. A change to the console needs no rebuild step in the pull request. To look at the site
+on your machine (Node 22):
 
 ```sh
-npm --prefix services/ws7-dashboard/app ci
-npm --prefix services/ws7-dashboard/app run build:demo
-python tools/check_console_build.py --write             # updates docs/console.build-stamp
+python tools/check_console_build.py --site /tmp/site    # a new or empty folder
+python -m http.server 8099 --directory /tmp/site
 ```
 
-The gate (`tools/check_console_build.py`, fast tier) fails when the console source or `docs/console` changed
-after the build recorded in `docs/console.build-stamp`. It compares git blob ids and does not run Node. It does
-not prove that `docs/console` is what the source builds to; only a rebuild shows that.
+Three places turn red when the demo does not build, names a file that was not built, no longer says that its data is
+recorded, or when build output is committed again: the gate (`tools/test_check_console_build.py`, fast tier), CI job
+`console` (a required check) and the `Pages` workflow. On a pull request that workflow builds and packs the site and
+does not publish it. The packed site hangs on the run as the artifact `github-pages` for 7 days.
+
+None of them opens a browser. `tools/console_e2e/demo.mjs` and `pages.mjs` do, by hand.
+
+### The switch, once, when this is merged
+
+Until now GitHub published the folder `/docs` of `main` as it is, and the console was committed there. Two things
+change: a setting that only the owner can change, and this workflow on `main`. In this order:
+
+1. The pull request is green, its `Pages` run included.
+2. **Settings, Pages, Build and deployment, Source: change "Deploy from a branch" to "GitHub Actions".** Nothing is
+   rebuilt at that moment. The last published site should stay online; we expect that and have not tried it.
+3. Settings, Environments, `github-pages`: its deployment branches must allow `main`.
+4. Merge soon after. While the source is "GitHub Actions" and the workflow is not on `main` yet, changes on `main` do
+   not reach the site.
+5. On `main`, the `Pages` run must be green in both jobs, `build` and `deploy`. Then open the site, `/console/`,
+   `/console/?scenario=ai-ot` and `/demo/`.
+
+Merged before the setting was changed: GitHub publishes `/docs` from the branch once more, now without the console, so
+`/console/` answers 404 and the landing page shows an empty frame. The `deploy` job is expected to fail. Change the
+setting, then start the `Pages` workflow by hand on `main` (Actions, Pages, Run workflow).
+
+### The way back
+
+A single bad version: revert the change on `main`, and the workflow publishes the site from before.
+
+Back to publishing from the branch, in this order:
+
+1. Revert the merge commit on `main` in a pull request. That brings `docs/console/` and its check back.
+   If the console source changed since, rebuild it as the restored guide says.
+2. Settings, Pages, Source: "Deploy from a branch", `main`, `/docs`.
+
+The other way round, the site is without its console until the revert is merged.
