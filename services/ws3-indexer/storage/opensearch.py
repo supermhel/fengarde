@@ -832,10 +832,10 @@ class OpenSearchStore(StorageAdapter):
     # family fails (review of #293, finding 2). Connection-level failures are already
     # retried by _request (every node, twice); a 4xx other than 429 would fail again.
     LOCATE_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
-    # How long partial answers fail the lookup: time for a short outage of a shard to end, but less
-    # than the runner's five deliveries 60 s apart, after which a message is dead-lettered. As long
-    # without a partial answer ends the wait; so it must stay longer than those 60 s, or each
-    # redelivery would begin a new one.
+    # How long partial answers fail the lookup: time for a short outage of a shard to end, but far less
+    # than the half hour after which the runner may give up on a waiting message (shared/dependency.py). As
+    # long without a partial answer ends the wait; so it must stay longer than the runner's pauses between
+    # two tries (at most 30 s, 60 s after a crash), or each try would begin a new one.
     LOCATE_PARTIAL_WAIT_S = 120.0
     _clock = staticmethod(time.monotonic)
 
@@ -847,11 +847,11 @@ class OpenSearchStore(StorageAdapter):
         missing id look new. None when no index of the family exists yet.
 
         An answer without some shards is repeated once and then fails the same way, but
-        not for ever: with one old shard lost for good, every alert would end in the
-        dead-letter stream. When partial answers have kept coming for LOCATE_PARTIAL_WAIT_S
-        they are used (logged once); a record on a missing shard may then be stored a
-        second time. A complete answer does not end that period: all messages of the family
-        share it, and one that meets a shard that answers now and then would wait too long."""
+        not for ever: with one old shard lost for good, no alert would be stored any more.
+        When partial answers have kept coming for LOCATE_PARTIAL_WAIT_S they are used
+        (logged once); a record on a missing shard may then be stored a second time. A
+        complete answer does not end that period: all messages of the family share it, and
+        one that meets a shard that answers now and then would wait too long."""
         for attempt in (0, 1):
             try:
                 result = self._request("POST", f"/{family}*/_search", body)

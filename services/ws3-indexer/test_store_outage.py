@@ -22,6 +22,7 @@ import json
 import os
 import socket
 import sys
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -44,7 +45,7 @@ from router import route  # noqa: E402
 from shared.runner import HealthState  # noqa: E402
 from shared.tenant_gate import TenantGate  # noqa: E402
 import storage.opensearch  # noqa: E402
-from storage.opensearch import OpenSearchStore  # noqa: E402
+from storage.opensearch import OpenSearchStore, PartialAnswer  # noqa: E402
 from storage.outage import ItemRejected, unavailable  # noqa: E402
 
 FAILS: list[str] = []
@@ -173,13 +174,19 @@ def max_wait_hours(hours):
         del os.environ["BUS_REFUSED_MAX_WAIT_HOURS"]
 
 
+DAY_MS = 86_400_000
+#: Noon UTC of yesterday: inside the window in which a document's own date names its index
+#: (router._day_index), whatever day the suite runs on.
+T0 = (int(time.time() * 1000) // DAY_MS - 1) * DAY_MS + DAY_MS // 2
+
+
 def event(n: int, tenant: str = "default") -> dict:
-    return {"class_uid": 3002, "time": 1_760_000_000_000 + n, "event_id": f"evt-{n}",
-            "siem": {"tenant": tenant, "sector": "common", "ingest_id": f"ing-{n}"}}
+    return {"class_uid": 3002, "time": T0 + n, "event_id": f"evt-{n}",
+            "siem": {"tenant": tenant, "sector": "common", "ingest_id": f"ing-{n}", "received_ms": T0 + n}}
 
 
 def alert(n: int) -> dict:
-    return {"alert_id": f"al-{n}", "time": 1_760_000_000_000 + n, "score": 80, "tenant_id": "default"}
+    return {"alert_id": f"al-{n}", "time": T0 + n, "score": 80, "tenant_id": "default"}
 
 
 class Run:
@@ -246,11 +253,11 @@ OUTAGES = {
 
 
 def incident(version: int) -> dict:
-    return {"incident_id": "inc-1", "tenant_id": "default", "first_seen": 1_760_000_000_000, "v": version}
+    return {"incident_id": "inc-1", "tenant_id": "default", "first_seen": T0, "v": version}
 
 
 def entity(version: int) -> dict:
-    return {"entity_id": "ent-1", "entity_type": "ip", "tenant_id": "default", "first_seen_ms": 1_760_000_000_000,
+    return {"entity_id": "ent-1", "entity_type": "ip", "tenant_id": "default", "first_seen_ms": T0,
             "v": version}
 
 
@@ -303,13 +310,11 @@ def test_the_store_fails_in_the_middle_of_operation():
 
 # --- one index refuses, the others do not -------------------------------------
 
-DAY_MS = 86_400_000
-
-
 def old_event(n: int) -> dict:
-    """An event for the index of a day long past (which may be read-only)."""
+    """An event for the index of an earlier day (which may be read-only). Five days: an older
+    date than WS3_INDEX_PAST_DAYS no longer reaches an index of its own."""
     e = event(n)
-    return {**e, "time": e["time"] - 60 * DAY_MS, "event_id": f"old-{n}", "siem": {**e["siem"], "ingest_id": f"old-{n}"}}
+    return {**e, "time": e["time"] - 5 * DAY_MS, "event_id": f"old-{n}", "siem": {**e["siem"], "ingest_id": f"old-{n}"}}
 
 
 OLD_INDEX = route(old_event(0))[0]
@@ -525,8 +530,6 @@ def test_every_write_tells_the_server_how_long_to_wait():
 def test_a_lookup_without_some_shards_makes_the_message_wait():
     """The agreement with storage/opensearch.py: an exception that is a TimeoutError
     means "OpenSearch gave no (full) answer", whatever its class is called."""
-    class PartialAnswer(TimeoutError):
-        pass
     run = Run("entity.updates")
     store, start = run.search.store(), run.sim.now
 
@@ -542,6 +545,58 @@ def test_a_lookup_without_some_shards_makes_the_message_wait():
     check(len(run.stored) == 180 and not run.dead and not run.waiting,
           f"{len(run.stored)} of 180 stored, {len(run.dead)} dead, {len(run.waiting)} waiting")
     check("no answer (PartialAnswer)" in run.log and "10.0.0.5" not in run.log, "the log names no reason, or an address")
+
+
+def test_a_lost_shard_through_the_real_lookup():
+    """The real search over an answer without one shard, through the real worker. The alerts wait without
+    using up a delivery; with a shard lost for good they are stored after two minutes, without it. With the
+    old counting (the failure is not a TimeoutError) the same wait costs deliveries: the last check."""
+    def lost(until, bulk=True, counted=False, before=0.0):
+        """An alert every 10 s for 10 minutes; one shard is missing until ``until``. ``before``: OpenSearch
+        answers nothing at all that long first."""
+        run = Run("alerts", bulk)
+        store, start, answer, most = run.search.store(), run.sim.now, run.search._answer, [0]
+        store._clock = lambda: run.sim.now  # type: ignore[method-assign,assignment]
+
+        def with_shards(method, path, body):
+            status, got = answer(method, path, body)
+            if path.endswith("/_search") and status == 200:
+                got = {**got, "_shards": {"total": 90, "failed": 0,
+                                          "successful": 89 if run.sim.now - start < until else 90}}
+            return status, got
+        run.search._answer = with_shards  # type: ignore[method-assign]
+        if counted:
+            search = store._locate_search
+
+            def as_own_failure(family, body):
+                try:
+                    return search(family, body)
+                except PartialAnswer as exc:
+                    raise RuntimeError(str(exc)) from exc
+            store._locate_search = as_own_failure  # type: ignore[method-assign]
+        run.group, run.handler = build_handlers(store)["alerts"]
+        for n in range(60):
+            run.sim.at(1 + 10 * n, lambda n=n: run.send(alert(n)))
+        for n in range(1, 700):
+            run.sim.at(n, lambda: most.append(max(run.waiting.values(), default=0)))
+        if before:
+            run.search.down = 503
+            run.sim.at(before, lambda: setattr(run.search, "down", None))
+        first = []
+        for n in range(1, 1500):
+            run.sim.at(n, lambda n=n: first.append(n) if run.stored and not first else None)
+        run.go(before + 900)
+        return run, first[0] if first else None, max(most)
+
+    for bulk in (True, False):
+        for until, before, earliest, latest in ((1e9, 0, 120, 160), (50, 0, 50, 85), (1e9, 400, 520, 590)):
+            run, first, counted = lost(until, bulk, before=before)
+            where = f"shard missing for {until:.0f} s, {before} s of 503 first, bulk={bulk}"
+            check(first is not None and earliest <= first <= latest, f"{where}: first alert stored after {first} s")
+            check(len(run.stored) == 60 and not run.dead and not run.waiting,
+                  f"{where}: {len(run.stored)} of 60 stored, {len(run.dead)} dead, {len(run.waiting)} waiting")
+            check(counted == 0, f"{where}: {counted} deliveries used up")
+    check(lost(1e9, counted=True)[2] > 0, "the check of the deliveries sees none even when they are counted")
 
 
 # --- which version of a record stays ------------------------------------------

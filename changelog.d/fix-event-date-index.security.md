@@ -12,11 +12,12 @@
   now updated where they are. Before, the incident was stored twice, and the alert was stored twice or not updated.
 - WS-3: when OpenSearch answers a lookup without some of its shards, the message now waits for a complete answer instead of
   being stored as new. When such answers have kept coming for 2 minutes, WS-3 logs a warning and goes on with them, so a
-  lost shard does not stop alerts.
+  lost shard does not stop alerts. The wait uses up none of the message's redeliveries.
 - New setting `WS3_INDEX_PAST_DAYS` (default 7, 1 to 400) on `ws3-indexer`. **Importing old logs:** with the default they all
   go into the index of the day they arrive; raise the setting for the import if you want one index per day. Do not raise it
   for bank events: `events-bank-*` indices become read-only after 30 days and refuse them. Existing indices are not changed.
 - WS-3 no longer drops an event because its `time` is a number no calendar can name: it goes to the index of the day it
   arrived. OpenSearch can still reject a number outside its own date range.
-- Proven by `services/ws3-indexer/test_index_window.py` on the in-memory store and on the OpenSearch request; the check on
-  a real cluster (`storage/test_opensearch_live.py`) has not run yet.
+- Proven by `services/ws3-indexer/test_index_window.py` (in-memory store and the OpenSearch request),
+  `services/ws3-indexer/test_store_outage.py` (the wait uses up no redelivery) and one run on a real OpenSearch 2.13 with
+  one node: `docs/reports/index-window-2026-12-25-cloud.md`.

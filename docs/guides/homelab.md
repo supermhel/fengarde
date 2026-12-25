@@ -209,8 +209,10 @@ the outage on `ws3-indexer`: `/ready` answers 503, `/metrics` shows `<topic>.wai
 minute.
 
 **When OpenSearch refuses only some messages** (an index that is read-only, for example), the others are stored, but Redis
-keeps everything that came after the oldest refused one. A single log line with an old date can cause that. So such a message
-goes to the dead letters after 30 to 60 minutes in which others got through, if those were more than are waiting.
+keeps everything that came after the oldest refused one. An old date in a log line does not cause that by itself: an event dated
+more than 7 days back (`WS3_INDEX_PAST_DAYS`) goes into the index of the day it arrived. With a larger value, for an import, it
+can reach an old index that is read-only. A refused message goes to the dead letters after 30 to 60 minutes in which others got
+through, if those were more than are waiting.
 
 **Plan for about three hours of room, not one.** While OpenSearch catches up after an outage or a busy hour, older messages
 still get through first and a refused one waits longer: 1 to 2.3 hours around a busy hour in our simulations, and up to 3.2

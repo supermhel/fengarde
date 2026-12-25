@@ -592,7 +592,7 @@ def test_opensearch_lookup_edge_cases():
 def test_partial_answers():
     """OpenSearch answers a search with HTTP 200 although a shard did not: the id may be on that
     shard. The lookup fails (the message waits) until a complete answer comes; if partial ones keep
-    coming for two minutes (a shard lost for good), WS-3 goes on instead of dead-lettering alerts."""
+    coming for two minutes (a shard lost for good), WS-3 goes on without that shard."""
     ok = {"total": 3, "successful": 3, "skipped": 0, "failed": 0}
     hits = {"total": {"value": 1, "relation": "eq"}, "hits": [{"_id": "e1", "_index": "alerts-2026.12.01"}]}
     partial = {"failed shard": {"_shards": {**ok, "failed": 1}},  # each sign on its own
@@ -644,16 +644,18 @@ def test_partial_answers():
 
 
 def test_partial_answers_do_not_use_up_the_deliveries():
-    """One alert through the real batch handler, redelivered every 60 s as the runner does, which
-    dead-letters it at the sixth delivery. ``shards(t)``: what OpenSearch answers t seconds in."""
+    """One alert through the real batch handler, tried again every 60 s, five times: how often a runner that
+    counts each try as a delivery would. The real runner lets it wait and counts nothing
+    (test_store_outage.py). ``shards(t)``: what OpenSearch answers t seconds in."""
     def deliver(shards, first=0, other_alerts=False):
-        """When the alert is stored (None = dead-lettered) and how each delivery ended."""
+        """When the alert is stored (None = not in five tries) and how each delivery ended."""
         canonical._LOCATORS.clear()
         now, log = [float(first)], []
 
         class Store(OpenSearchStore):
             def __init__(self):
                 self._clock = lambda: now[0]  # type: ignore[method-assign,assignment]
+                self.timeout = 10.0
 
             def _request(self, method, path, body=None):
                 answer = shards(now[0])

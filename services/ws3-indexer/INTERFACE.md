@@ -106,11 +106,11 @@ OpenSearch refuses new ones for everybody.
   a shard without a copy, `timed_out`) that is still incomplete when asked again at once, because the id may be on
   a missing one. This holds for every batch lookup, entities, graphs and incidents included. When such answers
   have kept coming for 2 minutes, WS-3 logs a warning and goes on with them: otherwise one old shard lost for good
-  would send every alert to the dead-letter stream. Complete answers in between do not prolong the 2 minutes,
+  would keep every alert from being stored. Complete answers in between do not prolong the 2 minutes,
   because all messages of a tenant and family share them. After 2 minutes without a partial answer the next one
   starts a new wait: each outage gets its own, and with a shard lost for good an alert that follows a quiet spell
-  is stored about 2 minutes late. Each try counts as one of the message's five deliveries, so one that has used
-  up most of them on an outage just before can still end in the dead-letter stream.
+  is stored about 2 minutes late. The waiting uses up none of the message's redeliveries: to the runner it is
+  "no answer in time" (see "When OpenSearch does not take a message" below).
 - **The rule drops and rewrites nothing.** `time` stays the sender's date, and `siem.received_ms` and
   `siem.clock_skew_ms` stand beside it. All reads search `events-*`, `alerts-*` and so on and filter on `time`,
   so a search finds a late event under its own date, not under the day it arrived. Only a tool that picks
@@ -147,8 +147,9 @@ OpenSearch refuses new ones for everybody.
     and then (above). Without batch writes (`WS3_BULK=0`), lookups for incidents, graphs and entities do not
     notice a missing shard at all.
 
-Tests: `test_index_window.py` (memory store and the OpenSearch request); `storage/test_opensearch_live.py` has a
-check for the lookup on a real cluster.
+Tests: `test_index_window.py` (memory store and the OpenSearch request), `test_store_outage.py` (a missing shard through
+the real worker); `storage/test_opensearch_live.py` has a check for the lookup on a real cluster. Run once on a real
+OpenSearch, a missing shard included: `docs/reports/index-window-2026-12-25-cloud.md`.
 
 ## Evidence sealing (ADR-013 WP-3, `seal.py`)
 WS-3 never holds the signing key (ADR-013 decision 1). It checks a signature in one place, with public keys

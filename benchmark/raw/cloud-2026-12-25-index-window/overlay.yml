@@ -1,0 +1,11 @@
+# Local changes for the cloud machine: OpenSearch without locked memory, image builds that trust the session's CA.
+# local/py312-ca is the same python:3.12-slim with that CA file and PIP_CERT; build it first.
+# COMPOSE_FILE=infra/docker-compose.yml:benchmark/raw/cloud-2026-12-25-index-window/overlay.yml COMPOSE_PROJECT_NAME=c17
+services:
+  opensearch:
+    environment: ["bootstrap.memory_lock=false"]
+    ulimits: { memlock: { soft: 8388608, hard: 8388608 } }
+  ws2-normalization:
+    build: { network: host, args: { HTTPS_PROXY: "${HTTPS_PROXY}" }, additional_contexts: { "python:3.12-slim@sha256:57cd7c3a7a273101a6485ba99423ee568157882804b1124b4dd04266317710de": "docker-image://local/py312-ca" } }
+  ws3-indexer:
+    build: { network: host, args: { HTTPS_PROXY: "${HTTPS_PROXY}" }, additional_contexts: { "python:3.12-slim@sha256:57cd7c3a7a273101a6485ba99423ee568157882804b1124b4dd04266317710de": "docker-image://local/py312-ca" } }
