@@ -60,7 +60,7 @@ echo "== CHANGELOG fragments (changelog.d/ names and format, release fold, CI gu
 $PY tools/changelog.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_changelog.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
-echo "== SSOT split: SSOT.md headings, append-only status log (docs/status/log/), caps report-only until M4 =="; LAST_HEADER="== SSOT split: SSOT.md + status log =="
+echo "== SSOT split: SSOT.md headings, append-only status log (docs/status/log/), size limits =="; LAST_HEADER="== SSOT split: SSOT.md + status log =="
 $PY tools/ssot.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_ssot.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -587,6 +587,9 @@ echo
 echo "== ws2 registry routing (P0.4: non-shadowing content-sniff) =="; LAST_HEADER="== ws2 registry routing (P0.4: non-shadowing content-sniff) =="
 $PY services/ws2-normalization/parsers/test_registry_routing.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws2 log type from the syslog header (the writing program decides) =="; LAST_HEADER="== ws2 log type from the syslog header (the writing program decides) =="
+$PY services/ws2-normalization/parsers/test_log_type_from_header.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws2 live UDP syslog routing (generic_syslog label -> content-sniffed specific parser; sshd burst -> brute-force alert) =="; LAST_HEADER="== ws2 live UDP syslog routing (generic_syslog label -> content-sniffed specific parser; sshd burst -> brute-force alert) =="
 $PY services/ws2-normalization/test_syslog_udp_routing.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws2-normalization/test_siemens_syslog_e2e.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -878,6 +881,10 @@ $PY tools/test_chaos_query.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== infra/preflight.sh: Git Bash/MSYS/Cygwin recognised, unknown OS still fails closed =="; LAST_HEADER="== infra/preflight.sh: Git Bash/MSYS/Cygwin recognised, unknown OS still fails closed =="
 $PY tools/test_preflight_os.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+
+echo
+echo "== infra/preflight.sh: port check (netstat/ss/lsof formats, busy ports found, failing tool fails) =="; LAST_HEADER="== infra/preflight.sh: port check (netstat/ss/lsof formats, busy ports found, failing tool fails) =="
+$PY tools/test_preflight_ports.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
 echo
 echo "== React console: typecheck + unit tests (services/ws7-dashboard/app) =="; LAST_HEADER="== React console: typecheck + unit tests (services/ws7-dashboard/app) =="

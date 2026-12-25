@@ -1,7 +1,7 @@
 """SSOT.md split (issue #246): check SSOT.md and the append-only status log, print the log index.
 
     python tools/ssot.py                  # = --check
-    python tools/ssot.py --check          # hard checks (exit 1) + one line of report-only cap numbers
+    python tools/ssot.py --check          # hard checks (exit 1), the size limits included
     python tools/ssot.py --print          # the log index (by area, then newest first: date, PR number) to stdout
     python tools/ssot.py --report         # measurements: size, long lines, sections, legacy section 1, doc lint
     python tools/ssot.py --base REF [--head REF]   # append-only guard: no entry at merge-base(REF, head) changed
@@ -19,8 +19,12 @@ Hard checks (exit 1):
     sentence within STATE_CAP characters, claim ids known and of that row's area, and no "not merged" or
     "branch `wp/" (a row describes main).
 
-Report-only until M4 flips CAPS_ENFORCED: the 30 KB file cap, the line cap, the table-row cap, and the count of
-legacy section 1 rows that still say "not merged". The index is not committed: --print (and, from M2, the site
+  - the size limits of SSOT.md (owner, 2026-12-25; report-only before, CAPS_ENFORCED): 30 KB for the file (SIZE_CAP),
+    LINE_CAP characters per line, TABLE_ROW_CAP per table row, and no legacy section 1 row that says "not merged".
+    The failure names the lines and says what to do. The way out is to move text to docs/status/log/, not to raise
+    a limit: the numbers are the owner's.
+
+The index is not committed: --print (and, from M2, the site
 build) renders it. Only dependency: pyyaml.
 """
 from __future__ import annotations
@@ -50,7 +54,7 @@ LINE_CAP = 600          # characters per line outside table rows (owner, #246 Q2
 TABLE_ROW_CAP = 800     # characters per table row; set from the M1 report (owner, #246 Q2)
 STATE_CAP = 300         # characters per section 1 state sentence (owner, #246 Q2)
 LOG_WRAP = 120          # characters per log body line (tables, code, URLs and migrated entries exempt)
-CAPS_ENFORCED = False   # M4 turns the caps into failures
+CAPS_ENFORCED = True    # owner, 2026-12-25 (#246 M4): a pull request that breaks a limit is stopped
 
 NEW_HEADER = "| Area | State | Claims | Newest log entry | History |"
 ENTRY_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})-([a-z0-9][a-z0-9-]*)\.md$")
@@ -292,9 +296,9 @@ def check_new_section1(root: Path, text: str) -> list[str]:
 def cap_findings(text: str) -> dict:
     lines = text.splitlines()
     s1 = section1(text)
-    legacy = 0
+    legacy: list[int] = []
     if s1 and not any(ln.strip() == NEW_HEADER for ln in s1[1]):
-        legacy = sum(1 for ln in s1[1] if ln.startswith("|") and NOT_MERGED.search(ln))
+        legacy = [s1[0] + i for i, ln in enumerate(s1[1], start=1) if ln.startswith("|") and NOT_MERGED.search(ln)]
     return {"bytes": len(text.encode("utf-8")), "lines": len(lines),
             "long_lines": [(i, len(ln)) for i, ln in enumerate(lines, start=1)
                            if not ln.startswith("|") and len(ln) > LINE_CAP],
@@ -304,15 +308,24 @@ def cap_findings(text: str) -> dict:
 
 
 def cap_problems(f: dict) -> list[str]:
+    """One sentence per broken limit: where, how much, and what to do."""
+    def where(pairs: list) -> str:
+        return ", ".join(f"line {i} has {n}" for i, n in pairs[:5]) + (f" and {len(pairs) - 5} more" if len(pairs) > 5 else "")
+
+    move = f"move history and detail to a new file in {LOG_DIR}/ and link it"
     out = []
     if f["bytes"] > SIZE_CAP:
-        out.append(f"{SSOT} is {f['bytes']} bytes (cap {SIZE_CAP})")
+        out.append(f"{SSOT} is {f['bytes']} bytes (cap {SIZE_CAP}), {f['bytes'] - SIZE_CAP} too many: {move}")
     if f["long_lines"]:
-        out.append(f"{len(f['long_lines'])} line(s) over {LINE_CAP} characters")
+        out.append(f"{len(f['long_lines'])} line(s) over {LINE_CAP} characters in {SSOT} ({where(f['long_lines'])}): "
+                   f"wrap the line, or {move}")
     if f["long_rows"]:
-        out.append(f"{len(f['long_rows'])} table row(s) over {TABLE_ROW_CAP} characters")
+        out.append(f"{len(f['long_rows'])} table row(s) over {TABLE_ROW_CAP} characters in {SSOT} "
+                   f"({where(f['long_rows'])}): a row cannot be wrapped, so shorten it: {move}")
     if f["legacy_not_merged"]:
-        out.append(f"{f['legacy_not_merged']} legacy section 1 row(s) say 'not merged'")
+        out.append(f"{len(f['legacy_not_merged'])} legacy section 1 row(s) in {SSOT} say 'not merged' (line "
+                   f"{', '.join(map(str, f['legacy_not_merged'][:5]))}): a row describes main, so say what is merged and "
+                   "leave open work to its pull request")
     return out
 
 
@@ -415,7 +428,7 @@ def report(root: Path) -> list[str]:
     s1 = section1(text)
     if s1:
         rows = [ln for ln in s1[1] if ln.startswith("|") and not SEP_RE.match(ln)]
-        out += ["", f"legacy section 1: {len(rows)} table rows (header included), {f['legacy_not_merged']} say "
+        out += ["", f"legacy section 1: {len(rows)} table rows (header included), {len(f['legacy_not_merged'])} say "
                 f"'not merged', longest {max((len(r) for r in rows), default=0)} characters"]
     areas, claim_area = register(root)
     out += ["", f"new-format section 1, worst-case row per area (state at the {STATE_CAP}-character cap, newest log "
@@ -507,7 +520,7 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
         for p in problems:
             print(f"[FAIL] {p}")
         if caps and not CAPS_ENFORCED:
-            print(f"[REPORT] caps not enforced until M4: {'; '.join(caps)}")
+            print(f"[REPORT] caps not enforced (CAPS_ENFORCED is False): {'; '.join(caps)}")
         if not problems:
             n = len(entries(root))
             print(f"[OK] ssot: {SSOT} headings stable, {n} log entr{'y' if n == 1 else 'ies'} valid")

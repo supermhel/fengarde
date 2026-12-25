@@ -86,13 +86,14 @@ if ! command -v docker >/dev/null 2>&1; then
   fail "Docker is not installed (or not on PATH)."
   note "         Install Docker Desktop (>= 4 GB RAM) or Docker Engine + Compose v2:"
   note "           https://docs.docker.com/get-docker/"
-elif ! docker info >/dev/null 2>&1; then
+# One `docker info` answers both "reachable?" and "how much RAM?": it takes many seconds on a
+# busy Windows machine. MemTotal 0 = the daemon never answered.
+elif ! mem_bytes="$(docker info --format '{{.MemTotal}}' 2>/dev/null)" || [ "$mem_bytes" = 0 ]; then
   fail "Docker is installed but the daemon is not reachable."
   note "         Start Docker Desktop (or 'sudo systemctl start docker') and retry."
 else
   ok "Docker daemon is reachable."
   # Best-effort RAM check (field name varies; treat as a hint, never a blocker).
-  mem_bytes="$(docker info --format '{{.MemTotal}}' 2>/dev/null || echo '')"
   if [ -n "$mem_bytes" ] && [ "$mem_bytes" -gt 0 ] 2>/dev/null; then
     mem_gib=$((mem_bytes / 1024 / 1024 / 1024))
     if [ "$mem_gib" -ge 4 ] 2>/dev/null; then
@@ -127,57 +128,94 @@ echo "3. Required ports are free (TCP: $TCP_PORTS; UDP: $UDP_PORTS)"
 # ZERO ports. That is the one outcome worse than failing: an operator with
 # something already on :9200 got told "You're ready: run 'make demo'". This
 # is now a hard FAIL -- pre-flight must not bless a machine it could not
-# check. (rc==2 below is kept only as a defensive tripwire; the guard above
-# makes it unreachable.)
+# check. The same holds for a tool that is there but fails.
+#
+# Each protocol is listed ONCE and every port is tested against the kept text
+# (one netstat run per port took about half a minute or more on Windows).
 if ! command -v lsof >/dev/null 2>&1 && ! command -v ss >/dev/null 2>&1 && ! command -v netstat >/dev/null 2>&1; then
   fail "No port-checking tool found (lsof/ss/netstat) -- cannot verify required ports are free."
   note "         Install one of:  iproute2 (ss)  |  lsof  |  net-tools (netstat)"
   note "         Debian/Ubuntu: sudo apt install iproute2   |   RHEL: sudo dnf install iproute"
 else
-  port_in_use() {
-    p="$1"; proto="$2"
-    if command -v lsof >/dev/null 2>&1; then
-      if [ "$proto" = "udp" ]; then
-        lsof -iUDP:"$p" -Pn >/dev/null 2>&1 && return 0 || return 1
-      fi
-      lsof -iTCP:"$p" -sTCP:LISTEN -Pn >/dev/null 2>&1 && return 0 || return 1
-    fi
-    if command -v ss >/dev/null 2>&1; then
-      if [ "$proto" = "udp" ]; then
-        ss -lun 2>/dev/null | grep -q "[:.]$p[[:space:]]" && return 0 || return 1
-      fi
-      ss -ltn 2>/dev/null | grep -q "[:.]$p[[:space:]]" && return 0 || return 1
-    fi
-    if command -v netstat >/dev/null 2>&1; then
-      if [ "$proto" = "udp" ]; then
-        netstat -an 2>/dev/null | grep -i '^udp' | grep -q "[:.]$p[[:space:]]" && return 0 || return 1
-      fi
-      netstat -an 2>/dev/null | grep -i 'listen' | grep -q "[:.]$p[[:space:]]" && return 0 || return 1
-    fi
-    return 2  # no tool available -> unknown (unreachable: guarded above)
+  if command -v lsof >/dev/null 2>&1; then tool=lsof
+  elif command -v ss >/dev/null 2>&1; then tool=ss
+  else tool=netstat
+  fi
+  # netstat's state word is translated on Windows (German: not "LISTENING"), so
+  # a listening TCP line is also known by its foreign address: port 0 or *.
+  # macOS shows *.* there and keeps the word LISTEN.
+  LISTENING='listen|^[[:space:]]*tcp.*[[:space:]](0\.0\.0\.0:[0*]|\[::\]:[0*]|:::\*)([[:space:]]|$)'
+
+  # list_sockets tcp|udp: sets $sockets; non-zero when the tool failed.
+  list_sockets() {
+    case "$tool" in
+      lsof)
+        if [ "$1" = udp ]; then sockets="$(lsof -w -nP -iUDP 2>&1)"
+        else sockets="$(lsof -w -nP -iTCP -sTCP:LISTEN 2>&1)"
+        fi
+        rc=$?
+        # Nothing listening = no output (exit 1). Any output must be lsof's table,
+        # not an error text or another program's list (BusyBox lsof).
+        if [ -z "$sockets" ]; then [ "$rc" -le 1 ]
+        else printf '%s\n' "$sockets" | grep -q '^COMMAND .*PID'
+        fi
+        ;;
+      ss)
+        if [ "$1" = udp ]; then sockets="$(ss -lun 2>/dev/null)"
+        else sockets="$(ss -ltn 2>/dev/null)"
+        fi
+        [ $? -eq 0 ] && [ -n "$sockets" ]
+        ;;
+      netstat)
+        # one run lists both protocols
+        if [ -z "${netstat_out+set}" ]; then netstat_out="$(netstat -an 2>/dev/null)"; netstat_rc=$?; fi
+        # LC_ALL=C: a translated Windows netstat is not valid UTF-8
+        if [ "$1" = udp ]; then
+          sockets="$(printf '%s\n' "$netstat_out" | LC_ALL=C grep -i '^[[:space:]]*udp')"
+        else
+          sockets="$(printf '%s\n' "$netstat_out" | LC_ALL=C grep -iE "$LISTENING")"
+        fi
+        # A socket list has a tcp or udp line. An empty list on Linux/macOS still has the
+        # "Proto" header; some Windows languages translate that word, not TCP and UDP.
+        [ "$netstat_rc" -eq 0 ] && printf '%s\n' "$netstat_out" |
+          LC_ALL=C grep -qiE '^[[:space:]]*((tcp|udp)[46]*|Proto)[[:space:]]'
+        ;;
+    esac
   }
-  for p in $TCP_PORTS; do
-    port_in_use "$p" tcp
-    rc=$?
-    if [ "$rc" -eq 0 ]; then
-      fail "TCP port $p is already in use — FENGARDE needs it free."
-      note "         Find the process:  lsof -iTCP:$p -sTCP:LISTEN   (or: ss -ltnp | grep $p)"
-      note "         Then stop it, or change the host port mapping in infra/docker-compose.yml."
-    elif [ "$rc" -eq 2 ]; then
-      fail "TCP port $p could not be checked (no lsof/ss/netstat)."
-    fi
-  done
-  for p in $UDP_PORTS; do
-    port_in_use "$p" udp
-    rc=$?
-    if [ "$rc" -eq 0 ]; then
-      fail "UDP port $p is already in use — ws1-collectors' syslog listener needs it free."
-      note "         Find the process:  lsof -iUDP:$p   (or: ss -lunp | grep $p)"
-      note "         Then stop it, or change SYSLOG_UDP_PORT / the host port mapping."
-    elif [ "$rc" -eq 2 ]; then
-      fail "UDP port $p could not be checked (no lsof/ss/netstat)."
-    fi
-  done
+  # shell pattern match: no process per port
+  port_in_use() {
+    case "$sockets" in
+      *[:.]"$1"[[:space:]]* | *[:.]"$1" | *[:.]"$1->"*) return 0 ;;
+    esac
+    return 1
+  }
+  unchecked() {
+    fail "$1 ports could not be checked: '$tool' failed -- cannot verify they are free."
+    note "         Run '$tool' yourself to see its error, then re-run: make preflight"
+  }
+
+  if list_sockets tcp; then
+    for p in $TCP_PORTS; do
+      if port_in_use "$p"; then
+        fail "TCP port $p is already in use — FENGARDE needs it free."
+        note "         Find the process:  lsof -iTCP:$p -sTCP:LISTEN   (or: ss -ltnp | grep $p)"
+        note "         Then stop it, or change the host port mapping in infra/docker-compose.yml."
+      fi
+    done
+  else
+    unchecked TCP
+  fi
+  if list_sockets udp; then
+    for p in $UDP_PORTS; do
+      if port_in_use "$p"; then
+        fail "UDP port $p is already in use — ws1-collectors' syslog listener needs it free."
+        note "         Find the process:  lsof -iUDP:$p   (or: ss -lunp | grep $p)"
+        note "         Then stop it, or change SYSLOG_UDP_PORT / the host port mapping."
+      fi
+    done
+  else
+    unchecked UDP
+  fi
 fi
 echo ""
 
