@@ -31,7 +31,7 @@ Benign decoys on disjoint entities stay out of the campaign (contamination 0.0 o
 - **Only on the single incident**, not on the list: every row would need its own searches, and links worked out from one page would look complete without being it.
 - **No `campaign_id` in the answer.** It moves when an incident joins (see *Campaign id stability*), and a list that a limit cut would give another id than the full one. Each related incident is named by its own id, with the shared alerts and, in a chain, the incident between.
 - **WS-3 does not load all incidents.** It searches for the opened incident's alerts, then for those of the incidents it found. Limits, how the answer says that one cut the list, and measured times: `services/ws3-indexer/INTERFACE.md`.
-- **Known gap:** an alert that WS-8 dropped from an incident's list cannot link it any more. At the member cap the answer says so (`member_list_cut`); when an incident spans more than the correlation horizon it says that old alerts have probably gone (`member_list_aged`). Neither is visible from the other incident, the one that still lists the alert: the link is missing there without a sign.
+- **Alerts that left a list** still link, through the `incident.members` records, on both sides. What stays open is in `services/ws3-indexer/INTERFACE.md`: a record that never reached the store, and incidents from before the records.
 
 ## Decision needed from the owner (answered: option 1)
 

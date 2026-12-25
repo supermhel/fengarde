@@ -246,6 +246,9 @@ def _test_related_incidents(store: OpenSearchStore):
     template = {"index_patterns": [f"incidents-*{tag}-*"], "priority": 900,
                 "template": mapping["template"]}
     store._request("PUT", f"/_index_template/incidents-live-{tag}", template)
+    mapping = json.loads((HERE.parents[2] / "contracts" / "opensearch-mappings" / "incident-members.json").read_text(encoding="utf-8"))
+    store._request("PUT", f"/_index_template/members-live-{tag}",
+                   {"index_patterns": [f"incident-members-*{tag}-*"], "priority": 900, "template": mapping["template"]})
 
     def doc(tenant, name, members):
         return {"incident_id": f"{tenant}:ip:{name}:1", "tenant_id": tenant, "entity_type": "ip", "entity_value": name,
@@ -256,19 +259,36 @@ def _test_related_incidents(store: OpenSearchStore):
     docs = [(f"incidents-{ours}-2026.01.01", first), (f"incidents-{ours}-2026.01.01", doc(ours, "b", ["same", "y"])),
             (f"incidents-{ours}-2026.01.02", doc(ours, "c", ["y"])), (f"incidents-{ours}-2026.01.02", doc(ours, "lone", ["z"])),
             (f"incidents-{theirs}-2026.01.01", doc(theirs, "secret", ["same", "x", "y"]))]
+    # "z" left the list of d; the other tenant has a record of the same alert and an incident with a sure loss
+    left = {**doc(ours, "d", ["d1"]), "members_left": True, "members_recorded": True}
+    lossy = {**doc(theirs, "lossy", ["q"]), "members_left": True, "members_recorded": False}
+    docs += [(f"incidents-{ours}-2026.01.02", left), (f"incidents-{theirs}-2026.01.01", lossy)]
+
+    def record(incident, alert):
+        return {"v": 1, "incident_id": incident["incident_id"], "tenant_id": incident["tenant_id"], "alert_id": alert,
+                "alert_time": 1750000000000, "incident_day": 1749945600000}
+    docs += [(f"incident-members-{ours}-2025.06.15", record(left, "z")),
+             (f"incident-members-{theirs}-2025.06.15", record(lossy, "z"))]
     try:
         for index, d in docs:
             store.index(index, d["incident_id"], d)
-        store._request("POST", f"/incidents-*{tag}-*/_refresh")
+        store._request("POST", f"/incident*{tag}-*/_refresh")
         got = related_incidents.related(store, first)
         check([(r["entity_value"], r["link"]) for r in got["related_incidents"]] == [("b", "direct"), ("c", "chain")]
               and got["related_incidents_cut"] == [], f"related incidents on a real cluster: {got}")
         check("secret" not in json.dumps(got) and theirs not in json.dumps(got), "no trace of the other tenant")
+        for start, other in ((left, "lone"), (docs[3][1], "d")):
+            got = related_incidents.related(store, start)
+            check([r["entity_value"] for r in got["related_incidents"]] == [other] and got["related_incidents_cut"] == [],
+                  f"an alert that left a list links from both sides on a real cluster: {got}")
+        got = related_incidents.related(store, docs[4][1])
+        check(got["related_incidents_cut"] == ["unrecorded_incidents"], f"a loss without a record nearby is said: {got}")
         check(store.find_incidents_by_alerts(f"none{tag}", ["same"], exclude=[], limit=5) == [], "an unknown tenant: none")
     finally:
         for index in sorted({i for i, _ in docs}):
             store._request("DELETE", f"/{index}")
         store._request("DELETE", f"/_index_template/incidents-live-{tag}")
+        store._request("DELETE", f"/_index_template/members-live-{tag}")
 
 
 def _policy_of(store: OpenSearchStore, index: str):

@@ -7,7 +7,7 @@
   existed on the bus since Phase 2/3 with WS-3 only reaper-trimming the
   stream, no real consumer, until this.
 - `incident.members` (group `cg-index`, 2026-12-24), from WS-8: one record per alert that left an incident's list.
-  Behind the tenant allow-list, stored create-only, not sealed. No route or report reads them yet. A message of another
+  Behind the tenant allow-list, stored create-only, not sealed. `GET /incidents/{id}` reads them; no report does yet. A message of another
   shape goes to the dead letters.
 - `seal.checkpoints` and `seal.receipts` (group `cg-index`, ADR-013 WP-3), from WS-10; see
   "Evidence sealing" below.
@@ -270,18 +270,24 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   user alone is not enough. The rule is `shared/campaigns.py::link_campaigns`.
   - **Tenant:** part of every search, so an incident of another tenant appears neither with an id nor in a count,
     also when both hold the same alert id. An incident without a tenant has none.
-  - **Limits:** 100 related incidents (nearest first, then newest) and 20 searches. `related_incidents_cut` says
-    which limit cut the list (`max_incidents`, `max_searches`), and `member_list_cut` when WS-8 had cut the alert list
-    of an incident (`truncated`). `member_list_aged` when an incident spans more than the correlation horizon, so its
-    oldest alerts have probably left the list; worked out from the stored incident without a search. It can be wrong
-    both ways: old logs read in one go span days without a loss, and a device clock that stands still hides one.
-  - **Known gap:** when the *other* incident dropped the shared alert (cap or horizon), it no longer lists it, so it is
-    not found and the answer cannot say so. An empty `related_incidents_cut` is therefore no proof that nothing is missing.
-  - **Cost:** it follows the number of related incidents, because only incidents that hold a known alert are read.
-    Measured on one OpenSearch 2.13 node (1 GB heap, 4 CPUs) with 10,000 incidents of one tenant, 200 alerts each,
-    in 365 day indices, over HTTP, median of 30: 124 ms with none related, 218 ms with 2, 113 ms when cut at 100,
-    1.0 s for a chain that uses all 20 searches. The slowest shape, 100 related incidents with 199 different alerts
-    each, took 1.8 s (called without HTTP, median of 11).
+  - **All members count:** the listed alerts and those that left the list (`incident.members` records), on both sides.
+  - **Limits:** 100 related incidents (nearest first, then newest), 80 searches, 25,000 alerts, about 3 s, and four
+    answers worked out at a time in one ws3. `related_incidents_cut` says which one cut the list: `max_incidents`,
+    `max_searches`, `max_alerts`, `max_time` (also when no place became free in time; the stored incident is answered
+    either way).
+  - **Lost alerts:** `member_list_cut` when an incident of the answer lost alerts and it is not certain that each has a
+    record (`members_recorded` is not true; before that field: `truncated`). `unrecorded_incidents` when another incident
+    of the tenant and period did. `member_list_aged` for an incident from before the records that spans more than the
+    correlation horizon: a guess from its times, wrong both ways when old logs are read in one go or a clock stands still.
+  - **Not visible:** a record that never reached the store (`contracts/bus-topics.md`, `members_recorded`), and an
+    incident from before the records that lost alerts by age only, seen from the other side.
+  - **Cost:** it follows the number of related incidents and their alerts. Measured through nginx on the full Compose
+    stack (one OpenSearch 2.13 node, 512 MB heap, 4 CPUs shared by all services; 10,400 incidents and 270,000 records of
+    one tenant in 200 day indices), median of 7 to 11: 0.1 s with none or two related, 0.5 s with 5,000 recorded alerts,
+    1.2 s for a chain that uses all searches, 1.5 s for 100 related incidents with 199 different alerts each. With 30
+    users who each open one about every 10 s, usual shapes: median 0.24 s, slowest 2.2 s, none cut. With 100 such users,
+    or 30 who never pause, about 40 % of the answers were cut with `max_time`. No request failed, and the incident list
+    still answered in under 0.5 s. Before the limits, 30 users on the slowest shape got 51 errors in 60 requests.
   - The list route does not carry the fields: every row would need its own searches, and a list worked out from one
     page would look complete without being it.
 - `GET /incidents/{id}/graph` (Phase 5) — the typed entity graph WS-8 emitted

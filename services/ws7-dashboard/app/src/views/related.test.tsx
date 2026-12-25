@@ -34,15 +34,16 @@ describe("RelatedIncidents", () => {
     expect(out).toContain(R.en.cut.member_list_cut);
     expect(out).not.toContain(R.en.none);
   });
-  it("says that old alerts may be gone, and names the gap it cannot see", () => {
+  it("says that alerts may be gone, and has a text in both languages for every reason", () => {
     expect(html([], ["member_list_aged"])).toContain(R.en.cut.member_list_aged);
     expect(html([], ["member_list_aged"], "de")).toContain(R.de.cut.member_list_aged);
-    expect(html([])).toContain("has dropped the shared alert from its list is not found");
-    expect(html([rel("10.0.0.1")], [], "de")).toContain("aus seiner Liste entfernt hat, wird nicht gefunden");
+    expect(html([])).toContain("as far as the stored data shows");
+    expect(Object.keys(R.en.cut).sort()).toEqual(["max_alerts", "max_incidents", "max_searches", "max_time", "member_list_aged", "member_list_cut", "unrecorded_incidents"]);
+    expect(Object.keys(R.de.cut).sort()).toEqual(Object.keys(R.en.cut).sort());
   });
   it("claims no cause and shows no severity", () => {
     for (const lang of ["en", "de"] as const) {
-      const out = html([rel("10.0.0.1"), rel("x", { link: "chain", via_incident_id: "t:ip:10.0.0.1:1" })], ["max_incidents", "max_searches", "member_list_cut", "member_list_aged"], lang);
+      const out = html([rel("10.0.0.1"), rel("x", { link: "chain", via_incident_id: "t:ip:10.0.0.1:1" })], Object.keys(R.en.cut) as RelatedCut[], lang);
       expect(out).not.toMatch(/caus|verursach|ausgelöst|\b90\b/i);
     }
   });
