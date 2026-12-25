@@ -1,5 +1,5 @@
-- `SSOT.md`: SSOT split step M2 (issue #246). The file shrinks from 464,567 to about 21 KB (cap 30 KB, still
-  report-only until M4). Section 1 is one row per claim area (state, claim ids, newest log entry, history link;
+- `SSOT.md`: SSOT split step M2 (issue #246). The file shrinks from 464,567 to about 21 KB (cap 30 KB,
+  only reported in this step). Section 1 is one row per claim area (state, claim ids, newest log entry, history link;
   same-day entries order by the highest PR number); the old dated rows, the section 2 claim table, closed section 4
   items and section 5 moved word for word into 209 `migrated: true` entries under `docs/status/log/`.
   `python tools/ssot.py --no-loss` against the old file proves every non-blank line is still there (a substring
