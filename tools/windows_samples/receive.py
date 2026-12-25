@@ -14,6 +14,7 @@ import base64
 import collections
 import csv
 import gzip
+import ipaddress
 import json
 import os
 import re
@@ -94,14 +95,25 @@ SAMPLE_GUID = "5e2f1a7c"  # Sysmon starts every process and logon GUID with four
 
 
 def scrub(record: dict, computer: str, user: str) -> dict:
-    """The record without the runner's name, its administrator account, machine SID and the machine part of Sysmon's GUIDs."""
+    """The record without the runner's name and network, its administrator account, machine SID, the machine part of
+    Sysmon's GUIDs and the workflow step's file name."""
     data = record.get("EventData") or {}
-    swaps = [(re.escape(computer), "WIN-RUNNER01"), (re.escape(user), "sampleadmin"), (r"RUNNER~1", "SAMPLE~1"),
+    swaps = [(re.escape(computer) + r"(\.[\w-]+)*\.cloudapp\.net", "WIN-RUNNER01"), (re.escape(computer), "WIN-RUNNER01"),
+             (r"_temp\\[0-9a-f-]{36}", r"_temp\00000000-0000-0000-0000-000000000000"),
+             (re.escape(user), "sampleadmin"), (r"RUNNER~1", "SAMPLE~1"),
              (r"S-1-5-21-\d+-\d+-\d+", "S-1-5-21-1000000000-2000000000-3000000000")]
     for key in ("ProcessGuid", "SourceProcessGUID", "ParentProcessGuid", "LogonGuid"):
         machine = str(data.get(key) or "").strip("{}")[:8]
         if re.fullmatch(r"[0-9A-Fa-f]{8}", machine) and machine.strip("0"):
             swaps.append((machine + "-", SAMPLE_GUID + "-"))
+
+    for key in ("SourceIp", "DestinationIp"):
+        try:
+            address = ipaddress.ip_address(str(data.get(key)))
+        except ValueError:
+            continue
+        if address.is_private and not address.is_loopback and str(address) != HOST:
+            swaps.append((r"(?<![\w.:])" + re.escape(str(address)) + r"(?![\w.:])", "10.0.0.4" if address.version == 4 else "fd00::4"))
 
     def walk(value):
         if isinstance(value, dict):

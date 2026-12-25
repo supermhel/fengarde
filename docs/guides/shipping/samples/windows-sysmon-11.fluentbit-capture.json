@@ -1,0 +1,41 @@
+{
+  "ProviderName": "Microsoft-Windows-Sysmon",
+  "ProviderGuid": "{5770385F-C22A-43E0-BF4C-06F5698FFBD9}",
+  "Qualifiers": "",
+  "EventID": 11,
+  "Version": 2,
+  "Level": 4,
+  "Task": 11,
+  "Opcode": 0,
+  "Keywords": "0x8000000000000000",
+  "TimeCreated": "2026-12-25 06:34:04 +0000",
+  "EventRecordID": 13,
+  "ActivityID": "",
+  "RelatedActivityID": "",
+  "ProcessID": 2160,
+  "ThreadID": 6676,
+  "Channel": "Microsoft-Windows-Sysmon/Operational",
+  "Computer": "WIN-RUNNER01",
+  "UserID": "NT AUTHORITY\\SYSTEM",
+  "Message": "File created:\r\nRuleName: -\r\nUtcTime: 2026-12-25 06:34:04.350\r\nProcessGuid: {5e2f1a7c-0e46-6b2e-9502-000000000d00}\r\nProcessId: 10224\r\nImage: C:\\Windows\\system32\\svchost.exe\r\nTargetFilename: C:\\Windows\\SystemTemp\\UDD7AB7.tmp\r\nCreationUtcTime: 2026-12-25 06:34:04.350\r\nUser: NT AUTHORITY\\SYSTEM",
+  "EventData": {
+    "RuleName": "-",
+    "UtcTime": "2026-12-25 06:34:04.350",
+    "ProcessGuid": "{5e2f1a7c-0E46-6B2E-9502-000000000D00}",
+    "ProcessId": 10224,
+    "Image": "C:\\Windows\\system32\\svchost.exe",
+    "TargetFilename": "C:\\Windows\\SystemTemp\\UDD7AB7.tmp",
+    "CreationUtcTime": "2026-12-25 06:34:04.350",
+    "User": "NT AUTHORITY\\SYSTEM"
+  },
+  "StringInserts": [
+    "-",
+    "2026-12-25 06:34:04.350",
+    "{5e2f1a7c-0E46-6B2E-9502-000000000D00}",
+    10224,
+    "C:\\Windows\\system32\\svchost.exe",
+    "C:\\Windows\\SystemTemp\\UDD7AB7.tmp",
+    "2026-12-25 06:34:04.350",
+    "NT AUTHORITY\\SYSTEM"
+  ]
+}

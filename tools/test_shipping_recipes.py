@@ -19,6 +19,7 @@ Run: python tools/test_shipping_recipes.py
 """
 from __future__ import annotations
 
+import csv
 import json
 import re
 import sys
@@ -62,6 +63,8 @@ CASES = [
       for shipper, label in (("fluentbit", "fluentbit-winevtlog"), ("winlogbeat", "winlogbeat"))
       for eid, parser, cls in (("4624", "windows_eventlog", 3002), ("4625", "active_directory", 3002),
                                ("4688", "windows_eventlog", 1002))],
+    *[(f"windows-sysmon-{eid}.fluentbit-capture.json", "windows.md", "windows_eventlog", "fluentbit-winevtlog", "sysmon", cls, None)
+      for eid, cls in ((1, 1002), (3, 4001), (5, 1002), (11, 1001))],
     ("windows-7045.fluentbit-capture.json", "windows.md", "windows_eventlog",
      "fluentbit-winevtlog", "windows_eventlog", 1002, None),
     ("linux-sshd.fluentbit-journald.json", "linux-auth.md", "generic_syslog",
@@ -133,6 +136,10 @@ PROVENANCE = {
     "windows-4625.fluentbit-capture.json": "captured",
     "windows-4688.fluentbit-capture.json": "captured",
     "windows-7045.fluentbit-capture.json": "captured",
+    "windows-sysmon-1.fluentbit-capture.json": "captured",
+    "windows-sysmon-3.fluentbit-capture.json": "captured",
+    "windows-sysmon-5.fluentbit-capture.json": "captured",
+    "windows-sysmon-11.fluentbit-capture.json": "captured",
     "windows-4624.winlogbeat-capture.json": "captured",
     "windows-4625.winlogbeat-capture.json": "captured",
     "windows-4688.winlogbeat-capture.json": "captured",
@@ -240,6 +247,52 @@ def check_adapter_table(page: str, want: dict[str, set[str]]) -> list[str]:
     errs = [] if set(cells) == set(ADAPTERS) else [f"input-adapters.md lists {sorted(cells)}, registered are {sorted(ADAPTERS)}"]
     return errs + [f"input-adapters.md, {label}: samples reach {sorted(names - cells.get(label, set()))}, the cell does not say so"
                    for label, names in want.items() if names - cells.get(label, set())]
+
+
+RUNS = ("windows-runner-2026-12-25-aggregate.csv", "windows-runner-sysmon-2026-12-25-aggregate.csv")
+CHANNEL_PROVIDER = {"Security": "Microsoft-Windows-Security-Auditing", "System": "Service Control Manager",
+                    "Application": "Some-Application", "Microsoft-Windows-Sysmon/Operational": "Microsoft-Windows-Sysmon"}
+
+
+def check_windows_channels(page: str, rows: list[dict[str, str]]) -> list[str]:
+    """Drift errors between windows.md's channel table, the counts of the runner runs and today's code.
+
+    Per counted EventID: the parser it reaches today, and whether that parser maps it in that channel, are what the run saw.
+    Per channel: the table names every parser Fluent Bit's records reached, and every EventID a cell names as mapped is mapped.
+    """
+    from parsers import active_directory, sysmon, windows_eventlog  # noqa: PLC0415
+    maps = {m.__name__.rsplit(".", 1)[-1]: m._EVENT_MAP for m in (active_directory, sysmon, windows_eventlog)}
+    table = next(t for t in md_tables.tables(page) if t.header[:1] == ["Channel"])
+    cells = {re.match(r"`([^`]+)`", r[0])[1]: r[3] for r in table.rows}  # type: ignore[index]
+    errs, reached = [], {}
+    for row in rows:
+        channel, eid, where = row["channel"], int(row["event_id"]), f"{row['shipper']} {row['channel']} {row['event_id']}"
+        rec = {"Channel": channel, "EventID": eid, "ProviderName": CHANNEL_PROVIDER[channel], "Computer": "c",
+               "TimeCreated": "2026-12-25 06:34:04 +0000"}
+        if row["shipper"] == "winlogbeat":
+            rec = {"winlog": {"channel": channel, "event_id": str(eid), "provider_name": rec["ProviderName"], "computer_name": "c"},
+                   "@timestamp": "2026-12-25T06:34:04.000Z"}
+        got = resolve(adapt_record({"source_type": "windows_eventlog", "raw": rec, "meta": {"shipper": row["shipper"]}})).SOURCE_TYPE
+        if got != row["parser"]:
+            errs.append(f"{where}: reaches {got} today, {row['parser']} in the run")
+        mapped = eid in maps[got] and not (got == "windows_eventlog" and windows_eventlog._out_of_scope(eid, {"Channel": channel}))
+        if mapped != (row["result"] == "event"):
+            errs.append(f"{where}: mapped today: {mapped}, in the run: {row['result']}")
+        if row["shipper"] == "fluentbit-winevtlog":
+            reached.setdefault(channel, set()).add(row["parser"])
+    if set(cells) != set(reached):
+        errs.append(f"windows.md lists the channels {sorted(cells)}, the runs saw {sorted(reached)}")
+    for channel, parsers in reached.items():
+        errs += [f"windows.md, {channel}: the cell does not name {p}" for p in sorted(parsers)
+                 if f"`{p}`" not in cells.get(channel, "")]
+    for channel, want in {"Microsoft-Windows-Sysmon/Operational": {"1", "3", "5", "11"}, "System": {"7045", "104"},
+                          "Security": {"4624", "4688", "4720", "4625", "4768", "4771"}}.items():
+        for eid in want:
+            if not re.search(rf"\b{eid}\b", cells.get(channel, "")):
+                errs.append(f"windows.md, {channel}: the cell does not name EventID {eid}")
+            if not any(int(eid) in maps[p] for p in maps if f"`{p}`" in cells.get(channel, "")):
+                errs.append(f"windows.md, {channel}: EventID {eid} is not mapped by a parser the cell names")
+    return errs
 
 
 def _sections(text: str) -> list[tuple[str, str]]:
@@ -529,6 +582,31 @@ def main() -> int:
                                             "meta": {"received_at": 1798180162, "shipper": "docker-json"}}))
     check(ssh_ev is not None and ssh_ev["status"] == "Failure" and ssh_ev["src_endpoint"]["ip"] == "198.51.100.23"
           and ssh_ev["actor"]["user"]["name"] == "root", f"docker-sshd capture: field mapping wrong: {ssh_ev}")
+    # Sysmon as shipped with Windows Server 2025, read by Fluent Bit with the committed config: fields and join keys arrive.
+    sys_ev = {}
+    for eid_ in (1, 3, 5, 11):
+        raw_ = load(f"windows-sysmon-{eid_}.fluentbit-capture.json")
+        ev_, _ = normalize_one(adapt_record({"source_type": "windows_eventlog", "raw": raw_,
+                                             "meta": {"received_at": 1798180162, "shipper": "fluentbit-winevtlog"}}))
+        sys_ev[eid_] = ev_ or {}
+    proc = sys_ev[1].get("actor", {}).get("process", {})
+    check(proc.get("name", "").endswith("sc.exe") and proc.get("uid", "").startswith("5e2f1a7c-")
+          and proc.get("parent_process", {}).get("name", "").endswith("powershell.exe")
+          and "create fgsample" in sys_ev[1]["unmapped"]["process_launch"]["command_line"]
+          and sys_ev[1]["actor"]["user"]["name"] == r"WIN-RUNNER01\sampleadmin", f"captured Sysmon 1: {sys_ev[1]}")
+    check(sys_ev[3].get("dst_endpoint") == {"ip": "168.63.129.16", "port": 53}
+          and sys_ev[3].get("src_endpoint", {}).get("hostname") == "WIN-RUNNER01", f"captured Sysmon 3: {sys_ev[3]}")
+    check(sys_ev[5].get("type_uid") == 100203 and sys_ev[11].get("unmapped", {}).get("target_filename", "").endswith("UDD7AB7.tmp"),
+          f"captured Sysmon 5 / 11: {sys_ev[5]} {sys_ev[11]}")
+    # The counts of both runner runs against today's code and the channel table
+    win_page = (HERE / "windows.md").read_text(encoding="utf-8")
+    counted = [r for f in RUNS for r in csv.DictReader((HERE / "verification" / f).read_text(encoding="utf-8").splitlines())]
+    for e in check_windows_channels(win_page, counted):
+        check(False, e)
+    check(check_windows_channels(win_page.replace("7045", "7046"), counted)
+          and check_windows_channels(win_page.replace("| `sysmon` (adapter", "| `windows_eventlog` (adapter"), counted)
+          and check_windows_channels(win_page, [dict(counted[0], result="event")] + counted[1:]),
+          "self-test: a wrong channel table or count not detected")
     # The adapter table names every parser a labelled sample reaches; a cell that forgets one is reported.
     page, reached = (ROOT / "docs" / "guides" / "input-adapters.md").read_text(encoding="utf-8"), {}
     for c in CASES:
