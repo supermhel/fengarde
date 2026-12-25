@@ -30,6 +30,9 @@
   to a fixed `verdict`/`level` enum with a safe default; the verdict is **advisory**
   (annotates an alert detection already raised — see SECURITY.md §6). Its quality is
   not proven: all four models measured miss the bar (`eval/llm_triage/README.md`).
+  With the facts FENGARDE has, the local models we tested (up to 14B) do not tell attacks
+  from false alarms reliably. AI triage writes a summary, not a verdict: read the `verdict`
+  field as a hint, never as a decision.
 - `classifier.py`'s `LightClassifier` (deterministic heuristic skeleton — real
   sklearn TF-IDF/logistic-regression model deferred, same `predict()` interface so
   swapping it in later needs no worker change) runs on EVERY request regardless of

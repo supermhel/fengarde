@@ -1,8 +1,14 @@
 # Proposal: more context in `ai.requests`
 
+**Result, 2026-12-25: stopped by the rule of section 4.** One scored run with `qwen2.5:14b`: 4 of 60 pairs right without
+`context`, 6 with it (needed: 34), p = 0.12 (needed: below 0.05)
+([`RESULTS.md`](../../../eval/llm_triage/window_set/RESULTS.md)). The product change is not made. On this branch the open
+statement of section 4 is written into the README, the capability table, the MSSP guide, the WS-5 interface, the site and
+the notes of the two claims, as a proposal; no claim status changes.
+
 **Status, 2026-12-24: the owner chose option A, test first, with the stop rule of section 4 as written. No product code,
 contract or claim has changed.** Protocol: [`window_set/PROTOCOL.md`](../../../eval/llm_triage/window_set/PROTOCOL.md).
-The test set was rewritten once, because word counting solved too much of it; it now awaits review (Deviations there).
+The test set was rewritten once, because word counting solved too much of it; reviewed and frozen (Deviations there).
 Code read at `50d9c41`. Numbers: `python eval/llm_triage/improve/window_facts.py` (known cases, no model) and
 [`RESULTS.md`](../../../eval/llm_triage/improve/RESULTS.md).
 

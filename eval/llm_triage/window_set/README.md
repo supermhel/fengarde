@@ -1,7 +1,8 @@
 # Window set: does more context in `ai.requests` help the model?
 
-**Status, 2026-12-25: reviewed and frozen.** The review found faults that stay in the set (protocol, section 9); the owner
-answered with a stricter decision rule. Nothing here supports a claim yet.
+**Status, 2026-12-25: measured once, no gain shown.** `qwen2.5:14b` got both partners right in 4 of 60 pairs without
+`context` and in 6 with it ([`RESULTS.md`](RESULTS.md)). The rule asked for 34 and for p < 0.05 in two parts; neither part
+holds. The review found faults that stay in the set (protocol, section 9). Nothing here supports a claim.
 
 | File | What it is |
 |---|---|

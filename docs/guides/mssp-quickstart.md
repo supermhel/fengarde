@@ -114,8 +114,9 @@ own technical claims:
   multi-tenant incident load the LLM is still the throughput ceiling for AI triage
   specifically (rule-based detection is unaffected).
 - **WS-5 AI triage is an optional helper whose quality is not proven.** All four models measured
-  miss the project's bar ([RESULTS.md](../../eval/llm_triage/RESULTS.md)). Do not promise its
-  verdicts to customers.
+  miss the project's bar ([RESULTS.md](../../eval/llm_triage/RESULTS.md)). With the facts
+  FENGARDE has, the local models we tested (up to 14B) do not tell attacks from false alarms
+  reliably. AI triage writes a summary, not a verdict. Do not promise its verdicts to customers.
 
 ## Running this for customers today
 

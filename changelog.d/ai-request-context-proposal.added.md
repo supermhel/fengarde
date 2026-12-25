@@ -1,6 +1,5 @@
-- Proposal `docs/design/proposals/2026-12-ai-request-context.md`: what `ai.requests` could carry in addition, how to
-  test it honestly and when to stop. The owner decided to test first; the protocol is in
-  `eval/llm_triage/window_set/`. The product is unchanged. A draft of the
-  test set (60 scored and 20 development pairs) is there too. Word counting without AI solved 85 of 120 cases of its
-  first version, so it was rewritten once; now all baselines are within their limits. It is not frozen and no model has
-  seen it.
+- Proposal `docs/design/proposals/2026-12-ai-request-context.md` (more context in `ai.requests`) was tested and stopped by
+  its own rule. On 60 made pairs of one attack and one false alarm, `qwen2.5:14b` got 4 pairs right without the context
+  and 6 with it; 34 were needed (`eval/llm_triage/window_set/RESULTS.md`). The product is unchanged. README, guides, site
+  and the claim notes now say it openly: the local models we tested (up to 14B) do not tell attacks from false alarms
+  reliably, and AI triage writes a summary, not a verdict. The claim statuses stay FAIL.

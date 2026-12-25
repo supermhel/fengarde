@@ -72,7 +72,7 @@
       </div>
       <div class="row">
         <h3 class="cond" data-i18n="mi_p3_t">Stays on your network</h3>
-        <div><p data-i18n="mi_p3_p">Self-hosted. AI triage is an optional helper: a local Ollama model answers, or a labelled stub; nothing leaves unless you configure it. Its quality is not proven: all four models measured so far miss the project&#x27;s own bar, and the register says so.</p>
+        <div><p data-i18n="mi_p3_p">Self-hosted. AI triage is an optional helper: a local Ollama model answers, or a labelled stub; nothing leaves unless you configure it. Its quality is not proven: all four models measured so far miss the project&#x27;s own bar, and the register says so. It writes a summary, not a verdict: the local models we tested (up to 14B) do not tell attacks from false alarms reliably.</p>
           <div class="chips">
             <a class="claim" data-claim="why-ai-local" href="../claims/#why-ai-local"><span class="badge s-pass">PASS</span><span class="ct">AI triage never leaves your network: local Ollama when OLLAMA_URL is set, otherwise a labelled offline stub; the console names the engine.</span><span class="cid">why-ai-local</span></a>
             <a class="claim" data-claim="cap-ai-triage" href="../claims/#cap-ai-triage"><span class="badge s-fail">FAIL</span><span class="ct">AI triage (local Ollama): optional helper, wired and local-only; quality not proven, all four models measured miss the bar.</span><span class="cid">cap-ai-triage</span></a>

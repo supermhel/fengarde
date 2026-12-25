@@ -235,3 +235,7 @@ written into the places that speak of AI triage, on this branch, as a proposal.
    server keeps a cache of earlier prompts (up to 8 GB). Swap was turned on and the run continued with question 73, as section 9
    says; no question was asked twice. P2 and P3 ran through. The dirty flag in their files comes from `run_all_tests.sh`
    (one more gate check), not from the prompts, the runner or the sets.
+6. **2026-12-25, scored run.** One run, 240 of 240 answers, none unusable, in two sessions: a time limit of the machine stopped
+   the runner and the server after 182 answers, and the same command went on with question 183. The answers were first
+   looked at when all 240 were there. The sets, the prompt, the runner and the statistic did not change after they were
+   frozen. Result: [`RESULTS.md`](RESULTS.md), the rule is not met in either part.

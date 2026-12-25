@@ -11,7 +11,7 @@ instead of the model. Results and caveats: [`RESULTS.md`](RESULTS.md) (generated
 | `render_results.py` | Renders `RESULTS.md` from `results/*.json`. |
 | `PLAN_qwen2.5-14b.md` | Plan, deviations and result of the `qwen2.5:14b` run (2026-12-24); the plan was committed before the run. |
 | `improve/` | Development runs with `qwen2.5:14b` (2026-12-24): why it abstains and three prompt and input changes. Best step 29 of 54 cases, bar missed; counts for no claim. |
-| `window_set/` | Draft pairs for the question whether more context in `ai.requests` helps (2026-12-24). Rewritten once, baselines within limits, awaiting review; no model has seen it. Counts for no claim. |
+| `window_set/` | Does more context in `ai.requests` help? One scored run with `qwen2.5:14b` on 60 made pairs (2026-12-25): 4 pairs right without it, 6 with it, no gain shown (`window_set/RESULTS.md`). Counts for no claim. |
 | `test_llm_triage_eval.py` | Zero-infra contract tests (stub + loopback fake Ollama). Wired in `run_all_tests.sh`. |
 
 ```sh

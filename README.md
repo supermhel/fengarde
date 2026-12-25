@@ -71,6 +71,9 @@ MITRE-tagged rule fires on its own sample (`eval/attack/fire_check.py`).
   14B, miss the bar.** Of 54 labelled alerts `qwen2.5:3b` got 1 right, `qwen2.5:7b` 7, `llama3.1:8b` 7 and 9
   and `qwen2.5:14b` 5 and 6 (two passes: production / `--direct`). The stub gets 13, always answering malicious
   gets 44. `qwen2.5:14b` abstained on 46 of the 54 (`--direct`); `llama3.1:8b` called most real attacks benign.
+  With the facts FENGARDE has, the local models we tested (up to 14B) do not tell attacks from false alarms
+  reliably. AI triage writes a summary, not a verdict. More context about the alert did not change that for
+  `qwen2.5:14b` ([one run on 60 made pairs](eval/llm_triage/window_set/RESULTS.md)).
   See [`eval/llm_triage/RESULTS.md`](eval/llm_triage/RESULTS.md). **AI triage is a seam, not a feature** until a
   model clears the stated bar (defined in `eval/llm_triage/README.md`, § The bar): on the committed 54-case
   evaluation it must beat BOTH the always-malicious baseline AND the score-driven stub in accuracy, keep
