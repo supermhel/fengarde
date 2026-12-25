@@ -7,10 +7,10 @@
   once M2 writes it, the new one-row-per-area section 1 (a row describes main: no "not merged"); `--print` renders the
   log index (not committed); `--base REF` is the append-only guard (merge-base comparison, as in
   `tools/changelog.py`); `--no-loss OLD` checks that every old line still occurs (whitespace normalised); `--report`
-  measures. The 30 KB, 600-character line and 800-character table-row caps are report-only until M4: before this
+  measures. The 30 KB, 600-character line and 800-character table-row caps are only reported in this step: before this
   change `SSOT.md` had 2 long lines, 153 long table rows and 11 section 1 rows that said "not merged". Proven by
   `tools/test_ssot.py` (43 planted-defect cases) and 5 new `tools/test_claims.py` cases. Not covered yet: the site
-  rendering of the index and tally (M2), the CI guard job (M4).
+  rendering of the index and tally (M2), the CI guard job.
 - **Truth pass 2026-12-04, the first status log entries.** Of the 57 PRs merged from 2026-12-02 up to #286, all but 15
   (listed in the governance entry) have a current-state row in their claim area's
   `docs/status/log/2026-12-04-truth-pass-*.md` entry (11 areas), as do `hardened-boot` as a required check and roadmap
