@@ -15,15 +15,17 @@ row's claim says, so the public text and the register have to change in the same
   intro-limits        every throughput section of benchmark/loadtest.md is classified as laptop, CI runner or
                       shared cloud machine, none as server hardware
   why-honest          PASS exactly when no row runs outside gate and CI
-  notdone-kafka       the bus module has a memory bus and Redis Streams, no Kafka backend
+  notdone-kafka       Bus() gives the memory bus or a Redis one for every backend name, also for Kafka names
 
 Zero infra; pyyaml only (already the gate's one dependency).
 """
 from __future__ import annotations
 
 import ast
+import os
 import re
 import sys
+import types
 from pathlib import Path
 from typing import Callable
 
@@ -314,16 +316,69 @@ def honest_status_waits_for_the_last_row_outside_ci():
     assert (status == "PASS") == (not outside), f"why-honest is {status}, rows outside gate and CI: {outside}"
 
 
+KAFKA_NAMES = ("kafka", "KAFKA", "kafka-cluster", "kafka-sasl", "kafka://broker:9092", "kafka3", "apache-kafka",
+               "confluent-kafka", "aiokafka", "my-kafka-bus", "redpanda")
+
+
+def bus_backend_problems(source: str) -> list[str]:
+    """What ``Bus()`` of this source of services/shared/bus.py makes of each backend name, where it is not what row
+    notdone-kafka says. No server is asked: the two Redis classes are replaced by empty ones first."""
+    module = types.ModuleType("shared._bus_under_test")
+    sys.modules[module.__name__] = module  # dataclasses look their module up there
+    before = os.environ.get("BUS_BACKEND")
+    try:
+        exec(compile(source, "bus.py", "exec"), module.__dict__)  # noqa: S102 - this repository's own file
+        redis = {n: type(n, (), {"__init__": lambda self, *a, **k: None}) for n in ("_RedisBus", "_RedisSentinelBus")}
+        module.__dict__.update(redis)
+        out = []
+        for name, want in (("memory", "_MemoryBus"), ("redis", "_RedisBus"), ("redis-sentinel", "_RedisSentinelBus"),
+                           *((n, "_MemoryBus") for n in KAFKA_NAMES)):
+            os.environ["BUS_BACKEND"] = name
+            try:
+                got = type(module.Bus()).__name__
+            except Exception as e:  # a Kafka client that is not installed, or no broker: that is a backend, too
+                got = f"{type(e).__name__}: {e}"
+            if got != want:
+                out.append(f"BUS_BACKEND={name}: {got}, not {want}")
+    finally:
+        sys.modules.pop(module.__name__, None)
+        os.environ.pop("BUS_BACKEND", None)
+        if before is not None:
+            os.environ["BUS_BACKEND"] = before
+    # A branch that gives up quietly (`except ImportError`) ends in the memory bus here and would not show above.
+    tree = ast.parse(source)
+    bus = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "Bus")
+    tests = {ast.unparse(n.test) for n in ast.walk(bus) if isinstance(n, (ast.If, ast.IfExp, ast.While))}
+    if tests != {"backend == 'redis'", "backend == 'redis-sentinel'"} or any(isinstance(n, ast.Match) for n in ast.walk(bus)):
+        out.append(f"Bus() decides on {sorted(tests)}")
+    kinds = {n for n, c in vars(module).items() if isinstance(c, type) and hasattr(c, "produce") and hasattr(c, "consume")}
+    if kinds - {"_MemoryBus"}:
+        out.append(f"another bus class: {sorted(kinds - {'_MemoryBus'})}")
+    return out
+
+
 @case
 def kafka_is_no_bus_backend():
-    # Row notdone-kafka. A name Bus() does not know must not become a bus of its own kind either.
-    sys.path.insert(0, str(ROOT / "services"))
-    from shared import bus  # noqa: PLC0415
-    kinds = {n for n, c in vars(bus).items() if isinstance(c, type) and hasattr(c, "produce") and hasattr(c, "consume")}
-    assert kinds == {"_MemoryBus", "_RedisBus", "_RedisSentinelBus"}, kinds
-    code = [ln.split("#")[0] for ln in (ROOT / "services/shared/bus.py").read_text(encoding="utf-8").splitlines()]
-    names = set(re.findall(r'backend (?:==|in) \(?"([a-z-]+)"', "\n".join(code)))
-    assert names == {"redis", "redis-sentinel"}, names
+    """notdone-kafka: Bus() is asked for each backend name. A Kafka name gets the memory bus, as any unknown name does."""
+    if str(ROOT / "services") not in sys.path:
+        sys.path.insert(0, str(ROOT / "services"))
+    source = (ROOT / "services/shared/bus.py").read_text(encoding="utf-8")
+    problems = bus_backend_problems(source)
+    assert not problems, problems
+    # The same check has to see a Kafka backend, however it is asked for.
+    last = "    return _MemoryBus()\n"
+    assert source.endswith(last), "Bus() no longer ends in the memory bus; adapt the planted backends"
+    head, kafka = source[:-len(last)], "class _KafkaBus(_MemoryBus):\n    pass\n\n\ndef Bus():"
+    for planted in (
+            '    if "kafka" in backend:\n        return _KafkaBus()\n',
+            '    if backend.startswith("kafka"):\n        return _KafkaBus()\n',
+            '    if backend == "kafka":\n        return _KafkaBus()\n',
+            '    if "kafka" in backend:\n        import confluent_kafka_not_here\n        return confluent_kafka_not_here\n',
+            '    if "kafka" in backend:\n        try:\n            import confluent_kafka_not_here\n'
+            '            return confluent_kafka_not_here\n        except ImportError:\n            pass\n',
+            '    return {"kafka": _KafkaBus}.get(backend, _MemoryBus)()\n'):
+        changed = head.replace("def Bus():", kafka) + planted + last
+        assert bus_backend_problems(changed), f"a planted Kafka backend is not noticed:\n{planted}"
 
 
 def main() -> int:
