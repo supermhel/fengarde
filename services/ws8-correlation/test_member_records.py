@@ -339,6 +339,75 @@ def _load(replicas, n, rnd):
             for r in range(replicas)]
 
 
+def _a_sends_while_b_works(sending, rebuilt):
+    """Replica A handles one alert. While its n-th incident message is on the way, B handles all of ``sending[n]``;
+    right after A has built the incident again, before it asks once more, B handles the next of ``rebuilt``.
+    -> (alerts, messages, how many incident messages A sent, final graph)"""
+    store, out, sent, rebuilt = FakeRedis(), [], [0], list(rebuilt)
+
+    class _Out:
+        def __init__(self, before=lambda _topic: None):
+            self.before = before
+
+        def produce(self, topic, key, payload):
+            self.before(topic)                                  # whoever works now is on the bus first
+            out.append((topic, copy.deepcopy(payload)))
+
+    base, new_a = _stream(3), _alert("a-new", "TA0008", t=T0 + 500_000)
+    b = make_handler(_Out(), _replica(store, member_cap=4))
+    for al in base:
+        b(al)
+
+    def before(topic):
+        if topic == "incidents":
+            sent[0] += 1
+            for al in sending.get(sent[0], ()):
+                b(al)
+
+    replica_a = _replica(store, member_cap=4)
+    rebuild = replica_a.rebuild
+
+    def rebuild_then_b(incident_id):
+        again = rebuild(incident_id)
+        if rebuilt:
+            b(rebuilt.pop(0))
+        return again
+
+    replica_a.rebuild = rebuild_then_b
+    make_handler(_Out(before), replica_a)(new_a)
+    alerts = base + [new_a] + sum(sending.values(), [])
+    fresh = _with_records(_replica(copy.deepcopy(store), member_cap=4), [])
+    inc = _actor(fresh.ingest_alert(alerts[-1]))
+    return alerts, out, sent[0], fresh.incident_graph(inc["incident_id"])
+
+
+def _b_alerts(n, first=0):
+    return [_alert(f"b{i}", "TA0006", t=T0 + 500_001 + i) for i in range(first, first + n)]
+
+
+def test_repeats_until_no_newer_alert_came_in_between():
+    """One change while a message is on the way costs one repeat, never more. A change during that repeat
+    needs another one: a sender that stops after its first repeat leaves an older state behind."""
+    for changes in range(5):
+        sending = {n + 1: _b_alerts(1, n) for n in range(changes)}
+        alerts, out, sent, graph = _a_sends_while_b_works(sending, [])
+        check(sent == changes + 1, f"{changes} changes while sending: {sent} messages, not {changes + 1}")
+        _check_last_message(f"{changes} changes while sending", alerts, out, graph)
+    alerts, out, sent, graph = _a_sends_while_b_works({1: _b_alerts(3)}, [])
+    check(sent == 2, f"three alerts during one message: one repeat covers them all, {sent} messages were sent")
+    _check_last_message("three alerts during one message", alerts, out, graph)
+
+
+def test_no_repeat_when_a_newer_alert_sends_later_anyway():
+    """The track changed while A sent, and again while A built the incident anew: that last alert sends its own
+    message, so A's repeat would be out of date before it is sent. A asks before it repeats, and stops."""
+    first, second = _b_alerts(2)
+    alerts, out, sent, graph = _a_sends_while_b_works({1: [first]}, [second])
+    check(sent == 1, f"A sent {sent} messages, the repeat was out of date already")
+    check([p["member_count"] for t, p in out if t == "incidents"][-1] == 4, "the test lost its subject")
+    _check_last_message("a newer alert after the rebuild", alerts + [second], out, graph)
+
+
 def test_steady_alerts_do_not_hold_incidents_back():
     """Replicas that are busy on one track without a pause: whoever makes alerts all the time must not
     be able to delay the incident. Between two incident messages every replica begins one alert at most."""
