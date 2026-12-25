@@ -68,7 +68,7 @@ export interface Incident {
 
 export interface GraphNode { entity_id: string; entity_type: string; entity_value: string; label?: string }
 /** Why a list of related incidents may be incomplete (services/ws3-indexer/related_incidents.py). */
-export type RelatedCut = "max_incidents" | "max_searches" | "member_list_cut";
+export type RelatedCut = "max_incidents" | "max_searches" | "member_list_cut" | "member_list_aged";
 export interface RelatedIncident extends Omit<Incident, "member_alert_ids" | "tenant_id" | "truncated"> {
   link: "direct" | "chain";
   via_incident_id?: string;

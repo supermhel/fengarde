@@ -550,8 +550,11 @@ components:
               shared_alert_count: { type: integer, description: "The full number, also when fewer ids are listed." }
         related_incidents_cut:
           type: array
-          description: "Why the list may be incomplete. Empty: no limit cut anything."
-          items: { type: string, enum: [max_incidents, max_searches, member_list_cut] }
+          description: >
+            Why the list may be incomplete. Empty: no reason was seen, which is no
+            proof: an incident that itself dropped the shared alert from its list
+            (member cap or correlation horizon) is not found and not reported.
+          items: { type: string, enum: [max_incidents, max_searches, member_list_cut, member_list_aged] }
     User:
       type: object
       properties:

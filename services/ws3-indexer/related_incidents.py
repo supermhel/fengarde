@@ -34,9 +34,15 @@ LIMITS, AND THE ANSWER SAYS WHEN ONE CUTS
       store queries.
     - ``member_list_cut``: WS-8 cut the member list of the opened or of a related
       incident (``truncated``), so a shared alert may be missing from it.
+    - ``member_list_aged``: the opened or a related incident spans more than the
+      correlation horizon, so WS-8 has probably dropped its oldest alerts and a
+      shared one may be among them. Worked out from the stored incident without a
+      search (:func:`_aged`). A guess in both directions: old logs read in one go
+      span days without any loss, and a device clock that stands still hides one.
 
-    Not visible here: an alert that WS-8 dropped from an incident's list because
-    it is older than the correlation horizon. The stored incident does not say so.
+    Not visible: the other side of the same gap. When ANOTHER incident dropped the
+    alert that it shared with this one, it no longer lists it, no search finds it,
+    and nothing in the incidents read here shows that it exists.
 """
 from __future__ import annotations
 
@@ -54,6 +60,19 @@ _FIELDS = ("incident_id", "entity_type", "entity_value", "first_seen", "last_see
 def _alerts(incident: dict) -> set[str]:
     ids = incident.get("member_alert_ids")
     return {a for a in ids if isinstance(a, str) and a} if isinstance(ids, list) else set()
+
+
+def _aged(incident: dict) -> bool:
+    """True when ``incident`` spans more than the correlation horizon.
+
+    WS-8's horizon is a setting of WS-8, but the incident id carries it: the id
+    ends in ``first_seen // horizon``. That gives the horizon to within a few
+    seconds for 24 h; the lower end is taken, so an error only warns too early."""
+    first, last = incident.get("first_seen"), incident.get("last_seen")
+    bucket = str(incident.get("incident_id")).rpartition(":")[2]
+    if not isinstance(first, int) or not isinstance(last, int) or not (bucket.isascii() and bucket.isdigit()):
+        return False
+    return int(bucket) > 0 and last - first > first // (int(bucket) + 1)
 
 
 def _collect(store, incident: dict, tenant: str) -> tuple[dict[str, dict], set[str]]:
@@ -115,6 +134,8 @@ def related(store, incident: dict) -> dict:
                   if c["tenant_id"] == tenant and root in c["incident_ids"]), [root])
     if any(docs[i].get("truncated") for i in group):
         cut.add("member_list_cut")
+    if any(_aged(docs[i]) for i in group):
+        cut.add("member_list_aged")
 
     members = {i: _alerts(docs[i]) for i in group}
     out: list[dict] = []

@@ -267,8 +267,11 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
     also when both hold the same alert id. An incident without a tenant has none.
   - **Limits:** 100 related incidents (nearest first, then newest) and 20 searches. `related_incidents_cut` says
     which limit cut the list (`max_incidents`, `max_searches`), and `member_list_cut` when WS-8 had cut the alert list
-    of an incident (`truncated`). Not visible there: an alert that left an incident's list because it is older than
-    the correlation horizon.
+    of an incident (`truncated`). `member_list_aged` when an incident spans more than the correlation horizon, so its
+    oldest alerts have probably left the list; worked out from the stored incident without a search. It can be wrong
+    both ways: old logs read in one go span days without a loss, and a device clock that stands still hides one.
+  - **Known gap:** when the *other* incident dropped the shared alert (cap or horizon), it no longer lists it, so it is
+    not found and the answer cannot say so. An empty `related_incidents_cut` is therefore no proof that nothing is missing.
   - **Cost:** it follows the number of related incidents, because only incidents that hold a known alert are read.
     Measured on one OpenSearch 2.13 node (1 GB heap, 4 CPUs) with 10,000 incidents of one tenant, 200 alerts each,
     in 365 day indices, over HTTP, median of 30: 124 ms with none related, 218 ms with 2, 113 ms when cut at 100,

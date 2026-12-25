@@ -34,9 +34,15 @@ describe("RelatedIncidents", () => {
     expect(out).toContain(R.en.cut.member_list_cut);
     expect(out).not.toContain(R.en.none);
   });
+  it("says that old alerts may be gone, and names the gap it cannot see", () => {
+    expect(html([], ["member_list_aged"])).toContain(R.en.cut.member_list_aged);
+    expect(html([], ["member_list_aged"], "de")).toContain(R.de.cut.member_list_aged);
+    expect(html([])).toContain("has dropped the shared alert from its list is not found");
+    expect(html([rel("10.0.0.1")], [], "de")).toContain("aus seiner Liste entfernt hat, wird nicht gefunden");
+  });
   it("claims no cause and shows no severity", () => {
     for (const lang of ["en", "de"] as const) {
-      const out = html([rel("10.0.0.1"), rel("x", { link: "chain", via_incident_id: "t:ip:10.0.0.1:1" })], ["max_incidents", "max_searches", "member_list_cut"], lang);
+      const out = html([rel("10.0.0.1"), rel("x", { link: "chain", via_incident_id: "t:ip:10.0.0.1:1" })], ["max_incidents", "max_searches", "member_list_cut", "member_list_aged"], lang);
       expect(out).not.toMatch(/caus|verursach|ausgelöst|\b90\b/i);
     }
   });

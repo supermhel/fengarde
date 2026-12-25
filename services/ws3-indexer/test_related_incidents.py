@@ -141,6 +141,38 @@ def test_limits():
           "few shared ids are listed, the count is the full one")
 
 
+def test_aged_member_list():
+    """The real WS-8 correlator on a fake clock: an incident that lost an alert by age is said, one that did not is not."""
+    sys.path.append(str(HERE.parent / "ws8-correlation"))
+    from correlator import Correlator
+    from shared.allowlist import Allowlist
+    from shared.window import DequeWindowCounter
+    for horizon_s in (3600, 86400, 7 * 86400):
+        # the last alert comes 90 %, then 110 % of the horizon after the first
+        for share, lost in ((0.9, False), (1.1, True)):
+            clock = [1766649600.0]
+            c = Correlator(DequeWindowCounter(), allowlist=Allowlist([]), horizon_s=horizon_s, now_fn=lambda t=clock: t[0])
+            for i, at in enumerate((0, 0.5, share)):
+                clock[0] = 1766649600.0 + at * horizon_s
+                out = c.ingest_alert({"alert_id": f"a{i}", "score": 10, "tenant_id": "acme", "time": int(clock[0] * 1000),
+                                      "mitre": {"tactic": f"TA000{1 + i % 2}"}, "actor": {"user": {"name": "u"}}})
+            root = out[0]
+            check(("a0" not in root["member_alert_ids"]) == lost, f"premise {horizon_s}/{share}: {root['member_alert_ids']}")
+            want = ["member_list_aged"] if lost else []
+            check(ri.related(CountingStore([root]), root)["related_incidents_cut"] == want,
+                  f"opened incident, horizon {horizon_s}, {share}: {want}")
+            other = inc("other", ["a2"])
+            check(ri.related(CountingStore([root, other]), other)["related_incidents_cut"] == want,
+                  f"a related incident, horizon {horizon_s}, {share}: {want}")
+            if lost:   # the known gap: seen from the incident that still lists a0, nothing can be found or said
+                other = inc("other", ["a0"])
+                check(ri.related(CountingStore([root, other]), other)
+                      == {"related_incidents": [], "related_incidents_cut": []}, "documented gap, changed? fix the texts")
+    for odd in ({"incident_id": "x"}, {"incident_id": "x:0"}, {"first_seen": None}, {"last_seen": "9"}, {}):
+        check(not ri._aged({**({"incident_id": "t:ip:a:5", "first_seen": 0, "last_seen": 9} if odd else {}), **odd}),
+              f"an odd document raises nothing: {odd}")
+
+
 def test_two_versions_of_one_incident():
     a = inc("a", ["1"])
     old, new = inc("b", ["1"]), inc("b", ["1", "2"], first_seen=T0 + 86_400_000)
@@ -234,7 +266,7 @@ def test_opensearch_query():
 
 
 if __name__ == "__main__":
-    for fn in (test_direct_and_chain, test_tenants, test_limits, test_two_versions_of_one_incident,
+    for fn in (test_direct_and_chain, test_tenants, test_limits, test_aged_member_list, test_two_versions_of_one_incident,
                test_ten_thousand, test_http, test_opensearch_query):
         fn()
     if FAILS:
