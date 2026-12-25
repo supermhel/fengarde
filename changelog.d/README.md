@@ -56,8 +56,9 @@ legacy text keeps its own `### ...` headings below the fragment sections, even w
 repeats; leave it that way, the guard expects it unchanged.
 
 **After the release PR is merged:** the maintainer signs the version tag and pushes it, step by step in
-[docs/guides/signing-a-release.md](../docs/guides/signing-a-release.md). Read the warning there first. A `v*` tag on GitHub
-cannot be moved or deleted, so a wrong one can only be followed by a new version.
+[docs/guides/signing-a-release.md](../docs/guides/signing-a-release.md). Read the warning there first. While the tag
+ruleset "Release tags" is active, nobody can move or delete a `v*` tag on GitHub, so a wrong one can only be followed by
+a new version.
 
 ## The CI guard, and its one exception
 

@@ -3,7 +3,8 @@
 From the next release on, the maintainer signs the version tag with their own key. This page has two parts: the steps
 for the maintainer (Windows 11, Git for Windows), and how anybody checks such a tag.
 
-**No tag is signed yet.** v0.1.0 to v0.13.0 carry no signature and stay that way: a tag cannot be changed any more.
+**No tag is signed yet.** v0.1.0 to v0.13.0 carry no signature and stay that way: nobody can
+change a release tag while the tag ruleset "Release tags" is active ([GOVERNANCE.md](../../GOVERNANCE.md)).
 
 ## For the maintainer
 
@@ -55,10 +56,10 @@ Open **Git Bash** (it comes with Git for Windows) for every step. Git must be 2.
 
 ### For each release
 
-> **Read this before you type the commands.** Once a `v*` tag is on GitHub, nobody can move or delete it, you included
-> (tag rule "Release tags"). A tag pushed without a signature, with a wrong key or on the wrong commit stays forever.
-> The only repair is a new version number. Until the push, everything is on your computer and can be corrected. The
-> push also starts the release workflow.
+> **Read this before you type the commands.** Once a `v*` tag is on GitHub, nobody can move or delete it, you included,
+> while the tag ruleset "Release tags" is active. A tag pushed without a signature, with a wrong key or on the wrong
+> commit then stays, and the repair is a new version number. Until the push, everything is on your computer and can be
+> corrected. The push also starts the release workflow.
 
 The release pull request is merged ([changelog.d/README.md](../../changelog.d/README.md#release)). The example uses
 v0.14.0.
@@ -110,7 +111,8 @@ Look at <https://github.com/supermhel/fengarde/tags>: "Verified" means GitHub ch
 the account that made the tag. To check it yourself you need Git 2.34 and OpenSSH 8.2 or newer.
 
 GitHub publishes the maintainer's signing keys at <https://api.github.com/users/supermhel/ssh_signing_keys>. (The
-address `github.com/supermhel.keys` lists the keys for signing in, not these.) In a clone, for example for v0.14.0:
+address `github.com/supermhel.keys` lists the keys for signing in, not these.) In a clone, for example for
+v0.14.0, in a shell on Linux or macOS, or in **Git Bash on Windows** (not PowerShell, where these lines do not work as written):
 
 ```sh
 curl -fsS https://api.github.com/users/supermhel/ssh_signing_keys \

@@ -37,7 +37,7 @@ below. They change evidence and next steps, not the status of any criterion.
 
 | Criterion | Level | Status | Evidence | Smallest step |
 |---|---|---|---|---|
-| `documentation_roadmap` | MUST | Not met | `README.md` points to `SSOT.md` for "status and roadmap", but `SSOT.md` states current state; no document found says what is planned for the next year. | Owner decides the content; add a short public `ROADMAP.md` covering 12 months, including what will not be done. |
+| `documentation_roadmap` | MUST | Not met | `README.md` points to `SSOT.md` for "status and roadmap", but `SSOT.md` states current state; no document found says what is planned for the next year. A `ROADMAP.md` for 12 months is proposed in [pull request 414](https://github.com/supermhel/fengarde/pull/414) (open on 2026-12-25). | Merge pull request 414; this row is met then, not before. |
 | `documentation_architecture` | MUST | Met | `docs/design/architecture.md` (WS-1 to WS-10; the sealer was added to it with this review), `README.md` "Architecture", `docs/security/actors-and-actions.md`. | - |
 | `documentation_security` | MUST | Met | `SECURITY.md` "Threat boundary", "Out of scope" and "Where vulnerabilities are published"; `docs/security/threat-assessment.md`. | - |
 | `documentation_quick_start` | MUST | Met | `README.md` "Quickstart". | - |
@@ -102,7 +102,7 @@ None of these is counted as met.
 | Criterion | Question for the owner |
 |---|---|
 | `build_preserve_debug` | The console is built minified. How should the form question about keeping debug information be answered? |
-| `documentation_roadmap` | What do you plan, and not plan, for the next 12 months, and may it be published? |
+| `documentation_roadmap` | What do you plan, and not plan, for the next 12 months, and may it be published? The proposed answer is pull request 414. |
 
 ## Answer for `crypto_weaknesses`
 
@@ -128,12 +128,15 @@ Where each statement comes from, checked on 2026-12-25:
   side), `services/shared/users.py` `verify_totp` (last accepted step stored per account), `services/shared/rbac.py`
   `LoginRateLimiter` (5 in 300 s). `services/ws3-indexer/test_fix_mfa.py` tests all three:
   `test_totp_clock_skew_window`, `test_totp_replay_is_rejected`, `test_login_wrong_totp_codes_lock_out_like_wrong_passwords`.
-- **Other uses:** a search of the Python code found one more, in `services/ws4-detection/engine.py`: a shortened SHA-1
-  serves as the identifier of an event that arrives without one, so that a repeated delivery gives the same alert. It is
-  not a login, signature or encryption mechanism. Libraries and ready-made images were not searched.
+- **Other uses:** a search of the repository's own code for SHA-1 (Python, JavaScript, TypeScript and shell files) found
+  three more. In the services: `services/ws4-detection/engine.py` takes the first 16 hexadecimal digits of the SHA-1 of an
+  event's content as its identifier when the event arrives without an `ingest_id`; for an alert raised by a
+  single event, that value becomes part of the alert's identifier, so that a repeated delivery gives the same alert. Outside the services: `eval/twin/sysmon_tree.py` makes the
+  process identifiers of simulated test data with it, and `tools/console_e2e/mfa.mjs`, a browser test, computes the same
+  one-time code as above. Libraries and ready-made images were not searched.
 - **RFC 6194, 6238 and 4226:** read in full text from Ubuntu's package `doc-rfc-informational` (20230121). RFC 6238
   recommends the 30-second step (section 5.2) and demands that a code is accepted once only (same section). RFC 4226
-  demands a limit on attempts (section 7.3).
+  recommends a limit on attempts (section 7.3: "We RECOMMEND setting a throttling parameter T").
 - **Authenticator apps:** Google's description of the setup link says "Currently, the algorithm parameter is ignored by
   the Google Authenticator implementations"
   ([Key Uri Format](https://github.com/google/google-authenticator/wiki/Key-Uri-Format), last edited in 2018, since
