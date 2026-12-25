@@ -128,6 +128,7 @@ from urllib.parse import parse_qs
 
 from shared.envelope import stamp_meta
 from shared import sender_auth as _sender_auth
+from shared.prodcheck import prod_active
 from .spool import BoundedSpool
 from .tls_identity import (METHOD_MTLS, DEFAULT_HANDSHAKE_TIMEOUT_S, cert_sender_id, require_client_cert,
                            server_handshake)
@@ -456,10 +457,12 @@ class HttpJsonCollector:
             # Unauthenticated ingest on a non-loopback bind is a data-injection
             # hole: refuse to construct (main.py logs and stays up for /health,
             # same posture as a failed UDP bind).
+            # The dev hint stays out of prod: main.py's prod gate refuses the switch, and following the hint there
+            # would stop all of ws1, syslog included.
             raise ValueError(
                 "FENGARDE_INGEST_TOKEN is required for the HTTP/JSON ingest "
-                "listener (refusing to start unauthenticated); set it, or bind "
-                "loopback-only with FENGARDE_INGEST_DEV_LOOPBACK=1 for local dev")
+                "listener (refusing to start unauthenticated); set it" + ("" if prod_active() else ", or bind "
+                "loopback-only with FENGARDE_INGEST_DEV_LOOPBACK=1 for local dev"))
         if max_body_bytes <= 0:
             raise ValueError("INGEST_HTTP_MAX_BODY_BYTES must be > 0")
         self.bus = bus

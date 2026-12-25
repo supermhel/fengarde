@@ -33,6 +33,10 @@ set. That developer switch lets this machine post events to the HTTP ingest
 without a token. Any value counts, `0` and `false` included, and a token next to
 it changes nothing. Remove it and set `FENGARDE_INGEST_TOKEN` or
 `FENGARDE_INGEST_SENDER_TOKENS_FILE` ([ingest-http.md](ingest-http.md#auth)).
+Under Compose ws1 then restarts in a loop, and takes no syslog either; the reason
+stands in `docker compose logs ws1-collectors` (with the same `-f` files as the
+start). `tools/check_open_surfaces.py` finds the switch before the start, but
+only in the repository's own Compose files, not in an override file of yours.
 
 ## Passing the variables through compose
 

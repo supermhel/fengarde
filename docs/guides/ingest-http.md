@@ -63,7 +63,8 @@ loopback.
 
 Under `FENGARDE_PROFILE=prod` ws1 does not start when that switch is set, to any
 value (`0` and `false` too) and with or without a token next to it: it exits 1
-and the message names the switch. Remove it and set `FENGARDE_INGEST_TOKEN`, or
+and the message names the switch. Under Compose it then restarts in a loop; read
+the message with `docker compose logs ws1-collectors`. Remove the switch and set `FENGARDE_INGEST_TOKEN`, or
 give each sender its own token (next section).
 
 ### Per-sender tokens (ADR-012 amendment S2)

@@ -572,7 +572,7 @@ def test_ws1_ingest_without_the_refusal():
     token = {"FENGARDE_INGEST_TOKEN": INGEST_TOKEN}
     runs = [("prod, token", {**prod, **token}, INGEST_TOKEN, (401, 200)),
             ("prod, token, empty switch", {**prod, **token, INGEST_DEV_SWITCH: ""}, INGEST_TOKEN, (401, 200)),
-            ("prod, neither", prod, None, None)]
+            ("prod, neither", prod, None, None), ("no profile, neither", {}, None, None)]
     runs += [(f"profile {p!r}, switch", {"FENGARDE_PROFILE": p, INGEST_DEV_SWITCH: "1"}, None, (200, None))
              for p in ("", "dev", "demo")]
 
@@ -580,6 +580,10 @@ def test_ws1_ingest_without_the_refusal():
         name, extra, tok, want = run
         code, out = _ws1_daemon(extra, up(name, tok))
         check(code is None and name in seen, f"{name}: ws1 must start, got exit {code}: {out[-400:]!r}")
+        if want is None:  # no token: the log says what is missing, and names the switch only where it is allowed
+            check("FENGARDE_INGEST_TOKEN is required" in out, f"{name}: the log must name the token: {out[-400:]!r}")
+            check((INGEST_DEV_SWITCH in out) == ("FENGARDE_PROFILE" not in extra),
+                  f"{name}: the hint at the switch belongs to a run outside prod only: {out[-400:]!r}")
         check(seen.get(name, "not up") == want,
               f"{name}: (post without a token, with it) must be {want}, got {seen.get(name, 'not up')}")
 
