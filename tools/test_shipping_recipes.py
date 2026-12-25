@@ -116,7 +116,8 @@ CONFIGS = {
     "syslog-ng-relay.conf": ("network-gear.md", None),
 }
 # supporting files that are not shipper configs themselves
-SUPPORT = {"docker_ids.lua": "docker.md", "fluent-bit-docker-parsers.conf": "docker.md", "fluent-bit-n8n-parsers.conf": "n8n.md"}
+SUPPORT = {"docker_ids.lua": "docker.md", "windows_utc.lua": "windows.md",
+           "fluent-bit-docker-parsers.conf": "docker.md", "fluent-bit-n8n-parsers.conf": "n8n.md"}
 
 FAILS: list[str] = []
 

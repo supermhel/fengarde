@@ -3,7 +3,7 @@
     python receive.py serve <out.ndjson> <stopfile>   # ws1's HTTP ingest on 192.0.2.10:8554, every raw.events payload to a file
     python receive.py post <file.ndjson> <shipper>    # send shipper output lines to that listener (Winlogbeat has no HTTP output)
     python receive.py map <payloads.ndjson> <out.csv> # the real adapters and parsers: how many of each EventID become events
-    python receive.py samples <payloads.ndjson> <dir> # one scrubbed Sysmon record per EventID, to samples.json and as notices
+    python receive.py publish <results> <work>        # compare, scrub, and write results/public plus notices; nothing else leaves
 
 Standard library and this repository only. `map` stops after the parser: OCSF validation and enrichment need PyYAML and
 run where the samples are tested (tools/test_shipping_recipes.py).
@@ -14,6 +14,7 @@ import base64
 import collections
 import csv
 import gzip
+import io
 import ipaddress
 import json
 import os
@@ -21,6 +22,7 @@ import re
 import sys
 import time
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -127,29 +129,154 @@ def scrub(record: dict, computer: str, user: str) -> dict:
     return walk(record)
 
 
-def samples(payloads: str, folder: str) -> None:
-    """The first Sysmon record of each EventID (for 1 the service created by the run), scrubbed, with the run's counts.
+def read_lines(path: Path) -> list:
+    """The JSON records of a file; a line cut off when its writer was stopped is left out."""
+    records = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if path.exists() else []:
+        try:
+            records.append(json.loads(line))
+        except ValueError:
+            continue
+    return [r for r in records if isinstance(r, dict)]
 
-    They also go out as notices, gzip and base64 in pieces: those stay readable when the artifact is gone.
-    """
-    found: dict = {}
-    with open(payloads, encoding="utf-8") as handle:
-        for line in handle:
-            raw = json.loads(line).get("raw") or {}
-            if raw.get("Channel") != SYSMON:
+
+def to_event(raw: dict):
+    """(TimeCreated as the adapter hands it on, in ms or None, event or None) of a Fluent Bit record."""
+    from adapters import adapt_record
+    from parsers import resolve
+    from parsers.timeutil import to_epoch_ms
+
+    adapted = adapt_record({"source_type": "windows_eventlog", "raw": raw,
+                            "meta": {"shipper": "fluentbit-winevtlog", "received_at": 1, "ingest_id": "x"}})
+    parser = resolve(adapted)
+    return to_epoch_ms(adapted["raw"].get("TimeCreated")), parser.parse(adapted) if parser else None
+
+
+def whole_seconds(event):
+    """An event without its random ids and with its times cut to seconds: Fluent Bit prints local time without a fraction."""
+    if event is None:
+        return None
+    event = json.loads(json.dumps(event))
+    event["time"] //= 1000
+    siem = event.get("siem") or {}
+    siem.pop("ingest_id", None)
+    siem.pop("trace_id", None)
+    if "lineage" in siem:
+        siem["lineage"]["ts_ms"] //= 1000
+    return event
+
+
+def key(raw: dict) -> tuple:
+    return str(raw.get("Channel")), str(raw.get("EventRecordID"))
+
+
+def compare(received: list, work: Path) -> dict:
+    """The same events with the recipe as it is and as it was: which fields and events differ, and what a record weighs."""
+    def size(raw: dict) -> int:
+        return len(json.dumps(raw, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+    utc = {key(r): r for r in received}
+    local = {key(r): r for r in read_lines(work / "same-local.ndjson")}
+    xml = {}
+    for raw in read_lines(work / "same-xml.ndjson"):
+        found = re.search(r"<EventRecordID>(\d+)<.*?<Channel>([^<]*)<", str(raw.get("System")), re.S)
+        if found:
+            xml[(found[2], found[1])] = raw
+    both = sorted(utc.keys() & local.keys())
+    fields: collections.Counter = collections.Counter()
+    events = {"same": 0, "differ": 0, "none in both": 0}
+    differing: collections.Counter = collections.Counter()
+    for k in both:
+        fields.update(f for f in utc[k].keys() | local[k].keys() if utc[k].get(f) != local[k].get(f))
+        new, old = (whole_seconds(to_event(side[k])[1]) for side in (utc, local))
+        events["none in both" if new is None and old is None else "same" if new == old else "differ"] += 1
+        if new != old:
+            differing[f"{k[0]} {utc[k].get('EventID')}: " + ",".join(sorted(
+                f for f in (new or {}).keys() | (old or {}).keys() if (new or {}).get(f) != (old or {}).get(f)))] += 1
+    three = sorted(set(both) & xml.keys())
+    return {"records": {"utc": len(utc), "local": len(local), "xml": len(xml), "in utc and local": len(both), "in all": len(three)},
+            "fields_that_differ": dict(fields), "events": events, "events_that_differ": dict(differing.most_common(8)),
+            "mean_bytes": {name: round(sum(size(side[k]) for k in three) / len(three)) if three else None
+                           for name, side in (("local", local), ("utc", utc), ("xml", xml))}}
+
+
+def clock(work: Path) -> tuple:
+    """Every record dated around the switch against the time Windows returns for it: counts, and the stamps of the marked events."""
+    with open(work / "dst-true-utc.csv", encoding="utf-8-sig", newline="") as handle:
+        truth = {(r["channel"], r["record_id"]): r for r in csv.DictReader(handle)}
+    counts: collections.Counter = collections.Counter()
+    stamps = []
+    for path in sorted(work.glob("dst-*-*-*.ndjson")):
+        _, version, kind, read = path.stem.split("-")
+        for raw in {key(r): r for r in read_lines(path)}.values():
+            row = truth.get(key(raw))
+            if row is None:
+                counts[(version, kind, read, "-", raw.get("Channel"), "not in the truth list")] += 1
                 continue
-            eid, command = str(raw.get("EventID")), str((raw.get("EventData") or {}).get("CommandLine"))
-            if eid not in found or (eid == "1" and "create fgsample" in command):
-                found[eid] = scrub(raw, os.environ["COMPUTERNAME"], os.environ["USERNAME"])
-    text = json.dumps({"info": json.loads(Path(folder, "info.json").read_text(encoding="utf-8")),
-                       "aggregate": Path(folder, "aggregate.csv").read_text(encoding="utf-8"),
-                       "sysmon": {k: found[k] for k in ("1", "3", "5", "11") if k in found}, "sysmon_eids": sorted(found)})
-    Path(folder, "samples.json").write_text(text, encoding="utf-8")
+            true = datetime.fromisoformat(row["true_utc"][:23] + "+00:00")
+            true_ms = round(true.timestamp() * 1000)
+            for zone in ("", "Europe/Berlin"):
+                os.environ["FENGARDE_WINEVTLOG_TZ"] = zone
+                got = to_event(raw)[0]
+                off = None if got is None else got - true_ms if kind == "utc" else got // 1000 - true_ms // 1000
+                counts[(version, kind, read, zone or "unset", key(raw)[0],
+                        "no time" if off is None else "exact" if off == 0 else f"off by {off} {'ms' if kind == 'utc' else 's'}")] += 1
+            if row["step"]:
+                stamps.append([version, kind, read, row["record_id"], raw.get("TimeCreated"), row["true_utc"], row["step"]])
+    del os.environ["FENGARDE_WINEVTLOG_TZ"]
+    for channel, _ in truth:
+        counts[("truth", "-", "-", "-", channel, "records")] += 1
+    return counts, stamps
+
+
+def table(header: list, rows) -> str:
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(header)
+    writer.writerows(rows)
+    return out.getvalue()
+
+
+def refuse_private(text: str, private: list) -> None:
+    """Stop before anything is printed or uploaded that names the machine. Says how many such words, never which."""
+    words = {w.lower() for w in private if len(w) > 3} | {"cloudapp.net", "runnervm"}
+    found = sum(w in text.lower() for w in words)
+    if found:
+        sys.exit(f"refusing to publish: {found} private word(s) of this machine left in the result")
+
+
+def publish(results: str, work: str) -> None:
+    """results/public and the notices: the only things that leave the machine."""
+    folder = Path(results)
+    private = [w.strip() for w in Path(work, "private.txt").read_text(encoding="utf-8-sig").splitlines() if w.strip()]
+    received = [p["raw"] for p in read_lines(folder / "ws1-received.ndjson")
+                if (p.get("meta") or {}).get("shipper") == "fluentbit-winevtlog" and isinstance(p.get("raw"), dict)]
+    found: dict = {}
+    for raw in received:
+        channel, eid, command = raw.get("Channel"), raw.get("EventID"), str((raw.get("EventData") or {}).get("CommandLine"))
+        name = f"{'sysmon-' if channel == SYSMON else ''}{eid}"
+        if (channel == SYSMON or eid in (4624, 4625, 4688, 7045)) and (name not in found or "create fgsample" in command):
+            found[name] = scrub(raw, os.environ["COMPUTERNAME"], os.environ["USERNAME"])
+    counts, stamps = clock(Path(work))
+    files = {"clock-counts.csv": table(["fluent_bit", "recipe", "read", "zone_setting", "channel", "result", "count"],
+                                       ([*k, n] for k, n in sorted(counts.items()))),
+             "clock-stamps.csv": table(["fluent_bit", "recipe", "read", "event_record_id", "printed_time", "true_utc", "step"],
+                                       stamps),
+             "compare.json": json.dumps(compare(received, Path(work)), indent=1),
+             "info.json": (folder / "info.json").read_text(encoding="utf-8"),
+             "aggregate.csv": (folder / "aggregate.csv").read_text(encoding="utf-8"),
+             "samples.json": json.dumps(found, ensure_ascii=False, indent=1)}
+    text = json.dumps(files, ensure_ascii=False)
+    refuse_private(text, private)
+    for name, content in files.items():
+        (folder / "public" / name).write_text(content, encoding="utf-8")
+        if name in ("clock-counts.csv", "clock-stamps.csv", "compare.json", "info.json"):
+            print(f"== {name}\n{content}")
     packed = base64.b64encode(gzip.compress(text.encode("utf-8"), 9)).decode()
     parts = [packed[i:i + 3900] for i in range(0, len(packed), 3900)]  # GitHub keeps 10 notices a step, 4,096 characters each
     for n, part in enumerate(parts, 1):
-        print(f"::notice title=samples.json.gz {n} of {len(parts)}::{part}")
+        print(f"::notice title=results.json.gz {n} of {len(parts)}::{part}")
 
 
 if __name__ == "__main__":
-    {"serve": serve, "post": post, "map": map_payloads, "samples": samples}[sys.argv[1]](*sys.argv[2:])
+    {"serve": serve, "post": post, "map": map_payloads, "publish": publish}[sys.argv[1]](*sys.argv[2:])

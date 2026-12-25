@@ -11,12 +11,22 @@ New-Item -ItemType Directory -Force $Out, $work | Out-Null
 function Write-Ascii($path, $text) { [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false)) }
 function Get-Utc { [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }
 
+# The log of a public run is public: mask this machine's name, DNS suffixes and addresses in whatever a program prints.
+$private = @($env:COMPUTERNAME) + @(Get-DnsClient | ForEach-Object ConnectionSpecificSuffix) +
+    @(Get-NetIPAddress | ForEach-Object { ($_.IPAddress -split '%')[0] } | Where-Object { $_ -notin '127.0.0.1', '::1' }) +
+    @(Get-NetAdapter | ForEach-Object MacAddress)
+$private = @($private | Where-Object { $_ } | Sort-Object -Unique)
+$private | ForEach-Object { Write-Output "::add-mask::$_" }
+Write-Ascii "$work\private.txt" (($private -join "`n") + "`n")
+
 $info = [ordered]@{ os = [Environment]::OSVersion.VersionString; time_zone = (Get-TimeZone).Id; started = Get-Utc
                     sysmon_channel = $false; sysmon_feature = 'absent'; sysmon_note = '' }
 
 $fb = (Get-ChildItem "$Tools\fluentbit" -Recurse -Filter fluent-bit.exe | Select-Object -First 1).FullName
+$fb5 = (Get-ChildItem "$Tools\fluentbit5" -Recurse -Filter fluent-bit.exe | Select-Object -First 1).FullName
 $wlb = (Get-ChildItem "$Tools\winlogbeat" -Recurse -Filter winlogbeat.exe | Select-Object -First 1).FullName
 $info.fluent_bit = (& $fb --version | Select-Object -First 1)
+$info.fluent_bit_5 = (& $fb5 --version | Select-Object -First 1)
 $info.winlogbeat = (& $wlb version | Select-Object -First 1)
 
 # The committed config sends to 192.0.2.10:8554; give this machine that address so the file runs unchanged.
@@ -66,11 +76,27 @@ $text = [IO.File]::ReadAllText($config)
 $changed = $text -replace '(?m)^(\s*Channels\s+).*$', '${1}Application'
 if ($changed -eq $text) { throw 'no Channels line replaced' }
 Write-Ascii $application $changed
+Copy-Item "$repo\docs\guides\shipping\configs\windows_utc.lua" $work
+# For comparison, the same events into files: "local" is the recipe as it was (no XML, time as Fluent Bit prints it), "xml" is
+# the XML without the filter that reads it, to measure its size.
+function Edit-Config($text, $pattern, $new) {
+    $result = $text -replace $pattern, $new
+    if ($result -eq $text) { throw "nothing replaced: $pattern" }
+    $result
+}
+$toFile = "[OUTPUT]`r`n    Name    file`r`n    Match   *`r`n    Path    $work`r`n    File    OUTFILE`r`n    Format  plain`r`n"
+$utcConf = Edit-Config $text '(?ms)^\[OUTPUT\].*\z' $toFile
+$xmlConf = Edit-Config $utcConf '(?m)^\[FILTER\]\s+Name\s+lua\s+Match\s+\*\s+script\s+windows_utc\.lua\s+call\s+to_utc\s*$' ''
+$localConf = Edit-Config $xmlConf '(?m)^\s*Render_Event_As_XML\s+true\s*$' ''
+Write-Ascii "$work\same-local.conf" ($localConf -replace 'OUTFILE', 'same-local.ndjson')
+Write-Ascii "$work\same-xml.conf" ($xmlConf -replace 'OUTFILE', 'same-xml.ndjson')
 $shippers = @(
     (Start-Process $fb -ArgumentList "-c `"$config`"" -PassThru -NoNewWindow -RedirectStandardOutput "$Out\fluentbit.log" -RedirectStandardError "$Out\fluentbit.err.log"),
+    (Start-Process $fb -ArgumentList "-c `"$work\same-local.conf`"" -PassThru -NoNewWindow -RedirectStandardOutput "$Out\same-local.log" -RedirectStandardError "$Out\same-local.err.log"),
+    (Start-Process $fb -ArgumentList "-c `"$work\same-xml.conf`"" -PassThru -NoNewWindow -RedirectStandardOutput "$Out\same-xml.log" -RedirectStandardError "$Out\same-xml.err.log"),
     (Start-Process $fb -ArgumentList "-c `"$application`"" -PassThru -NoNewWindow -RedirectStandardOutput "$Out\fluentbit-app.log" -RedirectStandardError "$Out\fluentbit-app.err.log"))
 Start-Sleep 8
-if ($shippers | Where-Object HasExited) { Get-Content "$Out\fluentbit*.log"; throw 'Fluent Bit did not stay up' }
+if ($shippers | Where-Object HasExited) { Get-Content "$Out\fluentbit*.log", "$Out\same-*.log"; throw 'Fluent Bit did not stay up' }
 
 # Harmless events. The account exists only for this job.
 $from = [DateTime]::UtcNow
@@ -139,29 +165,30 @@ public static bool Set(System.DateTime u) {
 $sync = 'w32time', 'vmictimesync' | Where-Object { (Get-Service $_ -ErrorAction SilentlyContinue).Status -eq 'Running' }
 $info.time_services_stopped = @($sync)
 $sync | ForEach-Object { Stop-Service $_ -Force }
-$tail = @"
-[SERVICE]
-    Flush        1
-[INPUT]
-    Name                 winevtlog
-    Channels             Application
-    Interval_Sec         1
-    Event_Data_As_Map    true
-    Event_Query          *[System[Provider[@Name='fengarde-dst']]]
-    READ_EXISTING
-[OUTPUT]
-    Name             file
-    Match            *
-    Path             $work
-    File             OUTFILE
-    Format           plain
-"@
-Write-Ascii "$work\dst-live.conf" ($tail -replace 'READ_EXISTING', 'Read_Existing_Events false' -replace 'OUTFILE', 'dst-live.ndjson')
-Write-Ascii "$work\dst-after.conf" ($tail -replace 'READ_EXISTING', 'Read_Existing_Events true' -replace 'OUTFILE', 'dst-after.ndjson')
+# Every channel of the recipe and Application, all records dated around the switch, read live and again afterwards, by both
+# Fluent Bit versions, with the recipe ("utc") and with the recipe as it was ("local").
+$sysmonLog = 'Microsoft-Windows-Sysmon/Operational'
+$range = "*[System[TimeCreated[@SystemTime>='2026-10-24T00:00:00.000Z' and @SystemTime<='2026-10-26T00:00:00.000Z']]]"
+$readers = @()
+foreach ($version in @(@('4', $fb), @('5', $fb5))) {
+    foreach ($kind in @(@('utc', $utcConf), @('local', $localConf))) {
+        $conf = Edit-Config $kind[1] '(?m)^\s*Channels\s+.*$' "    Channels             Security,System,$sysmonLog,Application`r`n    Event_Query          $range"
+        foreach ($read in 'live', 'after') {
+            $name = "dst-$($version[0])-$($kind[0])-$read"
+            Write-Ascii "$work\$name.conf" ($conf -replace '(?m)^(\s*Interval_Sec\s+1)\s*$', "`$1`r`n    Read_Existing_Events $(if ($read -eq 'after') { 'true' } else { 'false' })" -replace 'OUTFILE', "$name.ndjson")
+            $readers += [pscustomobject]@{ name = $name; exe = $version[1]; read = $read }
+        }
+    }
+}
+function Start-Readers($read) {
+    $readers | Where-Object read -eq $read | ForEach-Object {
+        Start-Process $_.exe -ArgumentList "-c `"$work\$($_.name).conf`"" -PassThru -NoNewWindow -RedirectStandardOutput "$Out\$($_.name).log" -RedirectStandardError "$Out\$($_.name).err.log" }
+}
 # eventcreate registers its source on first use; do that before the clock moves.
 eventcreate /L APPLICATION /T INFORMATION /ID 101 /SO fengarde-dst /D "real-clock before the test" | Out-Null
-$live = Start-Process $fb -ArgumentList "-c `"$work\dst-live.conf`"" -PassThru -NoNewWindow -RedirectStandardOutput "$Out\dst-live.log" -RedirectStandardError "$Out\dst-live.err.log"
-Start-Sleep 5
+$live = @(Start-Readers live)
+Start-Sleep 8
+if ($live | Where-Object HasExited) { Get-Content "$Out\dst-*-live.log", "$Out\dst-*-live.err.log"; throw 'a live reader did not stay up' }
 $real = [DateTime]::UtcNow
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $set = @()
@@ -181,27 +208,37 @@ try {
     $sync | ForEach-Object { Start-Service $_ -ErrorAction SilentlyContinue }
 }
 Start-Sleep 5
-$live | Stop-Process -Force
+$info.live_readers_exited = @($live | Where-Object HasExited).Count
+$live | Where-Object { -not $_.HasExited } | Stop-Process -Force
 $set | Export-Csv "$Out\dst-clock-steps.csv" -NoTypeInformation
 $info.clock_restored = Get-Utc
-Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'fengarde-dst' } | Sort-Object RecordId | ForEach-Object {
-    [pscustomobject]@{ record_id = $_.RecordId; true_utc = $_.TimeCreated.ToUniversalTime().ToString('o'); text = $_.Properties[0].Value }
-} | Export-Csv "$Out\dst-true-utc.csv" -NoTypeInformation
-$after = Start-Process $fb -ArgumentList "-c `"$work\dst-after.conf`"" -PassThru -NoNewWindow -RedirectStandardOutput "$Out\dst-after.log" -RedirectStandardError "$Out\dst-after.err.log"
-Start-Sleep 12
-$after | Stop-Process -Force
-Copy-Item "$work\dst-*.ndjson" $Out
+# The truth for each record: the time Windows returns for it.
+'Security', 'System', $sysmonLog, 'Application' | ForEach-Object {
+    $log = $_
+    Get-WinEvent -LogName $log -FilterXPath $range -ErrorAction SilentlyContinue | Sort-Object RecordId | ForEach-Object {
+        [pscustomobject]@{ channel = $log; record_id = $_.RecordId; true_utc = $_.TimeCreated.ToUniversalTime().ToString('o')
+                           step = $(if ($_.ProviderName -eq 'fengarde-dst') { $_.Properties[0].Value } else { '' }) } }
+} | Export-Csv "$work\dst-true-utc.csv" -NoTypeInformation
+$after = @(Start-Readers after)
+Start-Sleep 15
+$info.after_readers_exited = @($after | Where-Object HasExited).Count
+$after | Where-Object { -not $_.HasExited } | Stop-Process -Force
 
 New-Item -ItemType File -Force "$work\stop" | Out-Null
 $server.WaitForExit(30000) | Out-Null
 # Sysmon 1 records the command lines above, one of them with the test account's password.
 $received = [IO.File]::ReadAllText("$Out\ws1-received.ndjson")
 Write-Ascii "$Out\ws1-received.ndjson" ($received.Replace($password, 'removed'))
+Add-Content "$work\private.txt" $password
 python $receive map "$Out\ws1-received.ndjson" "$Out\aggregate.csv"
 if ($LASTEXITCODE -ne 0) { throw 'mapping failed' }
+# A zone database for FENGARDE_WINEVTLOG_TZ, if a program on the image brings one; nothing is installed for it.
+$zones = 'C:\Program Files\Git\usr\share\zoneinfo', 'C:\msys64\usr\share\zoneinfo' | Where-Object { Test-Path "$_\Europe\Berlin" } | Select-Object -First 1
+if ($zones) { $env:PYTHONTZPATH = $zones }
+$info.zone_database = if ($zones) { 'found on the image' } else { 'none' }
 $info.finished = Get-Utc
 Write-Ascii "$Out\info.json" ($info | ConvertTo-Json)
-python $receive samples "$Out\ws1-received.ndjson" "$Out"
-if ($LASTEXITCODE -ne 0) { throw 'picking the samples failed' }
-Get-Content "$Out\info.json", "$Out\aggregate.csv", "$Out\windows-own-counts.csv", "$Out\dst-true-utc.csv", "$Out\dst-clock-steps.csv"
+# Everything that leaves this machine goes through here: compared, scrubbed, checked against private.txt.
+python $receive publish "$Out" "$work"
+if ($LASTEXITCODE -ne 0) { throw 'publishing failed' }
 exit 0

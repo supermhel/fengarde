@@ -96,8 +96,17 @@ The `http` output half (`Format json_lines`, `Header`, `Json_Date_Key false`, be
     Channels             Security,System,Microsoft-Windows-Sysmon/Operational
     Interval_Sec         1
     Event_Data_As_Map    true
+    # The XML is the only place where Fluent Bit gives the time in UTC; the filter below reads it and drops the XML.
+    Render_Event_As_XML  true
     # A channel that does not exist (Sysmon not installed) otherwise fails the WHOLE input at start (error 15007), shipping nothing.
     Ignore_Missing_Channels true
+
+# windows_utc.lua must lie next to this file; without it Fluent Bit does not start.
+[FILTER]
+    Name    lua
+    Match   *
+    script  windows_utc.lua
+    call    to_utc
 
 # Security 4798 ("local group membership enumerated") is ~3,000 records on an ordinary desktop and no parser maps it. Dropped here so it never reaches ws1.
 # The grep filter does NOT work for this: EventID arrives as an integer and `Exclude EventID ^4798$` matched nothing (tested). Lua does.
@@ -118,6 +127,47 @@ The `http` output half (`Format json_lines`, `Header`, `Json_Date_Key false`, be
     Header           Authorization Bearer ${FENGARDE_INGEST_TOKEN}
     Header           X-Fengarde-Shipper fluentbit-winevtlog
     Header           X-Fengarde-Source ${COMPUTERNAME}
+```
+
+Save this next to it; the first filter needs it:
+
+```lua windows_utc.lua
+-- Render_Event_As_XML puts the event's own XML into "System" and leaves out the flat fields. This writes those fields back
+-- under their usual names, with TimeCreated in UTC as Windows stores it, and drops the XML. Without that option Fluent Bit
+-- prints local time with the offset in force when it READS, so records from the other side of a clock change are wrong.
+local entities = { lt = "<", gt = ">", quot = '"', apos = "'", amp = "&" }
+local function plain(s) return (s:gsub("&(%a+);", entities)) end
+
+function to_utc(tag, ts, record)
+  local xml = record["System"]
+  local head = type(xml) == "string" and xml:match("<System>(.-)</System>")
+  if not head then return 0, ts, record end
+  local function text(name) return plain(head:match("<" .. name .. ">([^<]*)<") or "") end
+  local function attr(element, name)
+    local _, value = (head:match("<" .. element .. "(%s[^<]*)") or ""):match("%s" .. name .. "=(['\"])(.-)%1")
+    return plain(value or "")
+  end
+  local id = tonumber(head:match("<EventID[^<>]*>(%d+)<"))
+  local second, fraction = attr("TimeCreated", "SystemTime"):match("^(%d+%-%d+%-%d+T%d+:%d+:%d+)%.?(%d*)Z$")
+  if not id or not second then return 0, ts, record end
+
+  record["System"] = nil
+  record["ProviderName"] = attr("Provider", "Name")
+  record["ProviderGuid"] = attr("Provider", "Guid")
+  record["Qualifiers"] = tonumber(attr("EventID", "Qualifiers")) or ""
+  record["EventID"] = id
+  for _, name in ipairs({ "Version", "Level", "Task", "Opcode", "EventRecordID" }) do record[name] = tonumber(text(name)) or 0 end
+  record["Keywords"] = text("Keywords")
+  record["TimeCreated"] = second .. "." .. (fraction .. "000"):sub(1, 3) .. "Z"
+  record["ActivityID"] = attr("Correlation", "ActivityID")
+  record["RelatedActivityID"] = attr("Correlation", "RelatedActivityID")
+  record["ProcessID"] = tonumber(attr("Execution", "ProcessID")) or 0
+  record["ThreadID"] = tonumber(attr("Execution", "ThreadID")) or 0
+  record["Channel"] = text("Channel")
+  record["Computer"] = text("Computer")
+  record["UserID"] = attr("Security", "UserID")
+  return 2, ts, record
+end
 ```
 
 Samples checked: [real record, Fluent Bit 4.2.8 on Windows 11, Application channel](samples/windows-application.fluentbit.json) (captured on Windows 11 with Fluent Bit 4.2.8 on 2026-11-05, Application channel,

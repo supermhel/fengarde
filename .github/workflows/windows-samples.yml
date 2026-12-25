@@ -1,7 +1,9 @@
 # Real Windows records for docs/claims.yml (shipping-windows-channels, shipping-windows-dst, input-adapters-table): runs the
 # shippers on a throw-away GitHub-hosted Windows machine and uploads what they emit. Never on main or a pull request: run by
-# hand, and on a push to the branch that introduced it if this file or tools/windows_samples/ changed. No secrets; the only downloads are the two shippers below, pinned by version and SHA-256.
-# The result files are scrubbed by hand before anything from them is committed.
+# hand, and on a push to one of the two branches named below if this file, tools/windows_samples/ or the Windows recipe changed.
+# No secrets; the only downloads are the shippers below (Fluent Bit in two versions, Winlogbeat), pinned by version and SHA-256.
+# What leaves the machine (log, notices, artifact) is scrubbed of its name and addresses first; receive.py refuses to publish
+# otherwise. The captured records are read by hand before anything from them is committed.
 #
 # Action pins verified by tools/verify_action_pins.py (runs in ci.yml).
 name: Windows samples
@@ -9,8 +11,12 @@ name: Windows samples
 on:
   workflow_dispatch:
   push:
-    branches: [test/windows-samples]
-    paths: ['.github/workflows/windows-samples.yml', 'tools/windows_samples/**']
+    branches: [test/windows-samples, fix/windows-utc-time]
+    paths:
+      - '.github/workflows/windows-samples.yml'
+      - 'tools/windows_samples/**'
+      - 'docs/guides/shipping/configs/fluent-bit-windows.conf'
+      - 'docs/guides/shipping/configs/windows_utc.lua'
 
 permissions:
   contents: read
@@ -23,21 +29,24 @@ jobs:
       PYTHONUTF8: '1'
       FLUENT_BIT_URL: https://packages.fluentbit.io/windows/fluent-bit-4.2.8-win64.zip
       FLUENT_BIT_SHA256: 1bd0575c2ae6c1803b6288c5cd9efab1546aaa45933e1d5019f8401b409b8eec
+      FLUENT_BIT_5_URL: https://packages.fluentbit.io/windows/fluent-bit-5.1.3-win64.zip
+      FLUENT_BIT_5_SHA256: 2a06c1a3c0ecddc970f50486a94a775b54fa28bf2ebe42c57a325511d33c0bb5
       WINLOGBEAT_URL: https://artifacts.elastic.co/downloads/beats/winlogbeat/winlogbeat-oss-8.19.3-windows-x86_64.zip
       WINLOGBEAT_SHA256: 2c11c62a9efc683f06b9cce482d456e6ab0b6005f19c110ce7e27f3a5d733668
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           persist-credentials: false
-      - name: Download both shippers and check their hashes
+      - name: Download the shippers and check their hashes
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
           $tools = "$env:RUNNER_TEMP\tools"
-          New-Item -ItemType Directory -Force $tools, "$env:RUNNER_TEMP\results" | Out-Null
+          New-Item -ItemType Directory -Force $tools, "$env:RUNNER_TEMP\results\public" | Out-Null
           $lines = @()
           foreach ($item in @(@('fluentbit', $env:FLUENT_BIT_URL, $env:FLUENT_BIT_SHA256, 'SHA256'),
+                              @('fluentbit5', $env:FLUENT_BIT_5_URL, $env:FLUENT_BIT_5_SHA256, 'SHA256'),
                               @('winlogbeat', $env:WINLOGBEAT_URL, $env:WINLOGBEAT_SHA256, 'SHA512'))) {
             $name, $url, $pinned, $published = $item
             $zip = "$tools\$name.zip"
@@ -55,7 +64,7 @@ jobs:
             if ($pinned -and $sha256 -ne $pinned) { throw "$name does not match the pinned SHA-256" }
             Expand-Archive $zip "$tools\$name"
           }
-          $lines | Out-File "$env:RUNNER_TEMP\results\downloads.txt" -Encoding utf8
+          $lines | Out-File "$env:RUNNER_TEMP\results\public\downloads.txt" -Encoding utf8
       - name: Capture
         shell: powershell
         run: ./tools/windows_samples/capture.ps1 -Tools "$env:RUNNER_TEMP\tools" -Out "$env:RUNNER_TEMP\results"
@@ -64,5 +73,5 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: windows-samples
-          path: ${{ runner.temp }}/results/
+          path: ${{ runner.temp }}/results/public/
           retention-days: 1
