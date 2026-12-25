@@ -16,12 +16,11 @@ line and ``meta`` may include ``ip`` / ``timestamp`` / ``received_at``.
 from __future__ import annotations
 
 import re
-import time
 from typing import Optional
 
 from .base import (Parser, SEV_INFO, SEV_LOW, SEV_MEDIUM, SEV_HIGH,
                    SEV_CRITICAL, IPV4)
-from .timeutil import to_epoch_ms
+from .timeutil import receipt_ms, to_epoch_ms
 from shared.ocsf import valid_ip, valid_port
 
 # Cisco ASA syslog severity (0-7) -> OCSF severity_id. The old two-level map
@@ -131,8 +130,7 @@ class CiscoAsaParser(Parser):
     @staticmethod
     def _time_ms(meta: dict) -> int:
         # FIX 15: route through to_epoch_ms (FILETIME / ISO / epoch handling).
-        parsed = to_epoch_ms(meta.get("received_at"))
-        return parsed if parsed is not None else int(time.time() * 1000)
+        return receipt_ms(meta)
 
     @staticmethod
     def _logged_time(meta: dict) -> Optional[int]:

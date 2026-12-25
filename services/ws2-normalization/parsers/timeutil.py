@@ -10,8 +10,12 @@ and got two real shapes wrong:
   and was silently replaced with ``now()`` -- the event's real time was lost.
 
 ``to_epoch_ms`` handles epoch seconds/ms, ISO-8601 strings, and FILETIME in one
-place. Returns ``None`` when it can't parse (caller falls back to ``now()``),
-never raises.
+place. Returns ``None`` when it can't parse, never raises.
+
+**No parser reads a clock.** A record parsed again, later, must give the same event, so every time comes from the
+record: its own time, else ``receipt_ms(meta)``, the time WS-1 received it. A record with neither gets ``NO_TIME``
+and WS-2 dead-letters it (contracts/bus-topics.md, "Event time comes from the record").
+``test_no_clock_in_parsers.py`` fails when a parser reads the clock.
 """
 from __future__ import annotations
 
@@ -27,6 +31,17 @@ _SECONDS_MAX = 1e12
 _MILLIS_MAX = 1e14
 # FILETIME epoch (1601-01-01) is 11644473600 seconds before the Unix epoch.
 _FILETIME_EPOCH_OFFSET_MS = 11644473600000
+_LAST_DATE_MS = 253_402_300_799_999  # the end of 9999-12-31
+
+#: The ``time`` of an event whose record has no usable time at all. WS-2 (``main._settle_time``) never publishes it.
+NO_TIME = 0
+
+
+def receipt_ms(meta) -> int:
+    """``meta.received_at`` (stamped by WS-1) in epoch ms: the event time of a record whose own time is absent or
+    unreadable. ``NO_TIME`` when it is absent or no date after 1970, never the current time (module docstring)."""
+    received = to_epoch_ms(meta.get("received_at")) if isinstance(meta, dict) else None
+    return received if received is not None and 0 < received <= _LAST_DATE_MS else NO_TIME
 
 
 def to_epoch_ms(value) -> Optional[int]:

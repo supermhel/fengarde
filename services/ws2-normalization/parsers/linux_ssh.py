@@ -29,18 +29,16 @@ product, so the tag may also start the message of any other program (a wrapper t
 that names no program at all is searched for it. sshd text further inside a named program's message is still declined.
 
 Syslog RFC3164 timestamps carry no year, so event time comes from
-``meta.received_at`` when present (consistent with the Cisco ASA parser), falling
-back to now.
+``meta.received_at`` (consistent with the Cisco ASA parser), never from this service's clock.
 """
 from __future__ import annotations
 
 import re
-import time
 from typing import Optional, Sequence
 
 from .base import Parser, SEV_HIGH, SEV_INFO
 from .origin import Place, strip_line_end, tag_places
-from .timeutil import to_epoch_ms
+from .timeutil import receipt_ms, to_epoch_ms
 from shared.ocsf import valid_ip, valid_port
 
 _CLASS = 3002  # Authentication
@@ -230,8 +228,7 @@ class LinuxSshParser(Parser):
         # FIX 15: route through to_epoch_ms so FILETIME / epoch-seconds / ISO
         # strings all normalize the same way (the old `int(ra*1000) if ra<1e12`
         # one-liner mishandled FILETIME < 1e12 daylight and ISO strings).
-        parsed = to_epoch_ms(meta.get("received_at"))
-        return parsed if parsed is not None else int(time.time() * 1000)
+        return receipt_ms(meta)
 
     @staticmethod
     def _logged_time(meta: dict) -> Optional[int]:
