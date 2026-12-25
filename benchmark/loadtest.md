@@ -1348,7 +1348,7 @@ end, empty 2 s after the producer stopped. No failed item, no dead letter, no re
 average at most 0.56. During the run steal was 0.4% on average and 4.0% at most; lowest free memory 13,664 MB.
 
 That makes three runs at 100 events/s, on three versions of the code, within one day; all three held. 500 events/s and the ramp were not
-repeated on this code.
+repeated on this code. `main` has since changed WS-2's log parsers (pull request 410); nothing was measured on that.
 
 ## What this does and does not show
 

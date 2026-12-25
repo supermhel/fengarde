@@ -1741,7 +1741,8 @@ claims:
     58-rule set and before evidence sealing, and its 500 events/s soak covered the event path only.
     Those runs stay in loadtest sections 2-7.
     Run-to-run spread: none seen at 100 events/s in three runs, 409 to 467 a second at 500 in four, all within one day.
-    Not known: the spread over more runs or days, 500 events/s on main after d5206c32, server hardware,
+    Not known: the spread over more runs or days, 500 events/s on main after d5206c32, any speed after pull request 410 (WS-2's
+    log parsers changed on main after these runs), server hardware,
     an idle physical host, runs longer than 12 minutes, the highest rate that holds for 12 minutes between 100 and 500 events/s.
   recorded:
     date: "2026-12-25"
