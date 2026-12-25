@@ -24,6 +24,11 @@ unchanged. What arrives goes through WS-2's `normalize_one`. Not part of it: Com
 again, counts the outage records again and compares them with the tables here and in the shipping README, and fails when the
 settings of a config no longer are those of its run.
 
+In the output each case is one line. For an outage case it gives, per phase, when each record was sent and when it arrived
+(seconds from the start of the outage, `null` = never), the ids that never arrived and those that arrived twice; the test
+derives every count again from these times. The files were first committed with one line per record (`41fa3b4d`) and
+rewritten on the same day by the driver's own writer, without a new run; all records were compared and are the same.
+
 ## What was wrong and is corrected
 
 - **`fluent-bit-docker.conf` did not start.** Since 2026-11-11 `DB` and `storage.type` stood under `[FILTER]`

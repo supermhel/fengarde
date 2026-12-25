@@ -614,21 +614,45 @@ class OutageCase:
             if m and m.group().startswith(self.id):
                 got.setdefault(m.group(), []).append(t)
                 parsers[ws2(p)["parser"]] += 1
-        phases: dict[str, list[int]] = {}
-        for phase, mark, _ in self.sent:
-            c = phases.setdefault(phase, [0, 0])
-            c[0] += 1
-            c[1] += mark in got
         late = [got[m][0] - w for ph, m, w in self.sent if m in got and ph not in ("before", "after", "later")]
         back = [t - t0 - OUTAGE_S for ts in got.values() for t in ts if t > t0 + OUTAGE_S]
         return {"case": self.name, "image": IMAGES[self.s.image], "config": self.s.config, "changed": self.s.changed or "nothing",
                 "settings_sha256": settings_hash(self.s.config), "restart": self.restart,
-                "sent_and_arrived": phases, "sent": len(self.sent), "arrived": len(got),
-                "twice": sum(len(v) - 1 for v in got.values()), "parsers": {str(k): v for k, v in parsers.items()},
+                "parsers": {str(k): v for k, v in parsers.items()},
                 "first_after_restore_s": round(min(back), 1) if back else None,
                 "delay_of_outage_records_s": [round(min(late), 1), round(max(late), 1)] if late else None, "running": alive(self.box),
-                "records": [[ph, m, round(w - t0, 1), [round(t - t0, 1) for t in got.get(m, [])]] for ph, m, w in self.sent],
+                **pack([[ph, m, round(w - t0, 1), [round(t - t0, 1) for t in got.get(m, [])]] for ph, m, w in self.sent]),
                 "shipper_log": shipper_log(self.box)}
+
+
+def pack(records: list[list]) -> dict[str, Any]:
+    """The records of one case, `[phase, mark, sent at, [arrived at, ...]]`, as lists of times; `records` undoes it."""
+    phases: dict[str, dict[str, list]] = {}
+    counts: dict[str, list[int]] = {}
+    for phase, mark, at, arrivals in records:
+        p = phases.setdefault(phase, {"ids": [mark, mark], "sent_s": [], "arrived_s": []})
+        p["ids"][1] = mark
+        p["sent_s"].append(at)
+        p["arrived_s"].append(arrivals if len(arrivals) > 1 else arrivals[0] if arrivals else None)
+        c = counts.setdefault(phase, [0, 0])
+        c[0] += 1
+        c[1] += bool(arrivals)
+    out: dict[str, Any] = {"sent_and_arrived": counts}
+    if missing := [r[1] for r in records if not r[3]]:
+        out["missing"] = missing
+    if twice := {r[1]: len(r[3]) - 1 for r in records if len(r[3]) > 1}:
+        out["twice"] = twice
+    return {**out, "phases": phases}
+
+
+def records(result: dict) -> list[list]:
+    """Every record of an outage case again; the marks between the two of `ids` are numbered through."""
+    out = []
+    for phase, p in result["phases"].items():
+        stem, first = p["ids"][0][:-4], int(p["ids"][0][-4:-1])
+        for i, (at, a) in enumerate(zip(p["sent_s"], p["arrived_s"], strict=True)):
+            out.append([phase, f"{stem}{first + i:03d}e", at, a if isinstance(a, list) else [] if a is None else [a]])
+    return out
 
 
 def outage(lab: Lab, ws1: Ws1, only: str, dropped: bool) -> list[dict]:
@@ -652,7 +676,7 @@ def outage(lab: Lab, ws1: Ws1, only: str, dropped: bool) -> list[dict]:
     out = [c.result(t0) for c in cases]
     for r in out:
         print(f"{r['case']:36} " + ", ".join(f"{k} {b}/{a}" for k, (a, b) in r["sent_and_arrived"].items())
-              + f"; twice {r['twice']}; first after restore {r['first_after_restore_s']} s"
+              + f"; twice {sum(r.get('twice', {}).values())}; first after restore {r['first_after_restore_s']} s"
               + f"; delay {r['delay_of_outage_records_s']}", flush=True)
     return out
 
@@ -706,8 +730,8 @@ RUNS = ("outage-refused", "outage-refused-vector-0.61.0", "outage-dropped", "out
 
 
 def count(result: dict, *phases: str) -> str:
-    """`arrived of sent` over some phases, counted again from the raw records."""
-    rows = [r for r in result["records"] if r[0] in phases]
+    """`arrived of sent` over some phases, counted again from the times of the single records."""
+    rows = [r for r in records(result) if r[0] in phases]
     return f"{sum(bool(r[3]) for r in rows)} of {len(rows)}" if rows else "-"
 
 
@@ -722,11 +746,25 @@ def tables(folder: Path = OUT) -> str:
                 "| 2 to 20 s after | 30 to 150 s after | Twice | First after ws1 is back (s) |", "|" + "---|" * 10]
         for r in run_["results"]:
             cells = [count(r, "before"), count(r, "down"), count(r, "stopped"), count(r, "down after restart"), count(r, "after"),
-                     count(r, "later"), str(sum(max(0, len(x[3]) - 1) for x in r["records"])),
+                     count(r, "later"), str(sum(max(0, len(x[3]) - 1) for x in records(r))),
                      "never" if r["first_after_restore_s"] is None else str(r["first_after_restore_s"])]
             out.append(f"| {r['case']} | {r['changed']} | " + " | ".join(cells) + " |")
         out.append("")
     return "\n".join(out)
+
+
+def dump(run_: dict) -> str:
+    """The output file: JSON with one line per case, one per raw record, one for the shipper's log."""
+    def line(value: Any) -> str:
+        return json.dumps(value, ensure_ascii=False)
+    cases = []
+    for r in run_["results"]:
+        lists = {k: v for k, v in r.items() if k in ("arrived", "journal_sshd_entries", "lines") and isinstance(v, list) and v}
+        rows = [line({k: v for k, v in r.items() if k not in lists and k != "shipper_log"})[:-1]]
+        rows += [f'  {line(k)}: [\n   ' + ",\n   ".join(map(line, v)) + "]" for k, v in lists.items()]
+        cases.append(",\n".join([*rows, f'  "shipper_log": {line(r["shipper_log"])}}}']))
+    head = "".join(f" {line(k)}: {line(v)},\n" for k, v in run_.items() if k != "results")
+    return "{\n" + head + ' "results": [\n ' + ",\n ".join(cases) + "\n ]\n}\n"
 
 
 # ---------------------------------------------------------------------------------------------------- main
@@ -773,10 +811,8 @@ def main() -> int:
             "date": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(began)), "seconds": round(time.time() - began),
             "code": run("git", "-C", str(ROOT), "describe", "--always", "--abbrev=40", "--dirty", "--exclude=*", check=False).strip(),
             "docker": run("docker", "version", "-f", "{{.Server.Version}}", check=False).strip(), "results": results}
-    text = json.dumps(head, indent=1, ensure_ascii=False)
-    text = re.sub(r"\[\s+([^\[\]{}]*?)\s+\]", lambda m: "[" + re.sub(r"\s*\n\s*", " ", m.group(1)) + "]", text)  # one line per record
     path = args.out / f"{args.label or args.mode}.json"
-    path.write_text(text + "\n", encoding="utf-8")
+    path.write_text(dump(head), encoding="utf-8")
     print(f"wrote {path}")
     return 0 if all(all(r.get("checks", {}).values()) for r in results) else 1
 

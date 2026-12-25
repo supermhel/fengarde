@@ -4,7 +4,8 @@
 
 It starts no shipper. It reads the output of tools/shipping_proof.py and checks: a config whose settings changed after its
 run is red until the run is repeated; every recorded record goes through today's WS-2 code again and must reach the same parser;
-the counts are taken again from the raw records and must equal the report and the outage table in the shipping README.
+the counts are taken again from the times of the single records and must equal the report and the outage table in the
+shipping README, and so must the lists of missing and doubled records in the files.
 """
 from __future__ import annotations
 
@@ -132,6 +133,44 @@ def outage_errors(readme: str) -> list[str]:
             if not re.search(rf"(?<!\d){got}(?!\d)", row[1]):
                 errs.append(f"README outage table, {start!r}: does not state {got} ({run}, {case}, {'+'.join(phases)})")
     return errs
+
+
+def summary_errors(run: dict) -> list[str]:
+    """What a case line states next to the times (counts, missing and doubled ids, delays) must follow from the times."""
+    errs = []
+    for r in run["results"]:
+        rows = sp.records(r)
+        packed = sp.pack(rows)
+        if packed != {k: r[k] for k in ("sent_and_arrived", "missing", "twice", "phases") if k in r}:
+            errs.append(f"{r['case']}: counts or lists differ from the times")
+        if len({x[1] for x in rows}) != len(rows) or sum(r["parsers"].values()) != sum(len(x[3]) for x in rows):
+            errs.append(f"{r['case']}: ids or parser counts differ from the times")
+        late = [x[3][0] - x[2] for x in rows if x[3] and x[0] not in ("before", "after", "later")]
+        back = [t - sp.OUTAGE_S for x in rows for t in x[3] if t >= sp.OUTAGE_S]  # rounded: 60.0 is just after
+        for stated, times in ((r["delay_of_outage_records_s"], [min(late), max(late)] if late else None),
+                              (r["first_after_restore_s"], min(back) if back else None)):
+            a, b = (v if isinstance(v, list) else [v] for v in (stated, times))
+            if len(a) != len(b) or any((x is None) != (y is None) or (x is not None and abs(x - y) > 0.21) for x, y in zip(a, b)):
+                errs.append(f"{r['case']}: states {stated}, the times give {times}")
+    return errs
+
+
+def test_summaries_follow_from_the_times() -> None:
+    for name in sp.RUNS:
+        for e in summary_errors(load(name)):
+            check(False, f"{name}.json: {e}")
+    for change in (lambda r: r["missing"].pop(), lambda r: r["phases"]["down"]["arrived_s"].__setitem__(0, 1.5),
+                   lambda r: r["phases"]["before"]["arrived_s"].__setitem__(0, [-18.0, -17.0])):
+        run = load("outage-dropped")
+        case = next(r for r in run["results"] if r["case"] == "rsyslog-forward")
+        change(case)
+        check(bool(summary_errors(run)), "self-test: a changed list or time is not noticed")
+
+
+def test_files_have_the_form_of_the_driver() -> None:
+    for name in ("recipes", "relay", *sp.RUNS):
+        text = (sp.OUT / f"{name}.json").read_text(encoding="utf-8")
+        check(text == sp.dump(json.loads(text)), f"{name}.json: not written by the driver")
 
 
 def test_pages_state_the_counts() -> None:
