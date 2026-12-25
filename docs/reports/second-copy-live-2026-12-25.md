@@ -320,7 +320,7 @@ No container was created. Then, on the empty volumes, `--copy set-up --yes` and 
 | Switch on by the guide, while events come in | `copy: ok` |
 | Drive unmounted, sealer started: it refuses; 0.6 GB of filler keys bring Redis to its real limit of 768 MB | All other services stay healthy. ws1 answers 202 and spools (`accepted for later delivery (bus down)`) |
 | The drive is mounted again, nothing else | The sealer starts, `copy: ok`, but in the next minute no message moves: `server:OutOfMemoryError` |
-| `CONFIG SET maxmemory 900mb` | 28,145 waiting messages down to 106 in 36 s; Redis' container used 795 MiB of its 1 GiB. The 900 MB were nearly full a minute later, with the filler still there; without it, 768 MB again |
+| `CONFIG SET maxmemory 900mb` | 28,145 waiting messages down to 106 in 36 s (a small backlog, as filler keys took the room; a full one is in section 14); Redis' container used 795 MiB of its 1 GiB. The 900 MB were nearly full a minute later, with the filler still there; without it, 768 MB again |
 | The copy's file system lost while the sealer runs, then mounted again | `behind`, `ok` after a restart of the container |
 | Three `kill -9` | `copy: ok` each time |
 | Host folder missing, from a stopped stack | `bind source path does not exist`, 17 containers `Created`, none started; `up -d` again once it was mounted |
@@ -333,3 +333,26 @@ a store put back with its own records and `--copy stop` were not repeated here.
 sent, and does not say that the rest is spooled (4 batches, read in `http_json_collector.py`; not changed, and whether those lines were stored was not checked).
 
 The stacks, their volumes, the loop devices, keys and tokens of this run were removed.
+
+## 14. Redis full of the sealer's own messages (homelab, later the same day)
+
+Section 13 filled Redis with filler keys, so only 28,145 messages waited. Here 2,985,000 messages shaped like the real ones (random ids and hashes, with no stored
+document behind them) were added to `seal.leaves` until Redis was at its 768 MB, while about 60 events per second kept coming in. `REDIS_PASSWORD` stood
+only in `infra/.env`.
+
+**The guide's command was wrong.** `redis-cli -a "$REDIS_PASSWORD"` takes the variable from the user's own shell, where it is empty: `WRONGPASS`, then `NOAUTH`.
+`exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" ...'` works, also without a password (then with a warning).
+
+| Run | Step | Seen |
+|---|---|---|
+| 1 | Copy mounted, only `CONFIG SET maxmemory 900mb` | Waiting messages from 3,003,250 to 2,497,650 in 4 minutes, then almost none for 2 minutes, until the next trim |
+| 1 | `ws2` and `ws4` stopped, trim every 5 s, more memory for the sealer while it ran (1,500 MiB) | Lag 0 after another 11 minutes |
+| 2 | From an empty state: all steps of the guide, the sealer with 1 GiB before it started | 3,003,382 waiting messages to 0 in 11 minutes; 1 GiB was just too little: one restart near the end |
+| 2 | The same log, sealer started with 4 GiB | Checked after 4 minutes, up to 3.2 GiB used; signs again |
+
+`docker update` cannot take the memory limit back while more is in use; recreating the container can.
+
+One finding for the owner, not described here.
+
+**Not proven:** the whole recipe with 4 GiB from the start; that every event of these two runs was stored and sealed (not compared); other machines,
+larger logs. The two runs of the indexer that the guide quotes are another session's.

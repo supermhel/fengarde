@@ -7,3 +7,5 @@
     put a link or a file there.
   - Guides: stop the sealer before unplugging the drive; the way out when Redis is already at its limit; what to do after a reboot
     without the drive; run `--copy stop` before going back to an older version.
+  - The steps for a full Redis work when the password stands only in `infra/.env`, and say what a large backlog needs: a faster trim, room in
+    Redis, and **4 GiB of memory for the sealer, also afterwards**. The homelab profile's 256 MiB are too little for it.

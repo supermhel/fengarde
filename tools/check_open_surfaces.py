@@ -950,7 +950,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"check_open_surfaces: SEAL_COPY_HOST_DIR is set ({place}), so ws10-sealer has a second copy of its records, but "
               f"--seal-copy is missing. The stack would start without {SEAL_COPY_OVERLAY}, the sealer would refuse to start, and "
               "Redis would fill up. Use `make up-hardened SEAL_COPY=1` (or --seal-copy here and the overlay in the compose "
-              "command). If the copy is not set up yet, take the variable out until then", file=sys.stderr)
+              "command). If the copy is not set up yet, or was stopped with --copy stop, take the variable out", file=sys.stderr)
         return 2
     findings = evaluate(cfg)
     n_open = sum(f.status == "OPEN" for f in findings)

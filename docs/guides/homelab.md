@@ -248,17 +248,75 @@ leaves you more time to unblock the index and needs more memory. Two cases have 
 takes for good, the pile itself grows and refused messages may stay in it, and when nothing else gets through, refused
 messages stay. From the dead letters, `tools/dlq_peek.py --requeue` brings the messages back once the index takes writes.
 
-**If Redis is already full when OpenSearch comes back, the indexer cannot go on by itself**: before it may release a message it
-has to write a small sealing record to Redis, which is refused too. **The same holds for the evidence sealer when its second
-copy is back:** it starts, but cannot write its receipts. Nothing is lost, but Redis needs room. Raise the limit for
-the time of the catch-up, inside the 1 GiB of the container (run for the sealer on a live stack at the full 768 MB, 2026-12-25:
-stuck without it, caught up in 36 s with it; not run for the indexer):
+**If Redis is already full when OpenSearch comes back, the indexer can stand still**: before it may release a message it
+has to write a small sealing record to Redis, which is refused too. Nothing is lost. Do not count
+on it getting through by itself: with almost empty spools one run did in 11 minutes, another had done 3 % after 16. If the
+spools are full, a higher limit alone is not enough: the spools and the
+services before the indexer used up the new room within a minute, and nothing moved any more. So stop those two services, give
+Redis more room inside the 1 GiB of the container, and let `ws3-indexer` clean up every 5 seconds instead of every 5 minutes.
+Leave ws1 running, it keeps taking lines. Save this as `catch-up.yml`:
 
-```sh
-docker compose <your -f files> exec redis redis-cli CONFIG SET maxmemory 900mb     # with a password: redis-cli -a "$REDIS_PASSWORD"
+```yaml
+services:
+  ws3-indexer:
+    environment: ["STREAM_REAP_INTERVAL_S=5"]
 ```
 
-Afterwards set it back with `CONFIG SET maxmemory 768mb`; a restart of the container does the same.
+```sh
+docker compose <your -f files> stop ws2-normalization ws4-detection
+docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" CONFIG SET maxmemory 900mb'
+docker compose <your -f files> -f catch-up.yml up -d --no-deps ws3-indexer
+```
+
+Type the `sh -c '...'` with its single quotes: the password is in `infra/.env` and in the container, not in your own shell. Without
+a password the same line works; `redis-cli` then only prints a warning about `AUTH`.
+
+When these two show lag 0 and pending 0 for `cg-index`, start the two services again and go back to the normal settings:
+
+```sh
+docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" XINFO GROUPS normalized.events'
+docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" XINFO GROUPS scored.events'
+docker compose <your -f files> start ws2-normalization ws4-detection
+docker compose <your -f files> up -d --no-deps ws3-indexer
+docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" INFO memory' | grep used_memory_human
+docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" CONFIG SET maxmemory 768mb'
+```
+
+Send the last line only when `used_memory_human` is well below 768M; otherwise Redis refuses writes again at once.
+
+Run twice on 2026-12-25 with Redis full: with an almost empty spool, all steps, done after 5.5 minutes; with a full syslog
+spool, without the last step, done after 9. Every line ws1 had taken was in OpenSearch afterwards. A restart of the Redis
+container also brings the 768 MB back.
+
+**If Redis is full because the evidence sealer stood still** (its second copy was missing, for example), mounting the copy is not
+enough: the sealer starts, but cannot write its receipts. Use the same steps, with these differences:
+
+- **Give the sealer 4 GiB of memory before it starts again.** The 256 MiB of this profile are too little to work off a
+  backlog of millions of messages. Add this to `catch-up.yml` and name both services in the `up` command
+  (`up -d --no-deps ws10-sealer ws3-indexer`):
+
+  ```yaml
+    ws10-sealer:
+      mem_limit: 4g
+  ```
+
+- **Watch another line:** you are done when this shows lag 0 and pending 0. With the 5 seconds it falls steadily; with the usual 5 minutes
+  it falls in steps and stands still in between, because the messages the sealer has finished only make room when they are cleaned up.
+
+  ```sh
+  docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" XINFO GROUPS seal.leaves'
+  ```
+
+- **Leave the sealer its 4 GiB afterwards:** move those lines from `catch-up.yml` into an override file of your own that you always
+  use. At every start and once a day the sealer checks its whole log again, and after a large backlog that check needs the memory
+  too. Start the other services with the normal settings as above.
+- **Do not count on stopping the senders instead.** It only helps while there is something left to clean up; if there is not, nothing
+  moves.
+
+Run twice on 2026-12-25 on a cloud machine, Redis full with 3.0 million waiting messages of the sealer and lines still coming in: with
+1 GiB for the sealer and all other steps, all messages were through after 11 minutes, but 1 GiB was just too little. Started again
+with 4 GiB on the same log, the sealer had checked it after 4 minutes, used up to 3.2 GiB for that, and signed again. The whole
+recipe with 4 GiB from the start was not run.
 
 ## Retention
 

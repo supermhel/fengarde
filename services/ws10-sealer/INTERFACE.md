@@ -313,7 +313,10 @@ ws10-sealer`) and do the same check before starting it again.
   limit has to allow it: a container that asks for more does not start (`error setting rlimit type 7: operation not permitted`).
   On a host whose hard limit is below 16,384, set `SEAL_NOFILE` to that limit. WS-10 keeps 64 files free for the rest. With more
   logs than that allows, a start is refused (exit 2, `too many open files`, with the numbers). While it runs, the first message
-  of one tenant too many is not acked and comes again; the other tenants go on.
+  of one tenant too many is not acked and comes again; the other tenants go on. But `seal.leaves` cannot be trimmed past that message,
+  so Redis grows until you raise the limit or remove a tenant.
+- **After a large backlog the full check needs more memory:** up to 3.2 GiB were seen for a log of 3.2 million leaves that was
+  mostly worked off in 11 minutes (2026-12-25). Give the container 4 GiB in that case: `docs/guides/homelab.md`, Redis memory cap.
 - **Start time:** the service takes leaves right after the fast open (sizes, the frontier and the last
   checkpoint: O(log n) reads plus one pass over `checkpoints.jsonl` and one over the leaves and inputs that wait
   for a checkpoint, see Deferred signing above): 30 to 60 ms
@@ -514,10 +517,19 @@ file sets no limit; there Redis grows until the host runs out of memory. Calcula
 24 events per second, if nothing else used them.
 
 **If Redis is already at its limit, mounting the copy is not enough:** the sealer starts, but cannot write its receipts
-(`"waiting_for": "Redis: OutOfMemoryError"` in its log), and stands still. Raise the limit for a while:
-`docker compose exec redis redis-cli CONFIG SET maxmemory 900mb` (homelab; with a password `redis-cli -a "$REDIS_PASSWORD"`).
-Set it back to the old value (`768mb`) once `redis-cli XINFO GROUPS seal.leaves` shows a small `lag`. Stay below the container's
-memory limit (homelab: 1 GiB). If you cannot raise it, stop the senders until the sealer has caught up.
+(`"waiting_for": "Redis: OutOfMemoryError"` in its log), and stands still. Raise the limit for a while (homelab; stay below the
+container's 1 GiB), and give the sealer 4 GiB of memory before it starts: `docs/guides/homelab.md`, Redis memory cap, has the steps.
+
+```sh
+docker compose exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" CONFIG SET maxmemory 900mb'
+docker compose exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" XINFO GROUPS seal.leaves'     # done at lag 0, pending 0
+docker compose exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" INFO memory' | grep used_memory_human
+```
+
+**A higher limit alone works in steps.** Finished messages make room only when WS-3 trims the streams, every 5 minutes
+(`STREAM_REAP_INTERVAL_S`). In between, new events and receipts can use up the new room, and then nothing moves until the next trim.
+Set the old limit (`768mb`) again only when `used_memory_human` is well below it. Stopping the senders is no
+substitute: if nothing is left to trim, the sealer does not get going again.
 
 The message after `refusing to start:` (exit 2) begins with one of these, and says at its end what helps:
 
@@ -661,6 +673,7 @@ and 2.8 to 5.4 s without it (three starts each), because every log but the first
 |---|---|---|
 | `SEAL_STORE_DIR` | `/var/lib/fengarde/seal` | The per-tenant logs. |
 | `SEAL_COPY_DIR` | unset | The second copy of the tail records, a directory on another volume (The second copy). In Compose: `infra/docker-compose.seal-copy.yml` with `SEAL_COPY_HOST_DIR`. |
+| `SEAL_NOFILE` | `16384` | Compose only: how many files the container may open (soft and hard limit; Capacity). |
 | `SEAL_KEY_FILE` | `/run/fengarde/seal-key/signing-key.pem` | The signing key (PKCS#8 PEM). |
 | `SEAL_TRUSTED_KEYS_FILE` | unset | Retired public keys that still verify. |
 | `SEAL_TICK_S` | `5` | Seconds between checkpoint ticks (finite, above 0, at most 30 days). |
