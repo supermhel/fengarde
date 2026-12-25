@@ -5,8 +5,8 @@ A dated self-review of repository commit `d44b1581`, corrected after an outside 
 assessment by OpenSSF or anyone outside the project, and **no form was submitted**. The project holds the
 level **passing** only.
 
-**Result:** of 55 criteria, **31 are met, 17 not met, 2 need the owner and 5 do not apply**.
-Silver is not reached. Among the open ones, 12 are MUST, 6 SHOULD and 1 SUGGESTED.
+**Result:** of 55 criteria, **32 are met, 17 not met, 1 needs the owner and 5 do not apply**.
+Silver is not reached. Among the open ones, 11 are MUST, 6 SHOULD and 1 SUGGESTED.
 A MUST has to be met (or N/A where the form allows it); a SHOULD may be left unmet with a written reason.
 
 **How it was judged.** Criteria from <https://www.bestpractices.dev/en/criteria/1> (read 2026-12-24, short
@@ -65,7 +65,7 @@ below. They change evidence and next steps, not the status of any criterion.
 | `installation_standard_variables` | MUST | N/A | The stack runs from the checkout in containers; no own installer places files in system locations. The demo command uses `pip`, which has its own location options. | - |
 | `installation_development_quick` | MUST | Not met | Met in part. `CONTRIBUTING.md` "The zero-infra inner loop" and `docs/guides/testing.md` name Python and the pinned packages. `make test` also needs Node.js and npm (`run_all_tests.sh` fails without `npm`; CI uses Node 22), and neither document says so. | Name Node.js 22 and npm in `docs/guides/testing.md`. |
 | `external_dependencies` | MUST | Met | `services/*/requirements.txt`, `pyproject.toml`, `package.json` with `package-lock.json`, `sbom.json`. | - |
-| `dependency_monitoring` | MUST | Met | `ci.yml` runs `pip-audit --strict` on the service requirements on each PR and push; `scorecard.yml` runs weekly and its Vulnerabilities check asks the OSV service about the repository's dependencies (10, none found, 2026-12-24); Dependabot alerts are on in the settings. That the OSV scan reads the npm lockfile was not proven, and container images are not scanned. | Open step, not built: `npm audit` in CI, which would prove the npm side. An image scan would cover the containers. |
+| `dependency_monitoring` | MUST | Met | `ci.yml` runs `pip-audit --strict` on the service requirements on each PR and push; `scorecard.yml` runs weekly and its Vulnerabilities check asks the OSV service about the repository's dependencies (10, none found, 2026-12-24); Dependabot alerts are on in the settings. That the OSV scan reads the npm lockfile was not proven. The npm side has its own job since 2026-12-25: `npm-audit.yml` runs `tools/check_npm_audit.py` over every tracked `package-lock.json` on each PR, on `main` and weekly; it is not a required check. Container images are not scanned. | An image scan would cover the containers. |
 | `updateable_reused_components` | MUST | Met | Components come through pip and npm with pinned versions; `.github/dependabot.yml` proposes pip and Actions updates. | - |
 | `interfaces_current` | SHOULD | Not met | No check for deprecated APIs was found in `ci.yml`, `pyproject.toml` or `run_all_tests.sh`. | Run the Python tests with deprecation warnings as errors in one CI job. |
 | `automated_integration_testing` | MUST | Met | `.github/workflows/ci.yml` runs on every PR and every push to `main`. | - |
@@ -79,7 +79,7 @@ below. They change evidence and next steps, not the status of any criterion.
 
 | Criterion | Level | Status | Evidence | Smallest step |
 |---|---|---|---|---|
-| `implement_secure_design` | MUST | Needs owner | Some principles are visible (fail-closed rules, ADR-005; least-privilege workflow tokens; hardened profile). The demo profile leaves authentication off by default (`SECURITY.md`), which goes against fail-safe defaults. No document goes through the principles. | Owner: decide whether the demo default is an accepted justification; then write the mapping as part of the assurance case. |
+| `implement_secure_design` | MUST | Met, by justification | The principles are applied, each with a limit that is named: the [mapping](#answer-for-implement_secure_design) goes through them one by one. The demo profile has no login (`SECURITY.md`), which goes against fail-safe defaults. Owner decision of 2026-12-25: keep it and explain it. Whether the form's reviewers accept the reason is open until it is filled in. | Copy the text below into the form. The mapping can become part of the assurance case. |
 | `crypto_weaknesses` | MUST | Met, by justification | One-time codes (TOTP) use HMAC-SHA-1 (`services/shared/mfa.py`), the default of RFC 6238. The criterion names SHA-1 as an example of a known weakness. Owner decision of 2026-12-25: keep it and explain it. The reasons are [below](#answer-for-crypto_weaknesses). Whether the form's reviewers accept them is open until it is filled in. | Copy the text below into the form. |
 | `crypto_algorithm_agility` | SHOULD | Not met | One algorithm each was found for TOTP (HMAC-SHA1) and password hashing (scrypt); no switch is offered. | Answer "unmet" with a reason, or store an algorithm name with each secret and accept a second one. |
 | `crypto_credential_agility` | MUST | Met | Secrets come from environment variables, key files and a separate user database, not from code; `tools/rotate_hardened.py` rotates the hardened ones. | - |
@@ -101,7 +101,6 @@ None of these is counted as met.
 
 | Criterion | Question for the owner |
 |---|---|
-| `implement_secure_design` | The demo install has no login. Do you accept that and want it justified in writing, or should login be on by default? |
 | `build_preserve_debug` | The console is built minified. How should the form question about keeping debug information be answered? |
 | `documentation_roadmap` | What do you plan, and not plan, for the next 12 months, and may it be published? |
 
@@ -146,3 +145,43 @@ Limits:
 - The attempt counter lives in the memory of one WS-3 process. A restart clears it, and several copies of WS-3 count
   separately.
 - One fixed algorithm is a different criterion, `crypto_algorithm_agility`. It stays not met.
+
+## Answer for `implement_secure_design`
+
+To copy into the form. No form was submitted.
+
+> The project applies the secure design principles, with one deliberate exception that we state openly: the demo profile
+> (`make up`) has no login. It exists so that somebody can try the software with synthetic data in a few minutes, and it
+> is documented as "not for real data". The hardened profile (`make up-hardened`) is the one for real use. It does not
+> start without the secrets that the operator generates, requires a login, and a second factor for administrators.
+>
+> What limits the demo: the web console, the search store and its dashboards, the message bus, the inventory API and the
+> TCP and HTTP log intakes are published on 127.0.0.1 only, and the HTTP intake does not start without a token. What it
+> does not limit: any user or program on the same computer can read and change the demo's data. The UDP syslog port 5514
+> is open to the network without authentication, because the devices whose logs are tried out are other machines. Anyone
+> who reaches that port can add log records. In the hardened profile this port is on 127.0.0.1 too, until the operator
+> chooses an address.
+>
+> `python tools/check_open_surfaces.py` prints every open point of either profile before a start.
+
+### The design principles, one by one
+
+"Applied" is what the files show. The limits are part of the answer, not footnotes.
+
+| Principle | Applied | Limit |
+|---|---|---|
+| Economy of mechanism (keep it simple) | Services are coupled only through the message bus (`contracts/bus-topics.md`); one parser module per log source; password hashing, one-time codes and certificate checks use the Python standard library. | Ten services and two profiles are not a small system. |
+| Fail-safe defaults | An unclear rule condition does not match and does not crash the engine ([ADR-005](../design/adr/005-fail-closed-rule-evaluation.md)); the HTTP intake refuses to start without a token; webhooks, a language model and a report service are off until configured; the hardened profile refuses missing secrets. | **The demo profile has no login, no Redis password and no OpenSearch users.** This is the exception explained above. |
+| Complete mediation (check every access) | With login on, each WS-3 route that returns tenant data checks the session and its tenant (`services/ws3-indexer/test_rbac_api.py`, `test_dashboard_scope.py`); writes need a CSRF token. | The inventory view asks only for a valid session, not for the user's tenant. Redis has one password and no rights per topic. Syslog has no sender check. |
+| Open design | The code, the threat assessment and the known limits are public; protection rests on keys and passwords, not on a hidden method. | - |
+| Separation of privilege (more than one condition) | Hardened: administrators need a password and a one-time code. The sealing key is only in WS-10, which has no OpenSearch account. | The code is optional for other roles. One person maintains, merges and releases. |
+| Least privilege | Workflow tokens are read-only unless a job names more; ten of the eleven service images run as `USER app`; roles `read_only`, `analyst`, `admin`; hardened: WS-3 has its own OpenSearch user, limited to its indices. | The console image sets no `USER`. Every service holds the same Redis password. |
+| Least common mechanism (share little) | The sealing key has a volume of its own, which only the sealer and one-time start steps mount; WS-3 can read the sealer's log but not write to it. | Tenants share one bus, one OpenSearch and one rule set. |
+| Psychological acceptability (easy to use safely) | One command starts the hardened profile; a check prints the open points of an install; `README.md` says which profile is for what. | The demo is the shorter way, and nothing stops somebody from using it for real data ([threat assessment](threat-assessment.md), risk 1). |
+| Limited attack surface | Demo: 127.0.0.1, except UDP 5514. Hardened: nothing on all interfaces, Redis and OpenSearch not published ([external interfaces](external-interfaces.md)). | UDP 5514 in the demo. |
+| Input validation with allowlists | Rule files, the event schema, triage states and record sizes are checked. | Not shown for every untrusted input: `input_validation` stays not met. |
+
+Read in the files on 2026-12-25; only `tools/check_open_surfaces.py` was run (demo profile: 11 points OPEN, the UDP port
+among them). The list of principles is written from the general literature (Saltzer and Schroeder, plus attack surface
+and input validation, which the badge names in addition); the form's own wording was not read again, so compare it when
+the form is filled in.

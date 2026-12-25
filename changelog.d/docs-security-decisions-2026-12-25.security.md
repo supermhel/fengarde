@@ -8,7 +8,9 @@
   BR-06.01 and LE-01.01 have new facts and stay partial.
 - **Silver review:** `vulnerability_report_credit` does not apply. The owner stated on 2026-12-25 that nobody outside the
   project reported a security problem in the last 12 months. `crypto_weaknesses` is answered with a written
-  reason for HMAC-SHA-1 in one-time codes. 2 criteria still need the owner.
+  reason for HMAC-SHA-1 in one-time codes, `implement_secure_design` with the reason why the demo profile has no login and
+  a table of the design principles with the limit of each. The form is not filled in, so whether it accepts the two
+  reasons is open. 1 criterion still needs the owner. `dependency_monitoring` names the new npm check.
 - New guide `docs/guides/signing-a-release.md`: how the maintainer signs the next release tag with an SSH key on Windows,
   and how a user checks it. No tag is signed yet, and v0.1.0 to v0.13.0 stay unsigned. The commands were tried with
   Git 2.43 on Linux and a throwaway key, not on Windows and not against GitHub.
