@@ -31,6 +31,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "eval" / "real"))
 
 import alert_labeller as lab  # noqa: E402
+import label_words  # noqa: E402
 import grade as real_grade  # noqa: E402
 
 FAILS: list[str] = []
@@ -69,6 +70,25 @@ def run(fn, argv: list[str]) -> tuple[int, str, str]:
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         rc = fn(argv)
     return rc, out.getvalue(), err.getvalue()
+
+
+class _EveryWordRead(label_words.WordCheck):
+    """For the tests of the other refusals: here somebody has answered for every word (tools/test_label_words.py)."""
+
+    def apply(self, files):
+        return files
+
+
+def publish(src: Path, dst: Path) -> int:
+    return lab.publish_dir(src, dst, _EveryWordRead(label_words.Answers(), lab._OURS_RE))
+
+
+def answered(src: Path, path: Path) -> str:
+    """An answer file in which every unknown word of ``src`` is accepted."""
+    check_ = lab.new_word_check(path)
+    for word in check_.unanswered(lab.read_scrubbed(src)):
+        check_.answers.add(word, "accept")
+    return str(path)
 
 
 def jl(path: Path) -> list[dict]:
@@ -252,7 +272,7 @@ def test_publish_gate():
                                            "contributing_events": [event("e1")]})
     good = stamped_dir(d / "good", [clean])
     dst = d / "pub"
-    check(lab.publish_dir(good, dst) == 1 and (dst / "alerts.jsonl").exists(), "clean must publish")
+    check(publish(good, dst) == 1 and (dst / "alerts.jsonl").exists(), "clean must publish")
     raw = d / "raw"
     raw.mkdir()
     (raw / "alerts.jsonl").write_text(json.dumps(alert("a1", "r1", ["e1"])) + "\n", encoding="utf-8")
@@ -265,7 +285,7 @@ def test_publish_gate():
                           ("stamped free-text user=", stamped_dir(d / "f4", [{"alert_id": "alert-0123456789ab",
                                                                               "message": "login user=jdoe"}]))):
         try:
-            lab.publish_dir(srcdir, d / "dst_x")
+            publish(srcdir, d / "dst_x")
             check(False, f"publish must REFUSE: {label}")
         except ValueError as exc:
             check("refuses to publish" in str(exc), f"{label}: refusal message not explicit: {exc}")
@@ -277,7 +297,7 @@ def test_publish_gate():
     rec["rule_id"] = "other"
     (bad / "alerts.jsonl").write_text(json.dumps(rec) + "\n", encoding="utf-8")
     try:
-        lab.publish_dir(bad, d / "dst_t")
+        publish(bad, d / "dst_t")
         check(False, "tampered digest must refuse")
     except ValueError:
         pass
@@ -285,7 +305,7 @@ def test_publish_gate():
     mix = stamped_dir(d / "mix", [clean])
     (mix / "z.jsonl").write_text(json.dumps(alert("a1", "r1", [])) + "\n", encoding="utf-8")
     try:
-        lab.publish_dir(mix, d / "dst_m")
+        publish(mix, d / "dst_m")
         check(False, "mixed dir must refuse")
     except ValueError:
         check(not (d / "dst_m").exists(), "partial publish happened")
@@ -352,7 +372,7 @@ def test_scrub_mac_profile_path_sid():
             ("sid key bare", {"sid": "bobsid"}))):
         srcdir = stamped_dir(d / f"s{i}", [{"alert_id": "alert-0123456789ab", **rec}])
         try:
-            lab.publish_dir(srcdir, d / f"dst_s{i}")
+            publish(srcdir, d / f"dst_s{i}")
             check(False, f"publish must REFUSE: {label}")
         except ValueError as exc:
             check("refuses to publish" in str(exc), f"{label}: refusal not explicit: {exc}")
@@ -360,7 +380,7 @@ def test_scrub_mac_profile_path_sid():
                   f"{label}: refusal echoes the private value: {exc}")
     ok = stamped_dir(d / "ok", [{"alert_id": "alert-0123456789ab", "sid": "S-1-5-18",
                                  "message": "S-1-5-32-544 C:\\Users\\Public\\x C:\\Users\\%USERNAME%\\y"}])
-    check(lab.publish_dir(ok, d / "dst_ok") == 1, "well-known SIDs / public profiles must publish")
+    check(publish(ok, d / "dst_ok") == 1, "well-known SIDs / public profiles must publish")
 
 
 # (what, text, the parts of the value that must be gone). Every value is made up.
@@ -509,7 +529,7 @@ def test_publish_gaps_outside_the_patterns():
                                      ("address in a rule fact", {**base, "rule_title": "burst from 192.168.77.23"}),
                                      ("private value as a key", {**base, "m": {"annazed@zedcorp.test": {"user": "zq"}}}))):
         try:
-            lab.publish_dir(stamped_dir(d / f"g{i}", [rec]), d / f"dst{i}")
+            publish(stamped_dir(d / f"g{i}", [rec]), d / f"dst{i}")
             check(False, f"publish must REFUSE: {what}")
         except ValueError as exc:
             check(not any(p in str(exc) for p in ("481516", "192.168", "annazed", "zq")), f"{what}: value echoed: {exc}")
@@ -517,13 +537,13 @@ def test_publish_gaps_outside_the_patterns():
     dup = stamped_dir(d / "dup", [{**base, "message": "ok"}])
     line = (dup / "alerts.jsonl").read_text(encoding="utf-8").replace('"message": "ok"', '"message": "zedbob", "message": "ok"')
     (dup / "alerts.jsonl").write_text(line, encoding="utf-8")
-    lab.publish_dir(dup, d / "dst_dup")
+    publish(dup, d / "dst_dup")
     check("zedbob" not in (d / "dst_dup" / "alerts.jsonl").read_text(encoding="utf-8"), "hidden repeated key was published")
     # the file name is published too
     named = stamped_dir(d / "named", [base])
     (named / "alerts.jsonl").rename(named / "log_192.168.77.23.jsonl")
     try:
-        lab.publish_dir(named, d / "dst_named")
+        publish(named, d / "dst_named")
         check(False, "a private file name must refuse")
     except ValueError as exc:
         check("192.168" not in str(exc), f"file name echoed: {exc}")
@@ -792,7 +812,7 @@ def test_review_files_ids_and_odd_input():
         src = stamped_dir(d / f"n{i}", [base])
         (src / "alerts.jsonl").rename(src / name)
         try:
-            lab.publish_dir(src, d / f"dst_n{i}")
+            publish(src, d / f"dst_n{i}")
             check(False, f"file name {i} must refuse")
         except ValueError as exc:
             check("zed" not in str(exc).lower(), f"file name echoed: {exc}")
@@ -823,7 +843,7 @@ def test_review_files_ids_and_odd_input():
     hollow.mkdir()
     (hollow / "alerts.jsonl").write_text("", encoding="utf-8")
     try:
-        lab.publish_dir(hollow, d / "dst_hollow")
+        publish(hollow, d / "dst_hollow")
         check(False, "an empty file must refuse")
     except ValueError as exc:
         check("refuses to publish" in str(exc), f"unclear refusal: {exc}")
@@ -1019,7 +1039,8 @@ def test_mcp_server_name_stays_in_its_field():
     (rev / "alerts.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs), encoding="utf-8")
     rc, _, err = run(lab.main, ["scrub", "--dir", str(rev), "--out", str(d / "s")])
     check(rc == 0, f"scrub: {err!r}")
-    rc, _, err = run(lab.main, ["publish", "--src", str(d / "s"), "--dst", str(d / "p")])
+    rc, _, err = run(lab.main, ["publish", "--src", str(d / "s"), "--dst", str(d / "p"),
+                                "--words", answered(d / "s", d / "words.jsonl")])
     check(rc == 0, f"a server called 'files' refused the whole set: {err!r}")
     first, second, _ = jl(d / "s" / "alerts.jsonl")
     check(first["unmapped"]["mcp"]["server"].startswith("host-"), f"server field kept: {first}")
@@ -1087,8 +1108,10 @@ def test_lane_end_to_end_and_grade_cli():
         steps.append(["label", "--jsonl", str(lbl), "--alert-id", a["alert_id"], "--verdict", v,
                       "--note", "alice 10.0.0.1"])
     steps += [["scrub", "--dir", str(rev), "--labels", str(lbl), "--out", str(scr)],
-              ["publish", "--src", str(scr), "--dst", str(pub)]]
+              ["publish", "--src", str(scr), "--dst", str(pub), "--words", str(d / "words.jsonl")]]
     for st in steps:
+        if st[0] == "publish":
+            answered(scr, d / "words.jsonl")
         rc, _, err = run(lab.main, st)
         check(rc == 0, f"lane step {st[0]} failed: {err!r}")
     rc, so, err = run(real_grade.main, ["--review-dir", str(pub), "--labels", str(pub / "labels.jsonl"),
