@@ -1,0 +1,8 @@
+{
+  "log": "User info: admin@bankcorp.example\n",
+  "docker_name": "52f6645e1968",
+  "docker_id": "52f6645e19684b0f7158a50c328f8d14ac3ea07988e242760ce436838c8cf0fe",
+  "time": "2026-12-25T06:28:20.761957175Z",
+  "stream": "stdout",
+  "path": "/var/lib/docker/containers/52f6645e19684b0f7158a50c328f8d14ac3ea07988e242760ce436838c8cf0fe/52f6645e19684b0f7158a50c328f8d14ac3ea07988e242760ce436838c8cf0fe-json.log"
+}

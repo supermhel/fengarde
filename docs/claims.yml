@@ -2665,7 +2665,7 @@ claims:
   anchor: "shipper id | source | target parser | what changes"
   table_rows: 4
   quote: "Winlogbeat 7/8 ECS output (Windows)"
-  status: INSUFFICIENT
+  status: PASS
   runs_in: gate
   evidence:
     - path: services/ws2-normalization/test_adapters.py
@@ -2676,15 +2676,17 @@ claims:
     - path: docs/guides/shipping/samples/windows-4624.winlogbeat-capture.json
     - path: docs/guides/shipping/samples/windows-4625.winlogbeat-capture.json
     - path: docs/guides/shipping/samples/windows-4688.winlogbeat-capture.json
-  note: "All four adapters are tested field by field on fixtures. The Fluent Bit winevtlog shape rests on a captured record and the journald one on a journalctl capture; the Winlogbeat fixtures are built from Elastic's field reference; real Winlogbeat 8.19.3 records (4624, 4625, 4688), captured on a GitHub runner on 2026-12-25, are committed samples and map as the fixtures do, taking their time from @timestamp because they carry no winlog.time_created (7 was not captured), and the Docker fixture is a documented example."
-  exit: "A captured, scrubbed record of a real Winlogbeat 7 or 8 and of a Fluent Bit Docker tail is committed as a sample and maps as the fixtures do."
+    - path: docs/guides/shipping/samples/docker-app.fluentbit-capture.json
+    - path: docs/guides/shipping/samples/docker-sshd.fluentbit-capture.json
+  note: "All four adapters are tested field by field on fixtures, and each now has a committed capture that maps the same way: Fluent Bit winevtlog and Winlogbeat 8.19.3 (Security 4624, 4625, 4688) from a GitHub runner, and a Docker log tailed by Fluent Bit 5.1.5 with the committed config on Linux, all on 2026-12-25. INSUFFICIENT until then. The test also holds the table's target parsers to the parsers the samples reach; it did not name active_directory before. Not shown: Winlogbeat 7, a Sysmon record from Winlogbeat, and Fluent Bit's own journald output in the gate (that capture is from journalctl; Fluent Bit's was read by hand on 2026-11-05). In the Docker capture the container printed its text with echo. The Docker config had not started since 2026-11-11 (two tail options in its Lua filter); that was fixed first."
+  exit: "The test fails, or a real record from one of the four shippers reaches another parser than the table names."
 
 - id: shipping-recipes-parsers
   area: parsers
   claim: "Each committed shipping sample reaches the parser its recipe names, through the real WS-2 path, and becomes a valid OCSF event; the unmapped Windows Application record becomes none, as the table says."
   source: docs/guides/shipping/README.md
   anchor: "Source / shipper | Recipe | Ingest path | Parser (source_type in the registry) | Sample checked | Sample provenance"
-  table_rows: 27
+  table_rows: 29
   quote: "Each recipe names the parser that handles the data"
   status: PASS
   runs_in: gate
@@ -2692,7 +2694,7 @@ claims:
     - path: tools/test_shipping_recipes.py
       cmd: python tools/test_shipping_recipes.py
     - path: docs/reports/claim-tables-2026-12-24.md
-  note: "The row is about the committed samples, and only ten of the 27 are captures (row shipping-sample-provenance). Since 2026-12-24 the test compares this table's Parser cells too: the first name in each cell with the parser the sample reaches. Before, a wrong cell planted there stayed green."
+  note: "The row is about the committed samples, and only twelve of the 29 are captures (row shipping-sample-provenance). Since 2026-12-24 the test compares this table's Parser cells too: the first name in each cell with the parser the sample reaches. Before, a wrong cell planted there stayed green."
   exit: "The test fails, or a sample is added without a case in it."
 
 - id: shipping-sample-provenance
@@ -2708,7 +2710,7 @@ claims:
     - path: tools/test_shipping_recipes.py
       cmd: python tools/test_shipping_recipes.py
     - path: docs/guides/shipping/README.md
-  note: "The test holds the recipe table, the class table and the link texts to one class list; since 2026-12-24 that includes this class table, row by row (an illustrative sample put into the captured row stayed green before). It cannot show that a sample called captured was captured; for the ten captures that rests on the record in the same page (software, version, date) and, for the seven of 2026-12-25, on the workflow that made them."
+  note: "The test holds the recipe table, the class table and the link texts to one class list; since 2026-12-24 that includes this class table, row by row (an illustrative sample put into the captured row stayed green before). It cannot show that a sample called captured was captured; for the twelve captures that rests on the record in the same page (software, version, date) and, for the seven Windows ones of 2026-12-25, on the workflow that made them."
   exit: "The test fails, or a sample called captured turns out not to be one."
 
 - id: shipping-outage-delivery

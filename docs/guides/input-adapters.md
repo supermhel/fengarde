@@ -19,10 +19,10 @@ shipper --NDJSON, X-Fengarde-Shipper: winlogbeat--> ws1 POST /v1/ingest
 
 | `shipper` id | source | target parser | what changes |
 |---|---|---|---|
-| `fluentbit-winevtlog` | Fluent Bit `winevtlog` input, **`event_data_as_map: true`** (Windows) | `sysmon` or `windows_eventlog` | nested `EventData` map (real Fluent Bit 4.2.8 shape) flattened to the parser keys; `TimeCreated` string → epoch ms; Sysmon records routed by provider/EventID |
-| `winlogbeat` | Winlogbeat 7/8 ECS output (Windows) | `sysmon` or `windows_eventlog` | `winlog.*` nesting flattened to the parser keys; `winlog.time_created`, else `@timestamp` (what 8.19.3 writes) → epoch ms |
+| `fluentbit-winevtlog` | Fluent Bit `winevtlog` input, **`event_data_as_map: true`** (Windows) | `sysmon`, `windows_eventlog`, or `active_directory` (4625, 4768, 4771) | nested `EventData` map (real Fluent Bit 4.2.8 shape) flattened to the parser keys; `TimeCreated` string → epoch ms; Sysmon records routed by provider/EventID |
+| `winlogbeat` | Winlogbeat 7/8 ECS output (Windows); real records read from 8.19.3 only, `Security` channel | `sysmon`, `windows_eventlog`, or `active_directory` (4625, 4768, 4771) | `winlog.*` nesting flattened to the parser keys; `winlog.time_created`, else `@timestamp` (what 8.19.3 writes) → epoch ms |
 | `fluentbit-journald` | Fluent Bit `systemd` input (Linux) | `generic_syslog` → text-sniff routes sshd lines to `linux_ssh` | journald field map → RFC 3164 line built from record fields only |
-| `docker-json` | Docker `json-file` driver lines plus `docker_id`/`docker_name` added by the shipper config (e.g. a Lua filter; Fluent Bit has no `docker` filter) | `generic_syslog` | `{log,stream,time}` → RFC 3164 line; header rebuilt from record fields only |
+| `docker-json` | Docker `json-file` driver lines plus `docker_id`/`docker_name` added by the shipper config (e.g. a Lua filter; Fluent Bit has no `docker` filter) | `generic_syslog` → text-sniff routes lines starting `sshd[pid]:` to `linux_ssh` | `{log,stream,time}` → RFC 3164 line; header rebuilt from record fields only |
 
 One sender-side rule: `source_type` must stay a REGISTERED parser
 (`windows_eventlog`, `sysmon`, `generic_syslog`, ... — ws1 rejects unknown
@@ -65,6 +65,8 @@ documented Fluent Bit setup).
   ECS shape.)
 - Real records of `fluentbit-winevtlog` (Fluent Bit 4.2.8) and `winlogbeat` (8.19.3) from a runner on 2026-12-25 are
   committed as `docs/guides/shipping/samples/windows-*-capture.json`; the fixtures above are not those records.
+- Real records of `docker-json` (Fluent Bit 5.1.5 with the committed recipe, 2026-12-25) are committed as
+  `docs/guides/shipping/samples/docker-*-capture.json`.
 - `fluentbit-journald` FIXTURE — **schema-derived**: field names per systemd
   `journal-fields(5)` (freedesktop.org) + Fluent Bit `systemd` input manual;
   values model a representative sshd auth-failure entry. The RFC 3164 header

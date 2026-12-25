@@ -71,6 +71,8 @@ CASES = [
     ("linux-sshd.vector.syslog.txt", "linux-auth.md", "generic_syslog", None, "linux_ssh", 3002, None),
     ("docker-n8n.fluentbit.json", "docker.md", "generic_syslog", "docker-json", "generic_syslog", 1002, docker_json.FIXTURE),
     ("docker-sshd.fluentbit.json", "docker.md", "generic_syslog", "docker-json", "linux_ssh", 3002, docker_json.SSH_FIXTURE),
+    ("docker-app.fluentbit-capture.json", "docker.md", "generic_syslog", "docker-json", "generic_syslog", 1002, None),
+    ("docker-sshd.fluentbit-capture.json", "docker.md", "generic_syslog", "docker-json", "linux_ssh", 3002, None),
     ("docker-n8n.vector.syslog.txt", "docker.md", "generic_syslog", None, "generic_syslog", 1002, None),
     ("dnsmasq.syslog.txt", "dnsmasq-pihole.md", "generic_syslog", None, "dns_query", 4002, None),
     ("dnsmasq.fluentbit-wrapped.syslog.txt", "dnsmasq-pihole.md", "generic_syslog", None, "dns_query", 4002, None),
@@ -143,6 +145,8 @@ PROVENANCE = {
     "linux-sshd.vector.syslog.txt": "adapter-output",
     "docker-n8n.fluentbit.json": "documented",
     "docker-sshd.fluentbit.json": "documented",
+    "docker-app.fluentbit-capture.json": "captured",
+    "docker-sshd.fluentbit-capture.json": "captured",
     "docker-n8n.vector.syslog.txt": "adapter-output",
     "dnsmasq.syslog.txt": "documented",
     "dnsmasq.fluentbit-wrapped.syslog.txt": "template-derived",
@@ -229,6 +233,15 @@ def check_parser_column(readme: str, want: dict[str, str]) -> list[str]:
             for n in sorted(got.keys() | want.keys()) if got.get(n) != want.get(n)]
 
 
+def check_adapter_table(page: str, want: dict[str, set[str]]) -> list[str]:
+    """Drift errors: docs/guides/input-adapters.md names, per shipper id, every parser that shipper's samples reach."""
+    table = next(t for t in md_tables.tables(page) if t.header[:1] == ["`shipper` id"])
+    cells = {r[0].strip("`"): set(re.findall(r"`(\w+)`", r[table.header.index("target parser")])) for r in table.rows}
+    errs = [] if set(cells) == set(ADAPTERS) else [f"input-adapters.md lists {sorted(cells)}, registered are {sorted(ADAPTERS)}"]
+    return errs + [f"input-adapters.md, {label}: samples reach {sorted(names - cells.get(label, set()))}, the cell does not say so"
+                   for label, names in want.items() if names - cells.get(label, set())]
+
+
 def _sections(text: str) -> list[tuple[str, str]]:
     """(header, body) of every [section] with comment lines dropped (Fluent Bit ini and Vector toml)."""
     out: list[tuple[str, list[str]]] = []
@@ -265,6 +278,11 @@ def check_config(name: str, text: str, doc_text: str, sample: str | None) -> lis
     WARNING must be a comment line in the first 5 lines.
     """
     errs: list[str] = []
+    if name.startswith("fluent-bit"):  # Fluent Bit refuses to start on a tail option in a [FILTER] (docker recipe, until 2026-12-25)
+        for section, body in _sections(text):
+            for opt in re.findall(r"(?mi)^\s*(DB|storage\.type)\s", body):
+                if section.upper() != "INPUT":
+                    errs.append(f"{name}: {opt} stands in [{section}], it is an [INPUT] option")
     out = output_construct(name, text)
     if not out:
         return [f"{name}: no output section/sink/action found"]
@@ -496,6 +514,30 @@ def main() -> int:
         if shipper_ == "winlogbeat":
             check("time_created" not in load("windows-4624.winlogbeat-capture.json")["winlog"],
                   "Winlogbeat capture: 8.19.3 printed no winlog.time_created")
+    # Docker lines read by a real Fluent Bit 5.1.5 with the committed config: the fields the adapter fixtures assert.
+    app_raw, ssh_raw = load("docker-app.fluentbit-capture.json"), load("docker-sshd.fluentbit-capture.json")
+    for name, rec_ in (("app", app_raw), ("sshd", ssh_raw)):
+        check(set(rec_) == {"log", "stream", "time", "path", "docker_id", "docker_name"}
+              and rec_["docker_name"] == rec_["docker_id"][:12], f"docker-{name} capture: keys {sorted(rec_)}")
+        line = adapt_record({"source_type": "generic_syslog", "raw": rec_,
+                             "meta": {"received_at": 1798180162, "shipper": "docker-json"}})
+        when = datetime.fromisoformat(rec_["time"][:19] + "+00:00")
+        pri, cid = {"stdout": 14, "stderr": 11}[rec_["stream"]], rec_["docker_id"][:12]
+        check(line["raw"] == f"<{pri}>{when:%b} {when.day:>2} {when:%H:%M:%S} {cid} {cid}: {rec_['log']}",
+              f"docker-{name} capture: syslog line {line['raw']!r}")
+    ssh_ev, _ = normalize_one(adapt_record({"source_type": "generic_syslog", "raw": ssh_raw,
+                                            "meta": {"received_at": 1798180162, "shipper": "docker-json"}}))
+    check(ssh_ev is not None and ssh_ev["status"] == "Failure" and ssh_ev["src_endpoint"]["ip"] == "198.51.100.23"
+          and ssh_ev["actor"]["user"]["name"] == "root", f"docker-sshd capture: field mapping wrong: {ssh_ev}")
+    # The adapter table names every parser a labelled sample reaches; a cell that forgets one is reported.
+    page, reached = (ROOT / "docs" / "guides" / "input-adapters.md").read_text(encoding="utf-8"), {}
+    for c in CASES:
+        if c[3] in ADAPTERS:
+            reached.setdefault(c[3], set()).add(c[4])
+    for e in check_adapter_table(page, reached):
+        check(False, e)
+    check(len(check_adapter_table(page.replace("or `active_directory` (4625, 4768, 4771)", ""), reached)) == 2,
+          "self-test: an adapter table without active_directory not detected")
     svc_ev, _ = normalize_one(adapt_record({"source_type": "windows_eventlog",
                                             "raw": load("windows-7045.fluentbit-capture.json"),
                                             "meta": {"received_at": 1673963483, "shipper": "fluentbit-winevtlog"}}))
@@ -575,7 +617,9 @@ def main() -> int:
                     ("WARNING only in a non-comment line", text.replace("# WARNING:", "WARNING:"))]
         if cfg.name == "fluent-bit-docker.conf":
             muts = [("Port moved, decoy in an [INPUT]-side comment", text.replace("Port             8554", "Port             9999").replace("[SERVICE]", "# Port 8554\n[SERVICE]", 1)),  # noqa: E501
-                    ("WARNING comment removed", "\n".join(ln for ln in text.splitlines() if "WARNING" not in ln) + "\n")]
+                    ("WARNING comment removed", "\n".join(ln for ln in text.splitlines() if "WARNING" not in ln) + "\n"),
+                    ("tail options in the Lua filter", re.sub(r"(?m)^ +(DB|storage\.type) .*\n", "", text).replace(
+                        "    call      add_ids\n", "    call      add_ids\n    DB  /x.db\n    storage.type  filesystem\n"))]
         if cfg.name == "rsyslog-forward.conf":
             muts = [("syslog port", text.replace("5515", "5514")),
                     ("port moved, decoy in a comment", text.replace('Port="5515"', 'Port="5514"') + '\n# omfwd Port="5515" Protocol="tcp"\n'),  # noqa: E501
