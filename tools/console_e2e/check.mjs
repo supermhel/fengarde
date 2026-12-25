@@ -227,7 +227,8 @@ for (const role of ["admin", "analyst", "readonly"]) {
   const sender = `198.51.100.${(stamp % 200) + 20}`;
   await page.locator("input.ctl.mono").last().fill(sender); await sleep(1500);
   const sock = dgram.createSocket("udp4");
-  const ts = new Date().toString().slice(4, 19);
+  const now = new Date().toString();  // "Sat Dec 05 2026 05:37:56 GMT..." -> "Dec  5 05:37:56" (RFC 3164: no year)
+  const ts = `${now.slice(4, 7)} ${now.slice(8, 10).replace(/^0/, " ")} ${now.slice(16, 24)}`;
   for (let i = 0; i < 3; i++) {
     sock.send(Buffer.from(`<38>${ts} web-e2e sshd[${3000 + i}]: Failed password for invalid user probe from ${sender} port 5${i}000 ssh2`), 5514, new URL(BASE).hostname);
     await sleep(150);
