@@ -8,6 +8,6 @@
   shows by how much. Send dates with a zone, or run the host's syslog daemon in UTC (`docs/guides/syslog-tcp.md`, "Which
   time an event gets").
 - WS-4 counts these events at their time of receipt, as before, so a sender's wrong or false clock moves none of them out
-  of a detection window. `FENGARDE_WINDOW_TIME_SOURCE=event` (replay) now uses the date of the line for them.
+  of a detection window, nor a night logon into office hours (`outside_hours`, the learned hours of an account). `FENGARDE_WINDOW_TIME_SOURCE=event` (replay) now uses the date of the line for them.
 - Proven by `services/ws2-normalization/test_date_in_the_line.py` (New Year, buffer, every form, a burst and a beacon with
   wrong clocks through WS-2 and WS-4) with synthetic lines. Not tried with a Siemens device or a CEF appliance.

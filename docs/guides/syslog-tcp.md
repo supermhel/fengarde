@@ -118,7 +118,7 @@ program's tag never does, because a client can choose it. The rules:
   can still get a wrong date, when its day falls into those 8 days.
 
 **A wrong or false clock moves no event out of a detection window.** The date is the sender's claim, so WS-4 counts
-these events at their time of receipt, as before. Only the date shown, the order in a timeline and the index follow the
+these events at their time of receipt, as before, in every window and for "outside office hours". Only the date shown, the order in a timeline and the index follow the
 line. A backlog is counted when it arrives; to replay old logs by their own dates, set
 `FENGARDE_WINDOW_TIME_SOURCE=event` on the WS-4 that handles them.
 

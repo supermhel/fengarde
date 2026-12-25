@@ -360,6 +360,18 @@ def test_bool_time_does_not_masquerade_as_epoch_ms():
           f"same as a missing one (got {hour_from_bool}, expected {hour_from_missing})")
 
 
+def test_a_line_date_does_not_pick_the_hour():
+    """An event dated by the text of its line counts at its receipt: a false clock cannot place a night logon in the
+    hours the baseline has learned."""
+    from behavioral_baseline import _hour_of
+    night = BASE + 12 * 3_600_000
+    event = {"time": BASE, "siem": {"time_from_line": True, "received_ms": night}}
+    check(_hour_of(event, BASE) == _hour_of({"time": night}, BASE) != _hour_of({"time": BASE}, BASE),
+          "a line-dated event's hour is that of its receipt")
+    del event["siem"]["time_from_line"]
+    check(_hour_of(event, BASE) == _hour_of({"time": BASE}, BASE), "any other event's hour is that of its time")
+
+
 def test_malformed_type_uid_and_ip_degrade_instead_of_crashing():
     """2026-09-02 regression: _type_uid_of/_src_ip_of/_dst_ip_of returned
     whatever raw JSON type an event carried with no hashability check;
@@ -391,6 +403,7 @@ def main():
     test_reuse_proof()
     test_feature_gating()
     test_bool_time_does_not_masquerade_as_epoch_ms()
+    test_a_line_date_does_not_pick_the_hour()
     test_malformed_type_uid_and_ip_degrade_instead_of_crashing()
     if FAILS:
         print(f"[FAIL] behavioral baselines: {len(FAILS)} problem(s)")
