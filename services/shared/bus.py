@@ -515,6 +515,10 @@ class _MemoryBus:
         """Nothing to tell here: the memory bus has no consumers that outlive a service."""
         return []
 
+    def memory_share(self) -> float:
+        """The memory bus has no limit."""
+        return 0.0
+
 
 class _RedisBus:
     _share = 0.0            # of maxmemory, when last asked
@@ -1264,6 +1268,9 @@ class _RedisSentinelBus:
 
     def trim_acked(self, topic, also_expected=()) -> int:
         return self._with_failover("trim_acked", topic, also_expected)
+
+    def memory_share(self) -> float:
+        return self._with_failover("memory_share")
 
 
 def Bus():

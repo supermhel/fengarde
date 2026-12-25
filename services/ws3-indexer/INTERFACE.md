@@ -452,7 +452,8 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   target of the admin add-device route (`inventory_write.py`).
 - Startup pre-creates today's `reports-*` index so the first report on a fresh
   stack does not pay OpenSearch's lazy index creation inside nginx's 5s timeout.
-- `STREAM_REAP_INTERVAL_S` — acked-stream reaper cadence.
+- `STREAM_REAP_INTERVAL_S` — acked-stream reaper cadence. While Redis is over 85 % of its `maxmemory`, the reaper also
+  runs every 5 s in between; `0` turns both off.
 - `BUS_GROUPS_OFF` — consumer groups this installation does not run on purpose
   (comma-separated). The reaper deletes nothing from a topic until every group that
   `contracts/bus-topics.md` expects there is registered, and warns while one is missing.

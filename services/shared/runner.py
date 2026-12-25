@@ -1248,8 +1248,7 @@ _PRESSURE_EVERY_S = 5.0
 def _reap_under_pressure(bus, topics: "list[str]", also: "dict[str, tuple[str, ...]]") -> int:
     """Delete what every group has finished with, if Redis is nearly full. The warnings
     about groups that are missing or idle stay with the regular pass."""
-    share = getattr(bus, "memory_share", None)
-    if share is None or share() < _PRESSURE_SHARE:
+    if bus.memory_share() < _PRESSURE_SHARE:
         return 0
     return sum(bus.trim_acked(topic, also.get(topic, ())) for topic in topics)
 

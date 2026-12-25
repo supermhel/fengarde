@@ -172,6 +172,13 @@ At-least-once. Consumers must be idempotent on `ingest_id` / `event_id` / `alert
 Consumer groups are per consuming role, not strictly one per workstream: `cg-normalize` (WS-2), `cg-detect` (WS-4), `cg-ai` (WS-5), `cg-inventory` (WS-6), `cg-index` (WS-3, also on `seal.checkpoints`/`seal.receipts` since ADR-013 WP-3) and `cg-webhook` (both WS-3, the second so a slow webhook receiver cannot delay indexing), `cg-correlate` (WS-8), `cg-entity` and `cg-entity-self` (WS-9), `cg-seal` (WS-10 on `seal.leaves`, ADR-013 WP-2b). Planned: `cg-seal`
 on `raw.events` (WS-10, ADR-013 WP-5).
 
+## A Redis that is nearly full
+
+With a `maxmemory`, a topic takes new messages only up to a share of it, higher the closer the topic is to the store
+(`FILL_UP_TO` in `services/shared/bus.py`: `raw.events` 92 %, `normalized.events` 94 %, `scored.events` and `alerts` 96 %,
+`seal.leaves` 98 %, every other topic 100 %). Above it `produce` raises the error Redis raises when it is full. So after a
+long outage each stage still has room to write what lets it release its input. Payloads, keys and order do not change.
+
 ## Consumer groups the clean-up waits for
 
 WS-3 regularly deletes what every reader of a topic has finished with (`start_stream_reaper`,

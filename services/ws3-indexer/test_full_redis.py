@@ -262,6 +262,9 @@ def test_the_clean_up_does_not_wait_for_its_turn():
             bus.produce("raw.events", key="k", payload={})
         for msg in list(bus.consume("raw.events", "cg-normalize", block_ms=0)):
             bus.ack(msg, "cg-normalize")
+    check(all(callable(getattr(b, "memory_share", None)) for b in
+              (bus_module._MemoryBus, bus_module._RedisBus, bus_module._RedisSentinelBus)),
+          "a bus that cannot say how full Redis is gets no early clean-up")
     with mock.patch.object(runner, "_PRESSURE_EVERY_S", 0.02):
         t = runner.start_stream_reaper(bus, Log(), stop, ["raw.events"], interval_s=300)
         try:
