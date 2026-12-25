@@ -23,7 +23,7 @@ from shared.sanitize import strip_ansi_and_control  # noqa: E402
 from shared.sender_auth import load_key as _sender_auth_key, verified_sender_auth  # noqa: E402
 from parsers import resolve, resolve_declined  # noqa: E402
 from adapters import adapt_record  # noqa: E402
-from parsers.timeutil import NO_TIME, receipt_ms, to_epoch_ms  # noqa: E402
+from parsers.timeutil import NO_TIME, receipt_ms  # noqa: E402
 from enrichment import enrich  # noqa: E402
 
 
@@ -232,10 +232,10 @@ def _stamp_clock_skew(event: dict, raw_payload: dict) -> None:
     Absent stamp == within tolerance or not measurable (no usable receipt time).
     Parsers that take ``time`` FROM received_at can never be stamped."""
     meta = raw_payload.get("meta") if isinstance(raw_payload, dict) else None
-    received = to_epoch_ms(meta.get("received_at")) if isinstance(meta, dict) else None
+    received = receipt_ms(meta)
     t = event.get("time")
     siem = event.get("siem")
-    if received is None or isinstance(t, bool) or not isinstance(t, int) or not isinstance(siem, dict):
+    if received == NO_TIME or isinstance(t, bool) or not isinstance(t, int) or not isinstance(siem, dict):
         return
     siem["received_ms"] = received  # Q12: trusted receipt clock for FENGARDE_WINDOW_TIME_SOURCE=ingest
     skew = t - received
