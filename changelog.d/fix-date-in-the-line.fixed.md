@@ -9,5 +9,8 @@
   time an event gets").
 - WS-4 counts these events at their time of receipt, as before, so a sender's wrong or false clock moves none of them out
   of a detection window, nor a night logon into office hours (`outside_hours`, the learned hours of an account). `FENGARDE_WINDOW_TIME_SOURCE=event` (replay) now uses the date of the line for them.
+- Evaluation: a time shift or mirror (`eval/adversarial/mutate_generic.py`) now also moves the date in a text line, and
+  the clock-forging probe forges it: a stretched sshd burst is still found by default and is lost only under
+  `FENGARDE_WINDOW_TIME_SOURCE=event`. Four cases of the frozen unseen triage set get a time 200 ms earlier.
 - Proven by `services/ws2-normalization/test_date_in_the_line.py` (New Year, buffer, every form, a burst and a beacon with
   wrong clocks through WS-2 and WS-4) with synthetic lines. Not tried with a Siemens device or a CEF appliance.

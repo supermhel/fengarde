@@ -30,7 +30,9 @@ for t in ALL:
 assert M.targets_for([P + "linux_ssh.py"]) == ["linux_ssh"]
 assert M.targets_for([P + "ruggedcom_ros.py", P + "cisco_asa.py"]) == ["cisco_asa", "ruggedcom_ros"]
 assert M.targets_for([P + "dns_query.py"]) == ["dns_query", "suricata_eve", "zeek_json"], "suricata/zeek import dns_query"
-assert M.targets_for([P + "generic_syslog.py"]) == ["cef", "generic_syslog"], "cef imports generic_syslog"
+assert M.targets_for([P + "generic_syslog.py"]) == [
+    "cef", "dns_query", "generic_syslog", "linux_ssh", "ruggedcom_ros", "siemens_netsyslog", "suricata_eve", "zeek_json"
+], "line_time imports generic_syslog's year rule, suricata/zeek import dns_query"
 assert M.targets_for(["tools/fuzz/fuzz_cef.py"]) == ["cef"], "a harness change fuzzes its own target"
 assert M.targets_for([P + "linux_ssh.py", P + "test_linux_ssh.py", "docs/guides/adding-a-parser.md"]) == ["linux_ssh"]
 assert M.targets_for([P.replace("/", "\\") + "sysmon.py"]) == ["sysmon"], "windows separators"

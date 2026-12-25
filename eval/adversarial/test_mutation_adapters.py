@@ -263,6 +263,24 @@ def _fires(probe, payloads, rule_title_part: str, step: str) -> bool:
     return any(rule_title_part in a["rule_title"] and a.get("step") == step for a in alerts)
 
 
+def test_time_moves_the_date_in_a_text_line(probe) -> None:
+    """set_time moves the date a text line carries, so a shifted incident is shifted for these sources too."""
+    head = f"{datetime.fromtimestamp(T0 / 1000.0, tz=timezone.utc):%b %d %H:%M:%S} h-1 "
+    ssh = "Failed password for root from 203.0.113.5 port 5 ssh2"
+    cef = "CEF:0|A|F|1|1|x|5|src=203.0.113.5 suser=a outcome=failure"
+    for st, raw in (("linux_ssh", f"<38>{head}sshd[1]: {ssh}"), ("linux_ssh", f"{head}sshd[1]: {ssh}"),
+                    ("dns_query", f"{head}dnsmasq[1]: query[A] a.example from 10.0.0.5"),
+                    ("siemens_netsyslog", f"<131>{head}WBM: User m failed to log in from 203.0.113.66."),
+                    ("ruggedcom_ros", f"<131>{head}Failed SSH user 'm' login attempt 203.0.113.66"),
+                    ("cef", f"<134>{head}{cef}"), ("cef", f"{cef} rt={T0}")):
+        p = {"source_type": st, "raw": raw, "meta": {"received_at": T0, "ingest_id": "i-1", "tenant_id": "acme"}}
+        times = []
+        for ts in (T0, T1):
+            mg.set_time(p, ts)
+            times.append(probe.normalized([(st, p["raw"], p["meta"])])[0]["time"])
+        _check(f"set_time moves the date in the line: {raw[:60]}", times[1] - times[0] == T1 - T0, str(times))
+
+
 def test_time_of_day_variants(probe) -> None:
     admin = [(_spec("admin"), {"source_type": "windows_eventlog",
                                "raw": {"EventID": 4672, "SubjectUserName": "adm", "Computer": "dc01",
@@ -367,6 +385,7 @@ def main() -> int:
     test_adapters_move_the_parsed_field()
     test_broken_adapter_is_caught()
     test_missing_adapters_are_na()
+    test_time_moves_the_date_in_a_text_line(probe)
     test_time_of_day_variants(probe)
     test_jitter_period(probe)
     test_hostname_rotate(probe)

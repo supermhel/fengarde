@@ -128,6 +128,28 @@ def _shift_json_text_times(p: dict, delta_ms: int) -> None:
     p["raw"] = json.dumps(rec, sort_keys=True)
 
 
+#: text sources whose parser dates the event by the date in the line (``siem.time_from_line``, 2026-12-25)
+_LINE_TIME_SOURCES = ("linux_ssh", "cef", "dns_query", "siemens_netsyslog", "ruggedcom_ros")
+_LINE_DATE = re.compile(r"^((?:<\d{1,3}>)?)((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ \d]\d \d\d:\d\d:\d\d)(?= )")
+_CEF_DATE = re.compile(r"(?<=\s)((?:end|rt|start)=)(\d{13})(?=\s|$)")
+
+
+def move_line_date(p: dict, to) -> bool:
+    """Rewrite the date IN a text line with ``to(epoch ms) -> epoch ms``: the RFC 3164 header's (whole seconds, no
+    year: that of receipt) and CEF's epoch-ms fields. False when the line has none or it stays the same."""
+    raw = p.get("raw")
+    if p.get("source_type") not in _LINE_TIME_SOURCES or not isinstance(raw, str):
+        return False
+    received = datetime.fromtimestamp((get_time(p) or 0) / 1000.0, tz=timezone.utc)
+
+    def header(m):
+        at = datetime.strptime(f"{received.year} {m.group(2)}", "%Y %b %d %H:%M:%S").replace(tzinfo=timezone.utc)
+        at = datetime.fromtimestamp(to(int(at.timestamp() * 1000)) / 1000.0, tz=timezone.utc)
+        return f"{m.group(1)}{at:%b} {at.day:2d} {at:%H:%M:%S}"
+    p["raw"] = _CEF_DATE.sub(lambda m: f"{m.group(1)}{to(int(m.group(2)))}", _LINE_DATE.sub(header, raw))
+    return p["raw"] != raw
+
+
 def set_time(p: dict, ts: int) -> bool:
     """Move an event to ``ts`` (epoch ms): the envelope clock AND the source's
     own timestamp field, so the parser cannot read the old time from either."""
@@ -135,6 +157,7 @@ def set_time(p: dict, ts: int) -> bool:
     if m.get("received_at") is None:
         return False
     delta = ts - m["received_at"]
+    move_line_date(p, lambda ms: ms + delta)
     m["received_at"] = ts
     raw = p.get("raw")
     if isinstance(raw, str) and p.get("source_type") in _JSON_TEXT_TIME_SOURCES:

@@ -111,6 +111,8 @@ program's tag never does, because a client can choose it. The rules:
   is therefore dated one or two hours ahead, and `siem.clock_skew_ms` shows it (it is set above 5 minutes). Before, its
   `linux_ssh` events had the time of receipt and were right to the second. Let such hosts send a date with a zone
   (rsyslog: `RSYSLOG_SyslogProtocol23Format`), or run their syslog daemon in UTC. FENGARDE has no zone setting per sender.
+- **Whole seconds.** The first form has no fractions, so such an event can stand up to a second before one that a source
+  with milliseconds logged earlier in the same second.
 - **A zone in letters** other than `UTC`, `GMT` or `Z` (`CEST`, `IST`) has no single meaning: time of receipt.
 - **No date, or one that does not exist** (30 February, hour 29): time of receipt.
 - **More than 7 days before or 1 day after receipt:** time of receipt, and the distance is in `siem.clock_skew_ms`. A

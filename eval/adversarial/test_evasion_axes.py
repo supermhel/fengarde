@@ -430,8 +430,8 @@ def test_clock() -> None:
     ssh = ax.clock_authority(_probe(), ax.reference_burst("common_bruteforce", SEED).payloads[0][1])
     _check("F1 windows_eventlog trusts the RECORD clock (receipt clock alone does not move event time)",
            win["authority"] == "record" and not win["receipt_clock_moves_event_time"], str(win))
-    _check("F1 linux_ssh trusts the RECEIPT clock (the record carries none)",
-           ssh["authority"] == "receipt" and ssh["receipt_clock_moves_event_time"], str(ssh))
+    _check("F1 linux_ssh trusts the date in the line (2026-12-25), and the receipt clock once that is 7 days off",
+           ssh["authority"] == "record" and ssh["receipt_clock_moves_event_time"], str(ssh))
     cf = ax.clock_forgeable(_lab("common_lateral_movement"))
     _check("F2 fixed (2026-10-22): the window-aware clamp makes the Windows record-clock forgery detected",
            not cf["clock_forgeable"], str(cf))
@@ -439,6 +439,7 @@ def test_clock() -> None:
     os.environ["FENGARDE_WINDOW_TIME_SOURCE"] = "event"      # the replay opt-out: the old trust model
     try:
         ce = ax.clock_forgeable(_lab("common_lateral_movement"))
+        ssh_event = ax.clock_forgeable(_lab("common_bruteforce"))
     finally:
         if old_src is None:
             os.environ.pop("FENGARDE_WINDOW_TIME_SOURCE", None)
@@ -447,7 +448,10 @@ def test_clock() -> None:
     _check("F2 positive (SEARCH CAN FAIL): with the clamp opted out the same forgery evades for free",
            ce["clock_forgeable"], str(ce))
     cn = ax.clock_forgeable(_lab("common_bruteforce"))
-    _check("F2 negative: the same forgery has no effect on a receipt-clock source", not cn["clock_forgeable"], str(cn))
+    _check("F2 a forged date in sshd lines does not stretch the burst out of the window: WS-4 counts them at receipt",
+           cn["authority"] == {"linux_ssh": "record"} and not cn["clock_forgeable"], str(cn))
+    _check("F2 positive (SEARCH CAN FAIL): with the receipt rule opted out the same forged dates evade",
+           ssh_event["clock_forgeable"], str(ssh_event))
 
 
 # ---------------------------------------------------------------------------

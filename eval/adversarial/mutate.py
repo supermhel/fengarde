@@ -68,6 +68,7 @@ TWIN = Path(__file__).resolve().parents[1] / "twin"
 if str(TWIN) not in sys.path:
     sys.path.insert(0, str(TWIN))
 
+import mutate_generic  # noqa: E402
 import degradation  # noqa: E402  (reused verbatim for the telemetry axis -- one implementation, two consumers)
 import scenario  # noqa: E402  (only for _BASE_MS -- imported instead of duplicating the literal)
 
@@ -468,6 +469,7 @@ def mutate_protocol(payloads: list, rng: Random, *, variant: str, **_kw) -> list
         for _s, _p in payloads:
             _m = _p.setdefault("meta", {})
             if isinstance(_m.get("received_at"), int):
+                mutate_generic.move_line_date(_p, lambda ms: ms + _shift)
                 _m["received_at"] += _shift
             _rw = _p.get("raw")
             if isinstance(_rw, dict):
