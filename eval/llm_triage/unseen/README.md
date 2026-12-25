@@ -86,6 +86,7 @@ people are invented. Products and a few public web sites are named as they are.
 | `ot_config_change`, `ot_write_outside_maintenance`, `common_dns_exfil`, `common_dns_tunnel_by_domain` | Tried and dropped: two such events differ only in one id (the OPC UA node, the name looked up); the distance check removes ids, so every case counts as a copy of an old one. |
 | `ot_modbus_unauthorized_write_ticketed` | Its score of 10 keeps it away from WS-5. |
 | `ot_opcua_write_unauthorized_node`, `ot_write_unlisted_source` | Off by default. |
+| `cloud_logging_turned_off`, `cloud_logging_turn_off_refused`, `cloud_key_turned_off`, `cloud_key_turn_off_refused` | Added after the set was frozen (2026-12-25). |
 
 ## If the product moves on
 

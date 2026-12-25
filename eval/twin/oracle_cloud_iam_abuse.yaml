@@ -11,8 +11,10 @@
 # inventory of cloud control-plane coverage debt, stated as such.
 #   AMENDED 2026-12-23: the failed-logon rules now read a CloudTrail console failure (activity 1,
 #   status Failure), so console_stuffing is a covered step, not the cross-source gap it was.
-#   incident_count: the two alert-raising steps share the account and carry two distinct tactics
-#   (TA0006, TA0001), so WS-8 promotes that actor track: 1.
+#   AMENDED 2026-12-25: cloud_logging_turned_off reads the deleted trail, so log_tampering is a covered
+#   step, not a gap: three steps can fire a shipped rule, four are gaps, one is benign context.
+#   incident_count: the three alert-raising steps share the account and carry three distinct tactics
+#   (TA0006, TA0001, TA0005), so WS-8 promotes that actor track: 1.
 # =============================================================================
 schema_version: 1
 oracle_id: "cloud-iam-abuse-v1"
@@ -28,6 +30,7 @@ provenance:
     common_password_spray: "d8881614437852f577db6edfd09059b2968b0611c841e21ac3249d10f51fb657"
     common_bruteforce_by_account: "b6490f0cad4505be402ac2ef0091b34715450f3b523e3198d883980bd7699955"
     cloud_root_console_login: "3bf3fe9bb9b8f44e872d210d8cbd627bae0d8d9b1dba51cbe4c072edd76baaec"
+    cloud_logging_turned_off: "ff7a1970d814f7a343cd5f9c238a112b0619f42ed80b7f25aae7ca424e7f875b"
     dc_mass_vm_delete: "38a2fca1e662c6e63775da687c95780852ce7f5d280a160009e166756ba0dd51"
 
 expected_sequence:
@@ -128,14 +131,12 @@ detection_points:
   log_tampering:
     step: log_tampering
     role: "DeleteTrail"
-    expected_event_source: "cloudtrail DeleteTrail (class 6003, activity 4)"
-    expected_rules: []
+    expected_event_source: "cloudtrail DeleteTrail (class 6003, activity 4, unmapped.cloud.turned_off logging)"
+    expected_rules:
+      - {rule_id: "3f1b9eb8-3aaf-4100-97d4-95393357af1f", title: "AWS logging or threat monitoring turned off or narrowed", level: high, role: defense-evasion detection (T1562.008)}
     must_not_fire:
       - "8c4e1f90-7a2b-4d33-9e55-6f1b2c3a4d03"            # scoped to vmware_vsphere deletes
-    gap:
-      no_rule_exists: true
-      attack_technique: "T1562.008"       # Impair Defenses: Disable or Modify Cloud Logs
-      reason: "No shipped rule reads audit-trail configuration changes."
+    gap: {no_rule_exists: false}
 
 step_dependencies:
   attacker_console_login: [victim_session]
@@ -155,12 +156,13 @@ evidence:
     log_tampering:          {fields: [actor.user.name, api.operation]}
 
 incident_membership:
-  incident_count: 1          # two alerts, two tactics on one account: WS-8 promotes the actor track
+  incident_count: 1          # three alerts, three tactics on one account: WS-8 promotes the actor track
   incident_key: "cloud-iam-abuse"
   include: [console_stuffing, victim_session, attacker_console_login, account_discovery, create_backdoor_user, attach_admin_policy, create_access_key, log_tampering]
   cross_step_rule_ids:
     - "4f8a2c61-9e3d-4b57-8a1c-6d2e5f7a8b90"
     - "7081a2b3-c405-4de3-be5f-6a7b8c9d0e12"
+    - "3f1b9eb8-3aaf-4100-97d4-95393357af1f"
 
 campaign_membership:
   campaign_count: 0

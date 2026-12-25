@@ -42,9 +42,9 @@
       "activities": {
         "1": {"fengarde": "Logon", "emitted_by": "active_directory, cef, cloudtrail, linux_ssh, m365_audit, n8n_audit, opcua_audit, windows_eventlog (4624 / 4648)"},
         "2": {"fengarde": "Logoff", "emitted_by": "active_directory, linux_ssh, n8n_audit, opcua_audit, windows_eventlog"},
-        "3": {"fengarde": "Authentication Ticket", "emitted_by": "active_directory 4768"},
-        "4": {"fengarde": "Failure", "emitted_by": "active_directory 4625 / 4771, cef, linux_ssh, m365_audit (upstream, a failed logon is activity 1 with status_id 2)"},
-        "99": {"fengarde": "Other", "emitted_by": "opcua_audit (a rejected certificate or a refused CreateSession); ruggedcom_ros and siemens_netsyslog lockout (activity_name Lockout); neither is a logon"}
+        "3": {"fengarde": "Authentication Ticket", "emitted_by": "active_directory 4768 (status Failure when refused for another reason than a guess)"},
+        "4": {"fengarde": "Failure", "emitted_by": "active_directory 4625, 4768 / 4771 with an unknown account or a wrong password, cef, linux_ssh, m365_audit (upstream, a failed logon is activity 1 with status_id 2)"},
+        "99": {"fengarde": "Other", "emitted_by": "opcua_audit (a rejected certificate or a refused CreateSession); ruggedcom_ros and siemens_netsyslog lockout (activity_name Lockout); neither is a logon; active_directory 4771 for another reason than a guess (activity_name Pre-authentication)"}
       }
     },
     "3003": {

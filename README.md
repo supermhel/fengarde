@@ -48,7 +48,7 @@ piece can be scaled or replaced without rewriting the others.
 
 Where it stands against a SIEM: it does the same job (collect, normalize, correlate, alert, index, show it in
 a console) and then carries on to the incident, its evidence and the notification draft. Throughput is
-measured at laptop scale, not yet on server hardware, and the detection content is the 60 rules this repo
+measured at laptop scale, not yet on server hardware, and the detection content is the 64 rules this repo
 ships, not a vendor library of hundreds. Next for throughput: a re-measure on an idle host with the current
 rules, then a run on server hardware (see the "Next" line under
 [Performance](docs/guides/sizing.md#performance-summary) and row `perf-live` in [CLAIMS.md](docs/CLAIMS.md)).
@@ -97,7 +97,7 @@ MITRE-tagged rule fires on its own sample (`eval/attack/fire_check.py`).
 | Way | Needs | What you get |
 |---|---|---|
 | **`pip install -e .` then `fengarde-demo`** (in a venv, see Quickstart) | Python 3.11+ and a clone; installs only PyYAML | One command, a few seconds: 32 raw log lines (**synthetic**, written by the script: a Cisco ASA port scan and an SSH brute force from one IP) become OCSF events, two alerts, one WS-8 incident (two MITRE tactics), a hash-chained evidence package that is built and then verified, and a German and an English NIS2 incident draft. AI triage is the offline **stub**; no model runs. No Docker, Redis or OpenSearch. A test fails if any stage is skipped ([`tools/fengarde_demo.py`](tools/fengarde_demo.py)). |
-| **[The project page](https://supermhel.github.io/fengarde/)** | A browser | The real console on a *recording* of a lab run with two replays (a recorded attack and a generated AI-to-OT chain), pages for technical evaluators, Mittelstand IT/OT and MSSPs, every claim with its register status, the architecture, the rule list generated from the rule files (all 60 rules the repo ships today) and four recorded walkthroughs. Static; writes stay in your browser ([`docs/guides/console-demo.md`](docs/guides/console-demo.md) says exactly what is real). |
+| **[The project page](https://supermhel.github.io/fengarde/)** | A browser | The real console on a *recording* of a lab run with two replays (a recorded attack and a generated AI-to-OT chain), pages for technical evaluators, Mittelstand IT/OT and MSSPs, every claim with its register status, the architecture, the rule list generated from the rule files (all 64 rules the repo ships today) and four recorded walkthroughs. Static; writes stay in your browser ([`docs/guides/console-demo.md`](docs/guides/console-demo.md) says exactly what is real). |
 | **`fengarde-verify FILE`** (installed with the line above) | Python 3.11+ and a clone | Checks an exported evidence package offline: every block hash, link and the chain head recompute, or it names the block that does not. **Internal consistency only, not proof the stored data is unchanged since ingest** (nothing is signed or anchored yet), and the top-level metadata (`tenant_id`, `built_at_ms`, `provenance`, ...) is not hashed at all. See [Checking an evidence package offline](docs/guides/reproduce.md#checking-an-evidence-package-offline). |
 | **`make e2e`** | Python 3 | SSH brute-force to a real alert, idempotent under replay. No Docker, Redis or OpenSearch. |
 | **`make demo`** | Docker | The full live stack; a real brute-force alert appears in the console within about a minute. |

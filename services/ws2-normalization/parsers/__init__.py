@@ -22,7 +22,7 @@ from .windows_eventlog import WindowsEventLogParser
 from .db_audit import DbAuditParser
 from .mcp_agent import McpAgentParser
 from .opcua_audit import OpcUaAuditParser
-from .n8n_audit import N8nAuditParser
+from .n8n_audit import STREAM_PREFIX, N8nAuditParser
 from .dns_query import DnsQueryParser
 from .k8s_audit import K8sAuditParser
 from .cef import CefParser
@@ -193,6 +193,9 @@ def _resolve_structured(rec: dict) -> Optional[Parser]:
     # AWS CloudTrail record: this exact field combo is CloudTrail-specific.
     if "eventName" in rec and "eventSource" in rec and "eventTime" in rec:
         return _REGISTRY["cloudtrail"]
+    # n8n log streaming: the event's name is under eventName ("n8n.audit.user.login.failed").
+    if str(rec.get("eventName") or "").startswith(STREAM_PREFIX):
+        return _REGISTRY["n8n_audit"]
     # Office 365 Management Activity API common schema: Operation + Workload +
     # CreationTime together are specific to it. (mail_gateway has no field set
     # unique across gateway vendors, so it is routed by source_type only.)

@@ -12,7 +12,14 @@ Mapping (Contract A / ocsf-classes.md):
     every other eventName        -> 6003 API Activity, activity_id from a
         verb-prefix heuristic on eventName (Create/Put/Run->1, Describe/Get/
         List->2, Update/Modify/Attach->3, Delete/Terminate/Remove->4,
-        default 2).
+        default 2). A call that turns off logging, threat monitoring or an
+        encryption key gets its activity from ``cloudtrail_controls`` instead,
+        plus ``api``, ``resources`` (what was turned off) and
+        ``unmapped.cloud.turned_off`` ("logging" or "key").
+
+``unmapped.cloud.principal`` is who may be excluded in a rule: the role behind
+an assumed-role session (the session name changes with every run), else the
+actor. ``unmapped.cloud.error_code`` is AWS's reason when the call failed.
 
 ``unmapped.cloud.identity_type``/``mfa_used`` carry userIdentity.type and
 additionalEventData.MFAUsed straight through -- consumed by
@@ -23,6 +30,7 @@ from __future__ import annotations
 from typing import Optional
 
 from .base import Parser, SEV_BY_CATEGORY, SEV_HIGH, SEV_INFO, status_from_outcome
+from .cloudtrail_controls import DELETE, control_change
 from .timeutil import receipt_ms, to_epoch_ms
 from shared.ocsf import valid_ip, safe_str
 
@@ -44,6 +52,10 @@ def _classify_api(event_name: str):
     return 2, SEV_BY_CATEGORY["read"]
 
 
+#: AWS answers these when a caller is too fast; the caller sends the same call again.
+_THROTTLED = ("Throttling", "ThrottlingException", "TooManyRequestsException", "RequestLimitExceeded")
+
+
 class CloudTrailParser(Parser):
     SOURCE_TYPE = "cloudtrail"
     SECTOR = "common"
@@ -62,6 +74,9 @@ class CloudTrailParser(Parser):
         _user_identity_raw = rec.get("userIdentity")
         user_identity: dict = _user_identity_raw if isinstance(_user_identity_raw, dict) else {}
 
+        change = None
+        error = safe_str(rec.get("errorCode")) or ""
+        message = f"CloudTrail {event_name} ({rec.get('eventSource', '?')})"
         if event_name == "ConsoleLogin":
             _response_raw = rec.get("responseElements")
             response: dict = _response_raw if isinstance(_response_raw, dict) else {}
@@ -70,11 +85,20 @@ class CloudTrailParser(Parser):
             severity_id = SEV_INFO if status == "Success" else SEV_HIGH
             class_uid = _CLASS_AUTH
         else:
-            activity_id, severity_id = _classify_api(event_name)
+            change = control_change(rec.get("eventSource"), event_name, rec.get("requestParameters"))
+            if change:
+                activity_id = change.activity_id
+                severity_id = (SEV_BY_CATEGORY["destroy"] if activity_id == DELETE
+                               else SEV_HIGH if change.turned_off else SEV_BY_CATEGORY["modify"])
+            else:
+                activity_id, severity_id = _classify_api(event_name)
             status = "Success"  # CloudTrail records the call was made; errorCode (if any) below
             if rec.get("errorCode"):
                 status = "Failure"
             class_uid = _CLASS_API
+            if change and change.turned_off:
+                what = f"{change.kind} {change.name or '(not named)'}" + (f": {change.detail}" if change.detail else "")
+                message += f" - {'refused by AWS (' + error + ')' if error else 'done'}: {what}"
 
         event = self.base_event(
             class_uid=class_uid,
@@ -83,7 +107,7 @@ class CloudTrailParser(Parser):
             time_ms=self._time_ms(rec, meta),
             ingest_id=meta.get("ingest_id") or rec.get("eventID"),
             status=status,
-            message=f"CloudTrail {event_name} ({rec.get('eventSource', '?')})",
+            message=message,
             meta=meta,
             sector=self.resolve_sector(meta),
         )
@@ -105,7 +129,26 @@ class CloudTrailParser(Parser):
                 "event_source": rec.get("eventSource"),
             }
         }
+        if change and change.turned_off:
+            event["api"] = {"operation": event_name, "service": {"name": str(rec.get("eventSource"))}}
+            event["resources"] = [{"type": change.kind, "name": change.name}]
+            cloud = event["unmapped"]["cloud"]
+            cloud["principal"] = self._principal(user_identity) or name or "unknown"
+            if error:
+                event["api"]["response"] = {"error": error}
+                cloud["error_code"] = error
+            if error not in _THROTTLED:
+                cloud["turned_off"] = change.turned_off
+            if change.detail:
+                cloud["change"] = change.detail
         return event
+
+    @staticmethod
+    def _principal(identity: dict) -> str:
+        """The role ARN behind an assumed-role session, else ''."""
+        context = identity.get("sessionContext")
+        issuer = context.get("sessionIssuer") if isinstance(context, dict) else None
+        return safe_str(issuer.get("arn") if isinstance(issuer, dict) else None) or ""
 
     @staticmethod
     def _actor_name(identity: dict) -> str:

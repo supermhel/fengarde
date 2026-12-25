@@ -1,0 +1,13 @@
+# Roles and users that turn AWS logging or keys off as part of their work (an infrastructure tool that takes down test
+# accounts, say). Read by the four rules cloud_logging_turned_off, cloud_logging_turn_off_refused, cloud_key_turned_off
+# and cloud_key_turn_off_refused.
+#
+# Matches by EXACT string on unmapped.cloud.principal: the ARN of the ROLE for an assumed role (not the session ARN,
+# which changes with every run), the user's ARN otherwise.
+#
+# Shipped EMPTY on purpose. An entry blinds these rules to that role, also when an intruder uses it, so list only
+# roles that people cannot assume themselves, and keep them few.
+#
+#   entries:
+#     - "arn:aws:iam::123456789012:role/infra-deploy"
+entries: []

@@ -163,6 +163,7 @@ function AlarmFaceplate({ a, statusLabel }: { a: Alert; statusLabel: (s: string)
         <dt>{t.time}</dt><dd>{fmtTime(a.time, lang)}</dd>
         <dt>{t.source}</dt><dd className="mono">{a.src_endpoint?.ip || "—"}{a.dst_endpoint?.ip ? ` → ${a.dst_endpoint.ip}` : ""}</dd>
         <dt>{t.actor}</dt><dd>{a.actor?.user?.name || "—"}</dd>
+        {a.message ? <><dt>{t.what}</dt><dd>{a.message}</dd></> : null}
         <dt>MITRE</dt><dd>{tags.tactics.map((x) => <span key={x} className="tag tac-t">{x}</span>)}{tags.techniques.map((x) => <span key={x} className="tag">{x}</span>)}{!tags.tactics.length && !tags.techniques.length && "—"}</dd>
         <dt>{t.sector}</dt><dd>{a.sector || "—"}{a.tenant_id ? ` · ${t.tenant} ${a.tenant_id}` : ""}</dd>
         <dt>{t.aiTriage}</dt>

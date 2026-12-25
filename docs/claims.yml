@@ -700,10 +700,10 @@ claims:
 
 - id: cap-rules
   area: detection
-  claim: "60 detection rules (53 stable, 7 experimental); 57 carry a MITRE tag."
+  claim: "64 detection rules (53 stable, 11 experimental); 61 carry a MITRE tag."
   source: docs/guides/capabilities.md
-  anchor: "Detection rules (60)"
-  quote: "| **Detection rules (60)** | ✅ Works (53 stable; 7 experimental"
+  anchor: "Detection rules (64)"
+  quote: "| **Detection rules (64)** | ✅ Works (53 stable; 11 experimental"
   status: PASS
   runs_in: gate
   evidence:
@@ -711,7 +711,7 @@ claims:
       cmd: python tools/validate_rules.py
     - path: tools/check_counts.py
       cmd: python tools/check_counts.py
-  note: "Counts are derived from contracts/rules/*.yml. Sysmon, Suricata/Zeek and the two Siemens network-device rules rest on authored fixtures, not a real sensor or device capture (the capability table says so). The two Siemens rules fire end to end from the ws1 syslog listener in test_siemens_syslog_e2e.py; the default-account rule means the default account logged in, not that the factory password works."
+  note: "Counts are derived from contracts/rules/*.yml. Sysmon, Suricata/Zeek, the two Siemens network-device rules and the four AWS rules of 2026-12-25 rest on authored fixtures, not a real sensor or device capture (the capability table says so). The two Siemens rules fire end to end from the ws1 syslog listener in test_siemens_syslog_e2e.py; the default-account rule means the default account logged in, not that the factory password works."
   exit: "A rule fails validation or a count drifts."
 
 - id: cap-rule-grammar

@@ -1,0 +1,31 @@
+title: AWS encryption key disabled or scheduled for deletion
+id: 8af0b030-8410-4ec5-907b-c6a945866680
+status: experimental
+description: >
+  AWS carried out DisableKey, ScheduleKeyDeletion or DeleteImportedKeyMaterial on a KMS key. Everything encrypted with
+  that key cannot be read from then on. A disabled key can be enabled again, and a scheduled deletion can be cancelled
+  for 7 to 30 days; the alert says which key and who. Key rotation uses other calls and does not raise this alert.
+  Medium, because infrastructure tools do this whenever they take down an environment: put their role into
+  contracts/allowlists/cloud_automation_principals.yml.
+level: medium
+logsource:
+  category: cloud_audit
+detection:
+  turned_off:
+    class_uid: 6003
+    siem.source_type: cloudtrail
+    unmapped.cloud.turned_off: key
+    status: Success
+    # Shipped empty: nothing is left out until you list your infrastructure tool's role there.
+    unmapped.cloud.principal: {not_in: cloud_automation_principals}
+  condition: turned_off
+fields:
+  - actor.user.name
+  - src_endpoint.ip
+  - resources
+siem:
+  sector: common
+  score_weight: 50
+mitre:
+  tactic: TA0040        # Impact
+  technique: T1485      # Data Destruction: data under a deleted key cannot be read again

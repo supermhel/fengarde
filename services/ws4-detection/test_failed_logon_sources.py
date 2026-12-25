@@ -79,7 +79,37 @@ def opcua(t, user, ip, failed):
             "serverId": "plc-1", "status": not failed, "time": int(t.timestamp() * 1000)}, {}
 
 
+def n8n_event(t, user, ip, failed):
+    """n8n's own login events: the result is in the name, no outcome field."""
+    return {"eventType": f"user.login.{'failed' if failed else 'success'}", "userEmail": user, "ts": t.isoformat(),
+            "ip": ip}, {}
+
+
+def n8n_stream(t, user, ip, failed):
+    """The shape of n8n's log streaming, built after its published event definitions; not a captured record."""
+    return {"__type": "$$EventMessageAudit", "id": f"m-{t.timestamp()}", "ts": t.isoformat(),
+            "eventName": f"n8n.audit.user.login.{'failed' if failed else 'success'}",
+            "message": "", "payload": {"userEmail": user, "ipAddress": ip, "rejectionReason": "wrong credentials"}}, {}
+
+
+def kerberos(event_id, code):
+    """A domain controller's record. Field names from Microsoft's event templates; the values are made up."""
+    def make(t, user, ip, failed):
+        rec = {"EventID": event_id, "TimeCreated": int(t.timestamp() * 1000), "Computer": "dc1.corp.example",
+               "TargetUserName": user, "TargetSid": "S-1-0-0", "ServiceName": "krbtgt/CORP", "IpAddress": f"::ffff:{ip}"}
+        rec["Status"] = code if failed else "0x0"
+        return rec, {}
+    return make
+
+
 SOURCES = {"cloudtrail": cloudtrail, "n8n_audit": n8n, "opcua_audit": opcua}
+#: More forms of the same: (parser, record)
+FORMS = {
+    "n8n login.failed": ("n8n_audit", n8n_event),
+    "n8n log streaming": ("n8n_audit", n8n_stream),
+    "4768 unknown account": ("active_directory", kerberos(4768, "0x6")),
+    "4768 wrong password": ("active_directory", kerberos(4768, "0x18")),
+}
 
 
 def event(source, make, i, user, ip, failed):
@@ -117,6 +147,46 @@ def test_bursts():
         check(not got & FAILED_LOGON_RULES, f"{source}: successful logons raised {got}")
         got = fired(burst(source, 9, users=9, failed=False))
         check(not got & FAILED_LOGON_RULES, f"{source}: 9 accounts logging on from one address raised {got}")
+
+
+def test_other_forms():
+    for label, (source, make) in FORMS.items():
+        def lines(n, users=1, failed=True):
+            return [event(source, make, i, f"user{i % users}@example.com", "203.0.113.7", failed) for i in range(n)]
+        check(BRUTE in fired(lines(10)), f"{label}: 10 failures from one address did not raise the brute-force rule")
+        check(SPRAY in fired(lines(8, users=8)), f"{label}: 8 accounts from one address did not raise the spray rule")
+        check(not fired(lines(9)), f"{label}: 9 failures are below every threshold")
+        check(not fired(lines(60, failed=False)) & FAILED_LOGON_RULES, f"{label}: successes were counted")
+    raw, _ = n8n_stream(T0, "bob@example.com", "203.0.113.7", True)
+    check(parsers.resolve({"raw": raw}).SOURCE_TYPE == "n8n_audit", "a streamed n8n record without a label is not recognised")
+    ev = event("n8n_audit", n8n_stream, 0, "bob@example.com", "203.0.113.7", True)
+    check((ev["actor"]["user"]["name"], ev["src_endpoint"]["ip"], ev["time"])
+          == ("bob@example.com", "203.0.113.7", int(T0.timestamp() * 1000)), f"streamed n8n fields: {ev}")
+
+
+def test_kerberos_codes():
+    """Only an unknown account or a wrong password is a guess. A clock that is off, an expired or locked account and
+    the like are failures that no brute-force rule counts, however often they repeat."""
+    def burst_of(event_id, code):
+        return [event("active_directory", kerberos(event_id, code), i, "svc-backup", "10.0.0.9", True) for i in range(60)]
+
+    for event_id in (4768, 4771):
+        for code in ("0x6", "0x18", "24", 24):
+            events = burst_of(event_id, code)
+            check({(e["activity_id"], e["status"]) for e in events} == {(4, "Failure")}, f"{event_id} {code}: not a failed logon")
+            check(BRUTE in fired(events), f"{event_id} {code}: 60 in a minute raised nothing")
+        for code in ("0x12", "0x17", "0x25", "0xC", "0xe", "0x10", "0x19", "0x3c"):
+            events = burst_of(event_id, code)
+            check({(e["activity_id"], e["status"]) for e in events} == {(3 if event_id == 4768 else 99, "Failure")},
+                  f"{event_id} {code}: {events[0]['activity_id']} {events[0]['status']}")
+            check(not fired(events), f"{event_id} {code}: no wrong password, yet raised {fired(events)}")
+    # no code or an unreadable one: as before
+    for code in (None, "", "-", "0x0", "%%2313", True, [6]):
+        got = {event_id: event("active_directory", kerberos(event_id, code), 0, "bob", "10.0.0.9", True) for event_id in (4768, 4771)}
+        check((got[4768]["activity_id"], got[4768]["status"]) == (3, "Success"), f"4768 {code!r}: {got[4768]['message']}")
+        check((got[4771]["activity_id"], got[4771]["status"]) == (4, "Failure"), f"4771 {code!r}: {got[4771]['message']}")
+    ev = event("active_directory", kerberos(4771, "0x25"), 0, "bob", "10.0.0.9", True)
+    check(ev["message"] == "Pre-authentication refused for user bob from 10.0.0.9 (clock difference too large)", ev["message"])
 
 
 def test_n8n_without_an_address():
@@ -255,7 +325,7 @@ def test_every_parser():
         source = inspect.getsource(sys.modules[type(parsers.get_parser(name)).__module__])
         check(not _WRITES_AUTH.search(source), f"{name} writes Authentication events: give it a sample")
     for name, raw in FAILED_SAMPLES.items():
-        ev, errors = ws2.normalize_one({"source_type": name, "raw": raw, "meta": {}})
+        ev, errors = ws2.normalize_one({"source_type": name, "raw": raw, "meta": {"received_at": int(T0.timestamp())}})
         if ev is None:
             check(False, f"{name}: sample did not parse: {errors}")
             continue
@@ -270,6 +340,8 @@ def test_every_parser():
 
 if __name__ == "__main__":
     test_bursts()
+    test_other_forms()
+    test_kerberos_codes()
     test_n8n_without_an_address()
     test_cloudtrail_names()
     test_opcua_certificate_errors()

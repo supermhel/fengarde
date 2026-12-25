@@ -30,6 +30,11 @@ Ingest path: `POST http://<ws1>:8554/v1/ingest?source_type=<type>&format=ndjson`
 Send `source_type=windows_eventlog` for both channels: the adapter only rewrites records whose declared type is in the
 windows family (`windows_eventlog`/`sysmon`) and moves Sysmon records to `sysmon` itself. See [../input-adapters.md](../input-adapters.md).
 
+**Kerberos failures (4768, 4771).** The failure code decides. An unknown account (`0x6`) or a wrong password (`0x18`) is a failed
+logon and counts in the brute-force rules. Any other code (clock difference `0x25`, account disabled, expired or locked `0x12`,
+password expired `0x17`, ...) is stored as a failure with its reason and counts in none of them, because such a client retries for
+days without guessing. A 4768 without a code stays a success, a 4771 without one a failed logon. Tested with synthetic records.
+
 **Security 4625 and the `active_directory` re-route (found 2026-11-13).** The real 4625 arrived as `source_type=windows_eventlog` and dead-lettered (`parser returned None`): `windows_eventlog` does not map it; the `active_directory` parser does, but reads flat `TargetUserName`/`IpAddress`/`WorkstationName`, which only exist after the adapter flattens `EventData`. Both adapters (`fluentbit_winevtlog`, `winlogbeat`) now flatten first, then send EventIDs mapped by `active_directory` and not by `windows_eventlog` (**4625, 4768, 4771**) to `active_directory` (provider `Microsoft-Windows-Security-Auditing` or unnamed). 4624/4634/4647 stay on `windows_eventlog` (both parsers map them). A 4625 is then class 3002 / type 300204, status Failure, with the target user, source IP and workstation, and the common brute-force rules see it. **Security 4798** (user's local group membership enumerated) is the volume source: about 3,100 records in the first read of one lab host, all dead-lettered as unmapped; filter it in the recipe (for example `Event_Query` excluding EventID 4798) rather than shipping noise, unless you add a mapping. The recipe's Lua filter does that; it dropped them on the runner on 2026-12-25.
 
 ## Fluent Bit (winevtlog)

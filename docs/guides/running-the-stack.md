@@ -209,6 +209,30 @@ docker compose -f infra/docker-compose.yml cp contracts/tenants/default.yml ws3-
 
 With `common_bruteforce` off, the per-account rule is off too.
 
+## AWS logging or a key turned off
+
+Four rules read CloudTrail for calls that turn something off. Each call raises one alert. It names who called, which
+trail, detector, recorder or key it was, and whether AWS carried it out or refused (`refused by AWS (AccessDenied)`).
+
+- `cloud_logging_turned_off` (high): CloudTrail stopped, deleted or set to record less, GuardDuty deleted, suspended or
+  no longer watching member accounts, Config recorder or delivery channel stopped or deleted.
+- `cloud_logging_turn_off_refused` (medium): the same calls, refused.
+- `cloud_key_turned_off` (medium): a KMS key disabled, scheduled for deletion, or its imported key material deleted.
+- `cloud_key_turn_off_refused` (low): the same calls, refused.
+
+Key rotation, starting a trail, a new log bucket and other everyday calls raise nothing: 0 alerts for the 22 such calls in
+`services/ws4-detection/test_cloud_controls_turned_off.py`. An infrastructure tool that takes down one test account
+(trail stopped and deleted, recorder stopped, one key scheduled for deletion) raises 4 alerts.
+
+CloudTrail records the new setting, not the old one. So an `UpdateTrail` that repeats "not multi-Region" for a trail that
+never was raises the alert each time, and so does a second trail that you set up for data events only.
+
+To leave out your infrastructure tool, put the ARN of its **role** (not of the session, which changes with every run) into
+`contracts/allowlists/cloud_automation_principals.yml`, then rebuild `ws4-detection` as above. All four rules are then blind to that
+role, also when an intruder uses it. List only roles that people cannot assume.
+
+FENGARDE only sees what still arrives. A stopped trail delivers nothing after the call itself.
+
 ## The console
 
 After `make up` the console is at `http://localhost:8080` (React 18 and Vite; the previous

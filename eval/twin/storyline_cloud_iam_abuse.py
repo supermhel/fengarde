@@ -8,8 +8,9 @@ Registered by ``scenario_registry._discover`` (module name ``storyline_*``, expo
 
 WHAT IT CAN SHOW THAT THE OTHER STORYLINES CANNOT
     * the cloud CONTROL PLANE as an inventory of coverage debt: eight steps on real CloudTrail
-      records and two shipped rules that can fire (``common_password_spray`` on the failed console
-      logins, ``common_impossible_travel`` on the foreign console login). Every other step is an
+      records and three shipped rules that can fire (``common_credential_stuffing_sustained`` on the failed
+      console logins, ``common_impossible_travel`` on the foreign console login,
+      ``cloud_logging_turned_off`` on the deleted trail). Every other step is an
       honest gap with its ATT&CK technique;
     * a CROSS-SOURCE shape: ``cloudtrail.py`` writes a failed ConsoleLogin as activity 1 with
       ``status: Failure``, which the failed-logon rules select beside activity 4. The failed

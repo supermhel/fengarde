@@ -75,6 +75,10 @@ _FREE_TEXT_PATHS = (
     # unmapped field it shares with api.request.data, so it needs an explicit
     # path of its own (WP-2-G: was reaching downstream unsanitized).
     ("api", "operation"),
+    ("api", "response"),
+    ("api", "service"),
+    # resources (cloudtrail): names a caller chose
+    ("resources",),
     # email.{from,to,subject} (mail_gateway, 2026-10-14) are sender-chosen bytes
     ("email", "*"),
 )

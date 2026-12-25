@@ -799,6 +799,8 @@ LEFT_OUT = {
     "common_bruteforce_by_account": "no case written: it is dropped when the per-source rule fires on the same event, so it "
                                     "needs a burst split over several addresses, of which the request shows one",
     "common_priv_grant": _WHO_ONLY, "common_after_hours_admin": _WHO_ONLY, "cloud_root_console_login": _WHO_ONLY,
+    **dict.fromkeys(("cloud_logging_turned_off", "cloud_logging_turn_off_refused", "cloud_key_turned_off",
+                     "cloud_key_turn_off_refused"), "added after the set was frozen (2026-12-25)"),
     "n8n_workflow_modified_after_hours": _WHO_ONLY,
     "dc_privileged_container": "the event names user, namespace and pod but not what the pod may do",
     "ot_modbus_unauthorized_write": "the request holds function, unit and register numbers without their meaning",

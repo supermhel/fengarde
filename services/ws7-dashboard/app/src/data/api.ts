@@ -21,6 +21,8 @@ export interface Alert {
   alert_id: string;
   rule_id?: string;
   rule_title: string;
+  /** What was changed and whether it was refused; only on alerts whose event names a resource. */
+  message?: string;
   level: Level;
   score?: number;
   time: number;

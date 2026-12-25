@@ -14,11 +14,15 @@ Ingest path: `POST http://<ws1>:8554/v1/ingest?source_type=<type>&format=ndjson`
 `X-Fengarde-Source` (device name). See [../ingest-http.md](../ingest-http.md). This port has no TLS; put it behind the proxy in
 [../deployment.md](../deployment.md) before leaving a loopback/LAN segment.
 
-**The shape gap (read this).** `n8n_audit` expects JSON with `eventType` (or `event_type`/`type`), optional `user`/`userEmail`,
+**The two shapes (read this).** `n8n_audit` reads JSON with `eventType` (or `event_type`/`type`), optional `user`/`userEmail`,
 `ip`, `workflowId`, `path`, `ts`. That is the parser's own documented convention. This recipe tails a JSON-lines file that
-already holds records in that shape and forwards it. **n8n's native event-log / log-streaming payload has not been compared
-against this parser**, so no config here turns n8n's native output into that shape, and none is claimed to. Producing the file
-(for example with a small n8n workflow or a transform step) is on you.
+already holds records in that shape and forwards it. Producing the file (for example with a small n8n workflow or a
+transform step) is on you.
+
+Since 2026-12-25 the parser also reads the audit events of n8n's log streaming: the name under `eventName`
+(`n8n.audit.user.login.failed`), the fields under `payload`. This was written after n8n's published event definitions and
+**not tested with a captured record**; n8n's other events (`n8n.workflow.*`, `n8n.node.*`) are not read. In both shapes a
+failed login (`user.login.failed`, or `user.login` with a failed `status`) counts in the brute-force rules.
 
 ```toml vector-n8n.toml
 # Vector: JSON-lines file of n8n audit events -> FENGARDE HTTP ingest. Linted and run live on Linux containers 2026-11-05 (README Verification log).

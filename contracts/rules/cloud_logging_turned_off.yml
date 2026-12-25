@@ -1,0 +1,36 @@
+title: AWS logging or threat monitoring turned off or narrowed
+id: 3f1b9eb8-3aaf-4100-97d4-95393357af1f
+status: experimental
+description: >
+  AWS carried out a call that stops, deletes or narrows a record of what happens in the account: CloudTrail
+  (StopLogging, DeleteTrail, UpdateTrail or PutEventSelectors that records less, an event data store stopped or
+  deleted), GuardDuty (detector deleted or suspended, member accounts no longer watched) or Config (recorder or
+  delivery channel stopped or deleted). The alert says who, which one and what changed. One call is enough: an
+  intruder does this once, before the rest.
+  False alarms: a trail or a test account taken down on purpose, a second trail set up for data events only, a trail
+  that leaves out KMS events to save money, and an UpdateTrail that repeats a setting that was already off (the record
+  does not hold the old value). Leave out the role of your infrastructure tool in
+  contracts/allowlists/cloud_automation_principals.yml; this rule then no longer sees that role, an intruder who
+  uses it included. GuardDuty is closer to T1562.001; a rule carries one technique.
+level: high
+logsource:
+  category: cloud_audit
+detection:
+  turned_off:
+    class_uid: 6003
+    siem.source_type: cloudtrail
+    unmapped.cloud.turned_off: logging
+    status: Success
+    # Shipped empty: nothing is left out until you list your infrastructure tool's role there.
+    unmapped.cloud.principal: {not_in: cloud_automation_principals}
+  condition: turned_off
+fields:
+  - actor.user.name
+  - src_endpoint.ip
+  - resources
+siem:
+  sector: common
+  score_weight: 75
+mitre:
+  tactic: TA0005        # Defense Evasion
+  technique: T1562.008  # Disable or Modify Cloud Logs (ATT&CK 14, as in the coverage layer; T1685.002 since ATT&CK 19)

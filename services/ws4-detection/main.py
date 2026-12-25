@@ -767,6 +767,10 @@ def make_alert(event, rule, score, lineage=None):
         # analyst's saved triage on a pre-existing alert is never reset.
         "triage": event.get("triage") or {"status": "new"},
     }
+    # What the call was aimed at and whether it was refused (`message`, `api.response.error`), for an event that names it
+    # (OCSF `resources`; today only CloudTrail's turned-off logging and keys). Every other alert stays as it was.
+    if event.get("resources"):
+        alert.update({k: event[k] for k in ("message", "api", "resources") if event.get(k)})
     # ADR-012 WP 5: hashed causal evidence keys of the TRIGGER event only (<= 6).
     # Omitted when the event has none, so a keyless alert is byte-identical to
     # before; alert_id is derived elsewhere and never sees this field.

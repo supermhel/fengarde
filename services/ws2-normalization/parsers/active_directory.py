@@ -6,6 +6,8 @@ Maps Windows Security event IDs to Authentication activity_ids
     4624 successful logon  -> activity_id 1 (Logon),   status Success
     4634 logoff            -> activity_id 2 (Logoff),  status Success
     4625 failed logon      -> activity_id 4 (Failure), status Failure
+    4768 Kerberos ticket, 4771 Kerberos pre-authentication failed -> by the
+        event's failure code, see ``_kerberos``
 
 Raw bus payload ``raw`` is the parsed winevent record as a dict, e.g.::
 
@@ -31,9 +33,33 @@ _EVENT_MAP = {
     4634: (2, "Success", SEV_INFO),   # Logoff
     4647: (2, "Success", SEV_INFO),   # User-initiated logoff
     4625: (4, "Failure", SEV_HIGH),   # Failed logon
-    4768: (3, "Success", SEV_INFO),   # Kerberos TGT requested (Auth Ticket)
-    4771: (4, "Failure", SEV_HIGH),   # Kerberos pre-auth failed
+    4768: (3, "Success", SEV_INFO),   # Kerberos TGT requested (Auth Ticket); a failure code changes it (_kerberos)
+    4771: (4, "Failure", SEV_HIGH),   # Kerberos pre-auth failed; the code may change it (_kerberos)
 }
+
+#: Kerberos failure codes that mean a guessed name or password: unknown account, wrong password.
+_GUESS_CODES = {0x6: "unknown account", 0x18: "wrong password"}
+#: The usual other reasons, for the message. The account or the client is at fault, not a guess.
+_OTHER_CODES = {0xC: "logon not allowed here or now", 0xE: "encryption type not supported",
+                0x10: "smart card logon not possible", 0x12: "account disabled, expired or locked",
+                0x17: "password expired", 0x19: "pre-authentication required", 0x25: "clock difference too large"}
+
+
+def _kerberos(event_id: int, value) -> Optional[tuple]:
+    """(activity, status, severity, reason) for the ``Status`` of a 4768 or 4771, or None to keep ``_EVENT_MAP``
+    (no code, an unreadable one, or 0 = the ticket was issued).
+
+    A guess is a failed logon (activity 4), which the brute-force rules count. Any other code is a failure that they
+    do not count: a client with a wrong clock or a service with an expired account retries for days."""
+    try:
+        code = int(str(value).strip(), 0)
+    except ValueError:
+        return None
+    if code <= 0:
+        return None
+    if code in _GUESS_CODES:
+        return 4, "Failure", SEV_HIGH, _GUESS_CODES[code]
+    return (3 if event_id == 4768 else 99), "Failure", SEV_INFO, _OTHER_CODES.get(code, f"Kerberos code {code:#x}")
 
 
 def _hostname(value) -> Optional[str]:
@@ -126,6 +152,9 @@ class ActiveDirectoryParser(Parser):
             if rec is None:
                 return None
         activity_id, status, severity_id = _EVENT_MAP[event_id]
+        kerberos = _kerberos(event_id, rec.get("Status")) if event_id in (4768, 4771) else None
+        if kerberos:
+            activity_id, status, severity_id, reason = kerberos
 
         time_ms = self._time_ms(rec, meta)
         # Structured-record parser: rec is attacker-controllable JSON, so any
@@ -144,7 +173,7 @@ class ActiveDirectoryParser(Parser):
         # not the account that failed, so the failure was misattributed.
         # Name, domain and SID come from the same side, as in windows_eventlog.py.
         side = "Target"
-        if _hostname(rec.get("TargetUserName")) is None and activity_id != 4:
+        if _hostname(rec.get("TargetUserName")) is None and status != "Failure":
             side = "Subject"
         user = _hostname(rec.get(f"{side}UserName"))
         domain = _hostname(rec.get(f"{side}DomainName"))
@@ -152,10 +181,14 @@ class ActiveDirectoryParser(Parser):
         host = _hostname(rec.get("WorkstationName")) or _hostname(rec.get("Computer"))
         mac = valid_mac(rec.get("MacAddress"))
 
-        verb = {1: "Logon", 2: "Logoff", 3: "Auth ticket", 4: "Failed logon"}[activity_id]
+        verb = {1: "Logon", 2: "Logoff", 3: "Auth ticket", 4: "Failed logon", 99: "Pre-authentication"}[activity_id]
+        if kerberos and activity_id != 4:
+            verb += " refused"
         message = f"{verb} for user {user or '?'}"
         if ip:
             message += f" from {ip}"
+        if kerberos:
+            message += f" ({reason})"
 
         event = self.base_event(
             class_uid=_CLASS,
@@ -220,6 +253,8 @@ class ActiveDirectoryParser(Parser):
                   ("failure_reason", "FailureReason")) if safe_str(rec.get(src))}
         if codes:
             event["unmapped"] = {"logon_status": codes}
+        if activity_id == 99:
+            event["activity_name"] = "Pre-authentication"
 
         return event
 

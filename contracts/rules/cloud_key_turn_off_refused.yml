@@ -1,0 +1,28 @@
+title: AWS refused an attempt to disable or delete an encryption key
+id: 6af0d648-cb75-4583-ba32-330617710e46
+status: experimental
+description: >
+  The same calls as cloud_key_turned_off, but AWS answered with an error, so the key still works. The alert names AWS's
+  reason. Calls that AWS only slowed down (throttling) do not count.
+level: low
+logsource:
+  category: cloud_audit
+detection:
+  turned_off:
+    class_uid: 6003
+    siem.source_type: cloudtrail
+    unmapped.cloud.turned_off: key
+    status: Failure
+    # Shipped empty: nothing is left out until you list your infrastructure tool's role there.
+    unmapped.cloud.principal: {not_in: cloud_automation_principals}
+  condition: turned_off
+fields:
+  - actor.user.name
+  - src_endpoint.ip
+  - resources
+siem:
+  sector: common
+  score_weight: 25
+mitre:
+  tactic: TA0040        # Impact
+  technique: T1485      # Data Destruction: data under a deleted key cannot be read again

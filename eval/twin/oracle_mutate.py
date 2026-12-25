@@ -560,6 +560,7 @@ _INERT_KEYS: dict = {
     "provenance.rules_read.bank_db_priv_esc": _PROV_PIN,
     "provenance.rules_read.bank_mass_card_read": _PROV_PIN,
     "provenance.rules_read.cloud_root_console_login": _PROV_PIN,
+    "provenance.rules_read.cloud_logging_turned_off": _PROV_PIN,
     "provenance.rules_read.common_after_hours_admin": _PROV_PIN,
     "provenance.rules_read.common_bruteforce_sourceless": _PROV_PIN,
     "provenance.rules_read.common_lateral_movement": _PROV_PIN,

@@ -1,0 +1,29 @@
+title: AWS refused an attempt to turn off logging or threat monitoring
+id: a7e5dce8-2c89-4876-bf39-53b57ce37767
+status: experimental
+description: >
+  The same calls as cloud_logging_turned_off, but AWS answered with an error, so nothing was turned off. The alert
+  names AWS's reason: AccessDenied means that the caller lacks the right, which is worth a look at how that account
+  is used; other errors are often a wrong name or Region. Calls that AWS only slowed down (throttling) do not count.
+level: medium
+logsource:
+  category: cloud_audit
+detection:
+  turned_off:
+    class_uid: 6003
+    siem.source_type: cloudtrail
+    unmapped.cloud.turned_off: logging
+    status: Failure
+    # Shipped empty: nothing is left out until you list your infrastructure tool's role there.
+    unmapped.cloud.principal: {not_in: cloud_automation_principals}
+  condition: turned_off
+fields:
+  - actor.user.name
+  - src_endpoint.ip
+  - resources
+siem:
+  sector: common
+  score_weight: 45
+mitre:
+  tactic: TA0005        # Defense Evasion
+  technique: T1562.008  # Disable or Modify Cloud Logs (ATT&CK 14, as in the coverage layer; T1685.002 since ATT&CK 19)
