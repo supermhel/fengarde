@@ -404,6 +404,22 @@ class TestMcpAgentParser(unittest.TestCase):
         self.assertTrue(self._flag("destructive_command_indicator", {"query": "TRUNCATE users"}, "call", server="postgres"))
         self.assertTrue(self._flag("destructive_command_indicator", "TRUNCATE users", "execute_sql"))
 
+    def test_a_database_tool_is_read_in_every_argument(self):
+        """2026-12-25: `DELETE FROM users` without ";" in q, input, text or code of a database tool was missed for a day."""
+        for tool in ("postgres", "execute_sql", "run_query", "db.call", "mysql_exec"):
+            for key in ("q", "input", "text", "code", "inputText", "body", "payload", "data"):
+                for v in ("DELETE FROM users", "delete from public.users;", "WITH a AS (SELECT 1) DELETE FROM users"):
+                    self.assertTrue(self._flag("destructive_command_indicator", {key: v, "timeout": "5"}, tool), (tool, key, v))
+                for v in ("DELETE FROM users WHERE id = 7", "SELECT 1", "please delete from the old list what is done"):
+                    self.assertFalse(self._flag("destructive_command_indicator", {key: v}, tool), (tool, key, v))
+            for key in ("q", "input", "text", "code"):
+                self.assertTrue(self._flag("destructive_command_indicator", {key: "TRUNCATE users"}, tool), (tool, key))
+            self.assertFalse(self._flag("destructive_command_indicator", {"note": "truncate logs"}, tool), tool)
+        self.assertTrue(self._flag("destructive_command_indicator", {"q": "DELETE FROM users"}, "call", server="postgres"))
+        for tool in ("notes", "create_issue", "search_db", "query_logs"):   # no database tool, or one that searches
+            for key in ("q", "text", "body"):
+                self.assertFalse(self._flag("destructive_command_indicator", {key: "delete from list"}, tool), (tool, key))
+
     def test_ordinary_text_near_those_patterns_is_not_flagged(self):
         """The false alerts of the 2026-12-24 review, and their neighbours."""
         for flag, values in {

@@ -157,8 +157,8 @@ _DESTRUCTIVE_COMMAND_PATTERNS = re.compile(
 )
 
 # A bare "DELETE FROM users" or "TRUNCATE users" is catastrophic as SQL and harmless as text ("delete from list",
-# className="truncate block"), so it counts only where SQL is: an argument named like SQL or a command (query only for
-# a database tool), text handed to a SQL client or an execute() call, or a value that is nothing but statements closed
+# className="truncate block"), so it counts only where SQL is: an argument named like SQL or a command (for a database
+# tool also query, q, input, text or code, and a DELETE in any argument), text handed to a SQL client or an execute() call, or a value that is nothing but statements closed
 # with ";". There the statement is read with its comments, string literals and quoted names, so a WHERE counts wherever
 # it stands. `.key` is a property name as often as a file, so it counts only as a path. All of it looks at the argument
 # values, never at their JSON encoding, where a tab before "item.key" reads as "\titem.key".
@@ -188,6 +188,7 @@ _WORD_RE = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
 _SQL_KEYS = {"sql", "statement", "statements", "stmt"}
 _COMMAND_KEYS = {"cmd", "command", "commands", "script", "shell", "bash", "argv"}
 _QUERY_KEYS = {"query", "queries"}
+_TEXT_KEYS = {"q", "input", "text", "code"}  # what a database tool may call its SQL as well
 _REST_KEYS = {"args", "arguments", "params"}
 _FILE_KEYS = {"path", "paths", "file", "files", "filename", "filepath"}
 _QUERY_VERBS = {"run", "execute", "exec", "do", "make", "send", "submit", "raw", "read", "write", "query", "tool", "call"}
@@ -275,9 +276,12 @@ def _destroys(text: str, words: set, sql_tool: bool, query_tool: bool, sql_args:
     if not _HAS_SQL.search(text):
         return False
     command = bool(words & _COMMAND_KEYS)
-    if words & _SQL_KEYS or command or (sql_tool and (not words or words & _QUERY_KEYS)) or (sql_args and words & _REST_KEYS):
+    if words & _SQL_KEYS or command or (sql_tool and (not words or words & (_QUERY_KEYS | _TEXT_KEYS))) or (
+            sql_args and words & _REST_KEYS):
         if _wipes(text, cut):
             return True
+    if sql_tool and _wipes(text, cut, truncate=False):  # any argument: a database tool gets no DELETE FROM as ordinary text
+        return True
     if query_tool and (not words or words & _QUERY_KEYS) and _wipes(text, cut, truncate=False):
         return True
     client = command and bool(_SQL_CLIENT_RE.search(text))
