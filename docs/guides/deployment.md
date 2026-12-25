@@ -117,7 +117,10 @@ that stays true on GitHub Pages. If you serve your own copy of the page and
 want to know how many people visit it, the stack ships an optional,
 cookie-free, EU-DSGVO-friendly counter (GoatCounter) in the `observability`
 compose profile — loopback-bound like every other opt-in service, and
-nothing about it leaves your network.
+nothing about it leaves your network. Cookie-free means the visitors of your
+page: the counter's own dashboard sets a cookie when you sign in. Both were
+recorded with the pinned image and these settings on 2026-12-25
+([report](../reports/live-claims-2026-12-25-cloud.md), section 2).
 
 ```sh
 docker compose -f infra/docker-compose.yml --profile observability up -d goatcounter
