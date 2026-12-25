@@ -392,6 +392,64 @@ def test_groups_match_the_contract() -> None:
               f"{topic}: bus_groups.py expects {sorted(groups)}, the rights table has {sorted(table.get(topic, set()))}")
 
 
+# What opens keys that are not streams: the call -> the file it leads to and the constant with the key prefix there.
+# RedisWindowCounter takes its prefix as an argument (default "ws4:win").
+KEY_STORES = {
+    "make_session_store": ("services/shared/sessions.py", "_REDIS_KEY_PREFIX"),
+    "RedisSessionStore": ("services/shared/sessions.py", "_REDIS_KEY_PREFIX"),
+    "RedisWindowCounter": ("services/shared/window.py", "namespace"),
+    "RedisTrackState": ("services/ws8-correlation/track_state.py", "NAMESPACE"),
+}
+
+
+def key_stores(paths: list[Path], shared: Path) -> set[tuple[str, str]]:
+    """(file, key prefix) of every key store that code opens, itself or through a module of services/shared/ it
+    imports. A name handed on without a call (``store = make_session_store``) counts too."""
+    out: set[tuple[str, str]] = set()
+    todo, seen = list(paths), set()
+    while todo:
+        path = todo.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        names = Names([tree])
+        namespaces = {id(n.func): n for n in ast.walk(tree) if isinstance(n, ast.Call)}
+        for node in (n for n in ast.walk(tree) if isinstance(n, (ast.ImportFrom, ast.Import, ast.Name, ast.Attribute))):
+            modules: list[str] = []
+            if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "shared":
+                modules = [(node.module or "").removeprefix("shared").strip("."), *(a.name for a in node.names)]
+            elif isinstance(node, ast.Import):
+                modules = [a.name.removeprefix("shared.") for a in node.names if a.name.startswith("shared.")]
+            todo += [f for f in (shared / f"{m}.py" for m in modules if m) if f.is_file()]
+            name = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else ""
+            if name not in KEY_STORES:
+                continue
+            source, constant = KEY_STORES[name]
+            if path == ROOT / source or path.name == Path(source).name:
+                continue        # the module itself
+            call = namespaces.get(id(node))
+            given = [k.value for k in call.keywords if k.arg == "namespace"] if call else []
+            if given:
+                prefixes = names.strings(given[0])
+                check(prefixes, f"{path.name}:{node.lineno}: cannot tell which key prefix `{ast.unparse(given[0])}` is")
+            else:
+                prefixes = Names([ast.parse((ROOT / source).read_text(encoding="utf-8"))]).strings(ast.Name(constant))
+            out |= {(source, p.rstrip(":") + ":") for p in prefixes}
+    return out
+
+
+def test_every_key_a_service_opens_is_granted() -> None:
+    shared = ROOT / "services" / "shared"
+    for service in rr.SERVICES:
+        folder = ROOT / "services" / service.user
+        paths = [ROOT / "tools" / "agent_log_shipper.py"] if service.user == "shipper" else [
+            p for p in sorted(folder.rglob("*.py")) if not p.name.startswith("test") and p.name not in SKIP_FILES]
+        opened, granted = key_stores(paths, shared), {(k.source, k.prefix) for k in service.keys}
+        check(opened <= granted, f"{service.user}: the code opens the keys {sorted(opened - granted)} and has no right for them")
+        check(granted <= opened, f"{service.user}: has a right for the keys {sorted(granted - opened)}, which no code opens")
+
+
 def test_key_prefixes() -> None:
     """The namespaces the two window counters and the shared track state are opened with."""
     window = (ROOT / "services/shared/window.py").read_text(encoding="utf-8")
@@ -551,7 +609,8 @@ def test_compose_gives_each_service_its_own_user() -> None:
 
 
 TESTS = (test_bus_commands, test_other_key_commands, test_topics, test_shared_code_names_no_topic,
-         test_user_files_say_what_is_written_here, test_redis_loads_the_scripts, test_groups_match_the_contract, test_key_prefixes,
+         test_user_files_say_what_is_written_here, test_redis_loads_the_scripts, test_groups_match_the_contract,
+         test_every_key_a_service_opens_is_granted, test_key_prefixes,
          test_generated_files, test_compose_gives_each_service_its_own_user)
 
 

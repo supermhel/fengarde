@@ -15,6 +15,7 @@
   - A missing password, one under 16 characters, or one that two users share, stops the start of Redis. `FENGARDE_PROFILE=prod` refuses a service
     without its own user, and `check_open_surfaces.py` has the new row `redis-users`.
   - `make rotate-hardened` renews all of these passwords.
+  - The Redis session store works in the HA profile: it asks the Sentinels for the master, with the login of its service.
   - A service whose user lacks a right keeps its messages and reports the reason; nothing goes to the dead letters for it.
   - Not stopped by this: a service can still fill its own streams or empty them with `XADD ... MAXLEN`, services that read
     the same stream can acknowledge for each other, and `ws3-indexer` may delete from every stream it cleans up.
