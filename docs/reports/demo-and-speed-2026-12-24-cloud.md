@@ -97,7 +97,8 @@ so the number comes from the same files and settings, but not from the working p
 - Why the first container waited 30 s, and whether that happens on other machines.
 - How large the run-to-run spread is beyond these runs, and the highest rate that holds for 12 minutes (between 100 and 500).
 - Where the sealer's memory levels off. `services/ws10-sealer/INTERFACE.md` gives about 19 MiB per tenant for its duplicate
-  check, measured with `tracemalloc`; the process grows far beyond that.
+  check, measured with `tracemalloc`; the process grows far beyond that. What holds it was looked up
+  afterwards: `benchmark/loadtest.md` section 11h.
 - Server hardware, a laptop, a home connection, `make demo` exactly as typed.
 
 ## Repeating it

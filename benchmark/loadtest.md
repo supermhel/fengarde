@@ -1020,7 +1020,7 @@ the claim names the shared cloud machine and says that the physical host is unkn
 The harness of section 2 against the current stack: 60 rules, and evidence sealing on in WS-3, which is the
 default since 2026-12-15. **A shared cloud virtual machine, not a server and not the laptop of sections 1-7.** The
 older sections stay as they are; the comparison at the end only puts their numbers next to these.
-Section 11d is the evidence behind the claim `perf-live` (`docs/claims.yml`).
+Sections 11d and 11g are the evidence behind the claim `perf-live` (`docs/claims.yml`).
 
 **Result.**
 
@@ -1032,7 +1032,9 @@ Section 11d is the evidence behind the claim `perf-live` (`docs/claims.yml`).
 * **No message was lost** in any run: every backlog drained after the producer stopped, with 0 failed items, no
   dead-letter stream and no restart.
 
-One run per row, so the run-to-run spread is not known.
+Sections 11a-11d and 11f are one run per row, on the morning of 2026-12-24. **Section 11g repeats the two holds with the
+sealer on newer code the same evening, and is the newer evidence for `perf-live`:** 100 events/s held again; 500 did not hold in
+any of four runs, which stored 409 to 467 events a second.
 
 ### Machine and setup
 
@@ -1219,7 +1221,7 @@ already are, is the first thing to try.
 
 **Seen, not explained: the sealer's memory.** Its process memory grew from 27 to 77 MB during the 100 events/s hold (159,692
 leaves) and, after a fresh start, from 27 to 122 MB during the ramp and its drain, still rising at the end (`raw/cloud-2026-12-24/ws10-memory.tsv`). `services/ws10-sealer/INTERFACE.md`
-gives about 19 MiB per tenant for its duplicate check and says memory does not grow with the log. Whether it levels off was not measured. (`docker stats`
+gives about 19 MiB per tenant for its duplicate check and says memory does not grow with the log. Section 11h has what holds it. (`docker stats`
 shows more, 457 MB at the end of the 500 events/s hold, because it also counts cached files.)
 
 ### 11e. Next to the older numbers
@@ -1249,6 +1251,66 @@ share a machine.
 
 Samples every 2 s from `/proc` (`raw/cloud-2026-12-24/host-load.jsonl`), without a gap. The load generator runs on the same 4 vCPU and is part of these
 numbers. This kernel counts busy time by sampling, so the percentages are approximate.
+
+### 11g. The two holds again, on newer code (2026-12-24, evening)
+
+The holds of 11d once more on the code of `d5206c32`, with a control run of the older code (`a53149d1`) the same evening. Same kind of
+machine, same tool, mix, services and replicas: WS-4 x3, evidence sealing on, `ws10-sealer` running, fresh volumes. Report:
+[`docs/reports/demo-and-speed-2026-12-24-cloud.md`](../docs/reports/demo-and-speed-2026-12-24-cloud.md); raw files:
+`raw/cloud-2026-12-24-d5206c32/`.
+
+| Run (12 minutes) | Commit | Stored/s | Backlog at the end | Empty after | Sealer memory, start / end |
+|---|---|---|---|---|---|
+| **100 events/s, WS-2 x1** | `d5206c32` | **100.0, held** | 0 | 2 s | 46 / 96 MB |
+| 100 events/s, WS-2 x1 (11d) | `a53149d1` | 100.0, held | 0 | 2 s | 27 / 77 MB |
+| **500 events/s, WS-2 x2** | `d5206c32` | **408.8, not held** | 133,447 | 102 s | 46 / 346 MB |
+| **500 events/s, WS-2 x2, again** | `d5206c32` | **439.1, not held** | 89,158 | 64 s | 46 / 268 MB |
+| 500 events/s, WS-2 x2, control | `a53149d1` | 430.0, not held | 101,794 | 72 s | 46 / 303 MB |
+| 500 events/s, WS-2 x2 (11d) | `a53149d1` | 467.0, not held | 47,656 | 36 s | not recorded |
+
+* **Run-to-run spread:** at 100 events/s none in two runs. At 500 the four runs stored 409 to 467 a second (409 and 439 on the
+  newer code, 430 and 467 on the older), so the two versions cannot be told apart. That is four runs on one day, not a
+  distribution.
+* The backlog is WS-3's in every run. No message was lost, nothing went to the dead letters, no container restarted.
+* **60 rules, and how they were counted.** WS-4 does not report its rule count. Its own `Detector` was started once more inside
+  each of the three running WS-4 containers and asked how many rules it had loaded: 60 in each, 2 of them off by default. The
+  number therefore comes from the same files and settings, but not from the working process. It is stored in each raw file
+  (`context.start.ws4[].rules_loaded`).
+* **What the recorded command leaves out.** `python tools/fengarde_loadtest_live.py --rates --soak-rate 100 --soak-min 12 ...` is
+  only the load generator. The stack it ran against was started before it by `raw/cloud-2026-12-24-d5206c32/hold.sh`, which adds
+  `ws10-sealer` to the service list of section 2 and `raw/cloud-2026-12-24/no-memlock.yml` to the Compose files, so OpenSearch
+  ran without its memory lock (`mlockall: false` in the raw files).
+* `main` has moved on since `d5206c32`: among others the shared bus runner, WS-2 parsers and WS-3's evidence package changed.
+  Nothing was measured on that newer code.
+
+### 11h. What holds the sealer's memory
+
+**The duplicate check is bounded; old checkpoint data is what grows.** Each checkpoint builds the new records of the per-document
+map in a list (`services/ws10-sealer/seal_index.py:126`, filled at `:134`). The functions that fill it call each other
+(`build`, `upd`, `seal_index.py:138` and `:152`), so they and the list form a reference cycle; `DiskTree.checked_leaves`
+(`tile_store.py:278`) does the same with the leaf hashes it read. Python does not free such data when the checkpoint is done, only
+when its cyclic garbage collector makes a full pass. That pass starts by the number of container objects, and a checkpoint leaves few
+of those behind, however many megabytes of records hang on them. The duplicate check itself is a fixed window of 100,000 leaves
+(`service.py:106`, trimmed in `_remember`), about 20 MB per tenant.
+
+Measured without Docker, by feeding leaves to the real `SealerService` in one process (`raw/sealer-memory-2026-12-25/mem.py`, one
+tenant, two leaves per document, 860 leaves/s of simulated time unless stated, one run each, not on an idle machine;
+sampled, so a peak between two samples is not seen):
+
+| Variant | Python | Leaves | Process memory |
+|---|---|---|---|
+| as shipped | 3.12, the image's version | 3,000,000 | 324 MB at 300,000 leaves, 1,438 MB at 1,200,000, 383 MB after a full pass, 1,405 MB at 2,400,000, 332 MB after the next |
+| as shipped | 3.13 | 4,000,000 | rises evenly to 1,384 MB at 3,000,000, 298 MB after a full pass |
+| duplicate window of 1,000 instead of 100,000 | 3.13 | 800,000 | still rises, to 308 MB (339 MB as shipped) |
+| a full pass forced after each checkpoint | 3.12 | 600,000 | 72 to 90 MB from 180,000 leaves on (670 MB without it) |
+| 20 leaves/s (about 10 events/s) | 3.12 | 600,000 | 83 to 86 MB from 300,000 leaves on |
+
+**Does it level off?** Not at a steady value: it is a saw-tooth. It falls back when a full pass runs, so it is not a leak that
+grows for ever, but no setting or design limit caps the peak, which was above 1.4 GB here. In the live runs of 11g it was still
+rising after 12 minutes (346 MB at most), more slowly per leaf than in this test, so where the peak lies in the running
+service is not known. A memory limit below the peak would get the sealer killed before the pass comes; the home profile
+(`infra/docker-compose.homelab.yml`) sets 256 MB, which held in this test at about 10 events/s, and which the
+500 events/s runs would have passed. Nothing was changed in the code.
 
 ## What this does and does not show
 
@@ -1290,8 +1352,9 @@ numbers. This kernel counts busy time by sampling, so the percentages are approx
 * **Measured on a shared cloud machine, live stack (section 11).** 4 vCPU for the stack and the
   load generator, 60 rules, evidence sealing on. With the sealer (WS-10), and
   OpenSearch without its memory lock, 100 events/s held for 12 minutes and 500 did not: WS-3 stored 467 a second and
-  fell behind. In 60-second steps 400 events/s was the highest held. One run each.
-  Section 11d is the evidence behind the claim `perf-live`.
+  fell behind. In 60-second steps 400 events/s was the highest held. Repeated the same evening on newer code
+  (11g): 100 held again, 500 stored 409, 430 and 439 a second.
+  Sections 11d and 11g are the evidence behind the claim `perf-live`.
 * **Never measured:** server hardware; a reference host known to be idle as a whole
   (those of sections 10 and 11 were idle inside the guest only); a soak above 500
   events/s or longer than 12 minutes; a laptop live run offered more than 800

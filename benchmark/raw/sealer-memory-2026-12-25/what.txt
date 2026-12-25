@@ -1,0 +1,22 @@
+start {'VmRSS': 32, 'RssAnon': 17, 'RssFile': 15}
+2000 {'VmRSS': 33, 'RssAnon': 18, 'RssFile': 15} checkpoints 0 full gc runs 0 dedupe 2000 0s 
+4000 {'VmRSS': 34, 'RssAnon': 18, 'RssFile': 15} checkpoints 0 full gc runs 0 dedupe 4000 0s 
+6000 {'VmRSS': 34, 'RssAnon': 19, 'RssFile': 15} checkpoints 0 full gc runs 0 dedupe 6000 0s 
+8000 {'VmRSS': 35, 'RssAnon': 19, 'RssFile': 15} checkpoints 0 full gc runs 0 dedupe 8000 0s 
+10000 {'VmRSS': 41, 'RssAnon': 26, 'RssFile': 15} checkpoints 1 full gc runs 0 dedupe 10000 1s 
+12000 {'VmRSS': 42, 'RssAnon': 27, 'RssFile': 15} checkpoints 1 full gc runs 0 dedupe 12000 1s 
+14000 {'VmRSS': 42, 'RssAnon': 27, 'RssFile': 15} checkpoints 1 full gc runs 0 dedupe 14000 1s 
+16000 {'VmRSS': 43, 'RssAnon': 27, 'RssFile': 15} checkpoints 1 full gc runs 0 dedupe 16000 1s 
+18000 {'VmRSS': 43, 'RssAnon': 27, 'RssFile': 15} checkpoints 1 full gc runs 0 dedupe 18000 1s 
+20000 {'VmRSS': 45, 'RssAnon': 30, 'RssFile': 15} checkpoints 2 full gc runs 0 dedupe 20000 1s 
+closure DiskTree.checked_leaves.<locals>.leaf tile_store.py 272 ('held',)
+closure DiskTree.checked_leaves.<locals>.mth tile_store.py 278 ('held', 'leaf', 'mth', 'r')
+closure DocIndex.map_reader.<locals>.<lambda> seal_index.py 286 ('m',)
+list of 1942 bytes objects, 157302 bytes
+closure apply_updates.<locals>.rec seal_index.py 128 ('read', 'root_ptr')
+closure apply_updates.<locals>.emit seal_index.py 134 ('base', 'new')
+closure apply_updates.<locals>.build seal_index.py 138 ('build', 'emit')
+closure apply_updates.<locals>.upd seal_index.py 152 ('build', 'emit', 'rec', 'upd')
+peak ['53068']
+gc freed 0 {'VmRSS': 42, 'RssAnon': 26, 'RssFile': 15}
+after malloc_trim {'VmRSS': 41, 'RssAnon': 25, 'RssFile': 15}
