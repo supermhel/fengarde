@@ -6,5 +6,5 @@
   time comes from the record", and holds for plugin parsers too: `time` 0 means "no time".
 - Proven by `services/ws2-normalization/test_no_clock_in_parsers.py` (fails when a parser, adapter or enrichment step
   calls or names a clock function) and `services/ws2-normalization/test_syslog_new_year.py` (every source type over New
-  Year and with dates that do not exist, parsed at two times). `linux_ssh`, `cisco_asa`, `cef`, `dns_query`,
-  `siemens_netsyslog` and `ruggedcom_ros` are dated by their receipt, as before: they do not read the date in the line.
+  Year and with dates that do not exist, parsed at two times). `cisco_asa` is dated by its receipt, as
+  before: it does not read the date in the line.

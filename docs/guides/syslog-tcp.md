@@ -80,7 +80,7 @@ and the program's own tag starts MSG. HOST and APP are the sender's claim, not a
 
 A header that is not complete and valid (field lengths of RFC 5424, up to 9 fraction digits in the timestamp,
 structured data up to 8192 characters with `"`, `\` and `]` escaped inside values) is not guessed at: the line is
-handled as before. `linux_ssh` keeps using receipt time. `generic_syslog` uses the header's timestamp when it is at
+handled as before. `generic_syslog` uses the header's timestamp when it is at
 most 7 days before and 1 day after receipt, else receipt time: the index is named after the event time, so a sender
 must not be able to pick any date. A timestamp outside that window is still recorded as `siem.clock_skew_ms`.
 
@@ -90,6 +90,42 @@ Tested with lines in this format through the TCP listener's framing code and WS-
 the case of a relay that re-frames the message. A line with a program name, or with an RFC 3164 header left inside
 MSG, is not read as ROS. Lines passed on by a
 relay that fills in APP-NAME itself were not tried. Tested with synthetic lines, with no ROS device and no relay.
+
+## Which time an event gets
+
+Five types date an event by the date in its line and set `siem.time_from_line: true`:
+
+| Type | Where the date stands | Forms |
+|---|---|---|
+| `linux_ssh` | syslog header in front of sshd's tag | `Dec 31 23:59:57`, ISO 8601, RFC 5424 |
+| `dns_query` | the same; dnsmasq's own log file has the first form | `Dec 31 23:59:57`, ISO 8601, RFC 5424 |
+| `siemens_netsyslog`, `ruggedcom_ros` | syslog header | `Dec 31 23:59:57`, RFC 5424 |
+| `cef` | extension: `end`, else `rt`, else `start`; else the syslog header | milliseconds since 1970, `Dec 31 [2026] 23:59:57[.123] [zone]` |
+
+With several headers (a relay's in front of the sender's) the one nearest to the message counts. Text behind the
+program's tag never does, because a client can choose it. The rules:
+
+- **No year:** the year that fits the time of receipt. A line from 31 December that arrives on 1 January keeps the old
+  year.
+- **No zone: read as UTC**, as in `generic_syslog` and for every other source. A host that writes local time in Berlin
+  is therefore dated one or two hours ahead, and `siem.clock_skew_ms` shows it (it is set above 5 minutes). Before, its
+  `linux_ssh` events had the time of receipt and were right to the second. Let such hosts send a date with a zone
+  (rsyslog: `RSYSLOG_SyslogProtocol23Format`), or run their syslog daemon in UTC. FENGARDE has no zone setting per sender.
+- **A zone in letters** other than `UTC`, `GMT` or `Z` (`CEST`, `IST`) has no single meaning: time of receipt.
+- **No date, or one that does not exist** (30 February, hour 29): time of receipt.
+- **More than 7 days before or 1 day after receipt:** time of receipt, and the distance is in `siem.clock_skew_ms`. A
+  backlog of up to 7 days keeps its dates, an older one does not. A line without a year that is more than a year old
+  can still get a wrong date, when its day falls into those 8 days.
+
+**A wrong or false clock moves no event out of a detection window.** The date is the sender's claim, so WS-4 counts
+these events at their time of receipt, as before. Only the date shown, the order in a timeline and the index follow the
+line. A backlog is counted when it arrives; to replay old logs by their own dates, set
+`FENGARDE_WINDOW_TIME_SOURCE=event` on the WS-4 that handles them.
+
+Tested with synthetic lines (`services/ws2-normalization/test_date_in_the_line.py`). The form of dnsmasq and the absence
+of a date in sshd's own text come from their source code. The CEF forms come from the ArcSight standard as quoted by
+others and from Elastic's CEF decoder; the standard itself was not at hand. What date the Siemens devices write was not
+found in a document that could be read, and no device was tried.
 
 ## Verified against the compose stack
 

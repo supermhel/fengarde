@@ -84,7 +84,7 @@ _BARE_HOST = (
 def _header(stamp: str) -> re.Pattern:
     """A relay may put no host behind its timestamp: then the next word starts the sender's header and is no host."""
     return re.compile(
-        r"(?:<[0-9]{1,3}>\s{0,16})?(?::?" + stamp + r"(?=[\s:])\s{0,16}" + _LEVEL + r"(?P<host>" + _HOST + r")" + _LEVEL
+        r"(?:<[0-9]{1,3}>\s{0,16})?(?::?(?P<stamp>" + stamp + r")(?=[\s:])\s{0,16}" + _LEVEL + r"(?P<host>" + _HOST + r")" + _LEVEL
         + r"|" + _BARE_HOST + r")?")
 
 
@@ -103,6 +103,7 @@ _CONTAINER_ID = re.compile(r"[0-9A-Fa-f]{12}(?:[0-9A-Fa-f]{52})?")
 class Place(NamedTuple):
     program: Optional[str]  # APP-NAME of an RFC 5424 header: ``text`` is that program's message
     text: str               # without a program: starts where a program tag stands, when the line has one
+    stamp: Optional[str]    # the date text of the nearest header in front of ``text`` that has one, as sent
 
 
 def _forwards(program: str, pid: bool, host: Optional[str]) -> bool:
@@ -124,21 +125,24 @@ def tag_places(line: str, through_any: bool = False) -> tuple[tuple[Place, ...],
     or operator already said which product it is."""
     text, writer = line.strip().removeprefix("\ufeff"), None
     places: list[Place] = []
+    stamp: Optional[str] = None
     for n in range(_MAX_HEADERS):
         five = read_header(text)
         host: Optional[str]
         program: Optional[str]
         if five is not None:
             host, program, pid, text = five.host, five.app, True, five.msg.lstrip()
+            stamp = five.timestamp or stamp
             headed = True
         else:
             header = (_HEADER if n else _FIRST_HEADER).match(text)  # matches at least the empty string
             headed = header is not None and header.end() > 0
             host, program, pid = None, None, False
             if header is not None:
+                stamp = header.group("stamp") or stamp
                 host = (header.group("host") or header.group("bare") or "").strip() or None
                 text = text[header.end():]
-        places.append(Place(program, text))
+        places.append(Place(program, text, stamp))
         if program is None:
             if headed and _RELAYED.match(text):
                 continue  # a relay's header in front of the sender's (before the tag: "2026-12-24T10:" looks like one)

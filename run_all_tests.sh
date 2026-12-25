@@ -597,6 +597,7 @@ echo "== ws2 RFC 5424 syslog headers (shared reader; same brute-force alert as R
 $PY services/ws2-normalization/test_rfc5424.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws2 event time without a year or a readable date (RFC 3164 over New Year, 29 February; receipt time, never the parser's clock) =="; LAST_HEADER="== ws2 event time without a year or a readable date =="
 $PY services/ws2-normalization/test_syslog_new_year.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY services/ws2-normalization/test_date_in_the_line.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws2-normalization/test_no_clock_in_parsers.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== M4.5 parser plugin discovery (entry points, additive, collision-safe) =="; LAST_HEADER="== M4.5 parser plugin discovery (entry points, additive, collision-safe) =="

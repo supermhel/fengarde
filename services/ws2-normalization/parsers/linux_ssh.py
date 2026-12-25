@@ -28,8 +28,8 @@ program's message is not an sshd line. With an explicit ``source_type=linux_ssh`
 product, so the tag may also start the message of any other program (a wrapper this project does not know), and a line
 that names no program at all is searched for it. sshd text further inside a named program's message is still declined.
 
-Syslog RFC3164 timestamps carry no year, so event time comes from
-``meta.received_at`` (consistent with the Cisco ASA parser), never from this service's clock.
+Event time: the date of the syslog header in front of sshd's tag (``line_time``), else ``meta.received_at``. sshd writes
+no date itself; the syslog daemon does (RFC 3164 without year and zone, ISO 8601, RFC 5424).
 """
 from __future__ import annotations
 
@@ -37,8 +37,9 @@ import re
 from typing import Optional, Sequence
 
 from .base import Parser, SEV_HIGH, SEV_INFO
+from .line_time import header_stamp, line_time, mark
 from .origin import Place, strip_line_end, tag_places
-from .timeutil import receipt_ms, to_epoch_ms
+from .timeutil import to_epoch_ms
 from shared.ocsf import valid_ip, valid_port
 
 _CLASS = 3002  # Authentication
@@ -160,18 +161,19 @@ class LinuxSshParser(Parser):
         if ip:
             message += f" from {ip}"
 
-        event = self.base_event(
+        when = line_time([header_stamp(line)], meta)
+        event = mark(self.base_event(
             class_uid=_CLASS,
             activity_id=activity_id,
             severity_id=severity_id,
-            time_ms=self._time_ms(meta),
+            time_ms=when.ms,
             ingest_id=meta.get("ingest_id"),
             logged_time=self._logged_time(meta),
             status=status,
             message=message,
             meta=meta,
             sector=self.resolve_sector(meta),
-        )
+        ), when)
 
         if ip:
             sep: dict = {"ip": ip}
@@ -222,13 +224,6 @@ class LinuxSshParser(Parser):
         # "session opened" is a low-signal duplicate of Accepted -> skip.
 
         return (None, None, None, None, None, None)
-
-    @staticmethod
-    def _time_ms(meta: dict) -> int:
-        # FIX 15: route through to_epoch_ms so FILETIME / epoch-seconds / ISO
-        # strings all normalize the same way (the old `int(ra*1000) if ra<1e12`
-        # one-liner mishandled FILETIME < 1e12 daylight and ISO strings).
-        return receipt_ms(meta)
 
     @staticmethod
     def _logged_time(meta: dict) -> Optional[int]:

@@ -42,7 +42,7 @@ One class per sample, from this closed set (enforced by `tools/test_shipping_rec
 | illustrative | hand-written example of a plausible line | `proxmox-sshd.syslog.txt`, `opnsense-sshd.syslog.txt`, `pfsense-filterlog.syslog.txt` |
 
 **Windows config caveat.** `configs/fluent-bit-windows.conf` lists `Security`, `System` and `Sysmon` but that exact file was never run: the run used a copy with `Channels Application,System` (so `System`, the source of 7045 and 104, did run; Security needs an administrator account, Sysmon was not installed). A second run on 2026-11-13 (administrator, Sysmon installed) did read Security and Sysmon; see the Verification log. **Windows time caveat.** Fluent Bit prints the *current* UTC offset on `TimeCreated`, so events from the other side of a DST switch are dated one hour off unless `FENGARDE_WINEVTLOG_TZ` is set on ws2
-or Winlogbeat (UTC) is used; see [windows.md](windows.md#time-zone-and-dst). **sshd time caveat.** `linux_ssh` events are stamped with receipt time, so replayed or backfilled sshd lines (journald, Docker) get "now"; see
+or Winlogbeat (UTC) is used; see [windows.md](windows.md#time-zone-and-dst). **sshd time caveat.** `linux_ssh` events are dated by their line only up to 7 days back; older backfill (journald, Docker) gets "now"; see
 [linux-auth.md](linux-auth.md) and [docker.md](docker.md).
 
 ## Delivery guarantees (what happens when ws1 is down)

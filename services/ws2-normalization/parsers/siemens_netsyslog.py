@@ -80,8 +80,8 @@ authentication / account events also to ``dst_endpoint`` (the device is the targ
 SCALANCE-family rule pack groups on ``unmapped.siemens.device``; a line with no hostname cannot be attributed
 to a device and is not counted by it (``common_bruteforce`` still sees failures that carry a source IP).
 
-Event time is ``meta.received_at``: RFC 3164 timestamps carry no year (same choice
-as the Linux SSH and Cisco ASA parsers).
+Event time: the date of the RFC 3164 or RFC 5424 header (``line_time``), else ``meta.received_at``. What the devices
+write there (zone, or a date before the clock was set) was not checked against a Siemens document or a device.
 """
 from __future__ import annotations
 
@@ -89,7 +89,8 @@ import re
 from typing import Optional
 
 from .base import Parser, SEV_HIGH, SEV_INFO, SEV_LOW, SEV_MEDIUM, device_object
-from .timeutil import receipt_ms, to_epoch_ms
+from .line_time import LineTime, header_stamp, line_time, mark
+from .timeutil import to_epoch_ms
 from shared.ocsf import valid_ip, valid_port
 
 _AUTH = 3002
@@ -229,12 +230,13 @@ class SiemensNetSyslogParser(Parser):
         for host, body in candidates:
             hit = _classify(body)
             if hit is not None:
-                return self._build(hit, facility, host or meta_host, meta)
+                return self._build(hit, facility, host or meta_host, meta, line_time([header_stamp(line)], meta))
         return None
 
     # ---- event construction ---------------------------------------------------------------------
 
-    def _build(self, hit: dict, facility: Optional[int], host: Optional[str], meta: dict) -> Optional[dict]:
+    def _build(self, hit: dict, facility: Optional[int], host: Optional[str], meta: dict,
+               when: LineTime) -> Optional[dict]:
         cls, activity_id = hit["class_uid"], hit["activity_id"]
         user, target = (hit.get("user") or "").strip(), hit.get("target")
         if cls in (_AUTH, _ACCT) and not user and activity_id != 4:
@@ -242,18 +244,18 @@ class SiemensNetSyslogParser(Parser):
             #              been tried with a blank name
         src_ip = valid_ip(hit["ip"]) if hit.get("ip") else None
 
-        event = self.base_event(
+        event = mark(self.base_event(
             class_uid=cls,
             activity_id=activity_id,
             severity_id=hit["severity_id"],
-            time_ms=_time_ms(meta),
+            time_ms=when.ms,
             ingest_id=meta.get("ingest_id"),
             logged_time=to_epoch_ms(meta.get("received_at")),
             status=hit["status"],
             message=_message(hit, src_ip, host),
             meta=meta,
             sector=self.resolve_sector(meta),
-        )
+        ), when)
 
         siemens: dict = {"family": hit["family"], "event": hit["event"]}
         if host:
@@ -466,10 +468,6 @@ def _message(hit: dict, src_ip: Optional[str], host: Optional[str]) -> str:
     if host:
         parts.append(f"on {host}")
     return " ".join(parts)
-
-
-def _time_ms(meta: dict) -> int:
-    return receipt_ms(meta)
 
 
 def _as_int(v) -> Optional[int]:

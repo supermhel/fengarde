@@ -18,20 +18,40 @@ the class --
   - otherwise -> 4001 Network Activity, activity 6 Deny / 7 Accept per ``act``.
 This is a coarse, documented heuristic (real CEF deployments vary the
 extension keys they populate), not a full per-vendor CEF dictionary.
+
+Event time (``line_time``): the extension's ``end``, else ``rt``, else ``start``, else the date of the syslog header,
+else ``meta.received_at``. CEF allows milliseconds since 1970 and ``MMM dd [yyyy] HH:mm:ss[.SSS] [zzz]``.
 """
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 from .base import Parser, SEV_HIGH, SEV_INFO, status_from_outcome
 from .generic_syslog import _unwrap_syslog_message
-from .timeutil import receipt_ms
+from .line_time import header_stamp, line_time, mark
 from shared.ocsf import valid_ip, valid_port
 
 _CLASS_AUTH = 3002
 _CLASS_NET = 4001
 
 _DENY_TOKENS = frozenset({"blocked", "denied", "deny", "drop", "dropped", "reject", "rejected"})
+
+
+# The keys that say when it happened, best first: ``end`` (a session is dated by its end, as in zeek_json and
+# suricata_eve), ``rt`` (when the device received or wrote the event), ``start``. The value is epoch milliseconds or a
+# date text with blanks, up to the next key; it holds no "=", and it is short, so the search is linear.
+_TIME_KEYS = ("end", "rt", "start")
+_TIME_FIELD = re.compile(r"(?<!\S)(end|rt|start)=([0-9A-Za-z][0-9A-Za-z :.,+-]{0,47})(?=\s[^\s=]{1,64}=|\s*\Z)")
+
+
+def _dates(extension: str) -> list[Optional[str]]:
+    """The date texts of the extension, best first. The first field of a name counts, so text that a client typed into
+    a later field cannot replace it."""
+    found: dict[str, str] = {}
+    for key, value in _TIME_FIELD.findall(extension):
+        found.setdefault(key, value)
+    return [found.get(key) for key in _TIME_KEYS]
 
 
 def _parse_extension(ext: str) -> dict:
@@ -60,6 +80,7 @@ class CefParser(Parser):
         line = raw.get("raw")
         if not isinstance(line, str):
             return None
+        header = header_stamp(line)
         line = _unwrap_syslog_message(line)  # syslog-relayed CEF keeps its header
         if not line.startswith("CEF:"):
             return None
@@ -88,17 +109,18 @@ class CefParser(Parser):
             severity_id = SEV_HIGH if activity_id == 6 else SEV_INFO
             class_uid = _CLASS_NET
 
-        event = self.base_event(
+        when = line_time([*(_dates(parts[7]) if len(parts) > 7 else ()), header], meta)
+        event = mark(self.base_event(
             class_uid=class_uid,
             activity_id=activity_id,
             severity_id=severity_id,
-            time_ms=self._time_ms(meta),
+            time_ms=when.ms,
             ingest_id=meta.get("ingest_id"),
             status=status,
             message=f"{vendor}/{product} {name}",
             meta=meta,
             sector=self.resolve_sector(meta),
-        )
+        ), when)
         src_ip = valid_ip(src_ip)
         if src_ip:
             sep = {"ip": src_ip}
@@ -117,11 +139,6 @@ class CefParser(Parser):
         if actor_name:
             event["actor"] = {"user": {"name": actor_name}}
         return event
-
-    @staticmethod
-    def _time_ms(meta: dict) -> int:
-        # FIX 15: route through to_epoch_ms (FILETIME / ISO / epoch handling).
-        return receipt_ms(meta)
 
 
 def _as_int(v) -> Optional[int]:

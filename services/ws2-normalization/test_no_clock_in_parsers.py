@@ -153,17 +153,17 @@ class TestTheseChecksSeeAClock(unittest.TestCase):
         parser = get_parser("linux_ssh")
         line = {"source_type": "linux_ssh", "meta": {"received_at": RECEIVED},
                 "raw": "<38>Dec 31 23:59:57 web01 sshd[9]: Failed password for root from 203.0.113.5 port 22 ssh2"}
-        real = type(parser)._time_ms
+        real = type(parser).resolve_sector
         for read in (seconds, time.time, time.time_ns, moment.now, moment.utcnow if sys.version_info < (3, 12)
                      else lambda: moment.now(datetime.timezone.utc), datetime.date.today):
             def clocked(meta, read=read):
                 read()
-                return real(meta)
-            parser._time_ms = clocked
+                return real(parser, meta)
+            parser.resolve_sector = clocked
             try:
                 seen, (event, _) = clock_calls(lambda: ws2.normalize_one(copy.deepcopy(line)))
             finally:
-                del parser._time_ms
+                del parser.resolve_sector
             self.assertIsNotNone(event)
             self.assertEqual(len(seen), 1, read)
         self.assertEqual(clock_calls(lambda: ws2.normalize_one(copy.deepcopy(line)))[0], [])

@@ -99,9 +99,9 @@ with no device and no relay.
 
 Device identity: the syslog header's HOSTNAME (or ``meta.host``) is written to ``unmapped.siemens.device`` (the same key the
 siemens_netsyslog parser writes, with ``family = "ruggedcom_ros"``) and to ``dst_endpoint`` (the device is the
-target of the logon). Event time is ``meta.received_at``:
-RFC 3164 timestamps carry no year, the ROS date format is not documented, and an RFC 5424 timestamp is
-not used (as in linux_ssh).
+target of the logon). Event time: the date of the RFC 3164 or RFC 5424 header (``line_time``), else
+``meta.received_at``. The form of the ``{date}`` in ROS's own prefix is not documented, so ``03/04/2026`` is never
+read; a prefix that starts with the year (``2026-12-15 10:00:00``) is, when it stands where the header's date would.
 """
 from __future__ import annotations
 
@@ -111,7 +111,8 @@ from typing import Optional
 
 from .base import Parser, SEV_HIGH, SEV_INFO, SEV_MEDIUM, device_object
 from .rfc5424 import read_header
-from .timeutil import receipt_ms, to_epoch_ms
+from .line_time import LineTime, header_stamp, line_time, mark
+from .timeutil import to_epoch_ms
 from shared.ip_utils import canonical_mac
 from shared.ocsf import valid_ip
 
@@ -203,10 +204,11 @@ class RuggedcomRosParser(Parser):
         for host, body in candidates:
             hit = _classify(body)
             if hit is not None:
-                return self._build(hit, facility, host or meta_host, meta)
+                return self._build(hit, facility, host or meta_host, meta, line_time([header_stamp(line)], meta))
         return None
 
-    def _build(self, hit: dict, facility: Optional[int], host: Optional[str], meta: dict) -> Optional[dict]:
+    def _build(self, hit: dict, facility: Optional[int], host: Optional[str], meta: dict,
+               when: LineTime) -> Optional[dict]:
         user = hit["user"].strip() if "user" in hit else None  # port and device-state templates name none
         if user == "":
             return None  # an account event with no account is not one of these templates
@@ -216,18 +218,18 @@ class RuggedcomRosParser(Parser):
             # documented template
             return None
 
-        event = self.base_event(
+        event = mark(self.base_event(
             class_uid=hit["class_uid"],
             activity_id=hit["activity_id"],
             severity_id=hit["severity_id"],
-            time_ms=_time_ms(meta),
+            time_ms=when.ms,
             ingest_id=meta.get("ingest_id"),
             logged_time=to_epoch_ms(meta.get("received_at")),
             status=hit["status"],
             message=_message(hit, user, src_ip, host),
             meta=meta,
             sector=self.resolve_sector(meta),
-        )
+        ), when)
 
         siemens: dict = {"family": "ruggedcom_ros", "event": hit["event"]}
         if host:
@@ -415,7 +417,3 @@ def _message(hit: dict, user: Optional[str], src_ip: Optional[str], host: Option
     if host:
         parts.append(f"on {host}")
     return " ".join(parts)
-
-
-def _time_ms(meta: dict) -> int:
-    return receipt_ms(meta)

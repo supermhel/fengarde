@@ -24,8 +24,8 @@ import re
 from typing import Optional
 
 from .base import Parser, SEV_INFO
+from .line_time import header_stamp, line_time, mark
 from .origin import strip_line_end
-from .timeutil import receipt_ms
 from shared.ocsf import valid_ip
 
 _CLASS = 4002  # DNS / HTTP Activity
@@ -150,16 +150,18 @@ class DnsQueryParser(Parser):
         # dead-letter the whole event.
         ip = valid_ip(source) or valid_ip(meta.get("ip"))
 
-        event = self.base_event(
+        # dnsmasq writes ctime() without the year in front of its tag (src/log.c), as syslogd does: the host's local time
+        when = line_time([header_stamp(line)], meta)
+        event = mark(self.base_event(
             class_uid=_CLASS,
             activity_id=1,
             severity_id=SEV_INFO,
-            time_ms=self._time_ms(meta),
+            time_ms=when.ms,
             ingest_id=meta.get("ingest_id"),
             message=f"DNS query {qtype} {name} from {source}",
             meta=meta,
             sector=self.resolve_sector(meta),
-        )
+        ), when)
         if ip:
             event["src_endpoint"] = {"ip": ip}
         event["dst_endpoint"] = {"hostname": name}
@@ -170,8 +172,3 @@ class DnsQueryParser(Parser):
         if parent:
             event["unmapped"] = {"dns": {"parent_domain": parent}}
         return event
-
-    @staticmethod
-    def _time_ms(meta: dict) -> int:
-        # FIX 15: route through to_epoch_ms (FILETIME / ISO / epoch handling).
-        return receipt_ms(meta)

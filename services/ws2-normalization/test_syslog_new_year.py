@@ -159,15 +159,17 @@ OWN_TIME = {
     "k8s_audit": "requestReceivedTimestamp", "m365_audit": "CreationTime", "mail_gateway": "ts", "mcp_agent": "ts",
     "modbus_anomaly": "time", "n8n_audit": "ts", "opcua_audit": "time", "suricata_eve": "timestamp",
     "sysmon": "TimeCreated", "vmware_vsphere": "createdTime", "windows_eventlog": "TimeCreated", "zeek_json": "ts"}
-#: These never read the date in the line: their event time is the time of receipt (services/ws2-normalization/INTERFACE.md).
-RECEIPT_TIME = {"cef", "cisco_asa", "dns_query", "linux_ssh", "ruggedcom_ros", "siemens_netsyslog"}
+#: These read the date in the line (test_date_in_the_line.py has every form).
+LINE_TIME = {"cef", "dns_query", "linux_ssh", "ruggedcom_ros", "siemens_netsyslog"}
+#: This one does not: its event time is the time of receipt (services/ws2-normalization/INTERFACE.md).
+RECEIPT_TIME = {"cisco_asa"}
 
 
 class TestEverySourceTypeOverNewYear(unittest.TestCase):
     RECEIVED = "2027-01-01T00:00:02"
 
     def test_the_lists_are_complete(self):
-        self.assertEqual(set(OWN_TIME) | RECEIPT_TIME | {"generic_syslog"}, set(_REGISTRY))
+        self.assertEqual(set(OWN_TIME) | LINE_TIME | RECEIPT_TIME | {"generic_syslog"}, set(_REGISTRY))
 
     def times(self, source_type, raw):
         """The event time of ``raw``, received just after New Year, parsed at once and a year later."""

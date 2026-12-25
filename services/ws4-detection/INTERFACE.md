@@ -128,7 +128,10 @@
   is used and the event is flagged `siem.time_clamped` (metric `detection_time_clamped_total`);
   exactly at the limit is trusted, no `received_ms` means the record time. `event` is the old
   record-time-only behaviour: **the explicit opt-out for historical replay / backfill**.
-  `ingest` always uses the receipt time. Periodicity rules always use the record time. An unknown
+  `ingest` always uses the receipt time. Periodicity rules always use the record time. An
+  event with `siem.time_from_line` (dated by the text of its line: `linux_ssh`, `cef`, `dns_query`, `siemens_netsyslog`,
+  `ruggedcom_ros`) is counted at its receipt time under `clamp`, however near the two are and in periodicity rules too,
+  without `siem.time_clamped`; `event` uses its line's date. An unknown
   value falls back to `clamp`. The alert-id bucket follows the same clock. See
   `contracts/identity-aliases.md`.
 - `FENGARDE_WINDOW_MAX_SKEW_SECONDS` (default `600`) — global cap of the clamp limit above; an

@@ -79,9 +79,11 @@ in this order:
 
 1. the record's own time, when its parser reads one and it can be read. An RFC 3164 date has no year: it gets the year
    that fits `meta.received_at`, so a line from 31 December that arrives on 1 January keeps the old year.
-2. `meta.received_at`: for a date that does not exist (30 February, hour 29), for a time that cannot be read, and always
-   for `linux_ssh`, `cisco_asa`, `cef`, `dns_query`, `siemens_netsyslog` and `ruggedcom_ros`, which do not read the
-   date in the line.
+   `linux_ssh`, `cef`, `dns_query`, `siemens_netsyslog` and `ruggedcom_ros` read the date in the line and mark the
+   event `siem.time_from_line: true` (`docs/guides/syslog-tcp.md`, "Which time an event gets").
+2. `meta.received_at`: for a date that does not exist (30 February, hour 29), for a time that cannot be read, for a line
+   date more than 7 days before or 1 day after receipt (the five types above, and an RFC 5424 header read by
+   `generic_syslog`), and always for `cisco_asa`, which does not read the date in the line.
 3. Neither: **no event**. The record goes to `raw.events.deadletter` with the error `no usable time: neither the record
    nor meta.received_at has one`, each time it is delivered.
 
