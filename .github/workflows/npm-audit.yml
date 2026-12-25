@@ -1,0 +1,39 @@
+# Known weaknesses in the npm packages: every tracked package-lock.json (the console and its browser tests), with the npm
+# that comes with Node. The Python side is the job pip-audit in ci.yml. Any known weakness fails, as there. A registry
+# that cannot be reached fails too, and so does one that answers without knowing anything: tools/check_npm_audit.py.
+#
+# Weekly as well, because a new advisory turns up without a commit. GitHub reports a failed scheduled run only to the
+# person who last edited the cron line. Not a required check.
+name: npm audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "12 4 * * 2"  # weekly, Tuesday 04:12 UTC
+  workflow_dispatch:
+
+# Least privilege: nothing here writes to the repo or its APIs.
+permissions:
+  contents: read
+
+# A new push to a PR cancels that PR's older run; runs on main, schedules and manual runs are never cancelled.
+concurrency:
+  group: npm-audit-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  npm-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "22"
+      - name: Audit all npm lock files
+        run: python tools/check_npm_audit.py

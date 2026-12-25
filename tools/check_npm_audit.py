@@ -1,8 +1,10 @@
 """Known-weakness check of every npm lock file in the repository, the npm side of CI's ``pip-audit`` job.
 
 ``npm audit`` alone can say "found 0 vulnerabilities" and exit 0 without having learned anything: with npm in offline
-mode, or when the registry answers with an empty body. So the run starts with a control, a lock file that names a
-package version with published advisories. If npm does not report it, the result is "could not be checked", never "none".
+mode, or when the registry answers with nothing or in a format npm does not know. So no lock file is asked about alone.
+Each one is copied to a temporary folder, a package version with published advisories is added to the copy as a control,
+and that same answer has to name the control. If it does not, the result is "could not be checked", never "none". The
+copy is package.json and package-lock.json only: an .npmrc beside them (offline mode, another registry) has no say.
 
 Any known weakness fails, whatever its severity and in dev packages too: pip-audit draws no line either, the dev
 packages build the console that ships, and on 2026-12-25 there were none to excuse.
@@ -24,6 +26,8 @@ from typing import Any, Callable
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTROL = ("lodash", "4.17.20")  # GHSA-35jh-r3h4-6jhm (high), fixed in 4.17.21
+ALIAS = "npm-audit-control"
+CONTROL_PATH = f"node_modules/{ALIAS}"
 # Dev, optional and peer packages are named, so that NODE_ENV=production or an .npmrc cannot leave them out.
 ARGS = ["audit", "--package-lock-only", "--json", "--audit-level=info",
         "--include=dev", "--include=optional", "--include=peer"]
@@ -45,38 +49,46 @@ def run_npm(folder: Path) -> tuple[int, str, str]:
     return p.returncode, p.stdout, p.stderr
 
 
+def with_control(folder: Path, copy: Path) -> int:
+    """Write ``folder``'s package files into ``copy`` with the control added; the number of packages npm must look at."""
+    name, version = CONTROL
+    manifest = json.loads((folder / "package.json").read_text(encoding="utf-8"))
+    lock = json.loads((folder / "package-lock.json").read_text(encoding="utf-8"))
+    packages = lock["packages"]
+    locked = sum(1 for path in packages if path)  # the entry with the empty path is the project itself
+    if not locked or CONTROL_PATH in packages:
+        raise CouldNotCheck(f"{folder}/package-lock.json lists no packages, or already has {CONTROL_PATH}")
+    # an alias, so that the control stands beside a lodash of the project's own
+    for root in (manifest, packages[""]):
+        root.setdefault("dependencies", {})[ALIAS] = f"npm:{name}@{version}"
+    packages[CONTROL_PATH] = {"name": name, "version": version,
+                              "resolved": f"https://registry.npmjs.org/{name}/-/{name}-{version}.tgz"}
+    (copy / "package.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (copy / "package-lock.json").write_text(json.dumps(lock), encoding="utf-8")
+    return locked + 1
+
+
 def audit(folder: Path, run: Run) -> dict[str, Any]:
-    """The weaknesses npm reports for ``folder``'s lock file, by package name."""
-    code, out, err = run(folder)
+    """The weaknesses npm reports for ``folder``'s lock file, by package name, from an answer that names the control."""
+    with tempfile.TemporaryDirectory() as tmp:
+        expected = with_control(folder, Path(tmp))
+        code, out, err = run(Path(tmp))
     said = (err.strip() or out.strip())[-600:]
     try:
         report = json.loads(out)
         found, total = report["vulnerabilities"], report["metadata"]["vulnerabilities"]["total"]
         seen = report["metadata"]["dependencies"]["total"]
-    except (ValueError, KeyError, TypeError):
-        raise CouldNotCheck(f"npm audit gave no report (exit {code}): {said}") from None
-    if not isinstance(found, dict) or total != len(found) or (code == 0) != (not found):
-        raise CouldNotCheck(f"npm audit contradicts itself: exit {code}, total {total}, {found!r:.200}")
-    lock = json.loads((folder / "package-lock.json").read_text(encoding="utf-8"))
-    locked = sum(1 for path in lock["packages"] if path)  # the entry with the empty path is the project itself
-    if not locked or seen != locked:
-        raise CouldNotCheck(f"npm audit looked at {seen} packages, the lock file has {locked}")
-    return found
-
-
-def control(run: Run) -> None:
-    """Raise unless npm reports the known-weak package, i.e. unless real advisory data is reaching it."""
-    name, version = CONTROL
-    root = {"name": "npm-audit-control", "version": "0.0.0", "dependencies": {name: version}}
-    with tempfile.TemporaryDirectory() as tmp:
-        (Path(tmp) / "package.json").write_text(json.dumps(root), encoding="utf-8")
-        (Path(tmp) / "package-lock.json").write_text(json.dumps({
-            "name": root["name"], "version": root["version"], "lockfileVersion": 3, "requires": True,
-            "packages": {"": root, f"node_modules/{name}": {"version": version}}}), encoding="utf-8")
-        if name not in audit(Path(tmp), run):
-            raise CouldNotCheck(f"npm audit does not report {name} {version}, which has published advisories: "
-                                "no advisory data is reaching it, so its 'none' means nothing")
-    print(f"control: {name} {version} is reported, advisory data is reaching npm")
+        where = {name: set(v["nodes"]) for name, v in found.items()}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise CouldNotCheck(f"npm audit gave no report we can read (exit {code}): {said}") from None
+    if CONTROL_PATH not in where.get(CONTROL[0], set()):
+        raise CouldNotCheck(f"npm audit does not name {' '.join(CONTROL)}, which has published advisories and was added "
+                            "to the lock file: no advisory data is reaching it, so its 'none' means nothing")
+    if total != len(found) or code == 0:
+        raise CouldNotCheck(f"npm audit contradicts itself: exit {code}, total {total}, {sorted(found)}")
+    if seen != expected:
+        raise CouldNotCheck(f"npm audit looked at {seen} packages, the lock file with the control has {expected}")
+    return {name: v for name, v in found.items() if where[name] != {CONTROL_PATH}}
 
 
 def lock_folders() -> list[Path]:
@@ -86,10 +98,13 @@ def lock_folders() -> list[Path]:
 
 def lines(found: dict[str, Any]) -> list[str]:
     out = []
-    for name, v in sorted(found.items()):
-        # "via" holds the advisories, or the name of the package that brings the weakness in.
-        why = [f"{a['title']} {a['url']}" if isinstance(a, dict) else f"through {a}" for a in v["via"]]
-        out.append(f"  {name} {v['range']} [{v['severity']}] {'; '.join(why)}")
+    try:
+        for name, v in sorted(found.items()):
+            # "via" holds the advisories, or the name of the package that brings the weakness in.
+            why = [f"{a['title']} {a['url']}" if isinstance(a, dict) else f"through {a}" for a in v["via"]]
+            out.append(f"  {name} {v['range']} [{v['severity']}] {'; '.join(why)}")
+    except (KeyError, TypeError):
+        raise CouldNotCheck(f"npm audit names {', '.join(sorted(found))}, in a format this check cannot read") from None
     return out
 
 
@@ -99,10 +114,10 @@ def check(folders: list[Path], run: Run) -> int:
         return 2
     weak = 0
     try:
-        control(run)
         for folder in folders:
             found = audit(folder, run)
-            print(f"=== {folder.as_posix()}/package-lock.json: {len(found)} package(s) with a known weakness")
+            print(f"=== {folder.as_posix()}/package-lock.json: {len(found)} package(s) with a known weakness; "
+                  f"the added {' '.join(CONTROL)} was reported")
             print("\n".join(lines(found)), end="\n" if found else "")
             weak += len(found)
     except CouldNotCheck as exc:

@@ -339,9 +339,10 @@ services, and the audits cover those and the npm packages, but not the CI tools 
   npm packages and the images are not in it.
 - CI runs `pip-audit --strict` over every `services/*/requirements.txt`, so a pinned version with a known vulnerability
   turns the build red.
-- CI runs `npm audit` over every tracked `package-lock.json` (`tools/check_npm_audit.py`, job `npm-audit`). A known
-  vulnerability of any severity turns the job red, in dev packages too. So does a registry that gives no usable answer.
-  The job is not a required check.
+- CI runs `npm audit` over every tracked `package-lock.json` (`tools/check_npm_audit.py`, job `npm-audit`), on each pull
+  request and once a week. A known vulnerability of any severity turns the job red, in dev packages too. So does a
+  registry that gives no usable answer. The job is not a required check. If it is red and your pull request changes no
+  npm package, that is not your fault and not yours to fix.
 - Dependabot proposes updates each week for the service requirements, `eval/` and GitHub Actions. `PyYAML` and `redis`
   are left out, because every file must pin the same version (`tools/check_lane_coverage.py`); a maintainer bumps them by
   hand. For the CI tools see "Dependabot relocks" above.
