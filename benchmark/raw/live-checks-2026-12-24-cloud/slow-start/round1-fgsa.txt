@@ -1,0 +1,33 @@
+2026-12-24T08:09:42Z fgsa delay=160s fix healthcheck: {"test": ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"], "timeout": "5s", "interval": "10s", "retries": 10, "start_period": "3m0s"}
+up_exit=0 after 195s
+ Container fgsa-provision-1 Starting 
+ Container fgsa-ws3-indexer-1 Started 
+ Container fgsa-dashboards-1 Started 
+ Container fgsa-provision-1 Started 
+195s opensearch running healthy;provision running ;ws3-indexer running starting;ws3-indexer-init exited ;
+201s opensearch running healthy;provision exited ;ws3-indexer running healthy;ws3-indexer-init exited ;
+201s alert in OpenSearch
+delaying start by 160s
+[2026-12-24T08:12:50,352][INFO ][o.o.n.Node               ] [e62f900ea20d] started
+"healthy" failing=0
+dashboards running 
+demo-profile-mark exited 
+devkit-feeder exited 
+opensearch running healthy
+provision exited 
+redis running healthy
+ws1-collectors running healthy
+ws1-spool-init exited 
+ws10-seal-init exited 
+ws10-seal-keygen exited 
+ws10-sealer running healthy
+ws2-normalization running healthy
+ws3-indexer running healthy
+ws3-indexer-init exited 
+ws4-detection running healthy
+ws5-ai running healthy
+ws6-inventory running healthy
+ws7-dashboard running healthy
+ws8-correlation running healthy
+ws9-resolver running healthy
+213s done

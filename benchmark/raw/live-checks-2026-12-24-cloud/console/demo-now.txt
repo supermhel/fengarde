@@ -1,0 +1,13 @@
+2026-12-24T08:07:38Z
+ Container siem-bus Running 
+ Container siem-demo-profile-mark Starting 
+ Container siem-demo-profile-mark Started 
+ Container siem-demo-profile-mark Waiting 
+ Container siem-demo-profile-mark Exited 
+ Container siem-bus Waiting 
+ Container siem-bus Healthy 
+ Container fglc-devkit-feeder-run-dfaf85aa9587 Creating 
+ Container fglc-devkit-feeder-run-dfaf85aa9587 Created 
+[feeder] producing 12 failed-SSH events for 198.51.100.23 to raw.events within a 60s window
+[feeder] done. 12 events queued. The brute-force rule (threshold 10/60s) should fire and a score-70 alert should land in alerts-*. Idempotent: rerun dedups via deterministic alert_id.
+{"text":"198.51.100.23","page_up_s":0.3,"reloads_needed":0,"usable_s":0.4,"visible_s":10.5,"ranges":{},"banner":"1\nACTIVE ALARM · 1 UNACKNOWLEDGED\nAuthentication brute-force from single source\n198.51.100.23\nOpen top alarm"}

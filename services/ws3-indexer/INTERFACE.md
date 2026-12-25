@@ -78,7 +78,8 @@ Same list, variables and order as ws10-sealer: `FENGARDE_TENANTS` (comma-separat
   pre-created at startup.
 
 ## Evidence sealing (ADR-013 WP-3, `seal.py`)
-WS-3 never holds the signing key and never checks a signature (ADR-013 decision 1).
+WS-3 never holds the signing key (ADR-013 decision 1). It checks a signature in one place, with public keys
+only: before the evidence route calls a block `sealed` (see "What WS-3 checks itself" below).
 - **Produces `seal.leaves`** (key `tenant_id`): `{v: 1, tenant_id, doc_type, doc_id, doc_sha256,
   recorded_at_ms}` for every message on `normalized.events`, `scored.events`, `alerts` and `ai.results`
   that routes to an `events-*` (`doc_type: event`) or `alerts*` (`doc_type: alert`) index, hash only,
@@ -139,7 +140,7 @@ WS-3 never holds the signing key and never checks a signature (ADR-013 decision 
   `/var/lib/fengarde/seal-tiles`): the newest checkpoint from WS-10's `checkpoints.jsonl` (its root checked
   against the tiles), the per-document map and the inputs WS-10 received after it. Each alert and event block
   gets a `seal` status: sealed (the map names this version), pending (WS-10 received it after the
-  checkpoint), superseded (the map names a newer version, and a receipt of this older one is on disk),
+  checkpoint), superseded (the map names a later seal entry of the document, and a receipt of this one is on disk),
   mismatch (WS-10 has no record of this version: 409), or unsealed. Receipts are queried per document,
   newest first (`find_doc_receipts`). Alerts and events of another tenant than the incident's get no block.
   Unset or unreadable store: every block is unsealed, never pending or sealed.
@@ -147,6 +148,28 @@ WS-3 never holds the signing key and never checks a signature (ADR-013 decision 
   otherwise the block is unsealed and the reason names the record. When a v2 checkpoint's position in
   `inputs.log` (it is not signed) is not one in that file, or the file is missing or cannot be read, WS-3 cannot
   tell which versions wait for a checkpoint: every block is unsealed, with the reason, and the route answers 200.
+- **What WS-3 checks itself (roadmap C4).** Before a block reads `sealed` or `superseded`, WS-3 runs the offline
+  verifier's own check on it (`evidence_package.verify_seals`, once per package): the stored content's hash, its
+  leaf, the inclusion proof, the map lookup, and the checkpoint's signature with a key from `WS3_SEAL_TRUSTED_KEYS`.
+  `sealed` is what `fengarde-verify --trusted-key` passes with the same keys. Otherwise the block keeps its fields and
+  proofs, plus a `reason`:
+  - `invalid`: WS-3 checked, and it does not hold (a proof does not match, the signature does not verify, or a key
+    that is not in the list signed the checkpoint). Logged once per package as an error. A block that was
+    `superseded` keeps its `newest` version. A key change gives this status too until the new key is listed
+    (`WS3_SEAL_TRUSTED_KEYS` below).
+  - `unverified`: the proofs match the checkpoint, but something is not proven. Either WS-3 cannot check the signature
+    (`WS3_SEAL_TRUSTED_KEYS` unset or unusable, or `cryptography` not installed: the state of an installation where
+    nobody has set the key yet), or nothing signed says that this version is the newest (its leaf is below the
+    checkpoint's `map_from`, which `seal_catchup.py` below repairs, or the checkpoint is v1). Not a sign of tampering.
+  - `superseded` with a `reason`: WS-3 cannot check the signature. The status stays.
+  `superseded` itself means that the signed map names a later seal entry of this document than the stored content's.
+  A rollback or a stale copy does that. So does the order of two seal entries for one event, the normalized copy
+  sealed after the scored one, with nothing changed in the store.
+  All of these answer 200. `fengarde-verify --trusted-key` checks such a block like a sealed (or superseded) one, so the
+  reader's key decides, not WS-3's. `mismatch`, `pending` and `unsealed` come from WS-10's files alone; WS-3 does not
+  check the signature behind them. A signed checkpoint over an empty log covers nothing, so the package cites none and
+  received versions read `pending`. The list routes
+  (`/alerts`, `/incidents`, `/events`, `/dashboard/*`) return no seal status and never open WS-10's store.
 - **`seal_catchup.py` (ADR-013 Amendment 1, opt-in).** `python services/ws3-indexer/seal_catchup.py
   --tenant T [--below N]` replays the stored receipts below WS-10's index start onto `seal.catchup`, newest
   first, and stops at the first leaf without a receipt (gap-free, owner answer 2). With WS-10's store mounted
@@ -254,12 +277,38 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   seals, map lookups and the signed checkpoint; see "Evidence package v3" above). A block whose stored copy
   WS-10 has no record of (`mismatch`) is a verification failure, so the route answers 409 naming the block;
   the body's `detail` reads "changed after sealing (WS-10 has no record of this version)". A version WS-10
-  received but has not checkpointed reads `pending` (200), not 409. Serves the package on demand
+  received but has not checkpointed reads `pending` (200), not 409. So do `invalid` and `unverified`, what WS-3
+  could not confirm: a 200 means that the package's hash chain is intact, and each block's `seal.status` says whether
+  its seal is proven. The console shows the two separately. The package also names what it does not hold:
+  `missing_events` (events the alerts cite) and, only when there is one, `missing_alerts` (alerts the incident
+  names). Both are recomputed from the chained blocks by `fengarde-verify`, which reports the package INCOMPLETE
+  (exit 1 under `--require-complete`). The same holds for an incident a cap cut: past WS-8's member cap
+  (`truncated`) older alerts are not named, and past WS-4's per-alert cap (`uncited_by_cap`) events are not
+  cited. WS-8 also drops an alert `CORRELATION_HORIZON_SECONDS` (default 24 h) after it last **processed** it
+  (processing time, not the alert's own time) and leaves `truncated` false. WS-3 guesses from what is left:
+  older alerts are missing when a tactic of the incident has no listed alert, or when the incident spans 24 h
+  or more (event time) and no listed alert has its `first_seen`. Below 24 h, a `first_seen` earlier than every
+  listed alert changes no verdict, since it usually means an alert was raised again with a later time; the
+  report, the console and `fengarde-verify` say so, each from the listed alerts (the package holds no field for it).
+  A missing or broken `first_seen` never by itself reads as cut. **This rule cannot notice every
+  loss**, and WS-3 does not know the horizon: with a shorter setting, or backlogged data whose event times lie
+  within 24 h although processing took longer, alerts can leave unnoticed, as can alerts that took neither the
+  first time nor a whole tactic with them. The other way round, such a re-raised alert in an incident spanning
+  24 h or more reads as cut. WS-8's record of each alert that leaves (roadmap C27) is to replace the rule.
+  The incident document is not sealed: an alert id removed from it in the store is not noticed. Serves the package on demand
   (`evidence_package.py`'s first real HTTP consumer); 409 (never a silent
   200) if a freshly-built package fails `verify_evidence_package()`.
 - `POST /incidents/{id}/report` — builds and verifies the incident's evidence
   package, then renders and stores an incident-level draft report from it
-  (`route_post_incident_report`; the same draft/disclaimer rules as the alert report).
+  (`route_post_incident_report`; the same draft/disclaimer rules as the alert report). The report says two things
+  apart: `evidence_chain_intact` (the package is consistent) and `evidence_seals` (alerts and events per seal
+  status), plus `evidence_gaps` (`alerts`, `events`, `alerts_without_events`: the ids of what is named and not
+  there), `evidence_cut` (`member_cap_reached`, `older_alerts_missing`, `alerts_kept`, `uncited_events`: what the
+  incident no longer holds) and
+  `evidence_complete`, which is false for either. So a cut is told from a loss: a cut shows in `evidence_cut` with
+  empty `evidence_gaps`. `evidence_verified` is true only when the chain is intact, the package is complete and
+  every block is `sealed`, so it
+  is false on an installation without sealing or without `WS3_SEAL_TRUSTED_KEYS`.
 - `/api/v1/...` (M4.3) — versioned aliases for every route above (`/alerts`,
   `/incidents`, `/events`, `/rules`, `/audit`, `/auth/*`, the entity/graph/evidence
   and admin routes), alongside the unchanged bare paths. Spec-vs-code drift is
@@ -339,13 +388,23 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
     than are waiting. Only time in which others got through counts, so it takes longer when few messages
     arrive (or very many wait). A restart begins that time anew. The same holds with several indexers: each keeps
     its own time, and none starts it again while another one is just trying the message.
-  - **Limit: valid messages when catching up takes long.** While OpenSearch works off what piled up during an
-    outage and answers 429 to the rest, a valid message can be refused for that long as well and then ends in
-    the dead letters. This is possible when catching up takes longer than half of the setting. Simulated with
-    one indexer: with the default, two hours of outage, 20 messages a minute arriving and 40 taken, 750 of 3,600
-    valid messages (none with 60 taken); with the setting at 15 minutes (`0.25`), 15 minutes of outage, 120
-    arriving and 130 taken, 530 of 7,800. If OpenSearch has little to spare, set it higher or to `0`;
-    `tools/dlq_peek.py --requeue` brings such messages back.
+  - **While OpenSearch takes fewer messages than arrive or wait** (429, after an outage or in a busy hour), valid
+    messages are refused only until it is their turn. The oldest are tried first, so a message is not given up
+    as long as an older one got through at a later try in that time. One that is refused for ever is overtaken
+    by younger ones and given up, but later than usual: Redis keeps what came after it until then.
+    In our simulations with the default (memory bus, not a real OpenSearch; examples, not limits):
+    - Busy hour, 60 messages a minute for an hour, otherwise 20, 40 taken, five refused for ever: none of 6,400
+      valid messages given up. The five were given up after 62 to 137 minutes, depending on when they arrived
+      and how the 40 a minute were spread.
+    - Two hours of outage, then 20 a minute arriving and 40 taken: messages refused for ever were given up as
+      late as 191 minutes after they arrived, the outage included.
+  - **Limit: permanent overload.** If more arrives than OpenSearch takes for good, the pile of waiting messages
+    itself grows, and messages refused for ever may stay in it. Only more capacity or less input helps.
+  - **Limit: no traffic.** When nothing else gets through, the time stands still and refused messages stay.
+  - **Limit: refusals at random.** The oldest waiting message can be unlucky at every try while younger ones get
+    through. In our simulations with the setting at `0.25`, 30 minutes of outage in which one try in a hundred
+    got through, then 20 messages a minute arriving and 40 taken, 0 to 6 of 1,400 valid messages were given up
+    (0 to 2 when a try took 5 ms, 0 to 6 at 20 ms). `tools/dlq_peek.py --requeue` brings such messages back.
   - Every write carries `timeout`, a third of the client's own: OpenSearch would wait a minute for a missing
     shard, and the client would leave before it hears that the other documents of the request were written.
   - Every other 4xx and 500 is counted, as before: dead letter after 5 redeliveries.
@@ -363,6 +422,13 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
 - `BUS_REFUSED_MAX_WAIT_HOURS` (default `1`, `0` = never) — when a message OpenSearch keeps refusing goes to the
   dead letters (above). Read by `shared/runner.py`; a value that is no number of hours stops the start.
 - `WS3_SEAL_LEAVES` (default on; `0`/`false`/`no`/`off` = off) — publish `seal.leaves` (ADR-013 WP-3).
+- `WS3_SEAL_TILES_DIR` (unset = every block reads `unsealed`) — WS-10's store, mounted read-only.
+- `WS3_SEAL_TRUSTED_KEYS` (unset = nothing reads `sealed`, at best `unverified`) — the Ed25519 public keys WS-3
+  trusts to have signed WS-10's checkpoints: 64 hex characters each, separated by commas or spaces. The one-shot
+  `ws10-seal-keygen` prints it at every start as `public_key=`. **For a key change, add the new key here first**, then
+  let WS-10 sign with it: until the new key is listed, a genuine checkpoint reads `invalid` with an error in the log,
+  the same as a foreign one. Keep the old key in the list. One unusable entry makes the whole list unusable, and the reason says so. Copy the key by hand: read
+  from WS-10's store, whoever can change the checkpoint could change the key with it.
 - `FENGARDE_OPT_IN_RULES` and `FENGARDE_PLUGIN_RULE_DIRS` — read by `rules_view.py` so
   `GET /rules` and the rule switch show what WS-4 actually evaluates (default-off rules
   opted in for every tenant; rules shipped in plugin packs). WS-4 reads the same two
@@ -404,6 +470,9 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   indexing and shape checks, and end to end with the real WS-10 service: every stored event and alert
   verifies against a signed checkpoint, a document changed to content no sealed version had does not;
   a batch seals only the payloads it wrote; seal bulk requests stay bounded)
+- `python test_seal_status.py [test_name ...]`  (roadmap C4: what may read `sealed`, compared with the offline tool
+  and the same key; forged receipts, a changed or foreign-signed checkpoint, damaged tiles, a missing key, the
+  incident report's wording, and the cost)
 
 ## Run locally
 - `python main.py`  (memory store + memory bus by default)
