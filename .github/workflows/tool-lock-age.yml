@@ -1,0 +1,28 @@
+# Monthly reminder: the CI tool locks in .github/ci-requirements/ are upgraded by hand (owner's decision; Dependabot's
+# version PRs are off there, see .github/dependabot.yml). This job turns red when the last upgrade is too long ago and
+# prints what to do. It changes nothing: no commit, no issue, no pull request, no outside service.
+# Not a required check: a red run blocks nobody. GitHub mails a failed scheduled run to the person who last changed the
+# cron line, and switches schedules off in a public repository after 60 days without activity.
+name: Tool lock age
+
+on:
+  schedule:
+    - cron: "41 6 2 * *"  # the 2nd of each month, 06:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tool-lock-age:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Compare the age of the locks with the limit
+        run: python tools/check_lock_markers.py --age

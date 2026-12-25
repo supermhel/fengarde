@@ -216,12 +216,42 @@ and `eval-twin` were run side by side in one checkout when this was written (PR 
 `~/.fengarde-gate.lock`, is no longer needed for correctness. Keep it only to limit CPU load when several runs would
 start at once.
 
+### Monthly upgrade of the CI tools
+
+The tools CI installs (ruff, mypy, pytest and others) are locked in `.github/ci-requirements/` and upgraded by hand;
+automatic version updates are off there. On the 2nd of each month the workflow `tool-lock-age.yml` turns red when the
+last upgrade is more than 30 days old (`MAX_AGE_DAYS` in `tools/check_lock_markers.py`). It blocks no pull request. You
+need [uv](https://docs.astral.sh/uv/) and the network. On a new branch from `main`:
+
+```sh
+python tools/check_lock_markers.py --upgrade
+python -m venv .venv && . .venv/bin/activate
+pip install --require-hashes -r .github/ci-requirements/quality.txt
+ruff check services/ tools/
+# now mypy, with the loop from ci.yml's "quality" job
+pip install --require-hashes -r .github/ci-requirements/yaml-hypothesis-redis.txt
+GATE_TIER=fast bash run_all_tests.sh
+```
+
+Keep that order: with `redis` installed, mypy checks more than it does in CI. `--upgrade` prints every version that
+changed; put that list in the pull request.
+
+- It takes no release younger than 14 days, so that a hijacked release has time to be noticed. A pin that is already
+  younger stays as it is; no pin moves back.
+- **A fix for a known vulnerability does not wait 14 days:** take that one package with the command under
+  [Dependabot relocks](#dependabot-relocks) and name the advisory in the pull request.
+- PyYAML, redis and cryptography do not move: their `.in` files pin them to the version the services ship.
+  `cffi` and `pycparser` can move; `tools/check_lane_coverage.py` then turns red until the services follow (next section).
+- `--upgrade` writes today's date into `uv-markers.lst`, also when nothing newer exists. Bumping one package does not.
+  Do not edit the date by hand: nothing can detect that.
+- Fix what a newer tool finds. Do not silence it.
+
 ### Dependabot relocks
 
 The locks in `.github/ci-requirements/` are written by uv; line 2 of each records the command. Dependabot relocks them
 with its own resolver, which has dropped environment markers and a whole marked pin. Its routine version PRs are
-therefore off for this folder (`open-pull-requests-limit: 0` in `.github/dependabot.yml`): a maintainer bumps these
-tools by hand, about once a month. Nothing reminds you or checks that it happened. The limit does not cover security
+therefore off for this folder (`open-pull-requests-limit: 0` in `.github/dependabot.yml`): a maintainer
+[upgrades these tools once a month](#monthly-upgrade-of-the-ci-tools). The limit does not cover security
 updates, but Dependabot opens those PRs only when "Dependabot security updates" is on in the repository settings. It was
 off on 2026-12-22; while it is off, an advisory shows only as an alert under Security > Dependabot.
 `tools/check_lock_markers.py` (in the fast tier) compares the locks' markers with
@@ -234,10 +264,9 @@ off on 2026-12-22; while it is off, an advisory shows only as an alert under Sec
    uv pip compile <f>.in --universal --python-version 3.12 --generate-hashes --no-annotate -o <f>.txt --upgrade-package <name>
    ```
 
-   For the monthly bump, use `--upgrade` instead of `--upgrade-package <name>`: it takes the newest version of
-   everything that the `.in` file does not pin. PyYAML and redis are pinned there on purpose, because they must match
-   the services: bump them in the `.in` files and all `requirements.txt` files in one PR. Without `-o`, uv only prints
-   the result and the lock stays as it was.
+   PyYAML and redis are pinned in the `.in` files on purpose, because they must match the services: bump them in the
+   `.in` files and all `requirements.txt` files in one PR. Without `-o`, uv only prints the result and the lock stays
+   as it was.
 
    `cryptography` is pinned in `yaml-hypothesis-redis.in` too, at the version ws10-sealer ships, and
    `tools/check_lane_coverage.py` (A6) fails when a CI lock and a service differ on any package both pin. So a PR
@@ -342,7 +371,7 @@ packages of the services (rule 6).
   turns the build red.
 - Dependabot proposes updates each week for the service requirements, `eval/` and GitHub Actions. `PyYAML` and `redis`
   are left out, because every file must pin the same version (`tools/check_lane_coverage.py`); a maintainer bumps them by
-  hand. For the CI tools see "Dependabot relocks" above.
+  hand. The CI tools are upgraded by hand too, with a monthly reminder: see "Monthly upgrade of the CI tools" above.
 - Not covered by any check in CI today: licences, and vulnerabilities in the npm packages and the images. New versions
   of npm packages and images are not proposed either. A known vulnerability in an npm package can show up as a GitHub
   Dependabot alert, which only the maintainer sees.
