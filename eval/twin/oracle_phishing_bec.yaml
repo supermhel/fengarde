@@ -48,7 +48,7 @@ provenance:
     common_bruteforce: "328238076a23d9ecdd0ea5b6869e935cca2ce9885dce663770fb8f68377a9e24"
     common_bruteforce_by_account: "b6490f0cad4505be402ac2ef0091b34715450f3b523e3198d883980bd7699955"
     common_impossible_travel: "10385cf60b19c0d186499f25c119f1e60a7247e41f9b6f36ce7821786e0cb27c"   # re-read + re-pinned 2026-10-20: status stable -> experimental only (logic unchanged)
-    common_password_spray: "f10d93553fb61ab4ee17e5ac8eb9e0bbbed1aba38ea68c669f854ef0ec0e2b87"
+    common_password_spray: "d8881614437852f577db6edfd09059b2968b0611c841e21ac3249d10f51fb657"
     # 2026-10-20: the two rules below were written AFTER this oracle, by the same author, to close two declared gaps.
     # They are therefore NOT independent evidence of detection quality; the pins stop silent edits only.
     email_macro_attachment_delivered: "2c85396febd40d213f89fda70a879c0478940596ed26b25faf215833f9219e84"

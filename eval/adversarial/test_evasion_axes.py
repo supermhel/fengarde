@@ -303,10 +303,12 @@ class _CanonicalCounter(DequeWindowCounter):
         return super().hit_distinct(self._canon(key), now_ms, window_ms, value, member)
 
 
-def _legacy_ssh_classify(line: str):
+def _legacy_ssh_classify(line: str, declared: bool = False):
     """The linux_ssh grammar BEFORE the F3 fix: unanchored ``.search`` for the first
     ``Accepted``/``Failed``/``Invalid user`` phrase anywhere and the first
-    ``from <ip>`` after a whitespace-free name. Re-installed only as the negative control."""
+    ``from <ip>`` after a whitespace-free name. Re-installed only as the negative control.
+    ``declared`` (the caller passes it) has no meaning in the old grammar; the signature must
+    match the parser's, or every parse raises and the control measures nothing."""
     import re  # noqa: PLC0415
     ip = r"(?P<ip>[0-9A-Fa-f:.]+)(?:\s+port\s+(?P<port>\d+))?"
     failed = re.compile(r"Failed\s+\S+\s+for\s+(?:invalid user\s+)?(?P<user>\S+)\s+from\s+" + ip)

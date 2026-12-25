@@ -32,7 +32,10 @@ Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by def
   every datagram, so it means "unidentified syslog line", not a product claim.
   For a text line under this label, content-sniff runs first (CEF line start,
   then sshd markers, then a strict `%ASA-N-NNNNNN:` tag, then dnsmasq
-  `query[`); the sniffed parser is used only if it actually parses the line.
+  `query[`); a marker counts only where the writing program puts its tag
+  (`parsers/origin.py`: line start, or right after the syslog header, a relay's
+  header, a log forwarder's tag or a container name), and the sniffed parser is
+  used only if it actually parses the line.
   Otherwise (no sniff hit, or the specific parser declines, e.g. an sshd
   "Connection closed" line) the line stays on `generic_syslog`, exactly as
   before. A `{`-prefixed (JSON) line under this label is not structured-sniffed.
