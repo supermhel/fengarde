@@ -5,8 +5,8 @@ A dated self-review of repository commit `d44b1581`, corrected after an outside 
 assessment by OpenSSF or anyone outside the project, and **no form was submitted**. The project holds the
 level **passing** only.
 
-**Result:** of 55 criteria, **32 are met, 17 not met, 1 needs the owner and 5 do not apply**.
-Silver is not reached. Among the open ones, 11 are MUST, 6 SHOULD and 1 SUGGESTED.
+**Result:** of 55 criteria, **33 are met, 16 not met, 1 needs the owner and 5 do not apply**.
+Silver is not reached. Among the open ones, 10 are MUST, 6 SHOULD and 1 SUGGESTED.
 A MUST has to be met (or N/A where the form allows it); a SHOULD may be left unmet with a written reason.
 
 **How it was judged.** Criteria from <https://www.bestpractices.dev/en/criteria/1> (read 2026-12-24, short
@@ -37,7 +37,7 @@ below. They change evidence and next steps, not the status of any criterion.
 
 | Criterion | Level | Status | Evidence | Smallest step |
 |---|---|---|---|---|
-| `documentation_roadmap` | MUST | Not met | `README.md` points to `SSOT.md` for "status and roadmap", but `SSOT.md` states current state; no document found says what is planned for the next year. A `ROADMAP.md` for 12 months is proposed in [pull request 414](https://github.com/supermhel/fengarde/pull/414) (open on 2026-12-25). | Merge pull request 414; this row is met then, not before. |
+| `documentation_roadmap` | MUST | Met | `ROADMAP.md` says what the project intends to do and not do in the next 12 months; `README.md` links it. On `main` since 2026-12-25. | - |
 | `documentation_architecture` | MUST | Met | `docs/design/architecture.md` (WS-1 to WS-10; the sealer was added to it with this review), `README.md` "Architecture", `docs/security/actors-and-actions.md`. | - |
 | `documentation_security` | MUST | Met | `SECURITY.md` "Threat boundary", "Out of scope" and "Where vulnerabilities are published"; `docs/security/threat-assessment.md`. | - |
 | `documentation_quick_start` | MUST | Met | `README.md` "Quickstart". | - |
@@ -65,7 +65,7 @@ below. They change evidence and next steps, not the status of any criterion.
 | `installation_standard_variables` | MUST | N/A | The stack runs from the checkout in containers; no own installer places files in system locations. The demo command uses `pip`, which has its own location options. | - |
 | `installation_development_quick` | MUST | Not met | Met in part. `CONTRIBUTING.md` "The zero-infra inner loop" and `docs/guides/testing.md` name Python and the pinned packages. `make test` also needs Node.js and npm (`run_all_tests.sh` fails without `npm`; CI uses Node 22), and neither document says so. | Name Node.js 22 and npm in `docs/guides/testing.md`. |
 | `external_dependencies` | MUST | Met | `services/*/requirements.txt`, `pyproject.toml`, `package.json` with `package-lock.json`, `sbom.json`. | - |
-| `dependency_monitoring` | MUST | Met | `ci.yml` runs `pip-audit --strict` on the service requirements on each PR and push; `scorecard.yml` runs weekly and its Vulnerabilities check asks the OSV service about the repository's dependencies (10, none found, 2026-12-24); Dependabot alerts are on in the settings. That the OSV scan reads the npm lockfile was not proven. The npm side has its own job since 2026-12-25: `npm-audit.yml` runs `tools/check_npm_audit.py` over every tracked `package-lock.json` on each PR, on `main` and weekly; it is not a required check. Container images are not scanned. | An image scan would cover the containers. |
+| `dependency_monitoring` | MUST | Met | `ci.yml` runs `pip-audit --strict` on the service requirements on each PR and push; `scorecard.yml` runs weekly and its Vulnerabilities check asks the OSV service about the repository's dependencies (10, none found, 2026-12-24); Dependabot alerts are on in the settings. That the OSV scan reads the npm lockfile was not proven. The npm side has its own job since 2026-12-25: `npm-audit.yml` runs `tools/check_npm_audit.py` over every tracked `package-lock.json` on each PR, on `main` and weekly; it is not a required check. Container images are not scanned. | Still open, not needed for this row: scan the container images; make `npm-audit` a required check. |
 | `updateable_reused_components` | MUST | Met | Components come through pip and npm with pinned versions; `.github/dependabot.yml` proposes pip and Actions updates. | - |
 | `interfaces_current` | SHOULD | Not met | No check for deprecated APIs was found in `ci.yml`, `pyproject.toml` or `run_all_tests.sh`. | Run the Python tests with deprecation warnings as errors in one CI job. |
 | `automated_integration_testing` | MUST | Met | `.github/workflows/ci.yml` runs on every PR and every push to `main`. | - |
@@ -102,7 +102,6 @@ None of these is counted as met.
 | Criterion | Question for the owner |
 |---|---|
 | `build_preserve_debug` | The console is built minified. How should the form question about keeping debug information be answered? |
-| `documentation_roadmap` | What do you plan, and not plan, for the next 12 months, and may it be published? The proposed answer is pull request 414. |
 
 ## Answer for `crypto_weaknesses`
 
@@ -128,12 +127,18 @@ Where each statement comes from, checked on 2026-12-25:
   side), `services/shared/users.py` `verify_totp` (last accepted step stored per account), `services/shared/rbac.py`
   `LoginRateLimiter` (5 in 300 s). `services/ws3-indexer/test_fix_mfa.py` tests all three:
   `test_totp_clock_skew_window`, `test_totp_replay_is_rejected`, `test_login_wrong_totp_codes_lock_out_like_wrong_passwords`.
-- **Other uses:** a search of the repository's own code for SHA-1 (Python, JavaScript, TypeScript and shell files) found
-  three more. In the services: `services/ws4-detection/engine.py` takes the first 16 hexadecimal digits of the SHA-1 of an
-  event's content as its identifier when the event arrives without an `ingest_id`; for an alert raised by a
-  single event, that value becomes part of the alert's identifier, so that a repeated delivery gives the same alert. Outside the services: `eval/twin/sysmon_tree.py` makes the
-  process identifiers of simulated test data with it, and `tools/console_e2e/mfa.mjs`, a browser test, computes the same
-  one-time code as above. Libraries and ready-made images were not searched.
+- **Other uses:** a search of the repository's own code (Python, JavaScript, TypeScript, shell and configuration files)
+  for SHA-1 and for Python's `uuid5`, which is built on SHA-1, found these. All of them make identifiers, except the last.
+  - `services/ws4-detection/engine.py`: the first 16 hexadecimal digits of the SHA-1 of an event's content stand in for a
+    missing `ingest_id`. For an alert raised by a single event they become part of the alert's identifier, so that a
+    repeated delivery gives the same alert.
+  - `services/ws6-inventory/bus_consumer.py`: `uuid5` makes the `ingest_id` of a new-device notification, so that the same
+    observation always gets the same one.
+  - `tools/import_sigma_rules.py`: `uuid5` makes the identifier of an imported Sigma rule from its title.
+  - `eval/twin/sysmon_tree.py`: process identifiers in simulated test data.
+  - `tools/console_e2e/mfa.mjs`: a browser test computes the same one-time code as above.
+
+  Libraries and ready-made images were not searched.
 - **RFC 6194, 6238 and 4226:** read in full text from Ubuntu's package `doc-rfc-informational` (20230121). RFC 6238
   recommends the 30-second step (section 5.2) and demands that a code is accepted once only (same section). RFC 4226
   recommends a limit on attempts (section 7.3: "We RECOMMEND setting a throttling parameter T").
@@ -165,7 +170,8 @@ To copy into the form. No form was submitted.
 > who reaches that port can add log records. In the hardened profile this port is on 127.0.0.1 too, until the operator
 > chooses an address.
 >
-> `python tools/check_open_surfaces.py` prints every open point of either profile before a start.
+> `python tools/check_open_surfaces.py` lists, before a start, the open points it knows: without arguments for the demo,
+> with `--profile hardened --env-file infra/hardened.env` for the hardened profile.
 
 ### The design principles, one by one
 
@@ -175,12 +181,12 @@ To copy into the form. No form was submitted.
 |---|---|---|
 | Economy of mechanism (keep it simple) | Services are coupled only through the message bus (`contracts/bus-topics.md`); one parser module per log source; password hashing, one-time codes and certificate checks use the Python standard library. | Ten services and two profiles are not a small system. |
 | Fail-safe defaults | An unclear rule condition does not match and does not crash the engine ([ADR-005](../design/adr/005-fail-closed-rule-evaluation.md)); the HTTP intake refuses to start without a token; webhooks, a language model and a report service are off until configured; the hardened profile refuses missing secrets. | **The demo profile has no login, no Redis password and no OpenSearch users.** This is the exception explained above. |
-| Complete mediation (check every access) | With login on, each WS-3 route that returns tenant data checks the session and its tenant (`services/ws3-indexer/test_rbac_api.py`, `test_dashboard_scope.py`); writes need a CSRF token. | The inventory view asks only for a valid session, not for the user's tenant. Redis has one password and no rights per topic. Syslog has no sender check. |
+| Complete mediation (check every access) | With login on, each WS-3 route that returns tenant data checks the session and its tenant (`services/ws3-indexer/test_rbac_api.py`, `test_dashboard_scope.py`); writes need a CSRF token. | The inventory view asks only for a valid session, not for the user's tenant. The shared API key (`FENGARDE_API_KEY`), when it is set, needs no session: it reads the console feeds of every tenant and passes the admin check of the operations pages ([SECURITY.md](../../SECURITY.md#dashboard-session-gate-wp-61-replaces-gap-hunt-r4-52)). Redis has one password and no rights per topic. Syslog has no sender check. |
 | Open design | The code, the threat assessment and the known limits are public; protection rests on keys and passwords, not on a hidden method. | - |
 | Separation of privilege (more than one condition) | Hardened: administrators need a password and a one-time code. The sealing key is only in WS-10, which has no OpenSearch account. | The code is optional for other roles. One person maintains, merges and releases. |
-| Least privilege | Workflow tokens are read-only unless a job names more; ten of the eleven service images run as `USER app`; roles `read_only`, `analyst`, `admin`; hardened: WS-3 has its own OpenSearch user, limited to its indices. | The console image sets no `USER`. Every service holds the same Redis password. |
+| Least privilege | Workflow tokens are read-only unless a job names more; ten of the eleven service images run as `USER app`; roles `read_only`, `analyst`, `admin`; hardened: WS-3 has its own OpenSearch user, limited to its indices. | The console image sets no `USER`. Every service on the bus holds the same Redis password. |
 | Least common mechanism (share little) | The sealing key has a volume of its own, which only the sealer and one-time start steps mount; WS-3 can read the sealer's log but not write to it. | Tenants share one bus, one OpenSearch and one rule set. |
-| Psychological acceptability (easy to use safely) | One command starts the hardened profile; a check prints the open points of an install; `README.md` says which profile is for what. | The demo is the shorter way, and nothing stops somebody from using it for real data ([threat assessment](threat-assessment.md), risk 1). |
+| Psychological acceptability (easy to use safely) | The hardened profile needs two commands: `python tools/hardened_env.py --write infra/hardened.env` writes the secrets once, then `make up-hardened` starts it; a check prints the open points of an install; `README.md` says which profile is for what. | The demo is the shorter way, and nothing stops somebody from using it for real data ([threat assessment](threat-assessment.md), risk 1). |
 | Limited attack surface | Demo: 127.0.0.1, except UDP 5514. Hardened: nothing on all interfaces, Redis and OpenSearch not published ([external interfaces](external-interfaces.md)). | UDP 5514 in the demo. |
 | Input validation with allowlists | Rule files, the event schema, triage states and record sizes are checked. | Not shown for every untrusted input: `input_validation` stays not met. |
 
