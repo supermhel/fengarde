@@ -22,14 +22,13 @@
 # Without this file afterwards WS-10 refuses to start too, until `--copy stop --yes`: otherwise a forgotten -f would
 # switch the protection off in silence. A WS-10 that does not start stops the sealing, and Redis grows meanwhile.
 #
+# More than 8,160 tenants: set SEAL_NOFILE (base file; INTERFACE.md, Capacity), because two files stay open per tenant.
+#
 # Never put this directory into the backup job that also saves the volume `seal-log`: restored together, both are
 # the same earlier state, and nothing shows it. Guide: services/ws10-sealer/INTERFACE.md, "The second copy".
 services:
   ws10-sealer:
     environment: ["SEAL_COPY_DIR=/var/lib/fengarde/seal-copy"]
-    # Two files stay open per tenant log now (tail.sig in both places): 10,000 tenants need 20,064.
-    ulimits:
-      nofile: { soft: 32768, hard: 32768 }
     volumes:
       - type: bind
         source: "${SEAL_COPY_HOST_DIR:?seal-copy overlay: set SEAL_COPY_HOST_DIR to the absolute path of an existing directory on another drive}"

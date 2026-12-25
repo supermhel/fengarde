@@ -888,7 +888,13 @@ def test_seal_copy_overlay() -> None:
         ws10 = cfg["services"]["ws10-sealer"]
         check(ws10["environment"].get("SEAL_COPY_DIR") == "/var/lib/fengarde/seal-copy"
               and ws10["environment"].get("SEAL_STORE_DIR") == "/var/lib/fengarde/seal", f"seal-copy on {name}: the setting")
-        check(ws10["ulimits"]["nofile"] == {"soft": 32768, "hard": 32768}, f"seal-copy on {name}: open files, two per tenant")
+        # Docker does not start a container that asks for more than the host's hard limit, so the overlay asks for no more
+        # than the base file, and one variable sets both
+        limits = {n: [int(v) for v in cos.render_yaml(f, {**env, "SEAL_COPY_HOST_DIR": "/mnt/x", **more}, set())
+                      ["services"]["ws10-sealer"]["ulimits"]["nofile"].values()]
+                  for n, f, more in (("base", paths[:-1], {}), ("copy", paths, {}), ("raised", paths, {"SEAL_NOFILE": "32768"}))}
+        check(limits == {"base": [16384] * 2, "copy": [16384] * 2, "raised": [32768] * 2},
+              f"seal-copy on {name}: open files: {limits}")
         holders = {s: v for s, svc in cfg["services"].items() for v in svc.get("volumes") or []
                    if "/mnt/other/seal-copy" in str(v)}
         check(set(holders) == ({"ws10-sealer", cos.VOLUME_GUARD} if name == "hardened" else {"ws10-sealer"}),
@@ -903,6 +909,14 @@ def test_seal_copy_overlay() -> None:
         env_file = Path(tmp) / "hardened.env"
         env_file.write_text("".join(f"{k}={v}\n" for k, v in {**secrets_env(), "SEAL_COPY_HOST_DIR": str(place)}.items()),
                             encoding="utf-8")
+        argv = ["--profile", "hardened", "--renderer", "yaml", "--env-file", str(env_file)]
+        # SEAL_COPY=1 forgotten: the sealer would refuse to start while everything else runs and Redis fills up
+        place.mkdir()
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said), contextlib.redirect_stdout(io.StringIO()):
+            code = cos.main(argv)
+        check(code == 2 and "make up-hardened SEAL_COPY=1" in said.getvalue(), f"SEAL_COPY=1 forgotten: {code} {said.getvalue()}")
+        place.rmdir()
         for there in (False, True):
             if there:
                 place.mkdir()
@@ -910,12 +924,15 @@ def test_seal_copy_overlay() -> None:
             check(found == ([] if there else [f"{place} (mounted into {cos.VOLUME_GUARD})"]), f"missing_binds: {found}")
             said = io.StringIO()
             with contextlib.redirect_stderr(said), contextlib.redirect_stdout(io.StringIO()):
-                code = cos.main(["--profile", "hardened", "--renderer", "yaml", "--env-file", str(env_file)])
-            check((code == 2 and "Is its drive mounted" in said.getvalue()) != there, f"up-hardened's check: {code} {said.getvalue()}")
+                code = cos.main([*argv, "--seal-copy"])
+            check(code == (0 if there else 2) and ("Is its drive mounted" in said.getvalue()) != there,
+                  f"up-hardened's check: {code} {said.getvalue()}")
     check(cos.missing_binds(cos.render_yaml(hardened, secrets_env(), set())) == [], "missing_binds: nothing without a second copy")
     mk = (ROOT / "Makefile").read_text(encoding="utf-8")
     check("$(if $(SEAL_COPY),-f infra/docker-compose.seal-copy.yml)" in mk.split("HARDENED_COMPOSE :=", 1)[1].split("\n", 1)[0]
-          and "$(if $(SEAL_COPY),--seal-copy)" in mk, "Makefile: SEAL_COPY=1 adds the overlay, also when secrets are rotated")
+          and all("$(if $(SEAL_COPY),--seal-copy)" in mk.split(f"\n{target}:", 1)[1].split("\n\n", 1)[0]
+                  for target in ("up-hardened", "rotate-hardened", "check-surfaces")),
+          "Makefile: SEAL_COPY=1 adds the overlay, and the check before a start and the rotation know it")
     import rotate_hardened  # noqa: PLC0415
     for on in (True, False):
         files = rotate_hardened.Rotation(Path("x.env"), None, seal_copy=on).compose

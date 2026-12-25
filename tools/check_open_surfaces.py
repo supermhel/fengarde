@@ -50,6 +50,8 @@ PROFILES = {
 }
 # ADR-012 S2-M: opt-in overlay (make up-hardened MTLS=1): ws1's client-certificate listeners.
 MTLS_OVERLAY = "docker-compose.mtls.yml"
+# ADR-013 Amendment 4: opt-in overlay (make up-hardened SEAL_COPY=1): the sealer's second copy, in SEAL_COPY_HOST_DIR.
+SEAL_COPY_OVERLAY = "docker-compose.seal-copy.yml"
 # per listener: its label, the settings that turn it on (any one), the ones it then needs, its CRL setting
 # (label, required files, CRL setting, every setting that switches the listener on: ws1's MTLS_SWITCH_ENV /
 # SYSLOG_TLS_SWITCH_ENV, so the check and ws1 agree on when a listener is on and must have its files)
@@ -335,8 +337,8 @@ def read_env_file(path: Path) -> dict[str, str]:
 
 
 def render(profile: str, env: dict[str, str], *, observability: bool = False,
-           renderer: str = "auto", env_file: Path | None = None, mtls: bool = False) -> dict:
-    files = [INFRA / f for f in PROFILES[profile]] + ([INFRA / MTLS_OVERLAY] if mtls else [])
+           renderer: str = "auto", env_file: Path | None = None, mtls: bool = False, seal_copy: bool = False) -> dict:
+    files = [INFRA / f for f in PROFILES[profile] + [MTLS_OVERLAY] * mtls + [SEAL_COPY_OVERLAY] * seal_copy]
     profiles = {"observability"} if observability else set()
     # compose: variables from the process environment win over the --env-file ones
     full_env = {**(read_env_file(env_file) if env_file else {}), **env}
@@ -877,6 +879,17 @@ def missing_binds(cfg: dict) -> list[str]:
     return out
 
 
+def forgotten_seal_copy(cfg: dict) -> str | None:
+    """The host directory of the sealer's second copy, if the variable names one but ws10-sealer does not get it. The
+    volume guard mounts it whenever the variable is set, so the rendered files say how Compose read it."""
+    services = cfg.get("services") or {}
+    place = next((str(m.get("source")) for m in (services.get(VOLUME_GUARD) or {}).get("volumes") or []
+                  if isinstance(m, dict) and m.get("target") == "/check/seal-copy"), "")
+    if not place or place.endswith("hardened-volume-guard.sh"):      # the file that stands in for it without the variable
+        return None
+    return None if "SEAL_COPY_DIR" in _env(cfg, "ws10-sealer") else place
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="check_open_surfaces", description=__doc__.split("\n\n")[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -885,6 +898,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--observability", action="store_true", help="include the observability profile (Grafana)")
     ap.add_argument("--mtls", action="store_true",
                     help=f"include the client-certificate overlay ({MTLS_OVERLAY}, ADR-012 S2-M)")
+    ap.add_argument("--seal-copy", action="store_true",
+                    help=f"include the overlay of the sealer's second copy ({SEAL_COPY_OVERLAY}, ADR-013 Amendment 4)")
     ap.add_argument("--renderer", choices=("auto", "docker", "yaml"), default="auto")
     ap.add_argument("--strict", action="store_true", help="exit 1 when any surface is OPEN")
     ap.add_argument("--json", action="store_true")
@@ -895,13 +910,19 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         cfg = render(args.profile, dict(os.environ), observability=args.observability,
-                     renderer=args.renderer, env_file=env_file, mtls=args.mtls)
+                     renderer=args.renderer, env_file=env_file, mtls=args.mtls, seal_copy=args.seal_copy)
     except RenderError as exc:
         print(f"check_open_surfaces: cannot render the {args.profile} profile: {exc}", file=sys.stderr)
         return 2
     if missing := missing_binds(cfg):
         print(f"check_open_surfaces: not there on this host: {', '.join(missing)}. Is its drive mounted? Docker is told not to "
               "create it, and no service of this profile that waits for that container starts without it", file=sys.stderr)
+        return 2
+    if place := forgotten_seal_copy(cfg):
+        print(f"check_open_surfaces: SEAL_COPY_HOST_DIR is set ({place}), so ws10-sealer has a second copy of its records, but "
+              f"--seal-copy is missing. The stack would start without {SEAL_COPY_OVERLAY}, the sealer would refuse to start, and "
+              "Redis would fill up. Use `make up-hardened SEAL_COPY=1` (or --seal-copy here and the overlay in the compose "
+              "command). If the copy is not set up yet, take the variable out until then", file=sys.stderr)
         return 2
     findings = evaluate(cfg)
     n_open = sum(f.status == "OPEN" for f in findings)
@@ -910,7 +931,7 @@ def main(argv: list[str] | None = None) -> int:
                           "findings": [asdict(f) for f in findings]}, indent=2))
     else:
         label = "DEMO (not for real data)" if args.profile == "demo" else "hardened"
-        files = PROFILES[args.profile] + ([MTLS_OVERLAY] if args.mtls else [])
+        files = PROFILES[args.profile] + [MTLS_OVERLAY] * args.mtls + [SEAL_COPY_OVERLAY] * args.seal_copy
         print(f"FENGARDE open surfaces, {label} profile ({' + '.join(files)})")
         for f in findings:
             print(f"  {f.status:<8} {f.surface:<30} SECURITY.md sec. {f.section:<3} {f.detail}")

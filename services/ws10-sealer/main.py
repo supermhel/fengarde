@@ -201,7 +201,7 @@ def open_sealer(store: Path, keys: KeyMap, *, copy: Path | None = None, defer_ve
     except CopyNotAvailable as exc:              # says nothing about any log
         lock.release()
         raise StartupRefused(f"{NOT_AVAILABLE}: {exc}. Nothing was compared or changed; this says nothing about the logs. "
-                             "Mount the copy and start again") from None
+                             f"{exc.do}") from None
     except log_store.CopyMismatch as exc:        # begins with `log_store.COPY_VERDICT`
         lock.release()
         raise StartupRefused(str(exc)) from None

@@ -909,7 +909,8 @@ def test_open_files(stores: Stores) -> None:
     with limit(2):
         refused(r.root, True, "three logs with room for two", "3 logs need up to 67 open files", OSError)
     compose = (HERE.parents[1] / "infra" / "docker-compose.yml").read_text(encoding="utf-8")
-    nofile = re.search(r"nofile: \{ soft: (\d+), hard: (\d+) \}", compose.split("\n  ws10-sealer:")[1].split("\n\n")[0])
+    nofile = re.search(r'nofile: \{ soft: "\$\{SEAL_NOFILE:-(\d+)\}", hard: "\$\{SEAL_NOFILE:-\1\}" \}',
+                       compose.split("\n  ws10-sealer:")[1].split("\n\n")[0])
     check(nofile and int(nofile[1]) >= MAX_TENANTS + tail_file.SPARE_FILES, f"Compose allows a log for every tenant ({nofile})")
 
 
