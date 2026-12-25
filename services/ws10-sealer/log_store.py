@@ -68,7 +68,7 @@ where a leaf no longer fits its stored input, as a log that does not verify.
 An I/O error while a reopen reads the files is no verdict: the reopen is retried
 with the same comparison.
 
-Memory is bounded (the tile store, ADR-013): the tree lives in `leaves.bin` and
+What a log keeps in memory is bounded (the tile store, ADR-013; not the process, INTERFACE.md "Capacity"): the tree lives in `leaves.bin` and
 `nodes.bin` with only its O(log n) right frontier in memory (`tile_store`), and
 the checkpoints stay in `checkpoints.jsonl` with the last one and one offset
 per 256 lines in memory (:class:`CheckpointIndex`). Opening a log streams both

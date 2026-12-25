@@ -8,5 +8,6 @@
   back in 9 minutes and one with an almost empty spool in 5.5, without losing a line that ws1 had taken.
 - `docs/guides/deployment.md`: the optional visit counter was recorded with a packet capture. Visitors get no cookie and the
   container opened no connection; signing in to its dashboard does set a cookie.
-- Claim register: `homelab-outage-buffer` (with the corrected table) and `visit-counter-cookies` go from INSUFFICIENT to PASS.
+- Claim register: `visit-counter-cookies` goes from INSUFFICIENT to PASS. `homelab-outage-buffer` stays INSUFFICIENT with its
+  corrected table, until the 50 events/s row is repeated on a second machine and the owner has decided on the calculated rows.
   Report: `docs/reports/live-claims-2026-12-25-cloud.md`.

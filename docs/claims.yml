@@ -508,7 +508,7 @@ claims:
 - id: try-one-minute
   area: demo
   claim: "`pip install -e .` (in a venv) then `fengarde-demo`: synthetic raw lines to an incident, a built-and-verified evidence package and NIS2 drafts in a few seconds, stub AI, no Docker."
-  state: "`fengarde-demo`: synthetic raw lines to an incident, an evidence package and NIS2 drafts in a few seconds, stub AI, no Docker"
+  state: "`fengarde-demo`: synthetic raw lines to an incident, evidence package, NIS2 drafts in a few seconds, stub AI, no Docker"
   source: README.md
   readme: "pip install -e . then fengarde-demo (in a venv, see Quickstart)"
   quote: "A test fails if any stage is skipped"
@@ -587,7 +587,7 @@ claims:
 - id: try-make-e2e
   area: demo
   claim: "`make e2e`: SSH brute-force to a real alert, idempotent under replay, no Docker, Redis or OpenSearch."
-  state: "`make e2e`: a real alert, idempotent under replay, no Docker"
+  state: "`make e2e`: real alert, idempotent under replay, no Docker"
   source: README.md
   readme: "make e2e"
   quote: "SSH brute-force to a real alert, idempotent under replay"
@@ -601,7 +601,7 @@ claims:
 - id: try-make-demo
   area: demo
   claim: "`make demo`: the full live stack. With the images built and the machine not overloaded, a real brute-force alert was on a console page opened once it existed 42 to 61 seconds after the start of the demo on a quiet Windows laptop and 20 to 22 seconds after it on a cloud machine; on a page that was already open it took 47 to 68 and 20 to 31 seconds. One of 18 starts on the cloud machine took 51 seconds."
-  state: "`make demo`, images built, not overloaded: alert in the console 42 to 68 seconds after the start on a laptop"
+  state: "`make demo`, images built, not overloaded: console alert in 42 to 68 seconds, quiet laptop; one of 18 cloud starts 51"
   source: README.md
   readme: "make demo"
   quote: "With the images built and the machine not overloaded, a real brute-force alert was on a console page opened once it existed 42 to 61 seconds after the start of the demo on a quiet Windows laptop and 20 to 22 seconds after it on a cloud machine; on a page that was already open it took 47 to 68 and 20 to 31 seconds. One of 18 starts on the cloud machine took 51 seconds"
@@ -855,8 +855,10 @@ claims:
     2026-12-15 on PR #320 head bfb3953b: scenarios=40 lost=0 duplicated=0
     distinct_alert_ids=0, 7 services killed mid-replay, PASS.
     "Every pipeline service" means the seven in KILL_TARGETS (ws1, ws2, ws3, ws4, ws5,
-    ws8, ws9). ws10-sealer is left out because nothing feeds it yet (chaos_test.py says
-    why); once WS-3 feeds it (ADR-013 WP-3) it has to join the list or the claim narrows.
+    ws8, ws9). ws10-sealer is left out: WS-3 has fed it since WP-3, but the check at the
+    end looks at alerts only, never at checkpoints or receipts, so a kill of the sealer would show nothing
+    (chaos_test.py says so). Its crash and restart paths are tested without Docker (test_poison_restart.py,
+    test_tile_store.py). It joins the list once the check reads the sealing outputs.
   exit: "CI job container-smoke's chaos step fails (a lost or duplicated alert)."
 
 - id: cap-ha
@@ -3233,7 +3235,7 @@ claims:
   anchor: "Events per second | 1.7 KB per event | 4 KB per event"
   table_rows: 3
   quote: "The 50 per second row was measured on a running homelab stack, the other two are calculated from the same runs"
-  status: PASS
+  status: INSUFFICIENT
   runs_in: manual
   evidence:
     - path: docs/reports/live-claims-2026-12-25-cloud.md
@@ -3241,7 +3243,7 @@ claims:
     - path: benchmark/raw/cloud-2026-12-25-outage-buffer/model.py
     - path: services/ws3-indexer/test_store_outage.py
       cmd: python services/ws3-indexer/test_store_outage.py
-  note: "The table this row had until 2026-12-25 did not hold and was corrected: it promised 1.1 and 2.6 hours at 50 per second; Redis refused writes after 57.9 minutes and 2.35 hours. It had divided 768 MiB by the size of the JSON; Redis needs 1,890 bytes for 1.7 KB and 4,492 bytes for 4 KB, plus up to 300 s of raw lines. The rows for 1 and 5 per second are calculated and were not run over their full time. Lines that raise no alerts; alerts need more. Every line was in OpenSearch afterwards, but for those that came after ws1's spool was full, which ws1 counted. The guide's way out of a full Redis did not work with full spools and was replaced by one that did."
+  note: "INSUFFICIENT by the owner's question of 2026-12-25 where it was measured: on one shared cloud machine only. The table this row had until 2026-12-25 did not hold and was corrected: it promised 1.1 and 2.6 hours at 50 per second; Redis refused writes after 57.9 minutes and 2.35 hours. It had divided 768 MiB by the size of the JSON; Redis needs 1,890 bytes for 1.7 KB and 4,492 bytes for 4 KB, plus up to 300 s of raw lines. The rows for 1 and 5 per second are calculated and were not run over their full time. Lines that raise no alerts; alerts need more. Every line was in OpenSearch afterwards, but for those that came after ws1's spool was full, which ws1 counted. The guide's way out of a full Redis did not work with full spools and was replaced by one that did."
   recorded:
     date: "2026-12-25"
     cmd: "benchmark/raw/cloud-2026-12-25-outage-buffer/run.sh slow50-4000 50 1395 2"
@@ -3250,7 +3252,7 @@ claims:
     Filling Redis at 50 events per second takes one hour with 4 KB events and more than two with 1.7 KB, on a full
     homelab stack with OpenSearch stopped; CI jobs here are kept to minutes. Path: a scheduled job that fills it at
     900 per second (about 7 minutes) and compares the bytes per event with the ones recorded here. Not built.
-  exit: "A stored event gets larger, the memory limit or the clean-up interval changes, or a run at a stated rate and size is refused earlier than the table says. A full run at 5 per second would replace a calculated row."
+  exit: "PASS once the 50 events/s row is repeated on a second machine within 5 % of the recorded times (first refusal after 55.0 to 60.8 minutes with 4 KB events and after 2.23 to 2.47 hours with 1.7 KB), and the owner has said yes that the calculated rows for 1 and 5 events/s may be named as calculated. After that INSUFFICIENT again when a stored event gets larger or the memory limit or the clean-up interval changes, and FAIL when a run at a stated rate and size is refused earlier than the table says."
 
 - id: testing-paths
   area: demo
