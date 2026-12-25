@@ -40,6 +40,8 @@ a:hover{color:var(--brand-hover)}
 :focus-visible{outline:2px solid var(--brand);outline-offset:3px;border-radius:3px}
 code,.mono{font-family:var(--mono);font-size:.88em}
 p code,li code{padding:1px 5px;border-radius:4px;background:var(--panel-2);border:1px solid var(--rule-soft)}
+/* a long file name or command breaks instead of making the page wider than a phone; pre.cmd and tables scroll in their box */
+p,.cev code,.trow .steps li{overflow-wrap:anywhere}
 .wrap{max-width:var(--wrap);margin:0 auto;padding:0 32px}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .cond{font-stretch:68%;font-weight:800;text-transform:uppercase;letter-spacing:.005em}
@@ -347,6 +349,7 @@ main > .wrap:last-child{padding-bottom:20px}
   a.lane p{grid-column:1}
   a.lane .go{grid-row:1 / span 2;grid-column:2}
   .tally-legend{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .tally-legend li:last-child:nth-child(odd){grid-column:1 / -1}
   .rlist{grid-template-columns:minmax(0,1fr)}
   .crow{grid-template-columns:minmax(0,1fr)}
   .crow-l{flex-direction:row;flex-wrap:wrap;align-items:center}

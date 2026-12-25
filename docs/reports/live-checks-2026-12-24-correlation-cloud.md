@@ -292,15 +292,15 @@ rollback 2.
 The corrected steps were then run once more from the beginning (v0.13.0, upgrade, rollback 1 with `--remove-orphans`): both
 releases ran their own code and all data was readable.
 
-**Corrections after an outside review** (checked again on this machine, 13:17-13:24Z, without load recording;
-`rollback/12` to `14` in the raw folder):
+**Corrections after a check by a separate AI session that did not write it** (tried again on this machine, 13:17-13:24Z,
+without load recording; `rollback/12` to `14` in the raw folder):
 
 - **`--remove-orphans` is no longer in the guide.** The first version of this correction used it. Compose names the project
   after the folder, `infra`, so the option also deletes containers of any other project whose folder has that name: here it
   deleted the container of an unrelated test project in `other/infra`. The guide now runs `down` with the failed release's
   files **before** the checkout. Run once from v0.13.0 to `d44b158` and back: `ws10-sealer` gone, the unrelated container
   still running, users, assets, alerts and events from before and after the upgrade readable. `docs/guides/tls-profile.md`
-  and the comments in `infra/docker-compose.tls.yml` still use `--remove-orphans`; they are not changed here.
+  and the comments in `infra/docker-compose.tls.yml` still used `--remove-orphans` that day; since 2026-12-25 they do not.
 - **The volume names in the backup step depend on the setup.** On homelab they start with `fengarde-homelab-`, not `infra_`.
   With a name that does not exist, Docker creates an empty volume and the copy ends with exit 0 and no file. The guide now
   reads the names from `docker compose ... config` and checks them before copying. The copy itself was not run on homelab

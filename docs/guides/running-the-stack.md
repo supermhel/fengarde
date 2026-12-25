@@ -172,6 +172,51 @@ The `make test-live` list mirrors the Makefile; if it drifts, the Makefile wins.
 
 `make preflight` checks the published ports are free before you start.
 
+## Failed-logon alerts that are not attacks
+
+Two harmless patterns raise an alert:
+
+| What happens | Rule that fires | Rule id |
+|---|---|---|
+| A client retries a wrong password every few seconds (10 or more failures from one address in 60 s) | `common_bruteforce` | `6f1c8a2e-0d3b-4c11-9a21-7b5e2f9a1c01` |
+| 8 or more different accounts fail from one address within 5 minutes (typing errors behind a shared gateway) | `common_password_spray_by_source` | `8c2f6a14-3d97-4e05-b1a8-7f4d9c0e5b26` |
+
+The first alert repeats once a minute for as long as the client retries. Fix the client first. To keep the rule and leave out one address, add your own list, for example
+`contracts/allowlists/known_egress.yml`:
+
+```yaml
+entries:
+  - "203.0.113.7/32"
+```
+
+and name it in **both** selections of the rule (`failed_auth` and `failed_auth_status`):
+
+```yaml
+    src_endpoint.ip: {not_in: known_egress}
+```
+
+The rule then sees nothing from that address, a real attack included. **Rules and allowlists are copied into the image,**
+so on a running stack an edit does nothing, also after a restart, until you rebuild that one service (add your other `-f` files if you use any):
+
+```sh
+docker compose -f infra/docker-compose.yml up -d --build ws4-detection
+```
+
+Check that the alerts for that address stop; those for other addresses go on. For the retrying client, do the same in
+`contracts/rules/common_bruteforce_by_account.yml`: this rule counts the same failures per account and stays quiet
+only while `common_bruteforce` fires, so it would raise a medium alert instead. (Tried on a live stack on 2026-12-25 with both files changed.)
+
+To switch a rule off for a whole tenant, list its id under `disabled_rules`
+([tenant files](../../contracts/tenants/README.md)). The stack keeps these files on a volume, so a file you write in the repository
+does nothing by itself, not even with a rebuild. Copy it in; it works within seconds, without a restart (`default` is the tenant of an install that names
+none). It replaces the tenant's file, with every rule switched off in the console before:
+
+```sh
+docker compose -f infra/docker-compose.yml cp contracts/tenants/default.yml ws3-indexer:/app/contracts/tenants/default.yml
+```
+
+With `common_bruteforce` off, the per-account rule is off too.
+
 ## The console
 
 After `make up` the console is at `http://localhost:8080` (React 18 and Vite; the previous
