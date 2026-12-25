@@ -109,7 +109,7 @@ class Service:
 
 
 INDEXED = ("normalized.events", "scored.events", "ai.results", "alerts", "incidents", "entity.updates",
-           "incident.graph", "seal.checkpoints", "seal.receipts")
+           "incident.graph", "incident.members", "seal.checkpoints", "seal.receipts")
 
 SERVICES: tuple[Service, ...] = (
     Service("ws1-collectors", "REDIS_WS1_PASSWORD",
@@ -125,7 +125,7 @@ SERVICES: tuple[Service, ...] = (
             produces=("seal.leaves", "seal.catchup"),       # seal.catchup: the one-shot seal_catchup.py
             versions=("alerts", "incidents", "entity.updates", "incident.graph"),
             cleans=("raw.events", "normalized.events", "scored.events", "ai.requests", "ai.results", "alerts",
-                    "assets.updates", "incidents", "entity.updates", "incident.graph", "seal.leaves",
+                    "assets.updates", "incidents", "entity.updates", "incident.graph", "incident.members", "seal.leaves",
                     "seal.checkpoints", "seal.receipts"),
             # only used with FENGARDE_SESSION_BACKEND=redis
             keys=(Keys("fengarde:session:", "services/shared/sessions.py",
@@ -144,10 +144,10 @@ SERVICES: tuple[Service, ...] = (
             produces=("raw.events",)),
     Service("ws8-correlation", "REDIS_WS8_PASSWORD",
             consumes={"alerts": ("cg-correlate",)},
-            produces=("incidents", "incident.graph"),
+            produces=("incidents", "incident.graph", "incident.members"),
             keys=(Keys("ws8:corr:", "services/shared/window.py", WINDOW_COMMANDS, WINDOW_KEYLESS),
                   Keys("ws8:state:", "services/ws8-correlation/track_state.py",
-                       frozenset({"eval", "hset", "hget", "hgetall", "hdel", "sadd", "smembers", "set", "get",
+                       frozenset({"eval", "hset", "hget", "hgetall", "hdel", "hlen", "hincrby", "sadd", "smembers", "set", "get",
                                   "expire"}),
                        frozenset({"multi", "exec"})))),
     Service("ws9-resolver", "REDIS_WS9_PASSWORD",
