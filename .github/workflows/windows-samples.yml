@@ -1,0 +1,67 @@
+# Real Windows records for docs/claims.yml (shipping-windows-channels, shipping-windows-dst, input-adapters-table): runs the
+# shippers on a throw-away GitHub-hosted Windows machine and uploads what they emit. Run by hand; also on a push to the
+# branch that introduced it. No secrets; the only downloads are the two shippers below, pinned by version and SHA-256.
+# The result files are scrubbed by hand before anything from them is committed.
+#
+# Action pins verified by tools/verify_action_pins.py (runs in ci.yml).
+name: Windows samples
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [test/windows-samples]
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: '1'
+      FLUENT_BIT_URL: https://packages.fluentbit.io/windows/fluent-bit-4.2.8-win64.zip
+      FLUENT_BIT_SHA256: 1bd0575c2ae6c1803b6288c5cd9efab1546aaa45933e1d5019f8401b409b8eec
+      WINLOGBEAT_URL: https://artifacts.elastic.co/downloads/beats/winlogbeat/winlogbeat-oss-8.19.3-windows-x86_64.zip
+      WINLOGBEAT_SHA256: ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - name: Download both shippers and check their hashes
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $tools = "$env:RUNNER_TEMP\tools"
+          New-Item -ItemType Directory -Force $tools, "$env:RUNNER_TEMP\results" | Out-Null
+          $lines = @()
+          foreach ($item in @(@('fluentbit', $env:FLUENT_BIT_URL, $env:FLUENT_BIT_SHA256, 'SHA256'),
+                              @('winlogbeat', $env:WINLOGBEAT_URL, $env:WINLOGBEAT_SHA256, 'SHA512'))) {
+            $name, $url, $pinned, $published = $item
+            $zip = "$tools\$name.zip"
+            Invoke-WebRequest $url -OutFile $zip -UseBasicParsing
+            $sha256 = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+            # The maker's own checksum file next to the download.
+            $sumFile = "$tools\$name.sum"
+            Invoke-WebRequest "$url.$($published.ToLower())" -OutFile $sumFile -UseBasicParsing
+            $makers = ((Get-Content $sumFile -Raw).Trim() -split '\s+')[0].ToLower()
+            $mine = (Get-FileHash $zip -Algorithm $published).Hash.ToLower()
+            $line = "$name url=$url bytes=$((Get-Item $zip).Length) sha256=$sha256 maker_$published=$makers matches=$($mine -eq $makers)"
+            $lines += $line
+            Write-Output $line
+            if ($mine -ne $makers) { throw "$name does not match the maker's $published" }
+            if ($pinned -and $sha256 -ne $pinned) { throw "$name does not match the pinned SHA-256" }
+            Expand-Archive $zip "$tools\$name"
+          }
+          $lines | Out-File "$env:RUNNER_TEMP\results\downloads.txt" -Encoding utf8
+      - name: Capture
+        shell: powershell
+        run: ./tools/windows_samples/capture.ps1 -Tools "$env:RUNNER_TEMP\tools" -Out "$env:RUNNER_TEMP\results"
+      - name: Upload the result files
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: windows-samples
+          path: ${{ runner.temp }}/results/
+          retention-days: 1
