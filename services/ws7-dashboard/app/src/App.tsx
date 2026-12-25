@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { api, setCsrf, type Session } from "./data/api";
 import { DEMO } from "./demo/flag";
 import { AlarmShape, Icon, Shield } from "./hmi/hmi";
-import { askAgain, authFrom, RETRY_MS, type Auth } from "./lib/session";
+import { askUntilAnswered, type Auth } from "./lib/session";
 import { isAbnormal, rank } from "./lib/severity";
 import { unit } from "./lib/i18n";
 import { RANGES, ago, type RangeKey } from "./lib/time";
@@ -25,19 +25,11 @@ const DemoBar = DEMO ? lazy(() => import("./demo/DemoBar")) : null;
 export function App() {
   const [auth, setAuth] = useState<Auth>({ state: "checking" });
 
-  useEffect(() => {
-    let timer = 0, gone = false;
-    const ask = () => api.me().then((r) => {
-      if (gone) return;
-      if (r.ok) setCsrf(r.data.csrf_token || null);
-      const next = authFrom(r);
-      // Never over a sign-in that went through in the meantime.
-      setAuth((now) => (now.state === "in" ? now : next));
-      if (askAgain(next)) timer = window.setTimeout(ask, RETRY_MS);
-    });
-    ask();
-    return () => { gone = true; window.clearTimeout(timer); };
-  }, []);
+  useEffect(() => askUntilAnswered(api.me, (next, r) => {
+    if (r.ok) setCsrf(r.data.csrf_token || null);
+    // Never over a sign-in that went through in the meantime.
+    setAuth((now) => (now.state === "in" ? now : next));
+  }), []);
 
   const setSession = useCallback((s: Session | null) => {
     if (!s) { setCsrf(null); setAuth({ state: "login" }); }

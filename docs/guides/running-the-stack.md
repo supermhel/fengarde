@@ -179,8 +179,11 @@ German and English, light and dark, phone widths. Sign-in accepts an MFA code
 and says which host it talks to, whether the sign-in service answers, and warns
 on plain HTTP. What each role may do is listed on the sign-in page.
 
-If you open the page before the stack is up, it reports that the sign-in service is
-not reachable and asks again every 2 seconds. New alerts appear by themselves; the page
+If you open the page while the stack is still starting, it says that it is waiting for
+the indexer and asks again by itself, after 2 seconds at first and every 10 seconds at
+the latest. A refusal (wrong login, no permission) is an answer: it is not asked again.
+Before port 8080 answers there is no page yet, only the browser's own error: reload
+that one. New alerts appear by themselves; the page
 asks for them every 10 seconds.
 
 The burst of `make demo` carries the current time, so its alert is in every time range
