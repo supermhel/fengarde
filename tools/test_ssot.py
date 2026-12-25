@@ -422,6 +422,7 @@ def set_field(root: Path, rid: str, key: str, value: str | None) -> None:
 def state_typed_into_ssot_fails():
     # Each edit is a fact, a stronger word or a lost limit in SSOT.md that no register row says.
     base = make_tree()
+    set_field(base, "perf-live", "status", "INSUFFICIENT")   # whatever its status is today
     new_ssot(base)
     good = (base / "SSOT.md").read_text(encoding="utf-8")
     for old, new in (("Sentinel promotion under 8 s", "Sentinel promotion under 2 s"),
@@ -443,12 +444,13 @@ def state_says_no_more_than_its_claim():
             ("reconstructed-synthetic", "Reconstructed process links pass without Sysmon and are never causal", "drops 'synthetic'"),
             ("try-one-minute", "`fengarde-demo`: raw lines to an incident, no Docker", "drops 'draft', 'synthetic'"),
             ("cap-ha", "HA profile, no acked message lost.", "ends with punctuation"),
-            ("perf-live", "Live stack verified on the order of 100 events/s, laptop-scale, not SIEM-scale", "says 'verified'")):
+            ("perf-live", "Live stack verified at 100 events/s, synthetic mix, without its memory lock, not SIEM-scale", "says 'verified'")):
         t = make_tree()
         set_field(t, rid, "state", state)
         new_ssot(t)
         fails_with(t, f"state of '{rid}' {needle}")
     t = make_tree()                                          # a word of proof is wrong even when the claim has it
+    set_field(t, "perf-live", "status", "INSUFFICIENT")
     set_field(t, "perf-live", "claim", "Live stack verified at 100 events/s.")
     set_field(t, "perf-live", "state", "Live stack verified at 100 events/s")
     new_ssot(t)
@@ -482,6 +484,7 @@ def section2_status_must_be_the_registers():
     for line, needle in (("- `perf-live` (PASS)", "`perf-live` is INSUFFICIENT in docs/claims.yml, not PASS"),
                          ("- `perf-live` is fine.", "write the status of `perf-live` right after it")):
         t = make_tree()
+        set_field(t, "perf-live", "status", "INSUFFICIENT")
         new_ssot(t)
         p = t / "SSOT.md"
         p.write_text(p.read_text(encoding="utf-8").replace("Definitions.", line), encoding="utf-8")
