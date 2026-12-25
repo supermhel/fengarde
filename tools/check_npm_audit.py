@@ -6,11 +6,19 @@ Each one is copied to a temporary folder, a package version with published advis
 and that same answer has to name the control. If it does not, the result is "could not be checked", never "none". The
 copy is package.json and package-lock.json only: an .npmrc beside them (offline mode, another registry) has no say.
 
+npm skips an entry without a usable version and still counts it, and it asks about the name and version that the lock
+file states, not about the archive that is downloaded. So each package needs an exact version, and the address in
+"resolved", where there is one, has to be the registry's archive of that name and version. Anything else ends in 2, also
+a git, file or tarball address. Without "resolved" (npm's omit-lockfile-registry-resolved, bundled packages) the stated
+name and version are taken as they are.
+
 What one control cannot show: that the registry knows the advisories of every other package. An answer that names the
 control and leaves out advisories for others passes here.
 
 Only package-lock.json is read. A tracked lock file of another kind (UNREAD_LOCKS: npm-shrinkwrap, Yarn, pnpm, Bun, Deno)
-therefore ends in 2, instead of being passed over.
+therefore ends in 2, instead of being passed over. So does a tracked package.json that names packages and that no lock
+file covers. A link to a folder inside the project (a workspace) is fine: its packages are in the same lock file. A link
+to a folder outside ends in 2, because npm does not write that folder's packages into this lock file.
 
 Any known weakness fails, whatever its severity and in dev packages too: pip-audit draws no line either, the dev
 packages build the console that ships, and on 2026-12-25 there were none to excuse.
@@ -26,6 +34,8 @@ Run: python tools/check_npm_audit.py
 from __future__ import annotations
 
 import json
+import posixpath
+import re
 import shutil
 import subprocess
 import sys
@@ -33,12 +43,17 @@ import tempfile
 import traceback
 from pathlib import Path, PurePath
 from typing import Any, Callable, Sequence
+from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTROL = ("lodash", "4.17.20")  # GHSA-35jh-r3h4-6jhm (high), fixed in 4.17.21
 ALIAS = "npm-audit-control"
 UNREAD_LOCKS = ("npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb", "deno.lock")
 CONTROL_PATH = f"node_modules/{ALIAS}"
+_NUMBER = r"(?:0|[1-9]\d*)"
+_PRE = rf"(?:{_NUMBER}|\d*[A-Za-z-][0-9A-Za-z-]*)"
+VERSION = re.compile(rf"{_NUMBER}(?:\.{_NUMBER}){{2}}(?:-{_PRE}(?:\.{_PRE})*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
+DEPENDENCIES = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
 # Dev, optional and peer packages are named, so that NODE_ENV=production or an .npmrc cannot leave them out.
 ARGS = ["audit", "--package-lock-only", "--json", "--audit-level=info",
         "--include=dev", "--include=optional", "--include=peer"]
@@ -71,6 +86,30 @@ def read_object(path: Path) -> dict[str, Any]:
     return data
 
 
+def unusable(path: str, entry: Any, packages: dict[str, Any]) -> str | None:
+    """Why npm's answer would say nothing about this entry of the lock file; None when it does."""
+    if not isinstance(entry, dict):
+        return "is not a table"
+    resolved = entry.get("resolved")
+    if entry.get("link"):
+        inside = isinstance(resolved, str) and resolved in packages and not resolved.startswith(("..", "/"))
+        return None if inside else f"links to {resolved!r}, a folder whose packages are not in this lock file"
+    before, folder, name = path.rpartition("node_modules/")
+    if not folder:  # a project folder that a link points to, not something npm downloads
+        return None
+    name, version = entry.get("name", name), entry.get("version")
+    if not isinstance(name, str) or not isinstance(version, str) or not VERSION.fullmatch(version):
+        return f"has no exact version ({version!r}), and npm skips it without a word"
+    if resolved is None:
+        return None
+    # https://registry.npmjs.org/@scope/name/-/name-1.0.0.tgz; build metadata (+x) is not part of the archive's name
+    archive = f"/{name}/-/{name.rpartition('/')[2]}-{version.partition('+')[0]}.tgz"
+    address = urlsplit(resolved) if isinstance(resolved, str) else None
+    if address is None or address.scheme != "https" or not unquote(address.path).endswith(archive):
+        return f"says {name} {version}, but is downloaded from {resolved!r}"
+    return None
+
+
 def with_control(folder: Path, copy: Path) -> int:
     """Write ``folder``'s package files into ``copy`` with the control added; the number of packages npm must look at."""
     name, version = CONTROL
@@ -82,6 +121,9 @@ def with_control(folder: Path, copy: Path) -> int:
     locked = sum(1 for path in packages if path)  # the entry with the empty path is the project itself
     if not locked or CONTROL_PATH in packages:
         raise CouldNotCheck(f"{folder.as_posix()}/package-lock.json lists no packages, or already has {CONTROL_PATH}")
+    for path, entry in packages.items():
+        if path and (why := unusable(path, entry, packages)):
+            raise CouldNotCheck(f"{folder.as_posix()}/package-lock.json: {path} {why}")
     # an alias, so that the control stands beside a lodash of the project's own
     for file, root in (("package.json", manifest), ("package-lock.json", packages[""])):
         dependencies = root.setdefault("dependencies", {})
@@ -129,6 +171,14 @@ def lock_folders() -> list[Path]:
     return [path.parent for path in tracked("package-lock.json")]
 
 
+def without_lock(folders: Sequence[Path]) -> list[Path]:
+    """Every tracked package.json that names packages and that neither a lock file beside it nor a workspace covers."""
+    covered = {posixpath.normpath((folder / path).as_posix()) for folder in folders
+               for path in read_object(folder / "package-lock.json").get("packages") or {} if "node_modules/" not in path}
+    return [path for path in tracked("package.json") if path.parent.as_posix() not in covered
+            and path.parent not in folders and any(read_object(path).get(key) for key in DEPENDENCIES)]
+
+
 def lines(found: dict[str, Any]) -> list[str]:
     out = []
     try:
@@ -170,7 +220,13 @@ def check(folders: list[Path], run: Run, unread: Sequence[PurePath] = ()) -> int
 
 def main() -> int:
     try:
-        return check(lock_folders(), run_npm, tracked(*UNREAD_LOCKS))
+        folders = lock_folders()
+        if not (unread := tracked(*UNREAD_LOCKS)) and (bare := without_lock(folders)):
+            raise CouldNotCheck(f"no lock file says which packages {', '.join(p.as_posix() for p in bare)} brings in")
+        return check(folders, run_npm, unread)
+    except CouldNotCheck as exc:
+        print(f"[FAIL] could not be checked, this is NOT 'no known weaknesses': {exc}")
+        return 2
     except Exception as exc:  # Python would exit with 1, which means "weaknesses found" here
         traceback.print_exc()
         print(f"[FAIL] could not be checked, this is NOT 'no known weaknesses': {type(exc).__name__}: {exc}")

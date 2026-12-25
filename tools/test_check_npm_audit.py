@@ -31,7 +31,8 @@ def ok(cond: bool, what: str) -> None:
         failures.append(what)
 
 
-LOCK: dict[str, dict[str, dict]] = {"packages": {"": {}, "node_modules/a": {}, "node_modules/b": {}}}
+A = {"version": "1.0.0", "resolved": "https://registry.npmjs.org/a/-/a-1.0.0.tgz"}
+LOCK: dict[str, dict[str, dict]] = {"packages": {"": {}, "node_modules/a": A, "node_modules/b": {"version": "2.0.0-rc.1"}}}
 CONTROL = {"lodash": [cna.CONTROL_PATH]}
 
 
@@ -100,12 +101,48 @@ for what, lock in (
     ("a lock file of version 1", {"lockfileVersion": 1, "dependencies": {"a": {"version": "1.0.0"}}}),
     ("a lock file without the project's own entry", {"packages": {"node_modules/a": {}}}),
     ("a lock file that is a list", []),
-    ("a lock file whose project entry is a string", {"packages": {"": "x", "node_modules/a": {}}}),
-    ("a lock file whose project has a list of dependencies", {"packages": {"": {"dependencies": []}, "node_modules/a": {}}}),
-    ("a lock file whose project has null dependencies", {"packages": {"": {"dependencies": None}, "node_modules/a": {}}}),
+    ("a lock file whose project entry is a string", {"packages": {"": "x", "node_modules/a": A}}),
+    ("a lock file whose project has a list of dependencies", {"packages": {"": {"dependencies": []}, "node_modules/a": A}}),
+    ("a lock file whose project has null dependencies", {"packages": {"": {"dependencies": None}, "node_modules/a": A}}),
 ):
     code, said, asked = verdict(report(CONTROL, seen=1), lock=lock)
     ok(code == 2 and not asked and "NOT 'no known weaknesses'" in said, f"could not be checked: {what}")
+
+# npm counts an entry it skips, so the totals cannot show these: each entry has to be one that npm asks about.
+WEAK = {"version": "4.17.20", "resolved": "https://registry.npmjs.org/lodash/-/lodash-4.17.20.tgz"}
+SCOPED = {"version": "1.0.0+build.5", "resolved": "https://registry.npmjs.org/@s/n/-/n-1.0.0.tgz"}
+for what, path, entry, says in (
+    ("no version", "node_modules/lodash", {"resolved": WEAK["resolved"]}, "no exact version"),
+    ("the version null", "node_modules/lodash", {**WEAK, "version": None}, "no exact version"),
+    ("the version 'latest'", "node_modules/lodash", {**WEAK, "version": "latest"}, "no exact version"),
+    ("a range", "node_modules/lodash", {**WEAK, "version": "^4.17.20"}, "no exact version"),
+    ("a version with a line end", "node_modules/lodash", {**WEAK, "version": "4.17.20\n"}, "no exact version"),
+    ("a version with a leading zero", "node_modules/lodash", {**WEAK, "version": "4.17.020"}, "no exact version"),
+    ("no version, deep in the tree", "node_modules/a/node_modules/lodash", {}, "no exact version"),
+    ("a string instead of a table", "node_modules/lodash", "4.17.20", "not a table"),
+    ("a name that is no text", "node_modules/lodash", {**WEAK, "name": 1}, "no exact version"),
+    ("a false version", "node_modules/lodash", {**WEAK, "version": "4.17.21"}, "is downloaded from"),
+    ("an alias without its real name", "node_modules/harmless", WEAK, "is downloaded from"),
+    ("a scoped name on another package's archive", "node_modules/@x/lodash", WEAK, "is downloaded from"),
+    ("a git address", "node_modules/a2", {"version": "1.0.0", "resolved": "git+ssh://git@github.com/x/a2.git#1"},
+     "is downloaded from"),
+    ("an address without TLS", "node_modules/lodash", {**WEAK, "resolved": WEAK["resolved"].replace("https", "http")},
+     "is downloaded from"),
+    ("a local archive", "node_modules/a2", {"version": "1.0.0", "resolved": "file:a2-1.0.0.tgz"}, "is downloaded from"),
+    ("an address that is no text", "node_modules/a2", {"version": "1.0.0", "resolved": True}, "is downloaded from"),
+    ("a link to a folder outside", "node_modules/ext", {"link": True, "resolved": "../ext"}, "links to '../ext'"),
+    ("a link to a folder the lock file does not know", "node_modules/ext", {"link": True, "resolved": "ext"}, "links to 'ext'"),
+):
+    code, said, asked = verdict(report(CONTROL, seen=4), lock={"packages": {**LOCK["packages"], path: entry, "../ext": {}}})
+    ok(code == 2 and not asked and f"{path} " in said and says in said, f"could not be checked: a package with {what}")
+for what, more in (("an alias that states its name", {"node_modules/l": {**WEAK, "name": "lodash"}}),
+                   ("a scoped package, build metadata", {"node_modules/@s/n": SCOPED}),
+                   ("a scoped package, encoded address", {"node_modules/@s/n": {**SCOPED, "resolved": SCOPED["resolved"].replace(
+                       "@s/n/", "@s%2fn/")}}),
+                   ("a workspace", {"node_modules/w": {"link": True, "resolved": "packages/w"}, "packages/w": {}})):
+    code, said, _ = verdict(report(CONTROL, seen=3 + len(more)), lock={"packages": {**LOCK["packages"], **more}})
+    ok(code == 0, f"a lock file with {what} is checked ({said.strip()[-200:]})")
+
 for what, files in (("a missing lock file", {"package.json": b"{}"}),
                     ("a missing package.json", {"package-lock.json": json.dumps(LOCK).encode()}),
                     ("a lock file that is not JSON", {"package.json": b"{}", "package-lock.json": b"<<<<<<< HEAD"}),
@@ -132,6 +169,44 @@ with contextlib.redirect_stdout(io.StringIO()) as out:
     code = cna.check(cna.lock_folders(), lambda where: report(CONTROL), [PureWindowsPath(r"C:\r\x\yarn.lock")])
 ok(code == 2 and "C:/r/x/yarn.lock" in out.getvalue(),
    "a lock file this check does not read is red, not passed over; its path has forward slashes, on Windows too")
+
+# Two projects: the first is weak, the second is not.
+with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
+    for file in ("1", "2"):
+        (Path(tmp) / file).mkdir()
+        (Path(tmp) / file / "package.json").write_text("{}", encoding="utf-8")
+        (Path(tmp) / file / "package-lock.json").write_text(json.dumps(LOCK), encoding="utf-8")
+    answers = [report({**CONTROL, "a": ["node_modules/a"]}), report(CONTROL)]
+    code = cna.check([Path(tmp) / "1", Path(tmp) / "2"], lambda where: answers.pop(0))
+ok(code == 1 and not answers, "a clean lock file after a weak one does not wipe out the finding")
+
+
+def program(files: dict[str, object]) -> tuple[int, str]:
+    """The program itself, as CI starts it, in a repository of its own that tracks ``files``; npm is not to be found."""
+    with tempfile.TemporaryDirectory() as tmp:
+        for file, content in {**files, "tools/check_npm_audit.py": Path(cna.__file__).read_text(encoding="utf-8")}.items():
+            (Path(tmp) / file).parent.mkdir(parents=True, exist_ok=True)
+            (Path(tmp) / file).write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
+        subprocess.run(["git", "init", "-q", tmp], check=True)
+        subprocess.run(["git", "-C", tmp, "add", "."], check=True)
+        start = "import runpy, shutil, sys; shutil.which = lambda *a, **k: None; runpy.run_path(sys.argv[1], run_name='__main__')"
+        p = subprocess.run([sys.executable, "-c", start, str(Path(tmp) / "tools/check_npm_audit.py")], capture_output=True,
+                           text=True, encoding="utf-8")
+        return p.returncode, p.stdout
+
+
+NEEDS = {"dependencies": {"a": "1.0.0"}}
+code, said = program({"p/package.json": NEEDS, "p/package-lock.json": LOCK})
+ok(code == 2 and "npm is not installed" in said, "the program's own exit code is the verdict")
+code, said = program({"p/package.json": NEEDS, "p/package-lock.json": LOCK, "q/yarn.lock": "x"})
+ok(code == 2 and "q/yarn.lock" in said, "the program looks for the lock files it cannot read")
+for key in cna.DEPENDENCIES:
+    code, said = program({"p/package.json": NEEDS, "p/package-lock.json": LOCK, "q/package.json": {key: {"a": "1.0.0"}}})
+    ok(code == 2 and "q/package.json brings in" in said, f"a package.json with {key} and no lock file is red")
+WORKSPACE = {"packages": {**LOCK["packages"], "packages/w": {}, "node_modules/w": {"link": True, "resolved": "packages/w"}}}
+code, said = program({"p/package.json": NEEDS, "p/package-lock.json": WORKSPACE, "p/packages/w/package.json": NEEDS,
+                      "q/package.json": {"type": "module"}})
+ok(code == 2 and "npm is not installed" in said, "a workspace is covered by the lock file above it, and no packages need none")
 real_root = cna.ROOT
 with tempfile.TemporaryDirectory() as tmp:
     cna.ROOT = Path(tmp)
