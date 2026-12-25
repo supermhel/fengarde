@@ -100,7 +100,7 @@ MITRE-tagged rule fires on its own sample (`eval/attack/fire_check.py`).
 | **[The project page](https://supermhel.github.io/fengarde/)** | A browser | The real console on a *recording* of a lab run with two replays (a recorded attack and a generated AI-to-OT chain), pages for technical evaluators, Mittelstand IT/OT and MSSPs, every claim with its register status, the architecture, the rule list generated from the rule files (all 60 rules the repo ships today) and four recorded walkthroughs. Static; writes stay in your browser ([`docs/guides/console-demo.md`](docs/guides/console-demo.md) says exactly what is real). |
 | **`fengarde-verify FILE`** (installed with the line above) | Python 3.11+ and a clone | Checks an exported evidence package offline: every block hash, link and the chain head recompute, or it names the block that does not. **Internal consistency only, not proof the stored data is unchanged since ingest** (nothing is signed or anchored yet), and the top-level metadata (`tenant_id`, `built_at_ms`, `provenance`, ...) is not hashed at all. See [Checking an evidence package offline](docs/guides/reproduce.md#checking-an-evidence-package-offline). |
 | **`make e2e`** | Python 3 | SSH brute-force to a real alert, idempotent under replay. No Docker, Redis or OpenSearch. |
-| **`make demo`** | Docker | The full live stack; a real brute-force alert appears in the console within about a minute. |
+| **`make demo`** | Docker | The full live stack. With the images built and the machine not overloaded, a real brute-force alert was in the console 42 to 61 seconds after the start of the demo on a quiet Windows laptop and after about 21 seconds on a cloud machine ([first start, busy machine, conditions](docs/guides/running-the-stack.md#how-long-the-demo-takes)). |
 
 Ran one of these? Tell us how it went, **failed runs included**: [TESTING.md](docs/guides/testing.md) lists
 the paths and the [run report](https://github.com/supermhel/fengarde/issues/new?template=run_report.yml)
@@ -111,8 +111,8 @@ template asks for OS, Python, Docker or not, and what happened.
 ```sh
 git clone https://github.com/supermhel/fengarde.git && cd fengarde
 make preflight   # doctor: checks vm.max_map_count, Docker RAM, free ports
-make demo        # docker compose up -- a real SSH brute-force alert appears
-                 # in the dashboard within ~30-60s, no manual step
+make demo        # docker compose up -- a real SSH brute-force alert appears in the
+                 # console, no manual step (how long: see the table above)
 # open http://localhost:8080
 ```
 

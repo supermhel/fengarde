@@ -1,0 +1,1 @@
+- README, testing guide, running guide and the `make demo` banner now state the measured times to the first alert with their conditions (images built, machine not overloaded: 42-61 s on a quiet Windows laptop, about 21 s on a cloud machine) instead of "within about a minute". Claims `try-make-demo` and `testing-paths` are PASS for that wording.
