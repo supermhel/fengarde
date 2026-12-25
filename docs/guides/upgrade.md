@@ -181,6 +181,13 @@ python tools/backup.py --out ./backups \
 #    that means ONLY `--audit-log` applies (see "What the default compose
 #    actually persists" above; WS-6 runs on ":memory:" there and RBAC is off
 #    until you set the env vars in that table).
+#    "[FAIL] backup aborted: --audit-log ... does not exist" means that NO archive was
+#    made. ws3-indexer creates the audit log at the first audited action (a log-in, an
+#    alarm's status changed, a report made). If nobody has done one yet, stage/ws3/ is
+#    empty: run the command again without `--audit-log`. That makes an archive, and it
+#    lists the audit log under "NOT backed up". With log-ins in use (RBAC) there is an
+#    audit log: a missing file then means a wrong volume or a failed copy, so look for that.
+#    An archive exists only if the last line is {"backup": "<path>", ...}.
 #    --keystore-db / INVENTORY_KEYSTORE_DB defaults to the inventory DB
 #    (same as ws6-inventory/app.py): ONE file holds assets AND API keys and is
 #    archived as keystore/<name>.
