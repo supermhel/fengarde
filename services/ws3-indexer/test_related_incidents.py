@@ -298,7 +298,9 @@ def _serve(store, users=None):
 def test_http():
     a, b = inc("CORP/a?b%2F", ["same"]), inc("b", ["same"])   # a user "CORP\\bob" or "CORP/bob" is a real value
     other = inc("secret-host", ["same"], tenant="globex")
-    store = CountingStore([a, b, other])
+    alert = {"alert_id": "r:acme:CORP/bob:1", "tenant_id": "acme", "time": T0, "rule_id": "r",
+             "triage": {"status": "triaged", "note": "", "updated_at": T0}}
+    store = CountingStore([a, b, other, alert])
     srv, port = _serve(store)
     try:
         for iid in (quote(a["incident_id"], safe=":"), quote(a["incident_id"], safe="")):
@@ -307,6 +309,10 @@ def test_http():
                   f"stored fields plus the related ones, id partly or fully encoded ({iid}): {code}")
             check("globex" not in json.dumps(body) and "secret-host" not in json.dumps(body), "no trace of the other tenant")
         check(_get(port, "/incidents/nope")[0] == 404, "an unknown id is 404")
+        quoted = quote(a["incident_id"], safe="")
+        check(_get(port, f"/incidents/{quoted}/evidence")[0] != 404, "the sub-paths take an encoded id too")
+        code, body = _get(port, "/alerts/r%3Aacme%3ACORP%2Fbob%3A1/triage")
+        check((code, body.get("status")) == (200, "triaged"), f"so does an alert: {code} {body}")
         code, body = _get(port, "/incidents")
         check(code == 200 and all("related_incidents" not in i for i in body["incidents"]),
               "the list does not carry related incidents")
