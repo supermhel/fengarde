@@ -130,7 +130,8 @@ Safety rails:
 | ws3-indexer daemon (`main.py`) and triage API `serve()` | full surface (API key, RBAC DB, admin credential, Redis password) | authenticated write/RBAC surface |
 | ws6-inventory `serve()` | prod needs at least one provisioned per-tenant key (else it serves open writes) + Redis password | own hashed keystore, no RBAC DB / admin password |
 | ws1, ws2, ws4, ws5, ws8, ws9 `main` | Redis-bus password only | bus consumers/producers with a health port, no authenticated API |
-| ws1 HTTP ingest | not the prod gate: it already refuses to start without `FENGARDE_INGEST_TOKEN` | own token |
+| ws10-sealer `main` | Redis-bus password, a signing key file that only its owner can read, and no OpenSearch setting | signs the evidence log; no API |
+| ws1 HTTP ingest | not part of the prod gate. Without `FENGARDE_INGEST_TOKEN` or per-sender tokens the listener refuses to start, with one exception that `prod` does not close: any value of `FENGARDE_INGEST_DEV_LOOPBACK`, even `0`, lets it start without a token on a loopback address. Leave it unset | own token; the shipped compose files do not pass the switch |
 | ws7 dashboard | not wired: nginx image, no Python entrypoint (basic-auth via its own template) | out of scope |
 
 **`FENGARDE_PROFILE=prod` does NOT secure OpenSearch or OpenSearch Dashboards.** Both still run

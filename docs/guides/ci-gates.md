@@ -6,8 +6,18 @@ table records the time that defect was planted and the job went red. Audit of 20
 
 Method: each defect was planted on a scratch branch cut from main 719422db, and the `CI` workflow was dispatched
 on it (runs 49766388103, 49766899209 and 49769230240, plus fuzz run 49766927076). Within one run the planted
-files don't overlap, and every red result was traced to its own plant in the job log. Jobs with no plant in a run
-stayed green, and they serve as the controls. Evidence is given as job ids; the job log holds the failing line.
+files don't overlap, and every red result in the tables was traced to its plant in the job log. Evidence is given as
+job ids; the job log holds the failing line.
+
+The jobs that no plant could reach are the controls. They stayed green, with one exception: `ha-live` in run
+49769230240 (job 153323758230), a flake described [below](#weak-spots-found-and-fixed-in-this-audit). A job without a
+plant of its own is no control where another row's plant reaches it, and these were red for that reason:
+
+- run 49766388103: `hardened-boot`, `container-smoke` and `ha-live` build the image that the ws9 Dockerfile plant broke;
+- runs 49766899209 and 49769230240: `gitleaks` found the secret of the first run again, because on a manual dispatch it
+  scans every branch;
+- the same two runs: `full-gate` and `contract-tests` (in the first of them `fast-gate` too) run the whole suite, so the
+  parser plant and the ratchet plant failed them.
 
 ## Required checks
 
@@ -31,7 +41,8 @@ These are the branch-protection contexts. A pull request cannot merge while one 
 
 ## Other jobs
 
-These are not branch-protection contexts. They are proven the same way.
+These are not branch-protection contexts, except the coverage step: it runs in the required `quality` job. They are
+proven the same way. A plant in brackets was made for another row and turned this job red too.
 
 | Gate | The defect it exists for | Planted | Red? | Evidence |
 |---|---|---|---|---|
