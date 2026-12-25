@@ -44,7 +44,7 @@
         "2": {"fengarde": "Logoff", "emitted_by": "active_directory, linux_ssh, n8n_audit, opcua_audit, windows_eventlog"},
         "3": {"fengarde": "Authentication Ticket", "emitted_by": "active_directory 4768"},
         "4": {"fengarde": "Failure", "emitted_by": "active_directory 4625 / 4771, cef, linux_ssh, m365_audit (upstream, a failed logon is activity 1 with status_id 2)"},
-        "99": {"fengarde": "Other", "emitted_by": "opcua_audit (a rejected certificate); ruggedcom_ros and siemens_netsyslog lockout (activity_name Lockout); neither is a logon"}
+        "99": {"fengarde": "Other", "emitted_by": "opcua_audit (a rejected certificate or a refused CreateSession); ruggedcom_ros and siemens_netsyslog lockout (activity_name Lockout); neither is a logon"}
       }
     },
     "3003": {

@@ -31,7 +31,7 @@ provenance:
     common_bruteforce_sourceless: "e28b42144f5fec845873cf5d2309dc8e1f60bbcbb10440dffdf2b687b5bc7c48"
     common_bruteforce: "328238076a23d9ecdd0ea5b6869e935cca2ce9885dce663770fb8f68377a9e24"
     common_bruteforce_by_account: "b6490f0cad4505be402ac2ef0091b34715450f3b523e3198d883980bd7699955"
-    common_password_spray: "f10d93553fb61ab4ee17e5ac8eb9e0bbbed1aba38ea68c669f854ef0ec0e2b87"
+    common_password_spray: "d8881614437852f577db6edfd09059b2968b0611c841e21ac3249d10f51fb657"
     common_impossible_travel: "78864cbe016a52317b8a4d00ce78ac1d8d83d90f5fb9d4c975f13f86e6b97bbb"
     common_after_hours_admin: "86e9e88065420ea32c6cd361466709802d0583515ae6c22296a474ffe23df529"
     common_lateral_movement: "2f010d5cf5adb6de7df93f6a30da3ed32029626dccc912f118af9813d0d4c8ae"   # re-read + re-pinned 2026-10-20: description only (AD parser now maps dst_endpoint, R4-136); detection/siem unchanged

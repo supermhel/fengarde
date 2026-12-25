@@ -153,20 +153,33 @@ def test_cloudtrail_names():
     check(name({"type": "AWSAccount", "accountId": account}) == account, "no user name: the account id")
 
 
-def test_opcua_certificate_errors():
-    """An expired certificate retried every 6 seconds is not a brute force."""
-    events = []
-    for i in range(20):
-        t = T0 + timedelta(seconds=6 * i)
-        raw = {"eventType": "AuditCertificateExpiredEventType", "clientUserId": "hmi-1",
-               "clientAddress": "203.0.113.7", "serverId": "plc-1", "status": False,
-               "time": int(t.timestamp() * 1000)}
+def refused_session(i, seconds, ip):
+    """The two events a server writes for one CreateSession refused over its certificate (OPC 10000-4, 6.5.6).
+    CreateSession knows no user, so the standard fixes the name (OPC 10000-5, 6.4.8)."""
+    out = []
+    for kind, user in (("AuditCertificateExpiredEventType", "System/CreateSession"),
+                       ("AuditCreateSessionEventType", "System/CreateSession")):
+        raw = {"eventType": kind, "clientUserId": user, "clientAddress": ip, "serverId": "plc-1", "status": False,
+               "time": int((T0 + timedelta(seconds=seconds)).timestamp() * 1000)}
         ev, errors = ws2.normalize_one({"source_type": "opcua_audit", "raw": raw,
-                                        "meta": {"ingest_id": f"cert-{i}"}})
+                                        "meta": {"ingest_id": f"{kind}-{i}"}})
         assert ev is not None, errors
-        events.append(ev)
-    got = fired(events)
-    check(not got, f"20 certificate errors raised {got}")
+        out.append(ev)
+    return out
+
+
+def test_opcua_certificate_errors():
+    """A certificate the server refuses is no failed logon: nobody tried a password."""
+    retry = [ev for i in range(20) for ev in refused_session(i, 6 * i, "203.0.113.7")]
+    got = fired(retry)
+    check(not got, f"an expired certificate retried every 6 s raised {got}")
+    clients = [ev for i in range(8) for ev in refused_session(i, 6 * i, f"203.0.113.{10 + i}")]
+    got = fired(clients)
+    check(not got, f"8 clients refused once each raised {got}")
+    check({(e["activity_id"], e["status"]) for e in retry} == {(99, "Failure")}, "a refused session is a failure, not a logon")
+    # the password is checked at ActivateSession: wrong ones still count among refused sessions
+    got = fired(retry + burst("opcua_audit", 10))
+    check(BRUTE in got, f"10 wrong passwords after refused sessions raised {got}")
 
 
 def test_netdevice_rule_cases():
