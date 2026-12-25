@@ -1,6 +1,7 @@
 # FENGARDE — Single Source of Truth
 
-**This file is the canonical status/roadmap pointer for BOTH repos:**
+**This file is the canonical status pointer for BOTH repos** (the plan of `fengarde` for the next 12 months is in
+[ROADMAP.md](ROADMAP.md))**:**
 - `fengarde` (this repo, public, Apache-2.0) — the shipped security evidence pipeline (positioned as an open-source SIEM alternative; owner decision (d), 2026-12-01)
 - `fengarde-sec` (private, closed) — the proprietary LLM layer, see its own `docs/STATUS.md`
 
@@ -46,7 +47,7 @@ entries now, each moved word for word with `migrated: true`.
 | Supply chain (`supply-chain`) | Releases are cosign-signed with SLSA provenance; v0.13.0 was verified by a run started by hand. The release workflow's own verify job has not run on a tag yet. Tool-lock markers are checked in CI. | `release-verify` | 2026-12-08, PR #247, #273, #274, #276, #277, #278, #280, #289, #292 | [2026-12-08-release-verify-v0-13-0](docs/status/log/2026-12-08-release-verify-v0-13-0.md); 13 entries |
 | One-minute path and demo (`demo`) | `fengarde-demo` and `make e2e` run with no infrastructure in seconds (gate). `make demo` reached its first alert in 45-55 s on a quiet host with prebuilt images, but stays FAIL until the console and a cold build are timed. | `try-one-minute`, `try-make-e2e`, `try-make-demo` | 2026-12-11 | [2026-12-11-live-checks-demo](docs/status/log/2026-12-11-live-checks-demo.md); 6 entries |
 | Project site and docs (`site-docs`) | The GitHub Pages site (EN/DE) is generated from the repo and `docs/claims.yml`; its rule, tag and parser counts are checked in the gate. `docs/CLAIMS.md` lists every public claim with its status and a per-area tally. | `try-project-page`, `page-rule-count` | 2026-12-04, PR #232, #286, #233 | [2026-12-04-truth-pass-site-docs](docs/status/log/2026-12-04-truth-pass-site-docs.md); 11 entries |
-| Governance, community, launch (`governance`) | SSOT.md says what is true on main, `docs/status/log/` how it got there (append-only), `docs/CLAIMS.md` what backs each public claim. `why-honest` stays INSUFFICIENT: most history is prose that no test reads. | `why-honest` | 2026-12-16, PR #334 | [2026-12-16-ssot-split-m2](docs/status/log/2026-12-16-ssot-split-m2.md); 46 entries |
+| Governance, community, launch (`governance`) | SSOT.md says what is true on main, `docs/status/log/` how it got there (append-only), `docs/CLAIMS.md` what backs each public claim. `why-honest` stays INSUFFICIENT: most history is prose that no test reads. | `why-honest` | 2026-12-25 | [2026-12-25-ssot-size-limits](docs/status/log/2026-12-25-ssot-size-limits.md); 48 entries |
 
 ## 2. What's proven vs. what's still a claim
 

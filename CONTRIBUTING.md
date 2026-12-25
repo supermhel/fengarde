@@ -124,10 +124,11 @@ described elsewhere in this doc are **all shipped today**, not aspirational —
 see the [capability table](docs/guides/capabilities.md) for the current parser/rule
 counts (they change often enough that hardcoding a number here would go stale
 fast). For
-current status, what's real vs. still a claim, and the forward roadmap, **read
+current status, and what's real vs. still a claim, **read
 [SSOT.md](SSOT.md) first** — it's the canonical, continuously updated index and
 supersedes any version scope described in an individual spec doc under
-`docs/archive/superpowers/specs/`.
+`docs/archive/superpowers/specs/`. The plan for
+the next 12 months is in [ROADMAP.md](ROADMAP.md).
 
 In short, for triage purposes:
 

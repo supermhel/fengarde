@@ -48,7 +48,8 @@ types the record's text line becomes ``raw``:
 
 Auth: a bearer token from ``FENGARDE_INGEST_TOKEN`` is REQUIRED; the listener
 refuses to start without it unless an explicit loopback-only dev switch
-(``FENGARDE_INGEST_DEV_LOOPBACK``) is set.  TLS is the reverse proxy's job
+(``FENGARDE_INGEST_DEV_LOOPBACK``) is set, with which ws1 does not start at all
+under ``FENGARDE_PROFILE=prod`` (``main.py``).  TLS is the reverse proxy's job
 (docs/guides/deployment.md, Caddy section), not this listener's.
 
 Sender identity (ADR-012 amendment S2): the shared ``FENGARDE_INGEST_TOKEN`` says
@@ -127,6 +128,7 @@ from urllib.parse import parse_qs
 
 from shared.envelope import stamp_meta
 from shared import sender_auth as _sender_auth
+from shared.prodcheck import prod_active
 from .spool import BoundedSpool
 from .tls_identity import (METHOD_MTLS, DEFAULT_HANDSHAKE_TIMEOUT_S, cert_sender_id, require_client_cert,
                            server_handshake)
@@ -455,10 +457,12 @@ class HttpJsonCollector:
             # Unauthenticated ingest on a non-loopback bind is a data-injection
             # hole: refuse to construct (main.py logs and stays up for /health,
             # same posture as a failed UDP bind).
+            # The dev hint stays out of prod: main.py's prod gate refuses the switch, and following the hint there
+            # would stop all of ws1, syslog included.
             raise ValueError(
                 "FENGARDE_INGEST_TOKEN is required for the HTTP/JSON ingest "
-                "listener (refusing to start unauthenticated); set it, or bind "
-                "loopback-only with FENGARDE_INGEST_DEV_LOOPBACK=1 for local dev")
+                "listener (refusing to start unauthenticated); set it" + ("" if prod_active() else ", or bind "
+                "loopback-only with FENGARDE_INGEST_DEV_LOOPBACK=1 for local dev"))
         if max_body_bytes <= 0:
             raise ValueError("INGEST_HTTP_MAX_BODY_BYTES must be > 0")
         self.bus = bus
