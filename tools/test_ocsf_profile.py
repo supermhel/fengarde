@@ -18,15 +18,26 @@ Standalone (NOT pytest): ``[OK]``/``[FAIL]`` lines, exit 0 only when every check
                 attribute-level gaps section names the undefined ``siem`` object.
   (d) WORDING   public docs never call FENGARDE "OCSF-conformant" / "compliant"; README and the claims register
                 say the events name the version but do not yet validate against it.
+  (f) LIST      the classes and activities ``contracts/ocsf-classes.md`` lists are what the parsers give, in both directions:
+                nothing in use is missing or called "reserved: no parser emits it", nothing listed as used is given by
+                no parser. "What the parsers give" is the events above, one sample per kind of record
+                (``services/ws2-normalization/mocks/class_samples.json``) and every event ws2's own tests make a parser
+                build. A pair that a storyline or a ws2 test shows and no sample does fails too, so a new activity
+                cannot stay out of the list unseen. Not seen: a pair that no sample, storyline or ws2 test produces.
   (e) NEGATIVE  an event still saying 1.1.0, an undeclared pair, a deviation table that lost a row and a mismatch
-                table that lost a row are each caught.
+                table that lost a row are each caught, and so are a list that calls a used activity reserved, lost a class or
+                names one that nobody gives.
 """
 from __future__ import annotations
 
 import copy
 import json
+import os
 import re
+import subprocess
 import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,6 +53,15 @@ _DEV_HEADER = "## FENGARDE mapping deviations"
 _MISMATCH_HEADER = "## Per-source mismatches"
 _GAPS_HEADER = "## Attribute-level gaps"
 _MISMATCH_ROW = re.compile(r"^\|\s*`(\d{4}/\d{1,2})`\s*\|\s*`(\w+)`\s*\|", re.M)
+_LIST_HEADER = "## Common activity_id values"
+_LIST_CLASS = re.compile(r"^[A-Z][A-Za-z /]*\((\d{4})\):", re.M)
+_LIST_ACTIVITY = re.compile(r"`(\d{1,2})` (?=[A-Z])")
+_TABLE_CLASS = re.compile(r"^\| \d \([A-Za-z]+\)\s*\|\s*(\d{4})\s*\|", re.M)
+_RESERVED = "reserved: no parser emits it"
+WS2 = ROOT / "services" / "ws2-normalization"
+#: Pairs the parsers give and contracts/ocsf-profile.json does not declare. The contract folder is frozen, so the gap is
+#: named here; the check fails once the profile declares the pair, and the entry then goes.
+PROFILE_GAPS = {"3003/3": "Password Change (siemens_netsyslog, ruggedcom_ros): the profile has no such activity"}
 _PAIR = re.compile(r"`(\d{4})/(\d{1,2}|\*)`")
 
 
@@ -82,6 +102,85 @@ def emitted_events() -> list:
         if ev is not None:
             out.append((p["source_type"], ev))
     return out
+
+
+def sample_events() -> list:
+    """(source_type, event) for every sample of ``mocks/class_samples.json``, one per kind of record."""
+    from parsers import get_parser  # noqa: PLC0415
+    samples = json.loads((WS2 / "mocks" / "class_samples.json").read_text(encoding="utf-8"))["samples"]
+    out = [(s["source_type"], get_parser(s["source_type"]).parse(
+        {"source_type": s["source_type"], "raw": s["raw"], "meta": {"received_at": 1750000000000}})) for s in samples]
+    return [(st, ev) for st, ev in out if ev is not None]
+
+
+#: Runs one ws2 test file and writes down every (source, class/activity) that a parser built an event with.
+_RECORDER = """
+import atexit, os, runpy, sys
+out, test = sys.argv[1:3]
+sys.argv = [test]
+sys.path[:0] = [os.path.dirname(test), *os.environ["FENGARDE_RECORD_PATH"].split(os.pathsep)]
+from parsers.base import Parser
+seen, build = set(), Parser.base_event
+def base_event(self, *args, **kwargs):
+    ev = build(self, *args, **kwargs)
+    seen.add(f"{self.SOURCE_TYPE} {ev['class_uid']}/{ev['activity_id']}")
+    return ev
+Parser.base_event = base_event
+atexit.register(lambda: open(out, "w", encoding="utf-8").write("\\n".join(sorted(seen))))
+runpy.run_path(test, run_name="__main__")
+"""
+
+
+def pairs_in_ws2_tests() -> set:
+    """``{(source_type, "3003/3"), ...}`` for every event the registered parsers build while ws2's own tests run. The
+    tests' results do not matter here, the gate runs them itself."""
+    from parsers import known_sources  # noqa: PLC0415
+    tests = sorted([*WS2.glob("test_*.py"), *(WS2 / "parsers").glob("test_*.py")])
+    env = dict(os.environ, FENGARDE_RECORD_PATH=os.pathsep.join((str(WS2), str(WS2.parent))))
+    with tempfile.TemporaryDirectory(prefix="ocsf_pairs_") as tmp:
+        def record(job: tuple) -> list:
+            i, test = job
+            out = Path(tmp) / str(i)
+            subprocess.run([sys.executable, "-c", _RECORDER, str(out), str(test)], env=env, cwd=ROOT, check=False,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
+            return out.read_text(encoding="utf-8").splitlines() if out.exists() else []
+        with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
+            lines = [line for found in pool.map(record, enumerate(tests)) for line in found]
+    known = set(known_sources())
+    return {(st, pair) for st, pair in (line.split(" ") for line in lines) if st in known}
+
+
+def pairs(events: list) -> set:
+    return {(st, f"{ev['class_uid']}/{ev['activity_id']}") for st, ev in events}
+
+
+def listed_activities(md: str) -> tuple:
+    """(used, reserved) pairs, as ``contracts/ocsf-classes.md`` lists them under "Common activity_id values"."""
+    section = _section(md, _LIST_HEADER)
+    used, reserved = set(), set()
+    heads = list(_LIST_CLASS.finditer(section))
+    for head, nxt in zip(heads, [*heads[1:], None]):
+        body = section[head.end():nxt.start() if nxt else len(section)]
+        acts = list(_LIST_ACTIVITY.finditer(body))
+        for act, after in zip(acts, [*acts[1:], None]):
+            text = body[act.end():after.start() if after else len(body)]
+            (reserved if _RESERVED in _norm(text) else used).add(f"{head.group(1)}/{act.group(1)}")
+    return used, reserved
+
+
+def listed_classes(md: str) -> set:
+    return set(_TABLE_CLASS.findall(md))
+
+
+def list_problems(md: str, given: set) -> list:
+    """Where the list and the pairs the parsers give (``{"3003/3", ...}``) disagree."""
+    used, reserved = listed_activities(md)
+    classes, given_classes = listed_classes(md), {p.split("/")[0] for p in given}
+    return ([f"{p}: in use, but called reserved" for p in sorted(given & reserved)]
+            + [f"{p}: in use, but not listed" for p in sorted(given - used - reserved)]
+            + [f"{p}: listed as used, but no parser gives it" for p in sorted(used - given)]
+            + [f"class {c}: in use, but not in the class table" for c in sorted(given_classes - classes)]
+            + [f"class {c}: in the class table, but no parser gives it" for c in sorted(classes - given_classes)])
 
 
 def version_problems(events: list, want: str) -> list:
@@ -149,17 +248,46 @@ def test_version(events: list) -> None:
 
 
 def test_pairs(events: list) -> None:
-    bad = undeclared_pairs(events, PROFILE)
-    _check("(b) every emitted (class_uid, activity_id) is declared in contracts/ocsf-profile.json", not bad,
-           str(bad[:8]))
+    given = {pair for _, pair in pairs(events)}
+    declared = {f"{c}/{a}" for c, v in PROFILE["classes"].items() for a in v["activities"]}
+    bad = [p for p in undeclared_pairs(events, PROFILE) if p.split(" ")[0] not in PROFILE_GAPS]
+    _check("(b) every emitted (class_uid, activity_id) is declared in contracts/ocsf-profile.json"
+           f" (known gaps: {sorted(PROFILE_GAPS)})", not bad, str(bad[:8]))
+    stale = sorted(p for p in PROFILE_GAPS if p in declared or p not in given)
+    _check("(b) every known gap of the profile is still one (else delete it from PROFILE_GAPS)", not stale, str(stale))
+    _check("(b) every pair the profile declares is given by a parser", declared <= given, str(sorted(declared - given)))
     schema_classes = set(SCHEMA["properties"]["class_uid"]["enum"])
     _check("(b) the profile's classes are exactly the schema's class_uid enum",
            {int(k) for k in PROFILE["classes"]} == schema_classes,
            f"{sorted(int(k) for k in PROFILE['classes'])} vs {sorted(schema_classes)}")
-    seen = {f"{ev['class_uid']}/{ev['activity_id']}" for _, ev in events}
-    declared = {f"{c}/{a}" for c, v in PROFILE["classes"].items() for a in v["activities"]}
-    unseen = sorted(declared - seen)
-    print(f"      declared pairs not produced by the sample set (informational): {unseen}")
+
+
+def test_list(events: list, samples: list) -> None:
+    md = CLASSES_MD.read_text(encoding="utf-8")
+    in_tests = pairs_in_ws2_tests()
+    _check(f"(f) ws2's own tests were recorded ({len(in_tests)} source and activity pairs)",
+           len(in_tests) >= 60 and ("ruggedcom_ros", "3003/3") in in_tests, f"only {sorted(in_tests)[:5]}")
+    sampled = pairs(samples)
+    unsampled = sorted((pairs(events) | in_tests) - sampled)
+    _check(f"(f) every activity a parser gives has a sample in mocks/class_samples.json ({len(sampled)} pairs)",
+           not unsampled, str(unsampled[:8]))
+    given = {pair for _, pair in sampled | pairs(events) | in_tests}
+    bad = list_problems(md, given)
+    _check("(f) contracts/ocsf-classes.md lists exactly the classes and activities the parsers give", not bad, str(bad))
+
+    def caught(name: str, old: str, new: str, want: str) -> None:
+        text = md.replace(old, new)
+        found = list_problems(text, given)
+        _check(f"(e) NEGATIVE: {name} is caught", text != md and any(want in p for p in found), str(found))
+
+    caught("a list that calls the used 3003/3 reserved", "`3` Password Change (siemens_netsyslog, ruggedcom_ros)",
+           f"`3` Password Change ({_RESERVED})", "3003/3: in use, but called reserved")
+    caught("a list that lost 5019/1", "Device Config State Change (5019): `1` Log\n", "", "5019/1: in use, but not listed")
+    caught("a list that names 4009/3 as used", f"`3` Scan ({_RESERVED})", "`3` Scan", "4009/3: listed as used")
+    caught("a class table that lost 5019", "| 5019     |", "| 501x     |", "class 5019: in use")
+    _check("(e) NEGATIVE: a class in the table that no parser gives is caught",
+           any("class 6005: in the class table" in p for p in
+               list_problems(md, {p for p in given if not p.startswith("6005/")})))
 
 
 def test_deviations() -> None:
@@ -226,8 +354,10 @@ def test_negative(events: list) -> None:
 
 def main() -> int:
     events = emitted_events()
+    samples = sample_events()
     test_version(events)
-    test_pairs(events)
+    test_pairs(events + samples)
+    test_list(events, samples)
     test_deviations()
     test_wording()
     test_negative(events)
