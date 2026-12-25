@@ -1,6 +1,7 @@
 # FENGARDE — Single Source of Truth
 
-**This file is the canonical status/roadmap pointer for BOTH repos:**
+**This file is the canonical status pointer for BOTH repos** (the plan of `fengarde` for the next 12 months is in
+[ROADMAP.md](ROADMAP.md))**:**
 - `fengarde` (this repo, public, Apache-2.0) — the shipped security evidence pipeline (positioned as an open-source SIEM alternative; owner decision (d), 2026-12-01)
 - `fengarde-sec` (private, closed) — the proprietary LLM layer, see its own `docs/STATUS.md`
 
