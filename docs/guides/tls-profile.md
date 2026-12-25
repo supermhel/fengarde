@@ -60,8 +60,21 @@ Back to the plaintext default:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.tls.yml --profile tls down
-docker compose -f docker-compose.yml up -d --remove-orphans
+docker compose -f docker-compose.yml up -d
 ```
+
+The first command removes Caddy, because it names both files and the profile. If you skipped it, run both commands now,
+in this order; that repairs both of the following cases. Caddy keeps running and keeps port 443, also after a restart of
+Docker, and what happens to the rest depends on the version of Compose (tried on 2026-12-25):
+
+- **2.40.3, 5.0.0, 5.1.0 and 5.8.1:** the second command fails with "network infra_default has active endpoints", because
+  Caddy still uses the network. By then every other container is stopped, so **log intake and console are down**. Running
+  the second command again fails as well.
+- **2.24.7 and 2.29.7:** the second command works, with a warning about "orphan containers (infra-caddy-1)". The plaintext
+  ports are open again, and Caddy still holds port 443 next to them.
+
+**Do not use `--remove-orphans`, which that warning suggests:** the Compose project is called `infra` after the folder,
+and the option also deletes the containers of any other Compose project on the machine whose folder is called `infra`.
 
 ## What "only over TLS" means (and how it's enforced)
 

@@ -360,7 +360,7 @@ of #335 (2026-12-16); each item states the decision.
   `--require-sealed`, `--allow-unsealed`. It checks the Ed25519 checkpoint signature against the pinned keys,
   every inclusion proof (and the newer version's proof for `superseded`), and prints the storage warning, the
   backfill label, the pending and unsealed lists. With a pinned key, pending and unsealed blocks fail unless
-  `--allow-unsealed` is given (external review of #335, F2). Exit codes: 0 pass, 1 fail, 2 unreadable input or
+  `--allow-unsealed` is given (review of #335 by a separate AI session, F2). Exit codes: 0 pass, 1 fail, 2 unreadable input or
   bad key, 3 superseded (neither pass nor tamper). Without `--trusted-key` it checks the structure only and
   says "SEALS NOT CHECKED".
 - v1 packages keep verifying as v1 with the v1 NOT COVERED text when no key is given (the committed sample is
@@ -395,7 +395,7 @@ of #335 (2026-12-16); each item states the decision.
 4. **`superseded` is stated by the package builder and is not signed.** Receipts are found by `doc_id` in
    `seal-receipts-*`. Someone who can write OpenSearch and deletes the newer receipt together with rolling the
    document back makes the older version read `sealed` (`test_known_limit_receipt_removed` pins this). Wider
-   (external review of #335, F3): whoever holds the package file can relabel a `superseded` block `sealed`
+   (review of #335 by a separate AI session, F3): whoever holds the package file can relabel a `superseded` block `sealed`
    (drop `newest`, re-hash) and it passes; `test_store_tamper_and_rollback` pins this. Detecting a change still
    works; "is it the latest" is not proven, so `sealed` means "a version FENGARDE recorded", not "the newest".
    Owner: no code in WP-4; the limit stays stated here, in the claim row and in the verifier. Next WP (below).
@@ -1074,8 +1074,8 @@ Recommendation: (a). Consequence: the latest release date, but both limits are a
 
 ## Amendment 3: signing the entries that wait for a checkpoint (accepted 2026-12-23)
 
-**Status:** accepted 2026-12-23 (PR #361; proposed and revised the same day after an external security review). Steps
-1 to 3 are built and no claim changes. The owner decided that WS-10 signs its waiting entries too, in a PR and a security review
+**Status:** accepted 2026-12-23 (PR #361; proposed and revised the same day after a security review by a separate AI
+session that did not write it). Steps 1 to 3 are built and no claim changes. The owner decided that WS-10 signs its waiting entries too, in a PR and a security review
 of their own, and that this blocks the next release. It lands before step 2 of Amendment 2 (compacting the map).
 
 ### In short
