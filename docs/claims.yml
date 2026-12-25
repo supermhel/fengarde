@@ -11,6 +11,11 @@
 # Fields per row
 #   id        stable slug; never reuse a retired id
 #   claim     the claim as the public sees it (short; the README has the long form)
+#   state     optional: this claim as one sentence of the State cell in SSOT.md section 1, without a
+#             full stop. It is the claim in fewer words: no word or number that the claim does not
+#             have, and every limiting word of the claim ("not", "only", "synthetic", ...) kept.
+#             tools/ssot.py checks that and that SSOT.md says exactly this, with the id and status;
+#             `python tools/ssot.py --write` copies it there.
 #   source    where it is said: README.md, a docs page (the capability table is
 #             docs/guides/capabilities.md), docs/index.html, or an open PR
 #   readme    README anchor this row covers (see tools/claims.py: hero, intro,
@@ -255,6 +260,7 @@ claims:
 - id: intro-limits
   area: performance
   claim: "Against a SIEM: throughput measured at laptop scale, not yet on server hardware; detection content is the repo's own rule set, not a vendor library. Path: idle-host and server re-measure, new rules each with a sample log that makes it fire."
+  state: "Throughput is measured at laptop scale, not yet on server hardware"
   source: README.md
   readme: intro
   quote: "Throughput is measured at laptop scale, not yet on server hardware"
@@ -336,6 +342,7 @@ claims:
 - id: why-ocsf
   area: parsers
   claim: "OCSF-native: every source normalizes to one schema (the events name OCSF 1.10.0 but do not yet validate against it; FENGARDE mapping in contracts/ocsf-classes.md), so one rule covers SSH, Windows and AD logins."
+  state: "Every source normalizes to one schema; events name OCSF 1.10.0 but do not yet validate"
   source: README.md
   readme: "OCSF-native, not retrofitted."
   quote: "an SSH login, a Windows login and an Active Directory login are one brute-force detection"
@@ -355,6 +362,7 @@ claims:
 - id: why-ot-it
   area: inventory-ot
   claim: "OPC UA and Modbus/TCP normalize into the same schema and run through the same engine, console and report path."
+  state: "OPC UA and Modbus/TCP normalize into the same schema and run through the same engine"
   source: README.md
   readme: "OT and IT in one pipeline."
   quote: "OPC UA and Modbus/TCP normalize into the same schema"
@@ -371,6 +379,7 @@ claims:
 - id: why-ai-local
   area: ai-triage
   claim: "AI triage never leaves your network: local Ollama when OLLAMA_URL is set, otherwise a labelled offline stub; the console names the engine."
+  state: "Local Ollama when OLLAMA_URL is set, otherwise a labelled offline stub; triage never leaves your network"
   source: README.md
   readme: "AI triage that never leaves your network."
   quote: "Alert data is never piped through a third-party LLM API"
@@ -432,6 +441,7 @@ claims:
 - id: why-honest
   area: governance
   claim: "What is proven, claimed and stubbed is written down in SSOT.md and enforced by tests."
+  state: "What is claimed and stubbed is written down in SSOT.md"
   source: README.md
   readme: "Honest status."
   quote: "written down in [SSOT.md](SSOT.md) and enforced by tests"
@@ -444,7 +454,7 @@ claims:
       cmd: python tools/check_counts.py
     - path: tools/generate_scorecard.py
       cmd: python tools/generate_scorecard.py --check --lint-docs
-  note: "Counts, the scorecard and this register are test-enforced; most SSOT rows are prose that no test reads. H1, 2026-12-15: ten rows moved from manual or none onto the gate or a CI job, and tools/claims.py --check now fails a manual row that does not name its recorded run (date, command, output) and why it is not automated. Rows still manual or none keep this row INSUFFICIENT. On 2026-12-24 those are 13 manual rows (why-ai-quality, cap-ai-triage, perf-zero-infra, perf-live, perf-ci-envelope, try-make-demo, causal-real-capture, reconstructed-real-capture, ci-gates-required, ci-gates-other, agent-rules-table, perf-measured-capacity, testing-paths) and seven none rows (ocsf-strict-structural, ocsf-upstream-semantics, ocsf-fengarde-extension, shipping-outage-delivery, shipping-live-runs, shipping-second-pass, sealer-verify-time). In docs/CLAIMS.md every manual row shows its recorded run and reason; RECORD_PENDING in tools/claims.py is empty."
+  note: "Counts, the scorecard, this register, and since 2026-12-25 the State, Claims and status texts of SSOT.md sections 1 and 2 and the trust levels of section 3 are read by tests (rows ssot-area-state, ssot-doc-trust); the definitions in section 2 are prose. What is left is the exit rule: the rows with runs_in manual or none. No list of them stands here, because it went stale twice; docs/CLAIMS.md shows where each row runs, each manual one with its recorded run and reason. tools/test_claim_guards.py fails when this row is PASS while such a row exists, or not PASS once none does. Several of them need hardware, a real network, a person or a model run, so they stay open until such a run can sit in CI."
   exit: "Every register row's evidence runs in a gate (runs_in: gate or live-ci)."
 
 # --------------------------------------------------------------------- callouts
@@ -481,6 +491,7 @@ claims:
 - id: try-project-page
   area: site-docs
   claim: "The project page shows the real console on a recording of a lab run, with both replays, audience pages, every claim with its status and the full rule list generated from the rule files."
+  state: "The project page shows the console on a recording of a lab run and every claim with its status"
   source: README.md
   readme: "The project page"
   quote: "the rule list generated from the rule files (all 60 rules the repo ships today)"
@@ -498,6 +509,7 @@ claims:
 - id: try-one-minute
   area: demo
   claim: "`pip install -e .` (in a venv) then `fengarde-demo`: synthetic raw lines to an incident, a built-and-verified evidence package and NIS2 drafts in a few seconds, stub AI, no Docker."
+  state: "`fengarde-demo`: synthetic raw lines to an incident, an evidence package and NIS2 drafts in a few seconds, stub AI, no Docker"
   source: README.md
   readme: "pip install -e . then fengarde-demo (in a venv, see Quickstart)"
   quote: "A test fails if any stage is skipped"
@@ -576,6 +588,7 @@ claims:
 - id: try-make-e2e
   area: demo
   claim: "`make e2e`: SSH brute-force to a real alert, idempotent under replay, no Docker, Redis or OpenSearch."
+  state: "`make e2e`: a real alert, idempotent under replay, no Docker"
   source: README.md
   readme: "make e2e"
   quote: "SSH brute-force to a real alert, idempotent under replay"
@@ -589,6 +602,7 @@ claims:
 - id: try-make-demo
   area: demo
   claim: "`make demo`: the full live stack; a real brute-force alert appears in the console within about a minute (README Quickstart: ~30-60 s)."
+  state: "`make demo`: an alert in the console within about a minute"
   source: README.md
   readme: "make demo"
   quote: "a real brute-force alert appears in the console within about a minute"
@@ -701,6 +715,7 @@ claims:
 - id: cap-rules
   area: detection
   claim: "60 detection rules (53 stable, 7 experimental); 57 carry a MITRE tag."
+  state: "60 detection rules (53 stable, 7 experimental)"
   source: docs/guides/capabilities.md
   anchor: "Detection rules (60)"
   quote: "| **Detection rules (60)** | ✅ Works (53 stable; 7 experimental"
@@ -717,6 +732,7 @@ claims:
 - id: cap-rule-grammar
   area: detection
   claim: "Rule grammar: boolean logic, comparisons, CIDR/exact allowlists, time of day; fails closed on malformed input."
+  state: "Rule grammar with boolean logic, allowlists and time of day; fails closed"
   source: docs/guides/capabilities.md
   anchor: "Rule grammar and prefilter"
   quote: "| Rule grammar and prefilter | ✅ Works |"
@@ -731,6 +747,7 @@ claims:
 - id: cap-anti-dormancy
   area: detection
   claim: "CI proves every rule is satisfiable by a real parser's output and that declared thresholds are enforced."
+  state: "Every rule is satisfiable by a real parser's output and thresholds are enforced"
   source: docs/guides/capabilities.md
   anchor: "Anti-dormancy and rule-boundary guardrails"
   quote: "| Anti-dormancy and rule-boundary guardrails | ✅ Works |"
@@ -747,6 +764,7 @@ claims:
 - id: cap-ws8
   area: correlation
   claim: "WS-8 promotes an incident once an entity shows two or more distinct MITRE tactics; deterministic incident_id."
+  state: "WS-8 promotes an incident once an entity shows two or more distinct MITRE tactics; deterministic incident_id"
   source: docs/guides/capabilities.md
   anchor: "Cross-alert correlation (WS-8)"
   quote: "| **Cross-alert correlation** (WS-8) | ✅ Works |"
@@ -777,6 +795,7 @@ claims:
 - id: cap-ws9
   area: entity-resolution
   claim: "WS-9 entity resolution: deterministic entity ids, idempotent under redelivery."
+  state: "Deterministic entity ids, idempotent under redelivery"
   source: docs/guides/capabilities.md
   anchor: "Entity resolution (WS-9)"
   quote: "| Entity resolution (WS-9) | ✅ Works |"
@@ -789,7 +808,8 @@ claims:
 
 - id: cap-chaos
   area: pipeline-core
-  claim: "`make chaos`: 40 scenarios, every pipeline service SIGKILLed mid-replay, zero lost and zero duplicate alerts."
+  claim: "`make chaos`: 40 scenarios, every pipeline service but ws10-sealer SIGKILLed mid-replay, zero lost and zero duplicate alerts."
+  state: "SIGKILL of every service but ws10-sealer: zero lost or duplicate alerts"
   source: docs/guides/capabilities.md
   anchor: "Chaos-tested delivery"
   quote: "| Chaos-tested delivery | ✅ Works |"
@@ -825,6 +845,7 @@ claims:
 - id: cap-ha
   area: ha
   claim: "HA profile: Sentinel promotion under 8 s, CI-enforced (measured 6.2-6.3 s in CI run 49611876435), no acked message lost, and OpenSearch write round-robin, live-kill-tested in CI job ha-live."
+  state: "HA profile: Sentinel promotion under 8 s, no acked message lost, live-kill-tested"
   source: docs/guides/capabilities.md
   anchor: "HA profile (Redis Sentinel and 3-node OpenSearch)"
   quote: "promotion under 8 s, CI-enforced: measured 6.2-6.3 s in CI run 49611876435"
@@ -891,6 +912,7 @@ claims:
 - id: cap-console
   area: console
   claim: "React console: eleven views, DE/EN, light/dark, phone widths, MFA sign-in; check.mjs (93 checks, three roles) and mfa.mjs pass live."
+  state: "React console, eleven views, DE/EN, MFA sign-in"
   source: docs/guides/capabilities.md
   anchor: "Console (React) (console rebuild)"
   quote: "| **Console (React)** (console rebuild) | ✅ Works |"
@@ -937,6 +959,7 @@ claims:
 - id: cap-static-demo
   area: console
   claim: "Static console demo: the real console on a recording of a lab run, labelled as recorded data."
+  state: "Static demo on a recording of a lab run, labelled as recorded data"
   source: docs/guides/capabilities.md
   anchor: "Static console demo (console rebuild)"
   quote: "| **Static console demo** (console rebuild) | ✅ Works |"
@@ -965,6 +988,7 @@ claims:
 - id: cap-triage
   area: console
   claim: "Triage workflow: status and note per alert; concurrent writes protected."
+  state: "Triage with status and note per alert; concurrent writes protected"
   source: docs/guides/capabilities.md
   anchor: "Triage workflow"
   quote: "| Triage workflow | ✅ Works |"
@@ -978,6 +1002,7 @@ claims:
 - id: cap-ai-triage
   area: ai-triage
   claim: "AI triage (local Ollama): optional helper, wired and local-only; quality not proven, all four models measured miss the bar."
+  state: "Optional helper, quality not proven: all four models measured miss the bar"
   source: docs/guides/capabilities.md
   anchor: "AI triage (local Ollama)"
   quote: "| AI triage (local Ollama) | ⚠️ Optional helper, wired and local-only; quality not proven, all four models measured miss the bar |"
@@ -1005,6 +1030,7 @@ claims:
 - id: cap-reports
   area: nis2
   claim: "Generic markdown draft and a deterministic German/English NIS2 Art. 23 / §32 BSIG draft; placeholders, never fabricated facts."
+  state: "Deterministic German/English NIS2 Art. 23 / §32 BSIG draft; placeholders, never fabricated facts"
   source: docs/guides/capabilities.md
   anchor: "Alert and incident reports"
   quote: "| Alert and incident reports | ✅ Works |"
@@ -1020,6 +1046,7 @@ claims:
 - id: cap-evidence-package
   area: evidence
   claim: "Evidence package: Merkle hash chain over an incident's alerts, events and graph; the route verifies before serving (409 on failure)."
+  state: "Merkle hash chain over an incident's alerts, events and graph"
   source: docs/guides/capabilities.md
   anchor: "Evidence package"
   quote: "| Evidence package | ✅ Works |"
@@ -1036,6 +1063,7 @@ claims:
 - id: cap-ot-context
   area: inventory-ot
   claim: "OT business context and exposure scoring from contracts/ot-points/*.yml."
+  state: "OT business context and exposure scoring from contracts/ot-points/*.yml"
   source: docs/guides/capabilities.md
   anchor: "OT business context and exposure scoring"
   quote: "| OT business context and exposure scoring | ✅ Works, opt-in |"
@@ -1050,6 +1078,7 @@ claims:
 - id: cap-auth
   area: hardened-access
   claim: "Opt-in auth, RBAC, MFA/TOTP, append-only audit log."
+  state: "Opt-in auth, RBAC, MFA/TOTP and audit log"
   source: docs/guides/capabilities.md
   anchor: "Opt-in auth, RBAC, MFA/TOTP, audit log"
   quote: "| Opt-in auth, RBAC, MFA/TOTP, audit log | ✅ Works, opt-in |"
@@ -1078,6 +1107,7 @@ claims:
 - id: cap-tenancy
   area: multi-tenancy
   claim: "Multi-tenancy: tenant_id end to end; per-tenant indices, rule enablement and fair consume ordering."
+  state: "tenant_id end to end; per-tenant indices, rule enablement and fair consume ordering"
   source: docs/guides/capabilities.md
   anchor: "Multi-tenancy"
   quote: "| Multi-tenancy | ✅ Works |"
@@ -1154,6 +1184,7 @@ claims:
 - id: cap-twin
   area: eval-harness
   claim: "AI-to-OT digital twin: offline harness, every number harness-measured, honest null where nothing exists."
+  state: "AI-to-OT digital twin, offline, every number harness-measured, honest null where nothing exists"
   source: docs/guides/capabilities.md
   anchor: "AI-to-OT digital twin (eval/twin/)"
   quote: "| AI-to-OT digital twin (`eval/twin/`) | ✅ Works |"
@@ -1168,6 +1199,7 @@ claims:
 - id: cap-adversarial
   area: adversarial
   claim: "Adversarial mutation validation: blocking 8-axis matrix, curated corpus, advisory nightly adversary."
+  state: "Blocking 8-axis matrix, curated corpus, advisory nightly adversary"
   source: docs/guides/capabilities.md
   anchor: "Adversarial mutation validation (eval/adversarial/)"
   quote: "| Adversarial mutation validation (`eval/adversarial/`) | ✅ Works |"
@@ -1181,6 +1213,7 @@ claims:
 - id: cap-trend-viewer
   area: eval-harness
   claim: "eval/trend.jsonl viewer renders the nightly history."
+  state: "A viewer renders the nightly history"
   source: docs/guides/capabilities.md
   anchor: "eval/trend.jsonl viewer"
   quote: "| `eval/trend.jsonl` viewer | ✅ Works |"
@@ -1216,7 +1249,8 @@ claims:
 
 - id: ops-ism-retention
   area: pipeline-core
-  claim: "Every OpenSearch index WS-3 writes has an ISM policy installed by provision.sh or a reasoned exemption; since S7b no index is exempt."
+  claim: "Every OpenSearch index WS-3 writes is matched by an ISM policy that provision.sh installs, with no exemption since S7b; on the base compose the indices of the first start can miss it."
+  state: "Every index WS-3 writes is matched by an ISM policy, no exemption; on the base compose the first start can miss it"
   source: docs/guides/capabilities.md
   anchor: "Index retention (ISM)"
   quote: "Every OpenSearch index WS-3 writes is matched by an ISM policy that `infra/provision.sh` installs"
@@ -1236,12 +1270,13 @@ claims:
     installs, or an exemption with a reason; a stale exemption fails. Not tested here:
     that the policies run on a live cluster. S7b (PR #260, row ops-s7b-buckets)
     closed the two exemptions (incident-graphs and entities): EXEMPT is now empty.
-    Live 2026-12-08 (docs/reports/live-checks-2026-12-08.md section 2c, hardened profile): the shipped events-common-90d was attached to the live events-common-* index, and a short-age TEST policy attached the same way (ism_template, delete at 3m, job interval 1 min for the test) deleted its index about 5 min after creation. The shipped policies' own ages were not run.
+    Live 2026-12-08 (docs/reports/live-checks-2026-12-08.md section 2c, hardened profile): the shipped events-common-90d was attached to the live events-common-* index, and a short-age TEST policy attached the same way (ism_template, delete at 3m, job interval 1 min for the test) deleted its index about 5 min after creation. The shipped policies' own ages were not run. Live 2026-12-24 (docs/reports/live-checks-2026-12-24-correlation-cloud.md section 3): all ten index families were deleted by age with the ages set to 5 minutes; on the base compose, where ws3-indexer does not wait for provision, 9 of 10 first starts left at least one index without its policy, and such an index is never deleted until the operator adds it (docs/guides/sizing.md). Path: ws3-indexer waits for provision in the base compose, as in the homelab overlay.
   exit: "tools/test_ism_coverage.py fails, or an index WS-3 writes has neither a policy nor a reasoned exemption."
 
 - id: release-verify
   area: supply-chain
   claim: "A CI workflow verifies a published release as a consumer would: cosign signatures on the tarball and every service image and the SLSA provenance, pinned to this repository and the exact tag; green against v0.13.0 (a manual run; release.yml's own trigger conditions for the run after a tag push are not yet proven)."
+  state: "A workflow verifies a published release: cosign signatures and SLSA provenance, green against v0.13.0 by a manual run; release.yml's own run after a tag push is not yet proven"
   source: docs/guides/capabilities.md
   anchor: "Release signature and provenance check"
   quote: "verifies a published release as a consumer would"
@@ -1274,6 +1309,7 @@ claims:
 - id: perf-ci-envelope
   area: performance
   claim: "CI runner envelope (GitHub-hosted 4 vCPU, not server hardware): one run held 100-800 events/s, the other held through 1,200 and fell behind at 1,600; a 12-minute 500 events/s soak held on both."
+  state: "On a CI runner, not server hardware, a 12-minute 500 events/s soak held"
   source: docs/guides/sizing.md
   quote: "the other held through 1,200 events/s and fell behind at"
   status: PASS
@@ -1497,15 +1533,16 @@ claims:
     and checkpoints on disk (tile_store.py): test_tile_store.py checks every root and proof
     against the in-memory reference, a restart, nodes.bin rebuilt at open, and memory held flat
     at four times the leaves (tracemalloc), so sealing is on in every profile, homelab
-    included. Not proven: a live-stack run (Redis, OpenSearch). The store is local, not write-once. Evidence
+    included. Live only by hand: docs/reports/sealer-upgrade-live-2026-12-24.md (Compose stack with Redis and OpenSearch, logs up to 1,459 leaves); no CI job seals on a live stack. The store is local, not write-once. Evidence
     packages cite the checkpoints and proofs since WP-4 (row evidence-tamper-evident, sealed blocks only).
-    Path to a live claim: a live run of the sealing path (L1 lane).
+    Path to a live claim: a CI job that seals on a live stack (L1 lane).
   exit: "Any cited test fails, or a README or capability table row claims tamper evidence of packages beyond row evidence-tamper-evident."
 
 # ------------------------------------------------------------ What is real: not done
 - id: notdone-parsers
   area: parsers
   claim: "SNMP, NetFlow, custom-JSON and proxy parsers are planned (SNMP/NetFlow read mock files today)."
+  state: "SNMP, NetFlow, custom-JSON and proxy parsers are planned"
   source: docs/guides/capabilities.md
   anchor: "SNMP, NetFlow, custom-JSON, proxy parsers"
   quote: "| SNMP, NetFlow, custom-JSON, proxy parsers | 🚧 Planned |"
@@ -1551,6 +1588,21 @@ claims:
     not implemented until it was corrected on 2026-12-22, with a demo console rebuild. 2026-12-23: WS-2 reads the
     RFC 5424 header; the test drives the TCP listener's framing code in process, not a socket or a real syslog-ng.
   exit: "A real RFC 5424 sender (syslog-ng) reaches a running ws1 and the line is parsed (then the row leaves Not done), or a cited test goes red."
+
+- id: notdone-kafka
+  area: pipeline-core
+  claim: "Kafka is not implemented as a bus: services/shared/bus.py has an in-memory bus and Redis Streams; the Sentinel variant is Redis Streams too."
+  state: "Kafka is not implemented"
+  source: SSOT.md
+  quote: "Kafka is not implemented"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/test_claim_guards.py
+      cmd: python tools/test_claim_guards.py
+    - path: docs/design/adr/001-redis-streams-as-the-bus.md
+  note: "A not-done row, as notdone-syslog. SSOT.md section 1 said it without a row until 2026-12-25. The test asks Bus() for each backend name and reads the bus classes from the module."
+  exit: "A Kafka backend lands with a test (the guard then fails until this row changes)."
 
 - id: notdone-s7
   area: parsers
@@ -1630,6 +1682,7 @@ claims:
 - id: eval-attack-scorecard
   area: detection
   claim: "`make attack-scorecard`: declared ATT&CK coverage, each tagged rule fires on its own producer fixture, stateful rules stay silent under threshold."
+  state: "Each tagged rule fires on its own fixture"
   source: docs/guides/detection-quality.md
   anchor: "make attack-scorecard"
   quote: "Declared MITRE ATT&CK/ATT&CK-ICS/ATLAS coverage"
@@ -1643,6 +1696,7 @@ claims:
 - id: eval-detection
   area: accuracy-corpora
   claim: "`make eval-detection`: independent-oracle replay of real Windows Security/Sysmon attack corpora."
+  state: "`make eval-detection`: independent-oracle replay of real Windows Security/Sysmon attack corpora"
   source: docs/guides/detection-quality.md
   anchor: "make eval-detection"
   quote: "Independent-oracle replay: real Windows Security/Sysmon attack corpora"
@@ -1682,6 +1736,7 @@ claims:
 - id: eval-nis2-demo
   area: nis2
   claim: "`make nis2-demo`: a real alert becomes a structurally-compliant NIS2 draft across 12 synthetic scenarios x 3 stages x 2 languages."
+  state: "`make nis2-demo`: a real alert becomes a structurally-compliant draft across 12 synthetic scenarios"
   source: docs/guides/detection-quality.md
   anchor: "make nis2-demo"
   quote: "A real alert becomes a structurally-compliant NIS2 draft"
@@ -1697,6 +1752,7 @@ claims:
 - id: eval-detection-quality
   area: accuracy-corpora
   claim: "detection_quality_eval.py: precision/recall/F1 trip-wire against a small hand-labelled corpus."
+  state: "A precision/recall trip-wire against a small hand-labelled corpus"
   source: docs/guides/detection-quality.md
   anchor: "python tools/detection_quality_eval.py"
   quote: "Precision/recall/F1 regression trip-wire against a small hand-labeled corpus"
@@ -1760,6 +1816,7 @@ claims:
 - id: perf-live
   area: performance
   claim: "Live stack holds on the order of 100 events/s with three WS-4 replicas for 12 minutes; laptop-scale, not SIEM-scale."
+  state: "Live stack on the order of 100 events/s, laptop-scale, not SIEM-scale"
   source: docs/guides/sizing.md
   anchor: "Performance: live stack"
   quote: "This is a laptop-scale result, not SIEM-scale."
@@ -1804,6 +1861,7 @@ claims:
 - id: page-rule-count
   area: site-docs
   claim: "Project site: rule, MITRE-tag and parser counts (English and German) equal the repository's."
+  state: "Rule, MITRE-tag and parser counts on the project site equal the repository's"
   source: docs/index.html
   status: PASS
   runs_in: gate
@@ -1832,6 +1890,7 @@ claims:
     own ingest token (ADR-012 S2), synthetic data only; keyed coverage 161 of
     297 attack alerts (~54%), 143 (~48%) with a key ws8 can link (17 of
     them an agent key the agent declares, never causal).
+  state: "Key-linked causal links only on Sysmon process trees and Suricata/Zeek flows, synthetic data only; an agent key is never causal"
   source: "README wording (PR #215)"
   status: INSUFFICIENT
   runs_in: gate
@@ -2033,6 +2092,7 @@ claims:
 - id: causal-real-capture
   area: causal-keys
   claim: "Key-linked causal links hold on a real Sysmon, Suricata or Zeek capture."
+  state: "Key-linked causal links on a real capture"
   source: "not claimed publicly (guard row)"
   status: INSUFFICIENT
   runs_in: manual
@@ -2087,6 +2147,7 @@ claims:
     lifetime_tracked and lifetime_untracked each precision 1.0 (Wilson 95 % lower bound 0.997) on
     1453 and 1468 links from 2 hosts, with every gating control of proposal 6.3 holding. They are
     labelled "reconstructed" and are never causal.
+  state: "Reconstructed process links (4688 / 4689 without Sysmon) pass on a synthetic estate and are never causal"
   source: "eval/SCORECARD.md (reconstructed rows); not stated in the README"
   status: PASS
   runs_in: gate
@@ -2186,6 +2247,7 @@ claims:
 - id: evidence-tamper-evident
   area: evidence
   claim: "For the alert and event blocks an evidence package marks sealed, fengarde-verify with a pinned --trusted-key detects a change made to the stored document after sealing: the block fails (its proof or content does not match the signed checkpoint, or WS-10 has no record of it). In a v3 package (ADR-013 Amendment 1) a sealed block is also proven to be the newest version of its document as of the signed checkpoint, when its leaf is at or above the signed map_from: a block stated sealed while the signed map names a newer version fails. With a pinned key, unsealed and pending blocks, sealed blocks whose newest version is not proven (below map_from, or any v2 package), and v1 packages fail unless --allow-unsealed is given (v1: always); incident and graph blocks are listed, not verified."
+  state: "With a pinned --trusted-key, fengarde-verify detects a change made after sealing to an alert or event block a package marks sealed; unsealed blocks fail unless --allow-unsealed is given, incident and graph blocks are not verified"
   source: docs/guides/capabilities.md
   anchor: "Evidence sealing (ADR-013)"
   quote: "an alert or event changed in the store after sealing fails"
@@ -2243,7 +2305,7 @@ claims:
     by path copies, measured about 816 MB a day at 13 leaves/s and a worst checkpoint of 1.4 s at 120,000
     documents, so both owner thresholds (1 GB, 1 s) are crossed (path to yes: compaction, the next work
     package; map_bytes is on WS-10's /metrics); (4) incident and graph blocks are not sealed (path: WS-3
-    publishing leaves for them); (5) not run on a live stack (path: the L1 lane with the seal-log volume
+    publishing leaves for them); (5) on a live stack only by hand (docs/reports/sealer-upgrade-live-2026-12-24.md: every alert block sealed, most packages with superseded event blocks, exit 3), not in CI (path: the L1 lane with the seal-log volume
     mounted read-only into ws3); (6) the log is local, not write-once, so the host admin is not covered
     (path: WP-6 object lock, WP-7 anchoring); (7) no consistency proof against a later checkpoint and no
     revocation list yet (path: --later-checkpoint and a signed revocations file); (8) leaves after the last
@@ -2292,6 +2354,7 @@ claims:
 - id: hardened-profile-config
   area: hardened-access
   claim: "The hardened profile (make up-hardened) has no open surface in the configuration check: TLS edge, console login (RBAC), OpenSearch and Dashboards security, prod gate, Redis and OpenSearch unpublished, syslog UDP on loopback, Grafana refuses admin/admin; a missing secret refuses to render."
+  state: "`make up-hardened` has no open surface in the configuration check"
   source: README.md
   quote: "The hardened profile has no open surface in the configuration check"
   status: PASS
@@ -2360,6 +2423,7 @@ claims:
 - id: hardened-profile-live
   area: hardened-access
   claim: "The hardened profile boots: OpenSearch with its security plugin and the three FENGARDE users, provisioning, WS-3 indexing as fengarde_indexer, console login over the Caddy TLS edge."
+  state: "The hardened profile boots with console login over the TLS edge"
   source: docs/guides/capabilities.md
   anchor: "Hardened profile (make up-hardened)"
   quote: "| **Hardened profile** (`make up-hardened`) | ✅ Works, opt-in; booted in CI on every PR |"
@@ -2464,15 +2528,16 @@ claims:
   anchor: "Area | State | Claims | Newest log entry | History"
   table_rows: 22
   quote: "A row describes `main`"
-  status: INSUFFICIENT
+  status: PASS
   runs_in: gate
   evidence:
     - path: tools/ssot.py
       cmd: python tools/ssot.py --check
     - path: tools/test_ssot.py
       cmd: python tools/test_ssot.py
-  note: "Checked: one row per area, the claim ids exist and belong to the area, the newest log entry is the newest, the state sentence keeps its length limit and does not describe unmerged work. Not checked: whether the state sentence is true. It is written by hand, and a claim id beside it does not tie the sentence to that claim."
-  exit: "Every fact in a State sentence is a claim id with a status in this register, and tools/ssot.py fails when a sentence states one that is not."
+  note: "State is no longer typed. Each of its sentences is the `state` of one row here, a shorter form of that row's claim, and SSOT.md shows its id and where it is proven, or its status in capitals (python tools/ssot.py --write). tools/ssot.py fails when SSOT.md holds anything else in State or Claims, when a state has a word or number that its claim and quote do not have, drops a limiting word of the claim (not, only, synthetic, laptop-scale, ...), or uses a word of proof while its row is not PASS; section 2 must give each row's status as it is here. Not checked: grammar (a state could join the claim's own words in a misleading order) and whether a claim itself is true, which is what its own row and evidence are for. Until 2026-12-25 the sentences were typed by hand; facts of theirs that no row held (tool-lock markers, the benchmark snapshot, rotation runs) are no longer in section 1, they are in the status log."
+  exit: "tools/ssot.py accepts a State sentence that is not the state of a row with a status, or test_ssot.py no longer turns red on the planted ones."
+
 
 - id: ssot-doc-trust
   area: governance
@@ -2481,7 +2546,7 @@ claims:
   anchor: "File | Purpose | Trust level"
   table_rows: 24
   quote: "what each file is for, and its trust level"
-  status: INSUFFICIENT
+  status: PASS
   runs_in: gate
   evidence:
     - path: SSOT.md
@@ -2489,12 +2554,14 @@ claims:
       cmd: python tools/check_doc_links.py
     - path: tools/claims.py
       cmd: python tools/claims.py --check
-  note: "The generated files (docs/CLAIMS.md, eval/SCORECARD.md) and the API spec have a drift check. For every other row 'Current' is a judgement by hand, some with a date from August 2026, and nothing fails when the document goes stale. Example found on 2026-12-24: the guides are called current, and docs/guides/agent-monitoring.md lists patterns that the parser misses (row agent-rules-table)."
-  exit: "Each row that says Current names the check that fails when the document drifts, or the date and commit of its last review, and a gate test reads that."
+  note: "Every row that says Current names its check (the script runs in run_all_tests.sh and names the document) or the date and commit of its last review. tools/ssot.py measures how much each reviewed document changed since that commit, in words, and fails above 30 % (DRIFT_LIMIT there says how the limit was chosen), for a file that did not exist then, and for a commit that cannot be had. All reviewed documents were read against the code on 2026-12-25; the commit is the one before the corrections, so these count as change. A review is a reading, not a proof: outside facts, live runs and measurements in the documents were not run again. The changelog check covers its format and fragments, not its entries. Not checked: a document that stays the same while the code under it changes; only its next review finds that. Path to it: name the code files of a document and measure their change too."
+  exit: "A row says Current without a wired check or a dated review, or a document changed by more than the limit since its review, and tools/ssot.py passes."
+
 
 - id: ci-gates-required
   area: governance
   claim: "Every required CI check was seen to fail on a defect planted for it (13 plants, 2026-12-16); hardened-boot only at its static check, container-smoke through its panel test because its wait step let the plant pass."
+  state: "Every required CI check was seen to fail on a defect planted for it, hardened-boot only at its static check, container-smoke through its panel test"
   source: docs/guides/ci-gates.md
   anchor: "Required checks › Gate | The defect it exists for | Planted | Red? | Evidence"
   table_rows: 13
@@ -2908,7 +2975,7 @@ claims:
 
 - id: upgrade-persistence
   area: pipeline-core
-  claim: "On the shipped Compose file alone the WS-3 audit log and the evidence sealer's log and signing key persist; the RBAC database, the WS-6 inventory and keys, and the WS-1 spools do not until the operator sets the named setting."
+  claim: "On the shipped Compose file alone the WS-3 audit log and the evidence sealer's log and signing key and the WS-6 inventory with its API keys persist; the RBAC database and the WS-1 spools do not until the operator sets the named setting."
   source: docs/guides/upgrade.md
   anchor: "store | setting that makes it persistent | default on the shipped compose"
   table_rows: 7
@@ -2920,7 +2987,7 @@ claims:
       cmd: python tools/test_claim_guards.py
     - path: infra/docker-compose.yml
     - path: docs/guides/upgrade.md
-  note: "The test reads infra/docker-compose.yml: per store, whether its setting is set, passed but empty, or not passed, the volume and its mount, and WS-6's in-memory default in its code. It does not start the stack; the upgrades that were run (Windows 2026-11-19, Linux 2026-12-24 for the sealing log) are recorded on the page. Until 2026-12-24 the table was listed as making no claim, and it said wrongly that the RBAC line is commented out and that the HTTP ingest spool setting is not passed. The hardened and homelab overlays switch some of these stores on; the table is about the base file only."
+  note: "The test reads infra/docker-compose.yml: per store, whether its setting is set, passed but empty, or not passed, the volume and its mount, and the setting that the WS-6 image brings (services/ws6-inventory/Dockerfile). Until 2026-12-25 row, page and test read the compose alone and said that the inventory and its keys do not persist; the image's INVENTORY_DB was missed. It does not start the stack; the upgrades that were run (Windows 2026-11-19, Linux 2026-12-24 for the sealing log) are recorded on the page. Until 2026-12-24 the table was listed as making no claim, and it said wrongly that the RBAC line is commented out and that the HTTP ingest spool setting is not passed. The hardened and homelab overlays switch some of these stores on; the table is about the base file only."
   exit: "The test fails, or a store of the table is found to persist, or not, against what its row says."
 
 - id: ops-ism-policies

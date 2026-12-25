@@ -31,8 +31,9 @@ proof trail if you want to check any of it yourself):
   alerts/events land in their own OpenSearch indices. Proven by
   `tools/test_multi_tenant_isolation.py`.
 - **Per-tenant rule enablement** — `contracts/tenants/<tenant_id>.yml` lists rule ids
-  disabled for one tenant; every tenant gets the full global rule set unless you opt them
-  out of specific rules. See [contracts/tenants/README.md](../../contracts/tenants/README.md).
+  disabled for one tenant; every tenant gets the full global rule set, except the rules that ship
+  switched off (`default_enabled: false`, two OT rules today; opt in with `enabled_rules`), unless
+  you opt them out of specific rules. See [contracts/tenants/README.md](../../contracts/tenants/README.md).
 - **Per-tenant credentials on WS-6 (inventory)** — `services/ws6-inventory/manage_keys.py`
   provisions/revokes/lists scoped API keys per tenant, hashed at rest (HMAC-SHA256 keyed
   by a server-side pepper — scrypt was tried first and replaced; see `keystore.py`'s
@@ -49,13 +50,15 @@ proof trail if you want to check any of it yourself):
 - **A real plugin mechanism** if you need a source parser or rule pack specific to one
   vertical — a separate installable Python package via entry points, no fork required.
   See [docs/guides/plugin-development.md](plugin-development.md).
-- **Backup/restore and schema migration** for the one persistent local datastore (the RBAC
-  DB) plus your `contracts/` customizations — see [docs/guides/ops-lifecycle.md](ops-lifecycle.md).
+- **Backup/restore** for the local datastores (RBAC DB, WS-6 inventory and keys, audit log, spools)
+  plus your `contracts/` customizations, and **schema migration** for the databases among them — see
+  [docs/guides/ops-lifecycle.md](ops-lifecycle.md).
 
 ## Onboarding one new customer, end to end
 
 1. Decide their `tenant_id` (a short slug, e.g. `acme`). Whatever sets it upstream — a
-   dedicated collector instance, or `meta["tenant_id"]` on ingest — needs to set it
+   dedicated collector instance (`TENANT_ID`; the HTTP ingest takes no tenant from the sender), or
+   `meta["tenant_id"]` in what your own producer puts on `raw.events` — needs to set it
    consistently; there's no correction step downstream. **If your deployment has a tenant
    allow-list** (`FENGARDE_TENANTS` or `contracts/tenants/allowed-tenants.txt`, see
    [contracts/tenants/README.md](../../contracts/tenants/README.md)), add the id to it

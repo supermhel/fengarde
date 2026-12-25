@@ -10,6 +10,7 @@ from __future__ import annotations
 import atexit
 import contextlib
 import io
+import re
 import shutil
 import subprocess
 import sys
@@ -22,6 +23,8 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "eval"))
 sys.path.append(str(ROOT / "eval" / "twin"))  # fingerprint (appended: nothing there may shadow tools/)
 
+import yaml  # noqa: E402
+
 import claims  # noqa: E402
 import rule_cascade  # noqa: E402
 import scorecard_registry as reg  # noqa: E402
@@ -29,6 +32,8 @@ import fingerprint  # noqa: E402  (eval/twin: the scorecard input stamp)
 import ssot  # noqa: E402
 
 COPY = ["SSOT.md", "docs/claims.yml", ssot.LOG_README]
+SHA = "a" * 40
+TRUST_STUB = f"{ssot.TRUST_HEADER}\n|---|---|---|\n| `SSOT.md` | Status | Historical |\n"
 
 
 def make_tree() -> Path:
@@ -37,6 +42,10 @@ def make_tree() -> Path:
     for rel in COPY:
         (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / rel, tmp / rel)
+    text = (tmp / "SSOT.md").read_text(encoding="utf-8")          # section 3 names files this tree does not have
+    head, _, rest = text.partition(ssot.TRUST_HEADER + "\n")
+    rest = re.sub(r"\A(?:\|[^\n]*\n)+", "", rest)
+    (tmp / "SSOT.md").write_text(f"{head}{TRUST_STUB}{rest}", encoding="utf-8")
     return tmp
 
 
@@ -111,7 +120,7 @@ def caps_fail_once_enforced():
 @case
 def small_ssot_has_no_cap_findings():
     t = make_tree()
-    (t / "SSOT.md").write_text(f"# x\n\n## 1. Current state\n\ntext\n\n{ssot.SECTION2}\n\nmore\n", encoding="utf-8")
+    (t / "SSOT.md").write_text(f"# x\n\n## 1. Current state\n\ntext\n\n{ssot.SECTION2}\n\nmore\n\n{TRUST_STUB}", encoding="utf-8")
     out = passes(t)
     assert "[REPORT]" not in out, out
 
@@ -311,17 +320,13 @@ def supersedes_loop_fails():
 # ------------------------------------------------------------- new-format section 1
 def new_ssot(root: Path, mutate=None) -> None:
     areas = claims.load_areas(root)
-    by_area: dict[str, list[str]] = {}
-    for r in claims.load(root):
-        by_area.setdefault(r["area"], []).append(r["id"])
-    rows = {a["slug"]: [f"{a['title']} (`{a['slug']}`)", "Works on main since PR #1.",
-                        ", ".join(f"`{c}`" for c in by_area.get(a["slug"], [])) or "none",
+    rows = {a["slug"]: [f"{a['title']} (`{a['slug']}`)", *ssot.section1_cells(claims.load(root), a["slug"])[:2],
                         "2026-12-04, PR #1", "[log](docs/status/INDEX.md)"] for a in areas}
     if mutate:
         mutate(rows)
     table = "\n".join("| " + " | ".join(c) + " |" for c in rows.values())
     text = (f"# FENGARDE\n\nPreamble.\n\n## 1. Current state\n\n{ssot.NEW_HEADER}\n|---|---|---|---|---|\n"
-            f"{table}\n\n{ssot.SECTION2}\n\nDefinitions.\n")
+            f"{table}\n\n{ssot.SECTION2}\n\nDefinitions.\n\n## 3. Docs\n\n{TRUST_STUB}")
     (root / "SSOT.md").write_text(text, encoding="utf-8")
 
 
@@ -357,8 +362,10 @@ def new_section1_branch_fails():
 @case
 def new_section1_long_state_fails():
     t = make_tree()
-    new_ssot(t, lambda rows: rows["ha"].__setitem__(1, "x" * 301))
-    fails_with(t, "has 301 characters (cap 300)")
+    set_field(t, "cap-ha", "claim", "x" * 301)
+    set_field(t, "cap-ha", "state", "x" * 301)
+    new_ssot(t)
+    fails_with(t, "characters without the ids (cap 300)")
 
 
 @case
@@ -373,6 +380,184 @@ def new_section1_unknown_claim_fails():
     t = make_tree()
     new_ssot(t, lambda rows: rows["ha"].__setitem__(2, "`cap-ha-v9`"))
     fails_with(t, "claim id 'cap-ha-v9' is not in docs/claims.yml")
+
+
+def set_field(root: Path, rid: str, key: str, value: str | None) -> None:
+    """Set (or, with None, remove) one field of a register row in the throwaway tree."""
+    p = root / "docs/claims.yml"
+    data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    row = next(r for r in data["claims"] if r["id"] == rid)
+    row.pop(key, None)
+    if value is not None:
+        row[key] = value
+    p.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+
+@case
+def state_typed_into_ssot_fails():
+    # Each edit is a fact, a stronger word or a lost limit in SSOT.md that no register row says.
+    base = make_tree()
+    new_ssot(base)
+    good = (base / "SSOT.md").read_text(encoding="utf-8")
+    for old, new in (("Sentinel promotion under 8 s", "Sentinel promotion under 2 s"),
+                     ("(`cap-ha`: CI).", "(`cap-ha`: CI). Every service resumes."),
+                     ("(`cap-ha`: CI).", "(`cap-ha`: gate)."), ("(`perf-live`: INSUFFICIENT)", "(`perf-live`: gate)"),
+                     ("(`perf-live`: INSUFFICIENT)", "(`perf-live`)"), ("quality not proven", "quality proven"),
+                     ("Kafka is not implemented (`notdone-kafka`: gate). ", "Kafka is implemented. ")):
+        assert good.count(old) == 1, old
+        (base / "SSOT.md").write_text(good.replace(old, new), encoding="utf-8")
+        fails_with(base, "is not what its claims say")
+
+
+@case
+def state_says_no_more_than_its_claim():
+    for rid, state, needle in (
+            ("cap-ha", "HA profile: Sentinel promotion under 2 s, no acked message lost", "says '2'"),
+            ("cap-ha", "HA profile with automatic failback, no acked message lost", "says 'automatic', 'failback'"),
+            ("why-ocsf", "Every source normalizes to one schema; the events name OCSF 1.10.0", "drops 'but', 'not', 'yet'"),
+            ("reconstructed-synthetic", "Reconstructed process links pass without Sysmon and are never causal", "drops 'synthetic'"),
+            ("try-one-minute", "`fengarde-demo`: raw lines to an incident, no Docker", "drops 'draft', 'synthetic'"),
+            ("cap-ha", "HA profile, no acked message lost.", "ends with punctuation"),
+            ("perf-live", "Live stack verified on the order of 100 events/s, laptop-scale, not SIEM-scale", "says 'verified'")):
+        t = make_tree()
+        set_field(t, rid, "state", state)
+        new_ssot(t)
+        fails_with(t, f"state of '{rid}' {needle}")
+    t = make_tree()                                          # a word of proof is wrong even when the claim has it
+    set_field(t, "perf-live", "claim", "Live stack verified at 100 events/s.")
+    set_field(t, "perf-live", "state", "Live stack verified at 100 events/s")
+    new_ssot(t)
+    fails_with(t, "says 'verified', but its status is INSUFFICIENT")
+
+
+@case
+def status_change_in_the_register_turns_ssot_red():
+    t = make_tree()
+    new_ssot(t)
+    set_field(t, "cap-ha", "status", "FAIL")
+    fails_with(t, "(`cap-ha`: FAIL).")
+    passes(t, "--write")
+    passes(t)
+    assert "(`cap-ha`: FAIL)" in (t / "SSOT.md").read_text(encoding="utf-8")
+
+
+@case
+def area_without_a_state_and_a_claim_missing_from_its_cell_fail():
+    t = make_tree()
+    set_field(t, "cap-ha", "state", None)
+    new_ssot(t)
+    fails_with(t, "no register row of 'ha' has a 'state'")
+    t = make_tree()
+    new_ssot(t, lambda rows: rows["demo"].__setitem__(2, "none"))
+    fails_with(t, "the Claims cell of 'demo' must list the area's other rows: `testing-paths`")
+
+
+@case
+def section2_status_must_be_the_registers():
+    for line, needle in (("- `perf-live` (PASS)", "`perf-live` is INSUFFICIENT in docs/claims.yml, not PASS"),
+                         ("- `perf-live` is fine.", "write the status of `perf-live` right after it")):
+        t = make_tree()
+        new_ssot(t)
+        p = t / "SSOT.md"
+        p.write_text(p.read_text(encoding="utf-8").replace("Definitions.", line), encoding="utf-8")
+        fails_with(t, needle)
+        p.write_text(p.read_text(encoding="utf-8").replace(line, "- `perf-live` (INSUFFICIENT)"), encoding="utf-8")
+        passes(t)
+
+
+# ------------------------------------------------------------- section 3: trust levels
+def trust_tree(rows: str) -> Path:
+    """A throwaway tree with section 3 = `rows` and its small documents, not a git repository yet."""
+    t = make_tree()
+    new_ssot(t)
+    p = t / "SSOT.md"
+    p.write_text(p.read_text(encoding="utf-8").replace("| `SSOT.md` | Status | Historical |\n", rows), encoding="utf-8")
+    (t / "docs/guides").mkdir(parents=True)
+    for name in ("a.md", "b.md"):
+        (t / "docs/guides" / name).write_text("".join(f"line {i}\n" for i in range(40)), encoding="utf-8")
+    (t / "tools").mkdir()
+    (t / "tools/check_a.py").write_text("PAGE = 'docs/guides/a.md'\n", encoding="utf-8")
+    (t / "run_all_tests.sh").write_text("$PY tools/check_a.py --check || { fail=1; }\n# $PY tools/ssot.py || { fail=1; }\n",
+                                        encoding="utf-8")
+    return t
+
+
+def review(sha: str = SHA, date: str = "2026-12-25") -> str:
+    return f"reviewed {date} at [`{sha[:8]}`](https://github.com/supermhel/fengarde/commit/{sha})"
+
+
+@case
+def current_needs_a_check_or_a_review():
+    for row, needle in (
+            ("| `docs/guides/a.md` | G | Current |", "says current, so it needs"),
+            ("| `docs/guides/a.md` | G | **Mostly current** (re-checked 2026-08-06) |", "says current, so it needs"),
+            ("| `docs/guides/a.md` | G | Up to date |", "the trust level starts with one of"),
+            ("| `docs/guides/c.md` | G | Current, " + review() + " |", "no file 'docs/guides/c.md'"),
+            ("| `docs/guides/a.md` | G | Current; `tools/none.py` fails when it drifts |", "no file tools/none.py"),
+            ("| `docs/guides/b.md` | G | Current; `tools/check_a.py --check` fails when it drifts |", "does not name b.md"),
+            ("| `docs/guides/a.md` | G | Current, " + review(date="2026-13-45") + " |", "is not a day a review can have"),
+            ("| `docs/guides/a.md` | G | Current, " + review(date="2999-01-01") + " |", "is not a day a review can have"),
+            ("| `docs/guides/a.md` | G | Current, " + review().replace("[`aaaaaaaa`]", "[`bbbbbbbb`]") + " |",
+             "goes to commit aaaaaaaa"),
+            ("| `docs/guides/` | G | Current, `a.md` " + review() + " |", "docs/guides/b.md has no review"),
+            ("| `docs/guides/` | G | Current, " + review() + "; `z.md` " + review() + " |", "z.md is not in this row"),
+            ("| `docs/guides/` | G | Current, " + review() + ", " + review() + " |", "two reviews for the same files")):
+        fails_with(trust_tree(row + "\n"), needle)
+    for row in ("| `docs/guides/a.md` | G | Current; `tools/check_a.py --check` fails when it drifts |",
+                "| `docs/guides/` | G | Current, " + review() + "; `a.md` " + review() + " |",
+                "| `docs/guides/a.md` | G | Dated: read in August |"):
+        assert "[NOTICE] not a git checkout" in passes(trust_tree(row + "\n"))
+    t = trust_tree("| `docs/guides/a.md` | G | Current; `tools/check_a.py --check` fails when it drifts |\n")
+    (t / "run_all_tests.sh").write_text("# $PY tools/check_a.py --check || { fail=1; }\n", encoding="utf-8")
+    fails_with(t, "does not run in run_all_tests.sh")
+
+
+@case
+def reviewed_document_may_not_change_much():
+    t = trust_tree("| `docs/guides/` | G | Current, " + review() + " |\n")
+    git(t, "init", "-q")
+    commit(t, "reviewed state")
+    sha = git(t, "rev-parse", "HEAD").strip()
+    p, a, b = t / "SSOT.md", t / "docs/guides/a.md", t / "docs/guides/b.md"
+    p.write_text(p.read_text(encoding="utf-8").replace(SHA, sha).replace(SHA[:8], sha[:8]), encoding="utf-8")
+    old = a.read_text(encoding="utf-8")
+    passes(t)
+    a.write_text(old + "more\n" * 24, encoding="utf-8")            # exactly the limit: 24 of 80 words
+    passes(t)
+    a.write_text(old + "more\n" * 25, encoding="utf-8")
+    fails_with(t, "docs/guides/a.md changed by 31% since its review")
+    commit(t, "a commit does not hide it")
+    fails_with(t, "docs/guides/a.md changed by 31% since its review")
+    new = git(t, "rev-parse", "HEAD").strip()
+    text = p.read_text(encoding="utf-8")
+    p.write_text(text[:-3] + f"; `a.md` {review(new)} |\n", encoding="utf-8")   # a new review of that file only
+    passes(t)
+    b.write_text("rewritten\n", encoding="utf-8")
+    fails_with(t, "docs/guides/b.md changed by")
+    b.write_text(old, encoding="utf-8")
+    (t / "docs/guides/new.md").write_text("never read\n", encoding="utf-8")
+    fails_with(t, "docs/guides/new.md did not exist at")
+    (t / "docs/guides/new.md").unlink()
+    p.write_text(text.replace(sha, SHA).replace(sha[:8], SHA[:8]), encoding="utf-8")
+    fails_with(t, "is not in this clone and could not be fetched")
+
+
+@case
+def shallow_clone_fetches_the_reviewed_commit():
+    # CI's gate job clones one commit; the reviewed one is older.
+    t = trust_tree("| `docs/guides/` | G | Current, " + review() + " |\n")
+    git(t, "init", "-q", "-b", "main")
+    commit(t, "reviewed state")
+    sha = git(t, "rev-parse", "HEAD").strip()
+    p = t / "SSOT.md"
+    p.write_text(p.read_text(encoding="utf-8").replace(SHA, sha).replace(SHA[:8], sha[:8]), encoding="utf-8")
+    (t / "docs/guides/a.md").write_text("rewritten\n", encoding="utf-8")
+    commit(t, "later")
+    clone = Path(tempfile.mkdtemp(prefix="ssot-shallow-"))
+    atexit.register(shutil.rmtree, clone, True)
+    git(clone, "clone", "-q", "--depth=1", t.as_uri(), "c")
+    assert subprocess.run(["git", "cat-file", "-e", sha], cwd=clone / "c", capture_output=True).returncode != 0
+    fails_with(clone / "c", "docs/guides/a.md changed by")
 
 
 @case

@@ -19,8 +19,8 @@ shipper --NDJSON, X-Fengarde-Shipper: winlogbeat--> ws1 POST /v1/ingest
 
 | `shipper` id | source | target parser | what changes |
 |---|---|---|---|
-| `fluentbit-winevtlog` | Fluent Bit `winevtlog` input, **`event_data_as_map: true`** (Windows) | `sysmon` or `windows_eventlog` | nested `EventData` map (real Fluent Bit 4.2.8 shape) flattened to the parser keys; `TimeCreated` string → epoch ms; Sysmon records routed by provider/EventID |
-| `winlogbeat` | Winlogbeat 7/8 ECS output (Windows) | `sysmon` or `windows_eventlog` | `winlog.*` nesting flattened to the parser keys; `winlog.time_created` → epoch ms |
+| `fluentbit-winevtlog` | Fluent Bit `winevtlog` input, **`event_data_as_map: true`** (Windows) | `sysmon`, `windows_eventlog` or `active_directory` (4625, 4768, 4771) | nested `EventData` map (real Fluent Bit 4.2.8 shape) flattened to the parser keys; `TimeCreated` string → epoch ms; Sysmon records routed by provider/EventID |
+| `winlogbeat` | Winlogbeat 7/8 ECS output (Windows) | `sysmon`, `windows_eventlog` or `active_directory` (4625, 4768, 4771) | `winlog.*` nesting flattened to the parser keys; `winlog.time_created` → epoch ms |
 | `fluentbit-journald` | Fluent Bit `systemd` input (Linux) | `generic_syslog` → text-sniff routes sshd lines to `linux_ssh` | journald field map → RFC 3164 line built from record fields only |
 | `docker-json` | Docker `json-file` driver lines plus `docker_id`/`docker_name` added by the shipper config (e.g. a Lua filter; Fluent Bit has no `docker` filter) | `generic_syslog` | `{log,stream,time}` → RFC 3164 line; header rebuilt from record fields only |
 
@@ -67,11 +67,15 @@ documented Fluent Bit setup).
   `journal-fields(5)` (freedesktop.org) + Fluent Bit `systemd` input manual;
   values model a representative sshd auth-failure entry. The RFC 3164 header
   is rebuilt ONLY from fields present in the record.
-- `docker-json` FIXTURE — **documented example**: Docker's own canonical
-  json-file example (docs.docker.com/engine/logging/drivers/json-file) +
+- `docker-json` FIXTURE — **documented shape**: the keys and time format of Docker's
+  json-file example (docs.docker.com/engine/logging/drivers/json-file), with an own `log` text;
   `docker_id`/`docker_name` are fields the shipper config must add; they are not a documented Fluent Bit filter output (Fluent Bit has no `docker` filter).
 
-No specimen value was invented in any fixture.
+- `fluentbit-winevtlog` CAPTURED_WIN11_APPLICATION — **real capture**: Fluent Bit 4.2.8 on
+  Windows 11 (2026-11-05), Application channel, only `Computer` replaced by a placeholder.
+
+Only the two captured or transcribed records hold values from a real host; the values in the
+other fixtures are modelled.
 
 ## Honest scope notes
 
@@ -79,19 +83,19 @@ No specimen value was invented in any fixture.
   text into `Message` and the data into `StringInserts`; the adapter does not
   reverse-engineer that render (too format-fragile). The recipe sets
   `event_data_as_map true`.
-- A naked Docker `json-file` line (no `docker_id`/`docker_name`, no
-  `--log-opt tag`) has no identifier to build an honest RFC 3164 host/program
+- A naked Docker `json-file` line (no `docker_id`/`docker_name`; a
+  `--log-opt tag` alone is not read) has no identifier to build an honest RFC 3164 host/program
   from: the adapter leaves it untouched and it dead-letters with the standard
   "set source_type" hint. The shipping recipe must add `docker_id`/`docker_name` itself (e.g. a Lua filter).
 - Winlogbeat's `winlog.time_created` is ISO-8601 with a UTC `Z`; any offset
-  form is accepted; a naive timestamp is assumed UTC. Unparseable
-  `TimeCreated` values simply drop the key (the parser falls back to its
-  received_at default) — an adapter never fabricates a time.
+  form is accepted; a naive timestamp is assumed UTC. An unparseable
+  one falls back to `@timestamp`, else the key is dropped; the Fluent Bit adapter leaves an
+  unparseable `TimeCreated` as it is (the parser then uses its received_at default) — an adapter never fabricates a time.
 - Fluent Bit prints `TimeCreated` with the host's CURRENT UTC offset, not the one in force at the event time, so a record from the other side of a DST switch is dated one hour off by default (the real capture says `+0100`; the host log says `+02:00`). Setting `FENGARDE_WINEVTLOG_TZ` (IANA zone, read at call time, `fluentbit-winevtlog` only; invalid = ignored with one warning) interprets the printed wall clock in that zone instead; prefer Winlogbeat (UTC) where DST accuracy matters. Measured at a real DST boundary on 2026-12-22 (Fluent Bit 4.2.8, one `Europe/Berlin` host, `System` and `Application`, 436 records): unset, the 50 records from before the switch were dated 3600 s late and the 386 after it were exact; with `Europe/Berlin` all 436 were exact. Not verified: the repeated autumn hour, the `Security` and Sysmon channels, Winlogbeat. See `docs/guides/shipping/windows.md`.
-- The journald adapter only rebuilds a header from a plain-token `SYSLOG_IDENTIFIER`/`_COMM` (`[A-Za-z0-9_.@-]{1,64}`), a plain `_HOSTNAME` and a digits-only `_PID`; anything else (e.g. `logger -t 'sshd[9]: Accepted ...'`) leaves the record untouched.
+- The journald adapter only rebuilds a header from a plain-token `SYSLOG_IDENTIFIER`/`_COMM` (`[A-Za-z0-9_.@-]{1,64}`), and a plain `_HOSTNAME`; anything else (e.g. `logger -t 'sshd[9]: Accepted ...'`) leaves the record untouched. A `_PID` that is not digits only is left out of the header.
 - One exception to "an adapter never fabricates a time": a journald record with neither a usable `_SOURCE_REALTIME_TIMESTAMP` nor `__REALTIME_TIMESTAMP` gets the RECEIPT time (`meta.received_at`, stamped by ws1) as the date in its rebuilt header, and `meta.journald_time` is set to `received_at`. Without a date the line has no RFC 3164 header, so `generic_syslog` cannot parse it, and the record dead-lettered after ws1's HTTP edge answered 200. This is the same received_at default the structured parsers fall back to. It is the receipt clock, not the entry's own. A record that also has no `received_at` (not one ws1 produced) still has no header.
 - `adapt_record` is itself total: an exception inside any adapter or sniffer is treated as "declined" and the payload passes on unchanged.
-- `meta.docker_time` is evidence only; nothing override the WS-1 receipt
+- `meta.docker_time` is evidence only; it never overrides the WS-1 receipt
   clock (`meta.received_at`, Q12 semantics).
 
 ## Live verification (compose stack, 2026-11-04)
@@ -119,7 +123,9 @@ $ docker exec siem-bus redis-cli xrange normalized.events - + | grep -o '"source
 Lesson captured by the live test's first attempt: labelling a whole mixed
 batch `winlogbeat` made the other three shapes no-op (the winlogbeat adapter
 correctly declined them) and they dead-lettered with "parser returned None" —
-the shipper label must match the record shape within a batch.
+the shipper label must match the record shape within a batch. (Today a declined label falls
+back to shape detection, but only for adapters that serve the request's `source_type`: a
+journald record sent as `windows_eventlog` still dead-letters.)
 
 ## Ships with
 

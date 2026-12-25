@@ -28,6 +28,9 @@ The contract validator rejects any event where this does not hold.
 | 6 (App)      | 6003      | API Activity            | hypervisor API, k8s API, REST              |
 | 6 (App)      | 6005      | Datastore Activity      | DB query/audit (Oracle, DB2, Postgres)     |
 
+"Used for" is what a class is meant for, not a list of built parsers: there is no parser for auditd, LDAP/RADIUS or
+NetFlow/IPFIX. The parsers behind each class are in `contracts/detection-coverage.md`.
+
 ## Common activity_id values
 
 Kernel / Process (1002): `1` Launch, `2` Privilege Use, `3` Service Install (windows_eventlog) / Terminate (sysmon EID 5, windows_eventlog 4689),
@@ -36,7 +39,7 @@ Kernel / Process (1002): `1` Launch, `2` Privilege Use, `3` Service Install (win
 win_service_installed_suspicious_path does with `unmapped.service.suspicious_path`).
 Authentication (3002): `1` Logon, `2` Logoff, `3` Auth Ticket, `4` Failure, `99` Other (`activity_name` Lockout: an
 account or login service was locked after too many failures)
-Account Change (3003): `1` Create, `2` Enable, `3` Password Change (reserved: no parser emits it), `4` Delete, `5` Privilege Grant, `6` Directory Object Modified (5136, 2026-10-20)
+Account Change (3003): `1` Create, `2` Enable, `3` Password Change (siemens_netsyslog, ruggedcom_ros), `4` Delete, `5` Privilege Grant, `6` Directory Object Modified (5136, 2026-10-20)
 Network Activity (4001): `1` Open (a new device on the network), `2` Close (a finished flow), `6` Deny (firewall) / Traffic (Modbus frames), `7` Accept, `99` Other (sensor alerts)
 DNS Activity (4002): `1` Query, `2` Response
 Email Activity (4009): `1` Send, `2` Receive, `3` Scan (reserved: no parser emits it)
@@ -59,7 +62,7 @@ Whole classes (every activity in the class carries the FENGARDE meaning, not the
 | Pair | FENGARDE meaning | OCSF 1.10.0 at this id | Where upstream files the FENGARDE meaning |
 |------|------------------|------------------------|-------------------------------------------|
 | `1002/*` | Kernel / Process: Launch, Privilege Use, Service Install / Terminate, Log Cleared, Process Access, Script | Kernel Extension Activity (Load, Unload) | Process Activity, class 1007 |
-| `3003/*` | Account Change: Create, Enable, Delete, Privilege Grant, Directory Object Modified | Authorize Session | Account Change, class 3001 (deprecated since 1.9.0 in favour of User Management, 3007) |
+| `3003/*` | Account Change: Create, Enable, Password Change, Delete, Privilege Grant, Directory Object Modified | Authorize Session | Account Change, class 3001 (deprecated since 1.9.0 in favour of User Management, 3007) |
 | `4002/*` | DNS Activity: Query, Response | HTTP Activity | DNS Activity, class 4003 |
 
 Single activities in classes that otherwise match upstream:
@@ -126,5 +129,5 @@ the WS-8 / WS-9 consumers and the fixtures that select on the current ids in the
 ## siem.* routing namespace
 
 OCSF describes *what* happened; the `siem.*` block describes *how we route it*.
-It never overlaps OCSF field names. `sector` and `source_type` drive index selection
-(Contract E) and rule scoping (Contract D). `score` is added later by WS-4.
+It never overlaps OCSF field names. `sector` drives index selection (Contract E);
+`sector` and `source_type` drive rule scoping (Contract D). `score` is added later by WS-4.

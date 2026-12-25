@@ -161,16 +161,19 @@ package from a running stack comes from `GET /incidents/{id}/evidence`.
 
 - **Shows:** the chained blocks (incident, alerts, events, graph) are consistent with their hash chain, so
   an edit to any of them after export is caught and named.
-- **Does not show:** anything about the fields no hash covers. The top-level `tenant_id`,
+- **Does not show:** in a v1 package such as the committed sample, anything about the fields no hash
+  covers. There the top-level `tenant_id`,
   `primary_alert_id`, `built_at_ms` and `provenance`, any extra top-level key and any extra key added
   inside a block can be edited and the file still passes; treat them as unverified (the test pins this
-  as a known limit). Nor does it show that the stored alerts and events are the ones originally
+  as a known limit). In a v2 or v3 package, such as `pkg.json` above, editing them fails. Nor does it
+  show that the stored alerts and events are the ones originally
   ingested. See limitations.
 
 ### Checking an evidence package offline
 
 This subsection was in the README's Quickstart until 2026-12-16, when the README was shortened;
-the wording is unchanged.
+the wording is unchanged except the list of what a PASS does not cover, corrected 2026-12-25 for
+packages newer than v1.
 
 ```sh
 fengarde-demo --evidence-out pkg.json        # or: curl the console's GET /incidents/{id}/evidence > pkg.json
@@ -189,14 +192,16 @@ so an edit to any of those blocks after export is caught and named.
 
 What a PASS does **not** cover:
 
-- **Fields no hash covers.** The top-level `tenant_id`, `primary_alert_id`, `built_at_ms` and
+- **Fields no hash covers, in a v1 package** (the committed sample). The top-level `tenant_id`,
+  `primary_alert_id`, `built_at_ms` and
   `provenance` (the alert-to-event join list), any extra top-level key, and any extra key added inside
   a block can be edited and the file still passes. Treat them as unverified. The test pins this as a
-  known limit, so the fix (roadmap S1) has to flip it.
-- **The store.** The package is rebuilt from the store on each request and is not signed or anchored
-  outside it, so a changed store, or blocks re-hashed end to end, gives a package that also passes.
-  It does not show that the alerts and events are the ones originally ingested. A signature or
-  external anchor is roadmap item S1, not built.
+  known limit of v1. Since v2 (ADR-013 WP-4) a manifest block hashes them all and an unknown key fails.
+- **The store.** The package is rebuilt from the store on each request, so without `--trusted-key` a
+  changed store, or blocks re-hashed end to end, gives a package that also passes.
+  It does not show that the alerts and events are the ones originally ingested. The signed seal of alert and
+  event blocks is checked only with `--trusted-key` (see Limitations); an anchor outside the
+  deployment is not built.
 
 ## Limitations
 
@@ -215,16 +220,20 @@ Read these before you quote a result.
   12-minute soak at 500 events/s held on both. Nothing is extrapolated to other hardware; see
   [`docs/guides/sizing.md`](sizing.md) and [`benchmark/loadtest.md`](../../benchmark/loadtest.md).
 - **Evidence is rebuilt, not sealed as a whole: only sealed blocks are checked against the seal.** The evidence package is built
-  from the store on each request. Since ADR-013 WP-4 it is v2: each alert and event block that WS-10 has
+  from the store on each request. Since ADR-013 WP-4 it is v2, and v3 once the sealer has signed its
+  per-document map: each alert and event block that WS-10 has
   sealed carries an inclusion proof against a signed checkpoint, and a manifest block covers the
   top-level metadata. `fengarde-verify --trusted-key HEX` then detects a change made to a sealed alert or
   event after sealing. Claim row `evidence-tamper-evident` is PASS for sealed blocks against a pinned
   key; it is gate-tested and not run on a live stack. Without `--trusted-key`, and for v1 packages such as the
   committed sample, a PASS still means only "the blocks are consistent with their chain". Incident and
   graph blocks are not sealed, the seal log is local rather than write-once (the host admin is not
-  covered), a document changed together with all its receipts deleted reads unsealed (a pinned key fails
-  it unless `--allow-unsealed` is given), and superseded is not signed: whoever holds the file can relabel
-  a rolled-back block sealed, so sealed means a version FENGARDE recorded, not the newest one.
+  covered), a document changed together with all its receipts deleted reads unsealed where that signed map does not
+  hold the document (a pinned key fails it unless `--allow-unsealed` is given), and in a v2 package
+  superseded is not signed: whoever holds the file can relabel
+  a rolled-back block sealed, so there sealed means a version FENGARDE recorded, not the newest one. A v3
+  package proves the newest version as of its checkpoint; a pinned key fails a sealed block without that
+  proof, unless `--allow-unsealed` is given.
 - **Stub AI in the demos.** The one-minute path and the twin use the deterministic offline stub, not a
   model. A model's verdict needs a local Ollama (`OLLAMA_URL`), and all four models measured miss the quality bar
   ([RESULTS.md](../../eval/llm_triage/RESULTS.md)).

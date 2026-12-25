@@ -268,8 +268,9 @@ file afterwards), and the demo inventory and audit trail.
 
 A one-shot container, `hardened-volume-guard` (`infra/hardened-volume-guard.sh`, busybox), runs
 first. Every service that mounts a named volume waits for it to exit 0, directly (Redis,
-OpenSearch, WS-3 and its init container, WS-6, Grafana, the ws1 spool init, goatcounter, the sealer
-and its two one-shots) or through one of those (ws1, ws4, Prometheus, Caddy); the surface check follows the
+OpenSearch and its certificate job, the sender-token renderer, WS-3 and its init container, WS-6, Grafana,
+the ws1 spool init, goatcounter, the sealer
+and its two one-shots) or through one of those (ws1, ws4, Dashboards, provisioning, Prometheus, Caddy); the surface check follows the
 whole dependency chain. It mounts `os-data`, `redis-data`, `ws3-indexer-data`, `inventory-data`,
 `grafana-data`, `seal-log` and `seal-key` read-only and looks for the files each service writes on its first
 start (`nodes`, `dump.rdb` or `appendonly*`, `audit.jsonl` or `rbac.sqlite`, `inventory.db`, `grafana.db`,
@@ -361,7 +362,8 @@ It renders the merged compose configuration the way `docker compose up` would (w
 surface: `OPEN`, `CLOSED`, `ACCEPTED` (open on purpose), `LIMIT` (a gap configuration cannot close)
 or `INFO` (operator configuration). `--strict` exits 1 when anything is OPEN; `make up-hardened`
 runs it that way before starting. On the current files the demo profile lists 12 OPEN surfaces (with
-`--observability`) and the hardened profile none, with three LIMIT lines.
+`--observability`) and the hardened profile none, and no LIMIT line (`spool-cleartext` appears once you
+enable an ingest spool).
 
 It reads configuration, not a running stack. It tells you what a fresh install of these files
 exposes, not what is listening right now; a port you published by hand outside these files is not
@@ -456,16 +458,15 @@ The answer should say `"status":"OK"`. This step has not been rehearsed on a liv
 `tools/test_ism_coverage.py` (in the gate) pins the role's pattern list, refuses a catch-all or
 system-index pattern, and fails when an index WS-3 writes matches none of the role's patterns.
 
-## Known limits (the check prints them as LIMIT)
+## Known limits
+
+The check prints a LIMIT line only for an enabled ingest spool (`spool-cleartext`), not for these.
 
 - **MFA is enforced for admins only.** Analyst and read-only accounts keep TOTP as an opt-in.
 - **The first enrolment trusts the password.** Until an admin has enrolled, or after a full admin
   resets their TOTP, the password alone lets someone log in and enrol: whoever verifies first owns
   the second factor, and the other party's sessions end. Enrol right after the install and after
   creating or resetting each admin, and check the audit trail for `mfa_verify_success`.
-- **Session rows are signed over their fields, not their key.** Whoever can write to the bus Redis
-  can copy a full admin's session row under another token. Redis is password-protected and not
-  published; this predates S3b. Binding the token into the signature is a follow-up.
 - **Code guesses have two budgets.** Wrong codes at login count per user name, and wrong codes at
   enable or verify count per account in a separate namespace. Someone holding the password
   therefore gets two lockout windows' worth of guesses (5 + 5 in 5 minutes), still far from the
@@ -495,7 +496,7 @@ system-index pattern, and fails when an index WS-3 writes matches none of the ro
 - **A new env file does not change stored passwords; `make rotate-hardened` does.** OpenSearch
   copies its users into the security index on the first start of an empty `os-data` volume, and
   Grafana keeps its admin password in `grafana-data`, so editing `infra/hardened.env` alone
-  changes nothing there. Use `make rotate-hardened` ("Rotating secrets" below). It does not
+  changes nothing there. Use `make rotate-hardened` ("Rotating secrets" above). It does not
   rotate the API key pepper, the console users (change those in the console) or the TLS CA, and
   the services see 401 from OpenSearch for the minute the restart takes.
 - **The demo does not refuse hardened volumes.** `make up` (demo) on volumes the hardened profile

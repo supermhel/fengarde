@@ -7,9 +7,11 @@ local disk-backed queues past a critically low free-space floor.
 
 ## Schema migration
 
-**`services/shared/users.py`** (the RBAC user database, M4.2) is the one
-persistent local datastore in this system, and the one place a real
+**`services/shared/users.py`** (the RBAC user database, M4.2) is a
+persistent local datastore, and a place where a real
 "upgrade with data intact" claim is verifiable without a live cluster.
+(The WS-6 inventory and key databases migrate themselves on open too:
+`services/ws6-inventory/store.py` and `keystore.py`.)
 Schema version is tracked via SQLite's built-in `PRAGMA user_version` — no
 extra bookkeeping table. `UserStore.__init__` calls `migrate()` on every
 open, so a `users.db` file created by an older FENGARDE release upgrades in
@@ -50,7 +52,7 @@ the RBAC DB, the WS-6 inventory/keystore SQLite, the WS-3 audit log, WS-1
 spool files, plugin rule dirs and `contracts/`. SQLite files use the
 `.backup()` API (safe against a live DB). See `docs/guides/upgrade.md` for the full
 runbook, the Docker-volume extraction step (run by hand on Windows 2026-11-19 and on Linux 2026-12-24) and the explicit
-out-of-scope list (OpenSearch, Redis, GeoIP map).
+out-of-scope list (OpenSearch, Redis, the evidence sealer's log and key, GeoIP map).
 
 ```sh
 python tools/backup.py --out ./backups --rbac-db ./users.db --audit-log ./audit.jsonl
@@ -58,8 +60,9 @@ python tools/backup.py --out ./backups --no-contracts
 ```
 
 **`tools/restore.py`** verifies every file's sha256 against the archive's
-`manifest.json` BEFORE writing anything — a truncated or tampered archive
-is rejected with nothing written to disk. Refuses to overwrite an existing
+`manifest.json` BEFORE writing anything — a truncated or damaged archive
+is rejected with nothing written to disk (not one changed on purpose together
+with its manifest, which is in the same archive). Refuses to overwrite an existing
 file unless `--force`.
 
 ```sh
@@ -89,7 +92,8 @@ PATH`, see `docs/guides/agent-monitoring.md`'s sibling coverage in `SECURITY.md`
 §8) now refuses to grow further once the underlying volume — not just the
 spool's own `max_bytes` cap — is critically low on free space. A generous
 `SYSLOG_SPOOL_MAX_BYTES` still shares its disk with the OpenSearch data
-directory and every other local write; this closes that gap.
+directory and every other local write; this closes that gap. The HTTP ingest
+spool (`INGEST_HTTP_SPOOL_PATH`) uses the same class and the same check.
 
 ```python
 from shared.diskguard import check_disk_headroom
@@ -113,4 +117,4 @@ spool-specific.
 - No disk-headroom guardrail on OpenSearch's own data volume — that's
   OpenSearch's `cluster.routing.allocation.disk.watermark.*` settings,
   already a mature, separate mechanism; `diskguard.py` covers this
-  repo's OWN local writers (currently just the syslog spool).
+  repo's OWN local writers (currently just the WS-1 spools, syslog and HTTP ingest).

@@ -31,7 +31,7 @@ The `redis-sentinel` bus reads `REDIS_PASSWORD` only.
 ## Passing the variables through compose
 
 `infra/docker-compose.yml` forwards `FENGARDE_PROFILE` to every gated service
-(ws1, ws2, ws3, ws4, ws5, ws6, ws8, ws9; `${FENGARDE_PROFILE:-}`, so unset
+(ws1, ws2, ws3, ws4, ws5, ws6, ws8, ws9, ws10; `${FENGARDE_PROFILE:-}`, so unset
 renders empty and the demo is unchanged) and, for ws3,
 `FENGARDE_RBAC_DB`, `FENGARDE_ADMIN_PASSWORD` and `FENGARDE_FIRST_BOOT_FILE`
 (also `${VAR:-}`). The HA overlay inherits them (compose merges `environment`
@@ -193,5 +193,5 @@ asserts the variables reach every gated service.
 a fresh RBAC DB (`migrate()` now serializes on `BEGIN IMMEDIATE`; it used to
 crash losers with "duplicate column name").
 
-Nothing here touches the `config.js` API-key bootstrap — that is WP-6.1
-(GH-2, an auth-model change gated on the owner's decision).
+The former `config.js` API-key bootstrap is not part of this profile: WP-6.1
+(GH-2) removed it, and the console signs in with a session only.

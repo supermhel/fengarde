@@ -29,7 +29,7 @@ Ingest path: `POST http://<ws1>:8554/v1/ingest?source_type=<type>&format=ndjson`
 Send `source_type=windows_eventlog` for both channels: the adapter only rewrites records whose declared type is in the
 windows family (`windows_eventlog`/`sysmon`) and moves Sysmon records to `sysmon` itself. See [../input-adapters.md](../input-adapters.md).
 
-**Security 4625 and the `active_directory` re-route (found 2026-11-13).** The real 4625 arrived as `source_type=windows_eventlog` and dead-lettered (`parser returned None`): `windows_eventlog` does not map it; the `active_directory` parser does, but reads flat `TargetUserName`/`IpAddress`/`WorkstationName`, which only exist after the adapter flattens `EventData`. Both adapters (`fluentbit_winevtlog`, `winlogbeat`) now flatten first, then send EventIDs mapped by `active_directory` and not by `windows_eventlog` (**4625, 4768, 4771**) to `active_directory` (provider `Microsoft-Windows-Security-Auditing` or unnamed). 4624/4634/4647 stay on `windows_eventlog` (both parsers map them). A 4625 is then class 3002 / type 300204, status Failure, with the target user, source IP and workstation, and the common brute-force rules see it. **Security 4798** (user's local group membership enumerated) is the volume source: about 3,100 records in the first read of one lab host, all dead-lettered as unmapped; filter it in the recipe (for example `Event_Query` excluding EventID 4798) rather than shipping noise, unless you add a mapping. That filter is a recommendation: it was not run.
+**Security 4625 and the `active_directory` re-route (found 2026-11-13).** The real 4625 arrived as `source_type=windows_eventlog` and dead-lettered (`parser returned None`): `windows_eventlog` does not map it; the `active_directory` parser does, but reads flat `TargetUserName`/`IpAddress`/`WorkstationName`, which only exist after the adapter flattens `EventData`. Both adapters (`fluentbit_winevtlog`, `winlogbeat`) now flatten first, then send EventIDs mapped by `active_directory` and not by `windows_eventlog` (**4625, 4768, 4771**) to `active_directory` (provider `Microsoft-Windows-Security-Auditing` or unnamed). 4624/4634/4647 stay on `windows_eventlog` (both parsers map them). A 4625 is then class 3002 / type 300204, status Failure, with the target user, source IP and workstation, and the common brute-force rules see it. **Security 4798** (user's local group membership enumerated) is the volume source: about 3,100 records in the first read of one lab host, all dead-lettered as unmapped; the committed config drops it with the Lua filter below (not run on the Windows build). Remove that filter if you add a mapping.
 
 ## Fluent Bit (winevtlog)
 
@@ -140,7 +140,8 @@ Samples (template-derived from Elastic's exported-fields catalog): [4688](sample
 ## Not covered
 
 - PowerShell/other channels beyond what `windows_eventlog` and `sysmon` map (unmapped EventIDs dead-letter).
-- Sysmon EventID 10 without `source_type=sysmon` (the content sniff omits it).
+- Sysmon EventID 10 without `source_type=sysmon` in a record that names no provider (the content sniff omits it; a record with
+  the provider `Microsoft-Windows-Sysmon` is routed to `sysmon` by the adapter).
 - Mixing shapes under one `X-Fengarde-Shipper` label in a batch: the label is per request; mismatched shapes dead-letter.
 - Vector on Windows (above); remote collection (`remote.*` options); TLS.
 - Committed samples of Security/Sysmon records from a real host: such records were seen on 2026-11-13 (private host data, not stored), but the committed Security and Sysmon samples remain templates and a hand transcription of a 2023 capture that predates the event-data map. 4798 is unmapped (above).

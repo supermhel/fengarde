@@ -23,14 +23,15 @@ Authorization: Bearer <FENGARDE_INGEST_TOKEN>
   convention (e.g. `EventID`, `TimeCreated`, `Computer` for
   `windows_eventlog`). It is placed in `raw` untouched; `meta` is stamped with
   `received_at`, `ingest_id`, `format`, `trace_id`, `tenant_id`. The bus
-  partition key is the request's peer IP (same rule as the syslog path).
+  partition key is the device label (`X-Fengarde-Source`, below) if the request
+  has one, else the client IP.
 * The body is capped at `INGEST_HTTP_MAX_BODY_BYTES` (default 1 MiB) →
   `413`. A malformed line never aborts the batch: it is counted in `skipped`
   with its error in `errors` (first 20).
-* Per-source rate limiting `INGEST_HTTP_MAX_EVENTS_PER_SEC` (default 2000/s,
-  same token-bucket machinery as the syslog listener, keyed by device label or
-  client IP; under a per-sender token by sender and label) →
-  `429` when any record was shed.
+* Per-tenant rate limiting `INGEST_HTTP_MAX_EVENTS_PER_SEC` (default 2000/s,
+  same token-bucket machinery as the syslog listener), and an optional lower
+  cap per source (`INGEST_HTTP_MAX_EVENTS_PER_SEC_PER_SOURCE`, off by default,
+  "Per-source cap" below) → `429` when any record was shed.
 * When the bus is down: records are spooled with the same
   `collectors/spool.py` machinery as syslog if `INGEST_HTTP_SPOOL_PATH` is set
   → `202` (accepted for later delivery); without a spool → `503` (dropped,
@@ -203,7 +204,7 @@ is only seen after its size (413), and a busy server answers 503 before it looks
 | 422 | text-line source_type and a record with no usable line: none, a journald/Docker object the adapters cannot rewrite, an embedded line feed in `message`/`raw`/`line`, or over 64 KiB (nothing of the request is produced) | `error`, `errors` (the first 20 records, with the reason) |
 | 503 | bus down, no spool (records dropped) or server busy | `error` |
 | 202 | bus down, all records spooled | + `spooled`, `note` |
-| 429 | per-source rate limit shed records | + `rate_limited` |
+| 429 | rate limit (tenant or per-source) shed records | + `rate_limited` |
 | 200 | processed; body carries counts | `{accepted, skipped, errors}` |
 
 ## Verified against the compose stack
@@ -271,7 +272,8 @@ type = "http"
 inputs = ["parsed"]
 uri = "http://127.0.0.1:8554/v1/ingest?source_type=windows_eventlog"
 method = "post"
-encoding.codec = "ndjson"
+encoding.codec = "json"
+framing.method = "newline_delimited"
 auth.strategy = "bearer"
 auth.token = "${FENGARDE_INGEST_TOKEN}"
 ```
@@ -285,7 +287,7 @@ Fluent Bit:
     host       127.0.0.1
     port       8554
     uri        /v1/ingest?source_type=windows_eventlog
-    format     ndjson
+    format     json_lines
     header     Authorization Bearer ${FENGARDE_INGEST_TOKEN}
 ```
 
@@ -299,7 +301,7 @@ curl -X POST "http://127.0.0.1:8554/v1/ingest?source_type=windows_eventlog" \
 ```
 
 What each recipe does and does NOT cover, per source, is tracked in
-`docs/guides/shipping/` (WP-1.4, forthcoming).
+[`docs/guides/shipping/`](shipping/README.md) (WP-1.4).
 
 ## Environment
 
@@ -310,7 +312,7 @@ What each recipe does and does NOT cover, per source, is tracked in
 | `INGEST_HTTP_HOST` | `127.0.0.1` | bind address |
 | `INGEST_HTTP_PORT` | `8554` | bind port (checked by `infra/preflight.sh`) |
 | `INGEST_HTTP_MAX_BODY_BYTES` | `1048576` | per-request body cap → 413 |
-| `INGEST_HTTP_MAX_EVENTS_PER_SEC` | `2000` | per-source token bucket → 429 |
+| `INGEST_HTTP_MAX_EVENTS_PER_SEC` | `2000` | per-tenant token bucket → 429 |
 | `INGEST_HTTP_SPOOL_PATH` | unset | on-disk JSONL fallback when the bus is down |
 | `INGEST_HTTP_SPOOL_MAX_BYTES` | spool default (64 MiB) | spool cap |
 | `TENANT_ID` | `default` | tenant stamped on events and keying the tenant rate bucket |

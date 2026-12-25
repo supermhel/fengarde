@@ -1,18 +1,20 @@
 # Deployment: putting FENGARDE behind TLS
 
-FENGARDE itself does not terminate TLS anywhere. This is still true even
+In the default stack nothing terminates TLS. This is still true even
 though the rest of SECURITY.md §2's original v0.4 scope has moved well past
 "no users, roles" — real per-user accounts, roles, and RBAC shipped in M4.2
 (`services/shared/users.py`/`rbac.py`, part of the v0.5.0 release line; tags
 went through v0.11.3 as of 2026-10-22; the latest tag is v0.13.0) and MFA/audit-logging landed
-since. TLS specifically stayed out of scope the whole time: none of that
-identity work terminates TLS either, so if analysts need to reach the
-dashboard from outside the machine it runs on, a reverse proxy is still the
-answer — this doc is that missing piece, documented rather than built, per
-the standing "document, don't build TLS" scope decision.
+since. If analysts need to reach the dashboard from outside the machine it
+runs on, a reverse proxy is the answer. FENGARDE now ships one as an opt-in
+overlay: Caddy in `infra/docker-compose.tls.yml`
+([tls-profile.md](tls-profile.md)), also part of `make up-hardened`
+([hardened-profile.md](hardened-profile.md)). WS-1 can also terminate TLS
+itself for log senders with client certificates (opt-in, same page). This doc
+is the third way: your own proxy on the host.
 
-**This is a documentation-only addition.** Nothing in FENGARDE's own
-containers or code changes; the example below runs *alongside* the existing
+**This way changes nothing in FENGARDE.** Its containers and code stay as
+they are; the example below runs *alongside* the existing
 stack, not instead of it.
 
 ## What's already true without this doc
@@ -100,15 +102,18 @@ layer if you want both.
   SSOT.md §1's MSP-grade row) — this doc is about the reverse-proxy
   layer specifically, which is unaffected.
 - **TLS between FENGARDE's own containers**, or for OpenSearch/Redis/
-  Dashboards directly — those stay loopback-bound and reached only by other
+  Dashboards directly — in the default stack those stay loopback-bound and reached only by other
   containers on the compose network, per SECURITY.md §1/§2's existing
   network-boundary mitigation. This doc is specifically about the one port
   (`8080`) a human needs to reach from outside the host.
-- **The syslog UDP listener (`5514`)** — log sources reaching in over UDP
+- **The syslog UDP listener (`5514`)** — published on every host interface,
+  not only loopback. Log sources reaching in over UDP
   aren't a TLS/reverse-proxy concern in the way an HTTP dashboard is;
   securing that ingestion path (if your log sources traverse an untrusted
   network) is a network-level decision (VPN, firewall rules, or an
-  IPsec/WireGuard tunnel to the sources), out of scope for this doc.
+  IPsec/WireGuard tunnel to the sources), out of scope for this doc. Senders
+  that can do syslog over TLS have an opt-in listener (`make up-hardened
+  MTLS=1`, [hardened-profile.md](hardened-profile.md)).
 
 ## Optional: self-hosted visit counter (GoatCounter)
 

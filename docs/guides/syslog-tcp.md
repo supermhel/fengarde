@@ -37,7 +37,7 @@ an idle timeout `SYSLOG_TCP_IDLE_TIMEOUT_S` (30 s).
 | more than `SYSLOG_TCP_MAX_CONN_PER_PEER` (16) connections from one address | the extra one is refused, `tcp_syslog_conn_refused_peer` |
 | connection closes with an unterminated last line (newline mode) | the line is dispatched; in octet mode an unfinished frame is counted in `tcp_syslog_truncated_frames` |
 | connection silent past the idle timeout | closed, `tcp_syslog_idle_closed` |
-| rate limit (default 2000/s per source; `SYSLOG_MAX_EVENTS_PER_SEC`, or `SYSLOG_TCP_MAX_EVENTS_PER_SEC` when TCP runs alone) | frames shed + counted like UDP (connection stays up) |
+| rate limit (default 2000/s for the tenant as a whole, and the same again for each source address in it; `SYSLOG_MAX_EVENTS_PER_SEC`, or `SYSLOG_TCP_MAX_EVENTS_PER_SEC` when TCP runs alone) | kept in the spool if one is set; without one, or when it is full, frames shed + counted like UDP (connection stays up) |
 | bus down | kept in the bounded spool if one is set (`SYSLOG_SPOOL_PATH`, or `SYSLOG_TCP_SPOOL_PATH` when TCP runs alone); without one, or when it is full, dropped+counted |
 
 ## rsyslog (newline, the listener default)
@@ -94,7 +94,9 @@ relay that fills in APP-NAME itself were not tried. Tested with synthetic lines,
 ## Verified against the compose stack
 
 Produced on 2026-11-04 against `infra-ws1-collectors-1` built from the
-WP-1.2 branch (compose project `infra`, redis = `siem-bus`):
+WP-1.2 branch (compose project `infra`, redis = `siem-bus`). Two things differ since then: the compose file
+publishes 5515 on `127.0.0.1` only, and with UDP running too, as there, the event counters are the shared ones
+without the `tcp_` prefix (`tcp_events_*` appears only when TCP runs alone):
 
 ```
 $ docker compose ps ws1-collectors --format '{{.Ports}}'
@@ -139,8 +141,8 @@ octet-counting framing. Tested without infrastructure only. Setup:
 | `SYSLOG_TCP_MAX_FRAME_BYTES` | `65536` | frame cap → oversize reject |
 | `SYSLOG_TCP_MAX_CONNECTIONS` | `64` | concurrent peers |
 | `SYSLOG_TCP_IDLE_TIMEOUT_S` | `30` | idle connection close |
-| `SYSLOG_TCP_MAX_EVENTS_PER_SEC` | `2000` | per-source token bucket (shared dispatch) |
-| `SYSLOG_TCP_SPOOL_PATH` | unset | bounded on-disk JSONL fallback when the bus is down |
+| `SYSLOG_TCP_MAX_EVENTS_PER_SEC` | `2000` | token bucket per tenant and, at the same rate, per source address (shared dispatch) |
+| `SYSLOG_TCP_SPOOL_PATH` | unset | bounded on-disk JSONL fallback when the bus is down or the rate limit is hit |
 | `SYSLOG_TCP_SPOOL_MAX_BYTES` | spool default | spool cap |
 | `SYSLOG_METRICS_PER_SOURCE` | off | `1` adds the counters by sender address to `/metrics`, which has no login; without it `/metrics` says only how many senders there are, the largest one's share and how many are rate-limited |
 | `SYSLOG_EXTRA_LISTENERS` | unset | extra UDP/TCP ports with a declared text-line `source_type`, e.g. `5516/udp=cisco_asa,5517/tcp=linux_ssh` ([network-gear.md](shipping/network-gear.md#one-port-per-product-declared-source-type)) |

@@ -4,7 +4,9 @@
 ("PRs oeffnen, Status Accepted"), together with ADR-011, which this ADR depends on. The
 sign-off checklist at the end was NOT ticked item by item and stays open as the
 list of sub-decisions and conditions. Accepting changes no file in `services/`,
-`contracts/` or `eval/`; each of those changes needs its own work package and PR. **Date:** 2026-11-06 (statements below that call PR #152 or PR #153 open or unmerged were true on that date; **merged since: both on 2026-11-19**). **Builds on:** ADR-011 (event-time ordering of
+`contracts/` or `eval/`; each of those changes needs its own work package and PR. **Checked 2026-12-25:** built and live since
+(`services/shared/causal_keys.py`, `services/ws4-detection/causal_alert.py` and `lineage.py`, `links[]` in
+`services/ws8-correlation/correlator.py`); `logon_session` keys still make no links. **Date:** 2026-11-06 (statements below that call PR #152 or PR #153 open or unmerged were true on that date; **merged since: both on 2026-11-19**). **Builds on:** ADR-011 (event-time ordering of
 graph evidence; Accepted 2026-11-13). **Amends, if
 accepted:** the no-transitive-inference rule of ADR-009 / ADR-010 by adding ONE
 narrowly defined exception (cross-alert link on an equal causal key), and the
@@ -568,6 +570,10 @@ CI lane (not local).
 
 ## Amendment S2 (2026-12-02): sender identity by credential, never by address
 
+**Checked 2026-12-25:** step 1 is merged (PR #245) and live: `observed` needs a sender that ws1 verified by credential
+(`services/ws4-detection/causal_alert.py`), and `FENGARDE_WS1_DIRECT` has no effect. The status line below is from
+before the merge.
+
 **Status: Proposed, owner decides.** The owner set the direction on 2026-12-02 ("identity by credential":
 `observed` must be reachable on real deployments, including behind NAT and Docker Desktop's gateway, and never
 granted on an address). The PR that adds this section (roadmap S2) also implements step 1 below; merging that PR is
@@ -613,6 +619,7 @@ outside sender reaches ws1's HTTP listener as the gateway `172.21.0.1`, so `FENG
    (one token per shipper, mounted read-only into ws1). This is correct behaviour, not a regression, but the profile
    should provision the file, or at least document the step, so `observed` can actually be reached there. Owned by
    the S3 work package; not changed here.
+   Checked 2026-12-25: done. The profile mounts the file into ws1, and `tools/hardened_env.py --add-sender` issues the tokens.
 
 **Credentials and what each proves.**
 
@@ -1058,6 +1065,8 @@ damaged capture that would count stops the run; a later damaged one is listed.
 
 **Effect on earlier results: none changes its verdict.** The synthetic pool has 61 of 61 (lower bound 0.941, recall and
 direction 1.0; per basis 40 of 40 `process_tree` and 21 of 21 `network_flow`) and stays `pass`. The one real capture (2026-12-10) stays `insufficient_n`.
+Checked 2026-12-25: a real network recording was graded since (`docs/reports/network-recording-2026-12.md`): 36 of 36
+planned `network_flow` links, none wrong, verdict still `insufficient_n`. There is no Windows recording beside it yet.
 
 **Windows storylines (owner decision 2026-12-23, second the same day).** The kit's five storylines were one process tree
 run five times, so by decision 2 they were one storyline. The owner decided to add three clearly different attacks before
@@ -1084,6 +1093,7 @@ collapses (design note, section 4). Planned and simulated only: the Windows capt
 5. Sender authentication: is `siem.sender.ip` (direct ws1, no proxy) enough for
    `observed`, or does the owner want per-host ingest credentials mapped to a
    source id? The former ships sooner; the latter is the only fix behind a proxy.
+   Checked 2026-12-25: answered by Amendment S2 as built: credentials, never the address.
 
 ## Owner sign-off checklist
 
@@ -1130,6 +1140,7 @@ may be called what" and the outcome table). (2) Ties: `concurrent` keeps causal 
 (`evidence.ts`, #220/#222) implement both.
 **Proposed 2026-12-02 (S2, owner decides):** sender identity by credential, never by address; `FENGARDE_WS1_DIRECT`
 retired. See "Amendment S2" above; it replaces the `observed` row of the section 1 "Scope trust" table if accepted.
+(Checked 2026-12-25: step 1 is merged and live.)
 No code, contract, schema or eval file is changed by this document.
 **Amendment S13 (accepted 2026-12-02, PR #243; implemented 2026-12-09):** the `reconstructed` tier for Windows
 4688 / 4689 process links, never causal. See "Amendment S13" above for what is built, the synthetic grade and the

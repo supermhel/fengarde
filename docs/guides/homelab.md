@@ -6,8 +6,8 @@ home install needs (named volumes, loopback ports, memory ceilings, restart poli
 multi-tenant, and it does not add TLS (see [deployment.md](deployment.md)).
 
 **Collect now, label later.** That is the owner's decision for this install: ingest first, tag/label the data afterwards.
-The labelling tooling (WP-2.2) is **not built yet**. Today you can collect and search; nothing here lets you mark events as
-benign or malicious.
+The labelling tool (WP-2.2, `tools/alert_labeller.py`) works on exported **alerts**, see [labelling.md](labelling.md);
+nothing here lets you mark events as benign or malicious.
 
 ## Start, stop
 
@@ -174,7 +174,7 @@ iptables rules and skip the host's `ufw`/`firewalld` INPUT rules, so a `ufw deny
 documented place for your own filtering is the `DOCKER-USER` chain. On Windows hosts the equivalent is Windows Defender
 Firewall inbound rules for Docker Desktop (also untested here). Either way, verify from another machine that the port is
 closed to addresses you did not allow. The listeners are on 5514/5515, not 514; point devices at those ports. RFC 6587 framing is `newline` by default; senders
-that use octet-counting (rsyslog `omfwd` with `TCP_Framing="octet-counting"`) need `SYSLOG_TCP_FRAMING=octet-counting` set on
+that use octet-counting (rsyslog `omfwd` with `TCP_Framing="octet-counted"`) need `SYSLOG_TCP_FRAMING=octet-counting` set on
 `ws1-collectors`, which then applies to every TCP sender.
 
 ## Redis memory cap
@@ -276,9 +276,7 @@ this repo adds no disk guard for it (`docs/guides/ops-lifecycle.md`).
 
 ## Sending your sources
 
-Recipes (config, parser, what each does and does not cover) live in `docs/guides/shipping/` and land with
-[PR #151](https://github.com/supermhel/fengarde/pull/151) (branch `wp/1.4-shipper-recipes`). **Until that PR merges the links
-below are dead on `main`.** Transport details: [ingest-http.md](ingest-http.md), [syslog-tcp.md](syslog-tcp.md),
+Recipes (config, parser, what each does and does not cover) live in `docs/guides/shipping/`. Transport details: [ingest-http.md](ingest-http.md), [syslog-tcp.md](syslog-tcp.md),
 [input-adapters.md](input-adapters.md).
 
 | Source | Recipe | Path |
@@ -395,7 +393,6 @@ migration, backup and restore on throwaway volumes, `ws3-indexer` starting after
   on and the log shows it enabled, nothing more); `vm.max_map_count` preflight (not runnable on the Windows test host); a
   long-running soak, disk growth, and memory ceilings under real load (limits are idle-measured plus margin).
 - **Unit/synthetic only:** the HTTP and TCP listeners (WP-1.1, WP-1.2) have unit tests and the synthetic runs quoted in their
-  docs; nothing here is evidence against real devices. The HTTP listener's own spool (`INGEST_HTTP_SPOOL_PATH`) has no drain
-  loop, so this profile does not enable it: with the bus down and no spool, HTTP records are answered 503 and the shipper must retry
-  (send `X-Fengarde-Idempotency-Key`).
-- **Labelling (WP-2.2): not built.**
+  docs; nothing here is evidence against real devices. This profile enables the HTTP listener's own spool
+  (`INGEST_HTTP_SPOOL_PATH`): with the bus down, HTTP records are answered 202 and sent on later; once the spool is full they are
+  answered 503 and the shipper must retry (send `X-Fengarde-Idempotency-Key`).

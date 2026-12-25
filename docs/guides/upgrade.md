@@ -30,10 +30,10 @@ whatever the hosting style.
 
 ## What the default compose actually persists (read before backing up)
 
-On the shipped `infra/docker-compose.yml` alone, **only the WS-3 audit log and the
-evidence sealer's log and key are persistent stores you can back up**, and
-`backup.py` covers only the first. The other examples in this runbook
-(`rbac.sqlite`, `inventory.db`, a spool file) exist only after you opt in with
+On the shipped `infra/docker-compose.yml` alone, **only the WS-3 audit log, the WS-6
+inventory with its API keys and the evidence sealer's log and key are persistent
+stores you can back up**, and `backup.py` covers only the first two. The other examples
+in this runbook (`rbac.sqlite`, a spool file) exist only after you opt in with
 the settings below (an overlay or, for the two marked **off**, `infra/.env`).
 
 | store | setting that makes it persistent | default on the shipped compose |
@@ -42,7 +42,7 @@ the settings below (an overlay or, for the two marked **off**, `infra/.env`).
 | WS-10 sealing log | always on disk (volume `seal-log`); `backup.py` does not cover it, copy the volume with `ws10-sealer` stopped (step 2 below) | **set** |
 | WS-10 signing key | always on disk (volume `seal-key`); not covered by `backup.py` either. A secret: whoever has it can sign checkpoints. Keep a copy apart from the log's | **set** |
 | RBAC users DB | `FENGARDE_RBAC_DB=/app/ws3-indexer/data/rbac.sqlite` on `ws3-indexer` (also needs `FENGARDE_ADMIN_PASSWORD` for the first-boot admin) | **off**: the compose passes both variables through, empty by default; RBAC is disabled and no DB exists |
-| WS-6 inventory + API keys | `INVENTORY_DB=/data/inventory.db` on `ws6-inventory` (volume `inventory-data` is mounted at `/data`); `INVENTORY_KEYSTORE_DB` defaults to the same file | **not passed**: WS-6 runs on `:memory:`, nothing on disk |
+| WS-6 inventory + API keys | `INVENTORY_DB=/data/inventory.db` on `ws6-inventory` (volume `inventory-data` is mounted at `/data`); `INVENTORY_KEYSTORE_DB` defaults to the same file | **set** by the image (`services/ws6-inventory/Dockerfile`), not by the compose, so the file is on the volume. Only `app.py` started without the image and without the variable runs on `:memory:` |
 | WS-1 HTTP ingest spool | `INGEST_HTTP_SPOOL_PATH`, a file under `/var/lib/fengarde/spool/` on `ws1-collectors` (volume `ws1-spool`) | **off**: the compose passes the variable, empty by default |
 | WS-1 syslog spool | `SYSLOG_SPOOL_PATH` (`SYSLOG_TCP_SPOOL_PATH` when TCP runs alone), another file in the same folder, `/var/lib/fengarde/spool/`, and volume, `ws1-spool` | **not passed**: only a commented example in the compose, so it needs an overlay |
 
@@ -179,8 +179,8 @@ python tools/backup.py --out ./backups \
     --inventory-db stage/inventory/inventory.db \
     --spool stage/spool/spool.jsonl
 #    Omit a flag when you do not run that store -- on the default compose
-#    that means ONLY `--audit-log` applies (see "What the default compose
-#    actually persists" above; WS-6 runs on ":memory:" there and RBAC is off
+#    that means `--audit-log` and `--inventory-db` (see "What the default
+#    compose actually persists" above; RBAC and the spools are off
 #    until you set the env vars in that table).
 #    --keystore-db / INVENTORY_KEYSTORE_DB defaults to the inventory DB
 #    (same as ws6-inventory/app.py): ONE file holds assets AND API keys and is

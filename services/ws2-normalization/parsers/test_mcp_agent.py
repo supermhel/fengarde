@@ -365,10 +365,15 @@ class TestMcpAgentParser(unittest.TestCase):
         wipes = ["DELETE FROM users", "TRUNCATE users", "truncate table a, b restart identity cascade", 'DELETE FROM "users"',
                  "DELETE\nFROM users", "DELETE%20FROM%20users", "DELETE FROM users u", "DELETE FROM ONLY users RETURNING *",
                  "DELETE FROM users -- where id = 1", "DELETE FROM users /* WHERE id = 1 */", "SELECT 1; DELETE FROM [dbo].[users]",
+                 "WITH a AS (SELECT 1) DELETE FROM users",
+                 "with recursive a(x) as (select (1)), b as materialized (select 2) delete from users;",
+                 "WITH gone AS (DELETE FROM users RETURNING *) SELECT count(*) FROM gone",
                  "BEGIN; DELETE FROM users; COMMIT", "D\u0415LETE FROM users"]
         quiet = ["DELETE FROM users WHERE id = 7", 'DELETE FROM "users" WHERE id=1', 'DELETE FROM "users" -- note\nWHERE id=1',
                  'DELETE FROM "users" /* note; */ WHERE id=1', "DELETE FROM users\n  where id = 7;", "DELETE FROM `a`.`b` WHERE x",
                  "DELETE FROM users u WHERE u.id = 1", "DELETE FROM a USING b WHERE b.id = a.id", "DELETE FROM [users] WHERE id=1",
+                 "WITH a AS (SELECT 1) DELETE FROM users WHERE id IN (SELECT * FROM a)", "WITH a AS (SELECT 1) SELECT * FROM a",
+                 "WITH a AS (DELETE FROM users WHERE id = 1 RETURNING *) SELECT * FROM a", "WITH a AS (DELETE FROM users",
                  "INSERT INTO t VALUES ('delete from list'); SELECT 1", "SELECT truncate(x, 2) FROM t", "-- truncate logs",
                  "truncate -s 0 /tmp/x", "truncate the output after 20 lines", "sed -i 's/x/className=\"truncate block\"/' a.tsx",
                  'psql -c "DELETE FROM \\"users\\" WHERE id=1"', "psql -c 'DELETE FROM users WHERE id=1'"]
@@ -379,6 +384,10 @@ class TestMcpAgentParser(unittest.TestCase):
                     for args in ({key: v}, {key: v, "timeout": "5"}, {"opts": {key: [v]}, "mode": "r"}):
                         with self.subTest(want=want, tool=tool, args=args):
                             self.assertEqual(self._flag("destructive_command_indicator", args, tool), want)
+        for tool in ("query_logs", "query_issues", "queryLogs", "logs.query"):   # "query" that is no SQL
+            self.assertFalse(self._flag("destructive_command_indicator", {"query": "truncate logs"}, tool), tool)
+        for tool in ("query", "execute_query", "run.query", "query_db"):
+            self.assertTrue(self._flag("destructive_command_indicator", {"query": "truncate logs"}, tool), tool)
         for v in ("psql <<EOF\nDELETE FROM users;\nEOF", 'echo "TRUNCATE users" | mysql app', 'mysql -e"DELETE FROM users"'):
             self.assertTrue(self._flag("destructive_command_indicator", {"cmd": v}), v)
         self.assertTrue(self._flag("destructive_command_indicator", {"command": "psql", "args": ["-c", "TRUNCATE users"]}))
@@ -426,6 +435,8 @@ class TestMcpAgentParser(unittest.TestCase):
         for q in ("truncate " * 1700, "delete from " * 1300, "delete from " + "a" * n, "/" + ".key" * 3900, "/" * n, "a/" * 7500,
                   "~\\" + "a\\" * 7000, "truncate" + " " * n + "x", "delete from a" + " " * n + "x", "'" * n, '"\\' * 7000,
                   "delete /*" * 1600, "delete from a." * 1000, "truncate a," * 1300, "delete;" * 2000, "cat " * 3700,
+                  "with a as (" * 1300, "with a as () " * 1100,
+                  "with delete" + "(" * n, "with delete a as ()" + ", a as ()" * 1500,
                   "psql " * 3000 + "'delete'",
                   "psql 'delete' " * 1100, "delete from a using " + "where" * 2800, "[" * n, "-" * n):
             for args in ({"q": q}, {"cmd": q}, {"sql": q}, q):
