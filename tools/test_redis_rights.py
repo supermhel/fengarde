@@ -150,9 +150,9 @@ def test_other_key_commands() -> None:
             "services/ws4-detection/main.py", "services/ws8-correlation/main.py", "services/devkit-feeder/feed.py"}
     check(holders == want, f"files that open a Redis connection changed: {sorted(holders ^ want)}. Work out what they "
                            "need, add it to tools/redis_rights.py, then to this list")
-    for path in ("services/ws4-detection/main.py", "services/ws8-correlation/main.py"):
-        sent, unknown = client_calls(ast.parse((ROOT / path).read_text(encoding="utf-8")), re.compile(r"client$"))
-        check(sent <= {"ping"} and not unknown, f"{path} sends Redis commands of its own: {sorted(sent | unknown)}")
+    for name in ("services/ws4-detection/main.py", "services/ws8-correlation/main.py"):
+        sent, unknown = client_calls(ast.parse((ROOT / name).read_text(encoding="utf-8")), re.compile(r"client$"))
+        check(sent <= {"ping"} and not unknown, f"{name} sends Redis commands of its own: {sorted(sent | unknown)}")
     sent, unknown = client_calls(ast.parse((ROOT / "services/devkit-feeder/feed.py").read_text(encoding="utf-8")))
     check(sent <= {"ping", "xadd"} and not unknown, f"devkit-feeder sends {sorted(sent | unknown)}")
 
