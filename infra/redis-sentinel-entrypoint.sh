@@ -134,6 +134,17 @@ esac
 # comment. "yes" reintroduces blocking DNS on Sentinel's event loop and with it
 # the perpetual-tilt failover deadlock.
 #
+# down-after-milliseconds: 5000 here, and 7000 for ONE of the three Sentinels (docker-compose.ha.yml sets it for
+# redis-sentinel-3). Keep it that way; tools/check_ha_sentinel_timing.py checks it. When the master dies, all three
+# lose their connection in the same instant, reconnect on their next timer tick, and count from there, so with
+# equal values they notice within about 0.1 s of each other. A Sentinel that stands for election votes for itself, and syncs
+# its config file before its requests go out. Only if all three stand before one hears another's request do the
+# votes split three ways. One Sentinel that is clearly later never stands: it votes for whoever asks first, also when it does
+# not see the master down yet. Two seconds, because an early Sentinel can itself be about one second late
+# (a master that hangs instead of dying, or a reconnect that takes a second try). It costs nothing in the normal case: the
+# failover starts when the SECOND Sentinel notices. With an early Sentinel down it starts after 7 s instead of 5 s.
+# Never raise only one of the two early ones: that delays every failover.
+#
 # failover-timeout is 20s (default below), not the 60s this script used to carry. Sentinel's
 # leader election is Raft-like and CAN split: all three Sentinels see the master go objectively
 # down within milliseconds of each other, each votes for itself, none reaches the 2-vote

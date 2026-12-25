@@ -83,6 +83,7 @@ $PY tools/check_lock_markers.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; 
 $PY tools/test_check_lock_markers.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/check_ha_min_replicas.py --self-test && $PY tools/check_ha_min_replicas.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/check_ha_restart.py --self-test && $PY tools/check_ha_restart.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/check_ha_sentinel_timing.py --self-test && $PY tools/check_ha_sentinel_timing.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== flake policy: every quarantined flake (.github/flaky-quarantine.yml) is owned, evidenced and inside its 14-day expiry =="; LAST_HEADER="== flake policy: quarantine register =="
 $PY tools/check_flaky_quarantine.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_check_flaky_quarantine.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

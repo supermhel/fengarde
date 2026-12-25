@@ -1,0 +1,155 @@
+"""How often does a Sentinel election split, and how long is the promotion then? Many master kills, counted from the logs.
+
+A split vote: all three Sentinels become candidates before any of them hears another's request, each votes for
+itself, nobody reaches two votes, and every one logs `-failover-abort-not-elected`; the next election starts only after
+2 x failover-timeout (40 s). infra/redis-sentinel-entrypoint.sh explains why one later Sentinel prevents it.
+
+Runs on the Redis and Sentinel containers of the HA profile (nothing else of the stack is needed):
+
+  export REDIS_PASSWORD=... COMPOSE_PROFILES=ha
+  docker compose -f infra/docker-compose.yml -f infra/docker-compose.ha.yml up -d redis-sentinel-1 redis-sentinel-2 redis-sentinel-3
+  python tools/sentinel_split_vote_live.py --kills 100 --late 5000 7000 --out result.jsonl
+
+`--late` takes one or more down-after values for Sentinel 3. With several, they take turns kill by kill, so a
+machine that gets slower or faster hits all of them alike. Sentinels 1 and 2 keep what they run with. `--kills` is
+per value. `--load N` runs N busy-loop containers and N/4 writers that sync every block, for the whole run.
+
+Every kill is one JSON line, also one that failed. No kill is repeated. Exit 1 when a round could not be measured or the
+cluster did not come back; a split vote is a result, not an error. It kills containers: never point it at a stack in use.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import random
+import statistics
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ha_promotion  # noqa: E402
+
+REDIS = ("siem-bus-ha-1", "siem-bus-ha-2", "siem-bus-ha-3")
+MASTER = "mymaster"
+LOAD = "sentinel-split-load"
+
+
+def sh(*cmd: str, timeout: int = 60) -> str:
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    return (r.stdout + r.stderr).strip()
+
+
+def sentinel(name: str, *args: str) -> list[str]:
+    return sh("docker", "exec", name, "redis-cli", "-p", "26379", "sentinel", *args).splitlines()
+
+
+def fields(lines: list[str]) -> dict[str, str]:
+    return dict(zip(lines[::2], lines[1::2]))
+
+
+def addresses() -> dict[str, str]:
+    """IP -> container of the three data nodes."""
+    out = {}
+    for name in REDIS:
+        for ip in sh("docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", name).split():
+            out[ip] = name
+    return out
+
+
+def ready(ips: dict[str, str], wait_s: float = 120.0) -> str | None:
+    """Container of the master once all Sentinels agree on it, see every peer and replica up, and it has two online
+    replicas; None when that does not happen in time."""
+    deadline = time.monotonic() + wait_s
+    while time.monotonic() < deadline:
+        views = [fields(sentinel(s, "master", MASTER)) for s in ha_promotion.SENTINELS]
+        ip = views[0].get("ip")
+        if (ip in ips and all(v.get("ip") == ip and v.get("flags") == "master" and v.get("num-slaves") == "2"
+                              and v.get("num-other-sentinels") == "2" for v in views)):
+            info = sh("docker", "exec", ips[ip], "sh", "-c",
+                      'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning info replication')
+            replicas = [sentinel(s, "replicas", MASTER) for s in ha_promotion.SENTINELS]
+            if info.count("state=online") == 2 and not any("down" in line or "disconnected" in line
+                                                           for r in replicas for line in r if "slave" in line):
+                return ips[ip]
+        time.sleep(0.5)
+    return None
+
+
+def one_kill(master: str) -> dict:
+    sh("docker", "kill", master)
+    start = ha_promotion.killed_at(master)
+    if start is None:
+        return {"error": "container exit time unreadable"}
+    seconds = ha_promotion.measure(start, wait_s=150)
+    time.sleep(1.5)  # let the slower Sentinels write their lines
+    events = {s: ha_promotion.election_events(ha_promotion.logs_since(s, start), start) for s in ha_promotion.SENTINELS}
+    return {"promotion_s": None if seconds is None else round(seconds, 3),
+            "split": ha_promotion.is_split(events), "events": {k[-1]: v for k, v in events.items()}}
+
+
+def summary(rows: list[dict]) -> dict:
+    t = sorted(r["promotion_s"] for r in rows if r.get("promotion_s") is not None)
+    clean = sorted(r["promotion_s"] for r in rows if r.get("promotion_s") is not None and not r["split"])
+    tries = [sum(1 for e in r["events"].values() if "+try-failover" in e) for r in rows if "events" in r]
+    return {"kills": len(rows), "measured": len(t), "split_votes": sum(1 for r in rows if r.get("split")),
+            "split_times_s": [r["promotion_s"] for r in rows if r.get("split")],
+            "candidates_1_2_3": [tries.count(n) for n in (1, 2, 3)],
+            "sentinel_3_was_candidate": sum(1 for r in rows if "+try-failover" in r.get("events", {}).get("3", {})),
+            "min": t[0] if t else None, "median": round(statistics.median(t), 2) if t else None,
+            "max_without_split": clean[-1] if clean else None, "max": t[-1] if t else None,
+            "at_or_over_8_s": sum(1 for x in t if x >= ha_promotion.FAIL_AT_S)}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--kills", type=int, default=20, help="per --late value")
+    ap.add_argument("--late", type=int, nargs="+", help="down-after-milliseconds of Sentinel 3 (default: as it runs)")
+    ap.add_argument("--stop", type=int, choices=(1, 2, 3), help="run with this Sentinel stopped")
+    ap.add_argument("--load", type=int, default=0)
+    ap.add_argument("--label", default="")
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args()
+    ips = addresses()
+    values = a.late or [None]
+    print(f"plan: {a.kills} kills for each of {values}, load {a.load}, {a.label}", flush=True)
+    rows: list[dict] = []
+    loads = [f"{LOAD}-{i}" for i in range(a.load + a.load // 4)]
+    failed = False
+    try:
+        for i, name in enumerate(loads):
+            job = "while :; do :; done" if i < a.load else "while :; do dd if=/dev/zero of=/f bs=4k count=2000 oflag=dsync 2>/dev/null; done"
+            sh("docker", "run", "-d", "--rm", "--name", name, "redis:7-alpine", "sh", "-c", job)
+        with open(a.out, "a", encoding="utf-8") as out:
+            for n in range(a.kills * len(values)):
+                late = values[n % len(values)]
+                if a.stop:
+                    sh("docker", "start", ha_promotion.SENTINELS[a.stop - 1])
+                master = ready(ips)
+                if master is None:
+                    print(f"[FAIL] kill {n + 1}: the cluster did not come back", flush=True)
+                    failed = True
+                    break
+                if late is not None:
+                    sentinel(ha_promotion.SENTINELS[2], "set", MASTER, "down-after-milliseconds", str(late))
+                if a.stop:
+                    sh("docker", "stop", "-t", "2", ha_promotion.SENTINELS[a.stop - 1])
+                time.sleep(2 + random.random())  # a kill at a random point of the 1 s ping period
+                row = {"n": n + 1, "label": a.label, "load": a.load, "late_ms": late, "stopped": a.stop, "killed": master, **one_kill(master)}
+                sh("docker", "start", master)
+                rows.append(row)
+                out.write(json.dumps(row) + "\n")
+                out.flush()
+                failed = failed or row.get("promotion_s") is None
+                print(f"{n + 1} late={late} {row.get('promotion_s')} s{' SPLIT' if row.get('split') else ''}", flush=True)
+    finally:
+        if loads:
+            sh("docker", "rm", "-f", *loads, timeout=120)
+    for late in values:
+        print("SUMMARY " + json.dumps({"late_ms": late, **summary([r for r in rows if r["late_ms"] == late])}))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

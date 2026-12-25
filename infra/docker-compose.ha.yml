@@ -254,6 +254,10 @@ services:
       # hostname still works (the entrypoint resolves it once at startup) but
       # an IP is what keeps Sentinel off the resolver entirely.
       - REDIS_SENTINEL_PRIMARY_HOST=${REDIS_PRIMARY_IP:-172.28.0.11}
+      # Later than Sentinels 1 and 2 (5000, the entrypoint's default) on purpose: it then votes instead of
+      # standing for election itself, so the votes cannot split three ways. The entrypoint says why;
+      # tools/check_ha_sentinel_timing.py holds it.
+      - REDIS_SENTINEL_DOWN_AFTER_MS=7000
     volumes:
       - ./redis-sentinel-entrypoint.sh:/redis-sentinel-entrypoint.sh:ro
       - redis-sentinel-ha-3:/data
