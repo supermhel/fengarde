@@ -2,8 +2,7 @@
   twice, SIDs glued to text, IPv6 and MAC addresses behind a label, `DOMAIN\name`, LDAP names, labelled names (`acct=`,
   `Account Name:`), UNC and share servers, service principals, mail-gateway senders and cloud account numbers came
   through unchanged or cut, as did `siem.tenant` and four parser-written name fields. The `publish` re-scan used the same
-  patterns, so it reported nothing. These shapes are now replaced or refused; some longer forms of them still pass (a
-  second word of an unquoted name, values in brackets).
+  patterns, so it reported nothing. These shapes are now replaced or refused; some longer forms of them still pass.
 - A rule that takes a label word as a name (`Invalid host/username: …`, `home/username: …`, `login: user: @…`) no
   longer leaves the real name behind it. The value behind a `user` or host label in the raw text, and behind `acct`,
   `owner`, `login` and the other user labels where such a rule took one, is replaced wherever it is still in that field,

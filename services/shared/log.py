@@ -16,9 +16,15 @@ import contextvars
 import json
 import os
 import sys
+import threading
 import time
 
 _trace_id: contextvars.ContextVar[str] = contextvars.ContextVar("trace_id", default="-")
+
+# One record at a time. With PYTHONUNBUFFERED a write goes straight to the pipe,
+# and Linux can interleave a line longer than PIPE_BUF (4096 bytes) with another
+# thread's. Re-entrant: a signal handler may log while this thread is writing.
+_write_lock = threading.RLock()
 
 # P2-3 (2026-07-21 audit): every record was JSON-dumped + stdout-flushed
 # unconditionally, so a service pinned to "warn"/"error" in production still
@@ -68,8 +74,10 @@ class Logger:
                 rec[k] = v
         # ensure_ascii=False keeps non-ASCII readable; default=str avoids crashes
         # on unusual field types. One JSON object per line.
-        sys.stdout.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
-        sys.stdout.flush()
+        line = json.dumps(rec, ensure_ascii=False, default=str) + "\n"
+        with _write_lock:
+            sys.stdout.write(line)
+            sys.stdout.flush()
 
     def debug(self, msg: str, **fields) -> None:
         self._emit("debug", msg, **fields)

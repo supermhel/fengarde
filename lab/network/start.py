@@ -24,6 +24,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "traffic"))
 
 import check  # noqa: E402
+import clockwatch  # noqa: E402
 import plan  # noqa: E402
 
 PROJECT = "fengarde-fblab-net"
@@ -69,11 +70,11 @@ def record(env: dict, run: Path, mode: str) -> None:
     t0 = (now + 90) // 60 * 60 + 60
     env["T0"] = str(t0)
     (raw / "metadata.json").write_text(json.dumps({
-        "mode": mode, "t0": t0, "label": "real recording, own lab, not independent",
+        "mode": mode, "t0": t0, "label": check.LABEL, "clock": clockwatch.FILE,
         "images": {k: env[k] for k in IMAGE_KEYS}, "plan_sha256": check.plan_sha256()}, indent=1) + "\n", encoding="utf-8")
     roles = sorted({p["role"] for p in plan.conversations(mode)})
     print(f"T0 {datetime.fromtimestamp(t0, timezone.utc):%H:%M} UTC, traffic for {plan.end_ms(mode) // 60_000} minutes. "
-          "Keep the PC awake.", flush=True)
+          "Keep the machine awake: a pause ends the attempt.", flush=True)
     compose(env, "up", "-d", "--no-deps", *roles)
     try:
         compose(env, "wait", *roles, check=False, timeout=plan.end_ms(mode) / 1000 + 600)
@@ -83,7 +84,8 @@ def record(env: dict, run: Path, mode: str) -> None:
         compose(env, "stop", "recorder")
 
 
-def log_attempt(text: str, runs: Path = HERE / "runs") -> None:
+def log_attempt(text: str, runs: Path | None = None) -> None:
+    runs = runs or HERE / "runs"   # looked up now, not at import: a test that moves HERE must not write into the real log
     runs.mkdir(exist_ok=True)
     with (runs / "attempts.log").open("a", encoding="utf-8", newline="\n") as f:
         f.write(f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ} {text}\n")
@@ -138,7 +140,7 @@ def main(argv: list) -> int:
         print(f"refused: {exc}", file=sys.stderr)
         return 1
     if subprocess.run(["docker", "version"], capture_output=True).returncode != 0:
-        print("Docker does not answer. Start Docker Desktop, then run this again.", file=sys.stderr)
+        print("Docker does not answer. Start its engine, then run this again.", file=sys.stderr)
         return 1
     env.update(MODE="trial" if again else argv[0], T0="0", RUN_ID="none")
     missing = [env[k] for k in IMAGE_KEYS
@@ -168,7 +170,8 @@ def main(argv: list) -> int:
         log_attempt(f"{stamp} started")
         print(f"attempt {stamp}", flush=True)
         try:
-            record(env, run, argv[0])
+            with clockwatch.watching(run / "raw" / clockwatch.FILE):
+                record(env, run, argv[0])
             check.seal_raw(run)
             read_sensors(env, run, check.SENSORS)
         except BaseException as exc:

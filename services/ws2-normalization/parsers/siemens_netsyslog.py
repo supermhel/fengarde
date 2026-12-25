@@ -31,6 +31,13 @@ SCALANCE (XB/XC/XF/XP/XR, XM/XR-500, M-800, S615, SC-600, W700/W1700; syslog fac
 calls this a hint that the default setup may be unchanged; it does not say the message stops once the default
 password is changed, so the field does not claim the factory password still works.
 
+Account lockout and configuration change, with or without the ``<iface>:`` prefix (which device family writes
+them, and with which prefix, is not recorded in this repository; the event is labelled ``scalance``):
+
+    User <u> account is locked for <n> minutes after <m> unsuccessful login attempts.
+                                                     -> 3002/99 Other, activity_name Lockout
+    Device configuration changed.                    -> 5019 Device Config State Change, 1 Log
+
 RUGGEDCOM RX1400 (facilities auth / authpriv / daemon):
 
     login failed, reason='..', user='..', context='..', proto='..', user ipaddr='..'
@@ -50,16 +57,21 @@ Deliberately not mapped (``None``):
   no such local user, logged in over, assigned to groups, logged out) accompany the ``login failed`` /
   ``username: ... started|stopped`` lines above. Mapping both would count every failure twice, so only the
   line that carries the source address is mapped.
-* Account lockout, brute-force-protection alarms, VPN (IPsec/OpenVPN/SINEMA RC), user-specific firewall,
-  WLAN, session lock/limits, group management, backup/restore, firmware integrity and audit-log-cleared
-  messages: no class in contracts/ocsf-classes.md fits them without stretching it. Path to yes: map them
-  when a class (or a project-local activity) is agreed for each, with its own test.
+* A loaded configuration file: the document has a message for it, but its wording is not recorded in this
+  repository, so only ``Device configuration changed.`` is read.
+* Port security: the document has no wired port-security or 802.1X message (its client authentication messages
+  are about WLAN clients), so there is nothing to read here; ruggedcom_ros reads the ones ROS documents.
+* Brute-force-protection alarms, VPN (IPsec/OpenVPN/SINEMA RC), user-specific firewall, WLAN, session
+  lock/limits, group management, backup/restore, firmware integrity and audit-log-cleared messages: no class in
+  the table fits them without stretching it.
+  Path to yes: an owner decision on the class table, then each mapping with its own test.
 
 Routing. ``source_type=siemens_netsyslog`` is taken as given. On the ``generic_syslog`` path (what the ws1 syslog
 listener stamps on every line) WS-2 hands a line to this parser only when the parser fully parses it (see
 ``parsers/__init__.py``); a plain SCALANCE sentence ("<iface>: User <u> ...") is claimed there only if, in addition,
 its PRI facility is local0 (when the line carries a PRI) and its interface word is one of ``SCALANCE_PREFIXES``
-(``claimable_from_generic``). Anything else stays a generic event.
+(``claimable_from_generic``). A RUGGEDCOM line is claimed there only if it names no program or one of
+``RUGGEDCOM_PROGRAMS``, on a documented facility. Anything else stays a generic event.
 
 Framing: RFC 3164, RFC 5424 (one or more structured-data elements, or ``-``) and header-less lines.
 
@@ -77,13 +89,14 @@ import re
 import time
 from typing import Optional
 
-from .base import Parser, SEV_HIGH, SEV_INFO, SEV_LOW, SEV_MEDIUM
+from .base import Parser, SEV_HIGH, SEV_INFO, SEV_LOW, SEV_MEDIUM, device_object
 from .timeutil import to_epoch_ms
 from shared.ocsf import valid_ip, valid_port
 
 _AUTH = 3002
 _ACCT = 3003
 _NET = 4001
+_CONFIG = 5019
 
 # A real syslog line is short; a multi-kilobyte line is not one of these templates. The cap keeps every
 # regex below linear in practice (the lazy account groups are additionally bounded).
@@ -105,6 +118,8 @@ _PROG_TAG = re.compile(r"[A-Za-z][\w.-]{0,31}\[\d{1,10}\]:\s*")
 
 _IPTOK = r"[0-9A-Fa-f:.]{2,45}"
 _ACCT_TOK = r"\S{1,128}?"
+# the account of a failed logon is whatever was typed, blanks included; the fixed text behind it ends the sentence
+_TYPED = r".{0,128}?"
 _PREFIX = r"(?P<prefix>[A-Za-z][A-Za-z0-9_-]{0,15}):\s+"
 
 # ---- SCALANCE: "<prefix>: <sentence>." ------------------------------------------------------------
@@ -120,7 +135,7 @@ _SCALANCE = [
      re.compile(r"User (?P<user>" + _ACCT_TOK + r") has logged in from (?P<ip>" + _IPTOK + r")\.?"),
      _AUTH, 1, "Success", SEV_INFO),
     ("logon_failed_network",
-     re.compile(r"User (?P<user>" + _ACCT_TOK + r") failed to log in from (?P<ip>" + _IPTOK + r")\.?"),
+     re.compile(r"User (?P<user>" + _TYPED + r") failed to log in from (?P<ip>" + _IPTOK + r")\.?"),
      _AUTH, 4, "Failure", SEV_HIGH),
     ("logoff_network",
      re.compile(r"User (?P<user>" + _ACCT_TOK + r") (?:has )?logged out from (?P<ip>" + _IPTOK + r")\.?"),
@@ -129,7 +144,7 @@ _SCALANCE = [
      re.compile(r"User (?P<user>" + _ACCT_TOK + r") logged in\.?"),
      _AUTH, 1, "Success", SEV_INFO),
     ("logon_failed_local",
-     re.compile(r"User (?P<user>" + _ACCT_TOK + r") failed to log in\.?"),
+     re.compile(r"User (?P<user>" + _TYPED + r") failed to log in\.?"),
      _AUTH, 4, "Failure", SEV_HIGH),
     ("logoff_local",
      re.compile(r"User (?P<user>" + _ACCT_TOK + r") logged out\.?"),
@@ -149,6 +164,12 @@ _SCALANCE = [
 ]
 _SCALANCE_PREFIX = re.compile(_PREFIX)
 
+# The two sentences read with or without an "<iface>: " prefix: the repository records their wording, not a prefix.
+_LOCKED = re.compile(
+    r"User (?P<user>\S{1,128}) account is locked for (?P<minutes>\d{1,6}) minutes after (?P<attempts>\d{1,6}) "
+    r"unsuccessful login attempts\.?")
+_CONFIG_CHANGED = re.compile(r"Device configuration changed\.?")
+
 # The interface / protocol words the documented SCALANCE templates are written with (the document's examples:
 # local "Console"; network "WBM", "UDP", "TCP", "Telnet", "SSH", "Console", "PNIO", "PB", "OPC"). An explicit
 # source_type=siemens_netsyslog accepts any prefix; on the generic_syslog path a sentence is claimed only with one of
@@ -165,6 +186,11 @@ _FIREWALL = re.compile(
     r"(?:\s+(?P<proto>[A-Za-z][A-Za-z0-9]{0,15})(?::(?P<sport>\d{1,5})->(?P<dport>\d{1,5}))?)?\s*")
 
 # ---- RUGGEDCOM ----------------------------------------------------------------------------------
+# The programs in this repository's RX1400 lines (synthetic: no device was tried) and the documented facilities
+# daemon, auth and authpriv. "username" is no program: the session record starts with "username:". Another program
+# or facility needs source_type=siemens_netsyslog.
+RUGGEDCOM_PROGRAMS = frozenset({"confd", "rmfmgr", "username"})
+_RC_FACILITIES = (3, 4, 10)
 # The account is the only client-chosen value in these lines. Every field after it is quote-free and the
 # match is anchored at the end, so a forged ", user ipaddr='...'" typed into the account stays in the account
 # (the lazy group grows until the REAL trailing fields match).
@@ -211,9 +237,10 @@ class SiemensNetSyslogParser(Parser):
 
     def _build(self, hit: dict, facility: Optional[int], host: Optional[str], meta: dict) -> Optional[dict]:
         cls, activity_id = hit["class_uid"], hit["activity_id"]
-        user, target = hit.get("user"), hit.get("target")
-        if cls in (_AUTH, _ACCT) and not user:
-            return None  # an account event with no account is not one of these templates
+        user, target = (hit.get("user") or "").strip(), hit.get("target")
+        if cls in (_AUTH, _ACCT) and not user and activity_id != 4:
+            return None  # an account event with no account is not one of these templates; a failed logon may have
+            #              been tried with a blank name
         src_ip = valid_ip(hit["ip"]) if hit.get("ip") else None
 
         event = self.base_event(
@@ -240,6 +267,14 @@ class SiemensNetSyslogParser(Parser):
         if hit["event"].startswith("default_user_logon"):
             siemens["default_account"] = True
         event["unmapped"] = {"siemens": siemens}
+        if hit.get("activity_name"):
+            event["activity_name"] = hit["activity_name"]
+        if cls == _CONFIG:
+            # OCSF 5019 requires device and has no destination: the line's host, else the sender's address
+            name = host or valid_ip(meta.get("ip"))
+            if name:
+                event["device"] = device_object(name)
+            return event
 
         if cls == _NET:
             sep: dict = {"ip": src_ip} if src_ip else {}
@@ -267,7 +302,8 @@ class SiemensNetSyslogParser(Parser):
         if host:
             dev_ip = valid_ip(host)
             event["dst_endpoint"] = {"ip": dev_ip} if dev_ip else {"hostname": host}
-        event["actor"] = {"user": {"name": user}}
+        if user:
+            event["actor"] = {"user": {"name": user}}
         if cls == _ACCT:
             # the changed account, exposed like windows_eventlog's Account Change events: OCSF's actor slot
             # already holds the acting user ("changed own password" changes the actor's own account)
@@ -275,15 +311,30 @@ class SiemensNetSyslogParser(Parser):
         return event
 
 
-def claimable_from_generic(event: dict) -> bool:
+def record_start(line: str) -> int:
+    """Index in ``line`` where the device's own record starts (behind header, host and program tag)."""
+    end = len(line.rstrip())
+    return next((end - len(body) for _, body in _frame(line)[1] if _classify(body) is not None), end)
+
+
+def claimable_from_generic(event: dict, writer: Optional[str] = None) -> bool:
     """May a line that arrived as ``generic_syslog`` be handed to this parser, given the event it parsed to?
 
     The firewall record and the RUGGEDCOM lines have shapes no other source writes (that is what the registry sniffs
-    for), so a full parse is enough. A plain SCALANCE sentence is short and generic-looking, so it is claimed only
+    for). A plain SCALANCE sentence is short and generic-looking, so it is claimed only
     if the line's PRI facility (when it has one) is local0 AND its interface word is a documented one.
+
+    ``writer`` is the program that the line names (``origin.first_program``); a message of any other program is that
+    program's text. The documented SCALANCE templates name none (their first word is the interface). A RUGGEDCOM line
+    names none or one of ``RUGGEDCOM_PROGRAMS``, and its PRI facility, when it has one, is a documented one.
     """
     siemens = (event.get("unmapped") or {}).get("siemens") or {}
-    if siemens.get("family") != "scalance" or str(siemens.get("event", "")).startswith("firewall_"):
+    if siemens.get("family") == "ruggedcom":
+        return (writer is None or writer in RUGGEDCOM_PROGRAMS) \
+            and siemens.get("facility", _RC_FACILITIES[0]) in _RC_FACILITIES
+    if siemens.get("family") == "scalance" and writer is not None and writer not in SCALANCE_PREFIXES:
+        return False
+    if str(siemens.get("event", "")).startswith("firewall_"):
         return True
     facility = siemens.get("facility")
     if facility is not None and facility != _LOCAL0:
@@ -314,7 +365,7 @@ def _frame(line: str):
         text = m3.group("rest").strip()
     host, _, msg = text.partition(" ")
     candidates = []
-    if msg and not host.endswith(":"):
+    if msg and not host.endswith(":") and host != "User":
         candidates.append((_host_or_none(host), _strip_tag(msg.strip())))
     candidates.append((None, _strip_tag(text)))
     return facility, candidates
@@ -370,6 +421,11 @@ def _classify(body: str) -> Optional[dict]:
         return None
 
     pm = _SCALANCE_PREFIX.match(body)
+    state = _match_state(body[pm.end():].rstrip() if pm else body.rstrip())
+    if state:
+        if pm:
+            state["interface"] = pm.group("prefix")
+        return state
     if pm:
         rest = body[pm.end():].rstrip()
         for name, rx, cls, act, status, sev in _SCALANCE:
@@ -384,6 +440,17 @@ def _classify(body: str) -> Optional[dict]:
                 key = "protocol" if name.endswith("_network") or cls == _ACCT else "interface"
                 hit[key] = pm.group("prefix")
                 return hit
+    return None
+
+
+def _match_state(rest: str) -> Optional[dict]:
+    m = _LOCKED.fullmatch(rest)
+    if m:
+        return {"family": "scalance", "event": "account_locked", "class_uid": _AUTH, "activity_id": 99,
+                "activity_name": "Lockout", "status": "Failure", "severity_id": SEV_HIGH, "user": m.group("user")}
+    if _CONFIG_CHANGED.fullmatch(rest):
+        return {"family": "scalance", "event": "configuration_changed", "class_uid": _CONFIG, "activity_id": 1,
+                "activity_name": "Log", "status": "Success", "severity_id": SEV_MEDIUM}
     return None
 
 

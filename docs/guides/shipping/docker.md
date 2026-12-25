@@ -104,7 +104,7 @@ line becomes `linux_ssh` only when the container's own text carries a syslog-sty
 
 **Event time differs by parser, and backfill of sshd lines is stamped "now".** For a container sshd line the rebuilt header carries the Docker `time`, but the `linux_ssh` parser stamps events with `meta.received_at` (the
 sender's clock is not trusted), so replayed or backlogged sshd lines (restart without a position `DB`, a new container's whole log read from the start, a ws1 outage) get the time of receipt. Ordinary container lines go to `generic_syslog`,
-which uses the rebuilt header date instead (month/day/time, with the **current** year assumed), so those keep their original time unless the log crosses a year boundary. Docker's original `time` also survives as `meta.docker_time`.
+which uses the rebuilt header date instead (month/day/time; the header has no year, so it gets the year of receipt, or the neighbouring year at the turn of the year). Those keep their original time, also over New Year, unless a line is from last year and more than half a year old, or more than a year old, when it is received: it then gets the wrong year. Docker's original `time` also survives as `meta.docker_time`.
 
 **Body cap.** ws1 rejects request bodies over `INGEST_HTTP_MAX_BODY_BYTES` (default 1 MiB, counted as `body_over_cap`). A big backlog flushed in one request (long ws1 outage, or a newly seen container with a large log read from the start)
 exceeds it. Measured 2026-12-24 (Fluent Bit 5.2.2, a container that wrote 5,000 lines at once): in eleven of thirteen runs none of the 5,000 arrived, in the other two 1,300 and 1,400: Fluent Bit put them into requests over the cap, got `413` and sent the same

@@ -42,10 +42,10 @@ run before and after your change.
 
 ## Add a parser (the best first contribution)
 
-21 parsers ship today (Linux SSH, Cisco ASA, Active Directory, VMware vSphere,
+23 parsers ship today (Linux SSH, Cisco ASA, Active Directory, VMware vSphere,
 generic syslog, Windows Event Log, DB audit, MCP/AI-agent, OPC UA/OT, n8n, DNS query log,
 Kubernetes audit, CEF, AWS CloudTrail, Sysmon, Modbus/TCP, inventory-diff OT device,
-mail gateway, M365 audit, Suricata EVE, Zeek JSON). A new
+mail gateway, M365 audit, Suricata EVE, Zeek JSON, Siemens syslog, RuggedCom ROS). A new
 source parser is a self-contained module with a clean extension point — adding one never
 touches an existing parser. Good candidates still open:
 
@@ -134,6 +134,8 @@ In short, for triage purposes:
 - A request to **improve the pipeline, a parser, a rule, the dashboard, AI
   triage, multi-tenancy, RBAC, or the report/NIS2 generator** → all in scope,
   very welcome; these are existing, working subsystems, not future milestones.
+  AI triage is the exception on quality: it runs, but all four models measured
+  miss its bar (`eval/llm_triage/README.md`).
 - The five parsers listed as 🚧 Planned/Deferred in the
   [capability table](docs/guides/capabilities.md#not-done) (SNMP, NetFlow,
   custom JSON, proxy/web-gateway, S7/PROFINET) are the current deferred/"good

@@ -151,8 +151,11 @@ def main() -> int:
         capped = write(tmp, "capped.json", json.dumps(incomplete_package(
             event_ids=["ev-1"], event_ids_omitted=40)).encode())
         code, out = run(capped, flags=("--require-complete",))
-        expect("events left uncited by the per-alert cap do not fail --require-complete", code == 0
-               and "up to 40 further contributing event(s)" in out, out)
+        expect("events left uncited by the per-alert cap fail --require-complete as a cut", code == 1
+               and "incident was cut" in out and "up to 40 further contributing event(s)" in out, out)
+        code, out = run(capped)
+        expect("without the flag a cut package passes its chain, tagged INCOMPLETE and never complete", code == 0
+               and "(INCOMPLETE:" in out and "complete: every alert" not in out, out)
         pkg = incomplete_package()
         pkg["missing_events"] = {"count": 0, "event_ids": [], "by_alert": [], "alerts_without_evidence": [],
                                  "uncited_by_cap": 0}
@@ -161,6 +164,8 @@ def main() -> int:
                and "missing_events does not match" in out, out)
         code, out = run(SAMPLE, flags=("--require-complete",))
         expect("--require-complete passes a complete package", code == 0, out)
+        expect("the sample's early start is a note, not a cut",
+               "note: The incident starts 5 s before its earliest listed alert" in out and "incident was cut" not in out, out)
 
         for label, data in (("list", b"[]"), ("null", b"null"), ("string", b'"pkg"')):
             code, out = run(write(tmp, f"top-{label}.json", data))
@@ -212,6 +217,8 @@ def main() -> int:
             expect("freshly exported demo package passes", code == 0, out)
             expect("freshly exported demo package is complete (S11 root-cause fix)",
                    COMPLETE_LINE in out, out)
+            expect("freshly exported demo package: its early start is a note, not a cut",
+                   "note: The incident starts" in out and "incident was cut" not in out, out)
 
     if failed:
         print(f"[FAIL] verify_evidence: {len(failed)} check(s) failed: {failed}")

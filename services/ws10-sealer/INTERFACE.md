@@ -14,24 +14,101 @@ WS-10 now signs what waits for a checkpoint (The signed tail, below), and refuse
 records. A store from before needs one command, once. Until it has run nothing is sealed: new documents wait on the bus
 and are sealed afterwards.
 
+**Every `docker compose` below needs the compose files that your stack runs with:** the same `-f ...` (and `--env-file`,
+`-p`) as at its start, or `COMPOSE_FILE` set once, for example
+`export COMPOSE_FILE=infra/docker-compose.yml:infra/docker-compose.homelab.yml`. With other files Compose means another
+volume. Run everything in the root of the checkout, in one shell. The two blocks that copy the store ask the container of
+`ws10-sealer` which volume it uses; after a `down`, `docker compose up --no-start ws10-sealer` creates one. Git Bash on
+Windows: `export MSYS_NO_PATHCONV=1` first, and `$(pwd -W)` in place of `$PWD` (these steps were not run on Windows).
+
 1. **Get the new image first, without starting it:** check out the new version, then `docker compose build ws10-sealer`
-   (with your compose files, here and below; `docker compose pull ws10-sealer` if you run an image from a registry).
-   An older image does not know the command, see step 4.
+   (`docker compose pull ws10-sealer` if you run an image from a registry). An older image does not know the command, see
+   step 4.
 2. **Stop WS-10** (`docker compose stop ws10-sealer`). Otherwise Compose restarts the refused sealer in a loop, and each
    try takes the store lock.
 3. Copy the store if you may want to go back. **There is no way back to an older WS-10 on the same store,** only to a
-   copy from before the upgrade: after step 5 an older WS-10 refuses to start on it.
+   copy from before the upgrade: after step 5 an older WS-10 refuses to start on it. The first line reads the volume's
+   name from your compose files (`<project>_seal-log`, with the homelab profile `<prefix>-seal-log`), and the copy is made
+   only if the sealer's container uses that volume:
+
+   ```sh
+   VOL=$(docker compose config | sed -n '/^volumes:/,$s/^    name: \(.*seal-log\)$/\1/p')
+   mkdir -p stage/seal-log
+   { docker inspect "$(docker compose ps -aq ws10-sealer)" | grep -q "\"$VOL\"" && echo "volume: $VOL"; } ||
+   { echo "refusing: ws10-sealer does not use the volume '$VOL' (wrong compose files or project?)"; false; } &&
+   docker run --rm -v "$VOL":/src:ro -v "$PWD/stage/seal-log":/dst alpine sh -ec '
+     no() { echo "refusing, nothing was copied: $1"; exit 1; }
+     ls /src/*/leaves.bin >/dev/null 2>&1 || no "this volume holds no sealing log"
+     [ -z "$(ls -A /dst)" ] || no "stage/seal-log already holds files"
+     cp -a /src/. /dst/
+     echo "copied"'
+   ```
+
+   Go on only after `copied`. If the directory already holds files, they may be the copy from before the upgrade: keep
+   them, and use another directory. The upgrade does not change the signing key (its volume has the same name with
+   `seal-key`), and this copy does not hold it.
 4. List what would be accepted; this changes nothing:
    `docker compose run --rm ws10-sealer python main.py --accept-unsigned`. For each log it prints the leaves, how many
    of them wait for a checkpoint, the time of the last one, and everything that `--yes` would cut, move or write again
    (`with --yes: ...`). What waits is accepted as it stands: nothing on disk can show whether it is right.
-   The first line starts with `Logs without a signed tail record`, and the command ends by itself. **If the log line
-   `sealer started` appears instead and the command keeps running, the image is an old one:** it ignored the option and
-   runs as the old service. Stop it with Ctrl-C and go back to step 1.
+   After Compose's own lines about containers, the output starts with `Logs without a signed tail record`, and the
+   command ends by itself. **If the log line `sealer started` appears instead and the command keeps running, the image
+   is an old one:** it ignored the option and runs as the old service. Stop it with Ctrl-C and go back to step 1.
    If it stops at one of the logs, see "When the command refuses a log" (The signed tail, below).
-5. The same command with `--yes`. It prints the same list, then what it did (`done: ...`). If it is interrupted, or
-   stops at an error, run it again.
-6. Start WS-10.
+5. The same command with `--yes`. It prints the same list, a line `done: ...` for everything it cut, moved or wrote
+   again (none if the list showed no `with --yes: ...`), and at the end `Accepted N log(s). Start WS-10.` If it is
+   interrupted, or stops at an error, run it again.
+6. Start WS-10 from the new image: `docker compose up -d ws10-sealer`. **Not `docker compose start`:** that starts the
+   old container, with the old image, and it refuses the store (`... has a tenant directory's name but is not a
+   directory`). Nothing is lost then: run `up -d`. The log shows `log verified in full; signing checkpoints` with the
+   number of leaves, and what waited on the bus is sealed.
+7. The steps above replace only `ws10-sealer`. For the other services: `docker compose up -d --build`. Without `--build`
+   Compose keeps the images it built from the old version.
+
+If you upgraded the whole stack first (step 7 before step 1), the sealer refuses and restarts in a loop, and the store is
+not changed: go on at step 2. Leave out step 3 if you made the copy before that, as in `docs/guides/upgrade.md`.
+
+**Going back to the copy.** Everything sealed after the copy is lost to the log: those documents are not sealed again,
+their evidence blocks read `unsealed`, and `fengarde-verify` with a trusted key fails their packages, and also the package
+of a later incident if one of its alerts cites an event from that time. So first export the evidence packages you need (an
+exported package keeps verifying), and keep the upgraded store, which is the only log of that time. Its later checkpoints
+stay in OpenSearch, beside those that the older WS-10 now signs from the copy on. Then, with the older version checked out,
+and with the compose files as above:
+
+```sh
+VOL=$(docker compose config | sed -n '/^volumes:/,$s/^    name: \(.*seal-log\)$/\1/p')
+mkdir -p stage/seal-log-upgraded
+{ docker inspect "$(docker compose ps -aq ws10-sealer)" | grep -q "\"$VOL\"" && echo "volume: $VOL"; } ||
+{ echo "refusing: ws10-sealer does not use the volume '$VOL' (wrong compose files or project?)"; false; } &&
+docker compose stop ws10-sealer &&
+docker run --rm -v "$VOL":/vol -v "$PWD/stage/seal-log":/copy:ro -v "$PWD/stage/seal-log-upgraded":/keep alpine sh -ec '
+  M=00000000000000000000000000000000
+  no() { echo "refusing, nothing was changed: $1"; exit 1; }
+  ls /copy/*/leaves.bin >/dev/null 2>&1 || no "stage/seal-log holds no sealing log (wrong directory?)"
+  [ ! -e /copy/$M ] || no "stage/seal-log is a copy from after the upgrade"
+  [ -e /vol/$M ] || no "this volume holds no upgraded store (wrong name?)"
+  [ -z "$(ls -A /keep)" ] || no "stage/seal-log-upgraded already holds files"
+  cp -a /vol/. /keep/
+  echo "upgraded store saved"
+  echo "going back, not finished" > /vol/$M
+  find /vol -mindepth 1 ! -name $M -delete
+  cp -a /copy/. /vol/
+  chown -R 10001 /vol
+  rm /vol/$M
+  echo "copy restored"' &&
+docker compose up -d --build
+```
+
+It checks both sides before it changes the store. After a refusal WS-10 stays stopped: put right what the line names and
+run it again. If it stops before `upgraded store saved`, the store is unchanged; if it stops after that line and before
+`copy restored`, both directories are complete and only the volume is not. No WS-10 starts on it then, neither the older
+nor the newer one: the marker file `$M` says that it is not finished, and goes last. Run the block again with another
+directory in place of `stage/seal-log-upgraded`, and keep the first one if it was complete.
+
+A later upgrade of that store starts again at step 1, with new directories. These steps were run on live stacks (Linux,
+Docker Engine 29.10.2, Compose v5.8.1; the base file and the homelab profile) from `1adf5bdf`, the last `main` before the
+signed tail, to `d44b1581` and `a53149d1`, and back: `docs/reports/sealer-upgrade-live-2026-12-24.md`, with what that does
+not prove.
 
 Run it only for an upgrade that you know about. If a start asks for it at any other time, the records of this store
 were removed: find out why first. A new store needs nothing.
@@ -229,7 +306,7 @@ ws10-sealer`) and do the same check before starting it again.
 - **Start time:** the service takes leaves right after the fast open (sizes, the frontier and the last
   checkpoint: O(log n) reads plus one pass over `checkpoints.jsonl` and one over the leaves and inputs that wait
   for a checkpoint, see Deferred signing above): 30 to 60 ms
-  at 100,000 document leaves. Below about 167 leaves/s the 60 s policy cuts more checkpoints than one per 10,000
+  at 100,000 document leaves (Windows laptop, before the signed tail record was built; about 1 ms with it on a shared Linux cloud machine, `docs/guides/sizing.md`). Below about 167 leaves/s the 60 s policy cuts more checkpoints than one per 10,000
   leaves: at 10 events/s about 830 per million leaves and about 525,000 lines a year (about 300 MB) **[estimate]**,
   which the fast open scans once. What grows with the log is the time until it **vouches**: the background verify
   re-reads every leaf and recomputes the per-document map. Measured CPU time (one Windows development laptop,
@@ -295,7 +372,8 @@ case `keys` is swapped later. It is a deny-list on that marker; the allow-list a
 - `fengarde-verify` needs **verify** only, for evidence package v2 (WP-4). It is the optional extra
   `sealed` (`pip install -e ".[sealed]"`), so v1 verification keeps its single PyYAML dependency. A v2 signature
   that cannot be checked because the extra is missing is reported as "SEALS NOT CHECKED", never as a pass.
-- ws3 needs nothing: it carries signatures and never checks them. It reads the tiles read-only
+- ws3 needs **verify** only, with public keys from `WS3_SEAL_TRUSTED_KEYS`: it checks a checkpoint before it calls
+  a block `sealed` (roadmap C4), and holds no signing key. It reads the tiles read-only
   (`services/shared/seal_tiles.py`) to compute inclusion proofs and to pick a checkpoint whose root they reproduce.
 
 ## Storage guarantee
@@ -393,10 +471,19 @@ checkpoint 3 covers 8`, or `checkpoint 3 repeats the one before it`) there are t
 - A host admin with the key, and changes from before the first record of an upgraded store.
 
 **Cost** (`bench_tail.py`, 2026-12-23, one Windows laptop: i5-8365U, NVMe SSD, NTFS, Python 3.13, `cryptography` 49;
-other work ran at the same time, and Linux is not measured): the record took 3.2 ms in the median and 12.0 ms at worst
+other work ran at the same time; Linux below): the record took 3.2 ms in the median and 12.0 ms at worst
 over 1,000 batches of 100 leaves, whose append and fsyncs took 10.7 ms without it; 3.1 to 3.5 ms in the median for
 batches of 1, 13 and 500. The start of a log of a million leaves with 10,000 waiting took 0.43 s, and 0.44 s with half
 a batch behind the record.
+
+**On Linux, measured on a shared cloud machine** (`bench_tail.py`, 2026-12-24, 4 virtual CPUs of an Intel Xeon at
+2.10 GHz, ext4 without a journal and mounted `nobarrier`, Python 3.13, `cryptography` 51; ten runs for the batches, five for the start): the record took 0.3
+to 0.5 ms in the median and 10.4 ms at worst for batches of 100 leaves, whose append and fsyncs took 1.4 to 1.8 ms
+without it; 0.2 to 0.6 ms in the median for batches of 1, 13 and 500. The start of a log of a million leaves with 10,000
+waiting took 0.08 to 0.10 s, and 0.08 to 0.11 s with half a batch behind the record. **Do not size a server with these:**
+a 4 KiB write with `fsync` there took 0.03 to 0.06 ms, because that machine never asks the disk to empty its write cache. About 0.2 ms of the
+record is computing; one real `fsync` of your disk comes on top **[estimate]**. The table, the machine and what is not
+proven: ADR-013, "Cost on Linux, measured later on a shared cloud machine".
 
 ## Configuration
 

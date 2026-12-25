@@ -275,6 +275,7 @@ class SyslogDispatcher:
             if self._try_spool(peer_ip, event):
                 with self._shed_lock:
                     self.events_spooled += 1
+                    self._count_peer(peer_ip, "spooled", "throttled")
                 return
             self._count_shed(peer_ip, lost_to_full_spool=self._spool is not None)
             return
@@ -284,6 +285,7 @@ class SyslogDispatcher:
             if self._try_spool(peer_ip, event):
                 with self._shed_lock:
                     self.events_spooled += 1
+                    self._count_peer(peer_ip, "spooled")
                 return
             should_log = False
             with self._shed_lock:
@@ -311,8 +313,9 @@ class SyslogDispatcher:
         with self._shed_lock:
             return dict(self.declared_produced)
 
-    def _count_peer(self, peer_ip: str, kind: str) -> None:
-        """Increment ``kind`` (produced/dropped/shed/empty) for ``peer_ip``.
+    def _count_peer(self, peer_ip: str, *kinds: str) -> None:
+        """Increment ``kinds`` for ``peer_ip``. An event counts once as produced/dropped/shed/empty/spooled;
+        ``throttled`` is counted on top when the rate limit decided (shed, or spooled).
 
         MUST be called with ``self._shed_lock`` held (it's only ever invoked
         from the already-locked counter blocks in ``handle_line``). Bounds the
@@ -326,14 +329,27 @@ class SyslogDispatcher:
             if len(metrics) >= self._peer_metrics_max:
                 # evict the oldest key (OrderedDict preserves insertion order)
                 metrics.pop(next(iter(metrics)))
-            metrics[peer_ip] = {"produced": 0, "dropped": 0, "shed": 0, "empty": 0}
-        metrics[peer_ip][kind] += 1
+            metrics[peer_ip] = {"produced": 0, "dropped": 0, "shed": 0, "empty": 0, "spooled": 0, "throttled": 0}
+        for kind in kinds:
+            metrics[peer_ip][kind] += 1
         metrics.move_to_end(peer_ip)
 
     def per_source_metrics(self) -> dict:
-        """Snapshot of the bounded per-source breakdown for /metrics."""
+        """Snapshot of the bounded per-source breakdown, by peer address (/metrics shows it only on request)."""
         with self._shed_lock:
             return {ip: dict(m) for ip, m in self._peer_metrics.items()}
+
+    def sender_load_metrics(self) -> dict:
+        """Numbers about the tracked senders, without an address: how many, the largest one's share of the events
+        received since the start, how many have hit the rate limit."""
+        with self._shed_lock:
+            rows = [dict(m) for m in self._peer_metrics.values()]
+        received = [sum(m.values()) - m["throttled"] for m in rows]
+        return {
+            "syslog_senders": len(rows),
+            "syslog_top_sender_share": round(max(received) / sum(received), 3) if received else 0.0,
+            "syslog_senders_throttled": sum(1 for m in rows if m["throttled"]),
+        }
 
     def _try_spool(self, peer_ip: str, event: dict) -> bool:
         """Best-effort spool write. False on no-spool-configured, spool-full,
@@ -361,7 +377,7 @@ class SyslogDispatcher:
                 self.events_lost += 1
             else:
                 self.events_shed += 1
-            self._count_peer(peer_ip, "shed")
+            self._count_peer(peer_ip, "shed", "throttled")
             now = time.monotonic()
             if now - self._last_shed_log >= 1.0:
                 self._last_shed_log = now

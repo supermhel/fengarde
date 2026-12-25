@@ -376,7 +376,9 @@ of #335 (2026-12-16); each item states the decision.
 
 1. **Strict keys.** v2 is not "additive with optional fields": a v2 package with an unknown top-level, block,
    seal or checkpoint key fails. An extra field would otherwise be uncovered by any hash. Owner: accepted (a new
-   field needs a schema bump).
+   field needs a schema bump). One exception: `missing_alerts` was added before v2's first release, without a
+   bump (tools built from `main` before it refuse such a package and say "edited after the build"); from the
+   first release with v2 on, a new field needs one.
 2. **The manifest block is last and is not part of `package_id`.** It covers the envelope, the seal section and
    every block's `seal` object by sha256, and is chained like the other blocks. `package_id` is computed over
    the evidence blocks only, so a rebuild with new seal state (a pending leaf that became sealed) keeps the
@@ -1361,8 +1363,71 @@ read, redeliveries up to 500.
   leaves a second is far above the 13 of Amendment 1, and above the about 200 that 100 events a second make.
 - **The file must stay open.** Opening it for each record took 5 to 17 ms, depending on the run. Keeping WS-10's other
   files open too saved about 5 ms per batch of 100 (nothing at 13), more than the record costs: a possible follow-up.
-- **Linux is [UNVERIFIED]**: not run for this proposal. Step 3 measures it.
+- **Linux** was not run for this proposal. It was measured later, on a shared cloud machine: next section.
 - **Recommendation: sign every batch.**
+
+### Cost on Linux, measured later on a shared cloud machine
+
+**These numbers do not size a server.** 2026-12-24, after step 3 was built, with the committed `bench_tail.py` (the real
+`Sealer` and `Ed25519Signer`, no bus). The record here includes the check of the signature and the comparison of the
+file with its name, which the Windows table above leaves out; the Windows figures that include them are in
+`services/ws10-sealer/INTERFACE.md` (The signed tail, Cost). The two machines did not run the same test: Windows had
+another commit, fewer runs and `cryptography` 49.
+
+- **Machine:** a virtual machine (KVM, Firecracker) with 4 virtual CPUs of an Intel Xeon at 2.10 GHz (model 207) and
+  16 GB of memory; Linux 6.18.44, Ubuntu 24.04; Python 3.13.18, `cryptography` 51.0.1 (the pinned one). Nothing else ran
+  in it; what ran beside it on the host is not visible.
+- **Disk:** a virtio disk of 256 GB. The kind of drive behind it is not visible.
+- **File system: ext4 without a journal, mounted `nobarrier`.** So `fsync` hands the data to the virtual disk, but never
+  asks it to empty its write cache, although it reports one (`write back`). Such an `fsync` does not show that the data
+  would survive a power cut, and it is far faster than one that does.
+- **A plain 4 KiB write with `fsync`** (17 runs of 1,000 at three moments of the half hour, the median of each run): in
+  place, as `tail.sig` is written, 0.03 to 0.06 ms, worst 1.8 ms; appended 0.10 to 0.23 ms, worst 4.6 ms.
+
+`python services/ws10-sealer/bench_tail.py`, ten runs: five on 23759bc9 with a million leaves, five on d44b1581 with
+`--leaves 200000` (between them the sealer's code only moved a module). A range goes from the lowest to the highest median of
+a run; "worst" is the worst single batch of all runs. The last column is the same benchmark with `--dir /dev/shm
+--leaves 300000` (memory, five runs on 23759bc9): what is left when the disk costs nothing.
+
+| Leaves in the batch | Batch without the record, median (worst) | Record, median (worst) | Leaves a second, without | With the record | In memory: batch, record |
+|---|---|---|---|---|---|
+| 1 | 0.2 to 0.6 ms (57.1) | 0.2 to 0.6 ms (36.8) | 1,539 to 5,341 | 701 to 2,398 | 0.0 to 0.1, 0.1 to 0.2 ms |
+| 13 | 0.4 to 0.8 ms (7.9) | 0.3 to 0.5 ms (5.0) | 14,566 to 31,973 | 9,153 to 18,999 | 0.1 to 0.2, 0.1 to 0.2 ms |
+| 100 | 1.4 to 1.8 ms (25.2) | 0.3 to 0.5 ms (10.4) | 53,155 to 68,075 | 42,087 to 54,504 | 0.7 to 0.8, 0.2 ms |
+| 500 | 4.3 to 5.7 ms (11.8) | 0.3 to 0.6 ms (2.5) | 83,518 to 121,581 | 74,581 to 112,342 | 2.9 to 3.7, 0.2 ms |
+
+- **Useless for a real server:** every time in the first columns that contains an `fsync`, and all leaves per second.
+  Also the worst cases: they may come from the neighbours on the host.
+- **Usable as a scale:** the record costs about 0.2 ms of computing here, whatever the size of the batch. On a server its
+  one `fsync` comes on top, so measure that first **[estimate: about 0.2 ms plus one 4 KiB `fsync` of that disk]**.
+- The second five runs were slower than the first five (100 leaves: 1.6 to 1.8 ms instead of 1.4 to 1.6). Both commits
+  run in turn, three times each, gave the same times, so this is the machine and not the code.
+- The start of a log of a million leaves with 10,000 waiting took 0.08 to 0.10 s, and 0.08 to 0.11 s with half a batch
+  behind the record (five runs, files still in the page cache). Starts of smaller logs: `docs/guides/sizing.md`, Sealing.
+- **Not proven:** the cost on a disk that empties its cache, on a file system with a journal, on an idle machine of one's
+  own, and a start after a reboot, when nothing is in the page cache.
+
+The plain write was measured with this script (the first argument is a directory on the disk). One pass prints seven runs
+for each of the two ways of writing. The 17 runs above are three passes; of the second, only the first three runs of
+each way were kept:
+
+```python
+import os, statistics, sys, tempfile, time
+buf = os.urandom(4096)
+for mode in ("in place", "append"):
+    for run in range(7):
+        with tempfile.TemporaryDirectory(dir=sys.argv[1]) as d:
+            fd = os.open(os.path.join(d, "f"), os.O_RDWR | os.O_CREAT)
+            os.pwrite(fd, bytes(8192), 0); os.fsync(fd)
+            ms = []
+            for i in range(1000):
+                t = time.perf_counter()
+                os.pwrite(fd, buf, (i % 2) * 4096 if mode == "in place" else 8192 + i * 4096)
+                os.fsync(fd)
+                ms.append((time.perf_counter() - t) * 1000)
+            os.close(fd)
+        print(mode, statistics.median(ms), max(ms))
+```
 
 ### Effect on the rest
 

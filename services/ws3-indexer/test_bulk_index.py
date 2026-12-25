@@ -92,7 +92,7 @@ def test_ndjson_request_body_is_action_then_doc_per_item():
     check(len(fake.requests) == 1, "must be exactly one HTTP call for the whole batch")
     req = fake.requests[0]
     check(req["method"] == "POST", f"got {req['method']}")
-    check(req["path"] == "/_bulk", f"got {req['path']}")
+    check(req["path"].split("?")[0] == "/_bulk", f"got {req['path']}")
     check(req["headers"]["Content-Type"] == "application/x-ndjson",
           f"got {req['headers']}")
     lines = req["body"].decode("utf-8").strip("\n").split("\n")

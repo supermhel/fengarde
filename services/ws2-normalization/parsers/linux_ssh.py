@@ -20,8 +20,13 @@ Typical lines (``raw`` is the syslog string, ``meta`` may carry ip/received_at):
 
 RFC 5424 lines (``rfc5424.read_header``) carry the program in APP-NAME instead of a ``sshd[pid]:`` tag. With
 APP ``sshd`` (or ``sshd-<x>``, with or without a path) MSG is the sshd message, after a syslog header and
-tag if a relay left them at its start; with any other APP the tag is searched in MSG only.
+tag if a relay left them at its start.
 The structured data and the other header fields are never read as a tag or a message.
+
+The tag counts only where the program that wrote the line puts it (``origin.tag_places``): sshd text inside another
+program's message is not an sshd line. With an explicit ``source_type=linux_ssh`` the sender or operator vouches for the
+product, so the tag may also start the message of any other program (a wrapper this project does not know), and a line
+that names no program at all is searched for it. sshd text further inside a named program's message is still declined.
 
 Syslog RFC3164 timestamps carry no year, so event time comes from
 ``meta.received_at`` when present (consistent with the Cisco ASA parser), falling
@@ -31,10 +36,10 @@ from __future__ import annotations
 
 import re
 import time
-from typing import Optional
+from typing import Optional, Sequence
 
 from .base import Parser, SEV_HIGH, SEV_INFO
-from .rfc5424 import Header, read_header
+from .origin import Place, strip_line_end, tag_places
 from .timeutil import to_epoch_ms
 from shared.ocsf import valid_ip, valid_port
 
@@ -49,16 +54,11 @@ _CLASS = 3002  # Authentication
 _SSHD = re.compile(r"sshd(?:-[a-z]{1,16})?(?:\[\d{1,10}\])?:|pam_\w{1,40}\(sshd:")
 
 _SSHD_APP = re.compile(r"sshd(?:-[a-z]{1,16})?")
-
-# A syslog header as a relay leaves it in front of the tag inside an RFC 5424 MSG: optional PRI, an RFC 3164 or
-# ISO timestamp, an optional host (never a tag itself), and then the tag. Without the tag it is not a header.
-_RELAYED_HEADER = re.compile(
-    r"(?:<[0-9]{1,3}>)?"
-    r"(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) +[0-9]{1,2} +[0-9:]{8}"
-    r"|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}(?:\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2}))"
-    r" +(?:(?!" + _SSHD.pattern + r")\S+ +)?(?=" + _SSHD.pattern + r")")
+# the tag with the path that some syslog daemons keep (``/usr/sbin/sshd[7]:``)
+_OWN_TAG = re.compile(r"(?:/(?:[\w.-]{1,64}/){0,8})?(?P<tag>" + _SSHD.pattern + r")")
 
 # Solaris / illumos decorate the message: ``sshd[7]: [ID 800047 auth.info] Failed ...``.
+_REPEATED = re.compile(r"message repeated \d{1,10} times: \[\s")
 _SOLARIS_ID = re.compile(r"\[ID\s+\d+\s+\w+\.\w+\]\s*")
 
 # IP token: hex, dots and colons only -> captures BOTH IPv4 (10.0.0.5) and IPv6
@@ -71,12 +71,13 @@ _IPTOKEN = r"[0-9A-Fa-f:.]+"
 # ---- grammar (F3 2026-10-02, rewritten after the ssh-differential review) -----------------
 # The account name in these lines is text the CLIENT sent, and sshd echoes it verbatim in
 # the MIDDLE of the line; the server writes the peer address and port AFTER it. So:
-#   * the TAG is the LEFTMOST match of _SSHD (the server-written tag always precedes
-#     client-chosen text) and the message KIND must be the very start of the body after
-#     it -- never a phrase found somewhere inside it;
+#   * the TAG is the one that stands in its own place, right after the syslog header (the
+#     server-written tag always precedes client-chosen text) and the message KIND must be
+#     the very start of the body after it -- never a phrase found somewhere inside it;
 #   * the account is the text between the kind prefix and the real source, and the real
-#     source is the RIGHTMOST ``from <ip>`` clause, so a ``from 198.18.9.9 port 1`` typed
-#     into the name stays in the name;
+#     source of "Accepted" / "Failed" is the ``from <ip> port <N> ssh2`` that ends sshd's
+#     fixed text (``_authenticated``); in the other messages it is the RIGHTMOST
+#     ``from <ip>`` clause. Text of that form typed into the name stays in the name;
 #   * PAM failures: ``rhost=`` precedes ``user=`` (the client-chosen, LAST field), so the
 #     first ``user=`` starts the account (the whole remainder) and the source is the
 #     ``rhost=`` BEFORE it.
@@ -85,20 +86,31 @@ _IPTOKEN = r"[0-9A-Fa-f:.]+"
 # ``(?P<user>.+) from <ip> ... \s*\Z`` forms were quadratic-to-cubic on whitespace runs
 # (26-40 s for one 64 KB line).
 #
-# Residual ambiguity that no grammar can remove: text the SERVER echoes AFTER the real
-# source and that a client can influence (the key ID of an SSH certificate login) could
-# itself contain an IP-shaped ``from <ip>``; and a username that itself begins with
+# Residual ambiguity that no grammar can remove: a username that itself begins with
 # ``invalid user `` is indistinguishable from the server's own marker.
-_ACCEPTED = re.compile(r"Accepted\s+\S+\s+for\s+")
-_FAILED = re.compile(r"Failed\s+\S+\s+for\s+(?:invalid user\s+)?")
-_INVALID = re.compile(r"Invalid user\s+")
+_ACCEPTED = re.compile(r"Accepted\s+(?P<method>\S+)\s+for\s+")
+# exactly the one blank the server writes before the name: a name of blanks only, or an empty one, leaves
+# `` from <ip>`` behind it, and that is still a failed logon from that address
+_FAILED = re.compile(r"Failed\s+(?P<method>\S+)\s+for\s(?P<unknown>invalid user\s)?")
+_INVALID = re.compile(r"Invalid user\s")
 # one candidate source clause; the optional ``%zone`` of an IPv6 link-local peer is
-# consumed but kept out of the stored address.
-_FROM = re.compile(r"\sfrom\s+(?P<ip>" + _IPTOKEN + r")(?:%\S*)?")
+# consumed but kept out of the stored address. The address is a whole word: the ``f`` of a second ``from`` is not
+# one, or a name that ends in ``from`` would hide the real clause. sshd writes UNKNOWN for a peer it cannot name.
+_FROM = re.compile(r"\sfrom\s+(?P<ip>UNKNOWN|" + _IPTOKEN + r")(?![^\s%])(?:%\S*)?")
 _PORT = re.compile(r"\s+port\s+(\d+)")
+# the whole clause that ends the fixed part of an "Accepted" / "Failed" message, and a plain key behind it
+_CLAUSE = re.compile(r"\sfrom\s(?P<ip>[^\s%]{1,255})(?:%\S{0,64})?\sport\s(?P<port>\d{1,5})\sssh2(?=:\s|$)")
+_CERTIFICATE = re.compile(r":\s[A-Za-z0-9-]{1,32}-CERT\s")
+_WITH_EXTRA = re.compile(r"publickey|hostbased|gssapi")
+_ANY_EXTRA = re.compile(r":\s")
+# auth_log() in OpenSSH's auth.c writes the account as %.100s; log.c then escapes it for syslog (``\303``, ``\t``),
+# and rsyslog writes a control character that reaches it as such as ``#011``
+_MAX_ACCOUNT = 100
+_ESCAPED = re.compile(r"\\(?:[0-7]{3}|.)|#[0-7]{3}")
+_KEY_END = re.compile(r":\s[A-Za-z0-9-]{1,32}\s(?:[A-Za-z0-9]{1,16}:)?[A-Za-z0-9+/=:]{16,128}")
 # "IP-shaped": a digit next to a dot (IPv4, including 999.999.999.999) or two colons
 # (IPv6). A hex WORD such as ``feed`` or ``a.b`` after a ``from`` is not a source clause.
-_IPSHAPE = re.compile(r"\d\.|\.\d|:[^:]*:")
+_IPSHAPE = re.compile(r"\d\.|\.\d|:[^:]*:|UNKNOWN")
 
 
 # FIX 7: the local _valid_ip() was replaced by shared.ocsf.valid_ip, which
@@ -117,7 +129,8 @@ _PAM_FAIL = re.compile(
 )
 # ``ruser=`` is not ``user=``; the lookbehind keeps it out.
 _PAMUSER = re.compile(r"(?<!\S)user=")
-_RHOST = re.compile(r"(?<!\S)rhost=(?P<ip>" + _IPTOKEN + r")(?:%\S*)?")
+# a whole word here too: with UseDNS the field is a host name, whose owner can start it with any address
+_RHOST = re.compile(r"(?<!\S)rhost=(?P<ip>" + _IPTOKEN + r")(?![^\s%])(?:%\S*)?")
 
 
 class LinuxSshParser(Parser):
@@ -133,7 +146,8 @@ class LinuxSshParser(Parser):
             return None
         meta = raw.get("meta") or {}
 
-        activity_id, status, severity_id, user, ip, port = self._classify(line)
+        declared = raw.get("source_type") == self.SOURCE_TYPE
+        activity_id, status, severity_id, user, ip, port = self._classify(line, declared)
         if activity_id is None:
             return None  # an sshd line we don't model (e.g. "Connection closed")
 
@@ -174,10 +188,9 @@ class LinuxSshParser(Parser):
     # ---- classification ------------------------------------------------
 
     @staticmethod
-    def _classify(line: str):
+    def _classify(line: str, declared: bool = False):
         """Return (activity_id, status, severity_id, user, ip, port) or Nones."""
-        five = read_header(line)
-        body = _body(line) if five is None else _body_5424(five)
+        body = _body(line, declared)
         if body is None:
             return (None, None, None, None, None, None)
 
@@ -188,7 +201,10 @@ class LinuxSshParser(Parser):
         ):
             m = rx.match(body)
             if m:
-                parts = _account_and_source(body[m.end():])
+                rest = body[m.end():]
+                fields = m.groupdict()
+                parts = _authenticated(rest, not fields.get("unknown"), fields["method"]) if fields else None
+                parts = parts or _account_and_source(rest)
                 if parts:
                     return (activity_id, status, severity, *parts)
 
@@ -222,22 +238,51 @@ class LinuxSshParser(Parser):
         return to_epoch_ms(meta.get("received_at"))
 
 
-def _body(line: str) -> Optional[str]:
-    """The sshd MESSAGE: the text after the LEFTMOST ``sshd[pid]:`` tag (or starting at a
-    bare ``pam_*(sshd:...)`` module tag), minus an optional Solaris ``[ID n fac.lvl]``
-    decoration. The server writes the tag before any client-chosen text, so the leftmost
-    match is the real one; everything the grammar matches is anchored to this start, so
-    text inside a client-chosen account name is never read as a message kind."""
-    m = _SSHD.search(line)
-    if not m:
-        return None
-    body = line[m.start():] if m.group(0).startswith("pam_") else line[m.end():]
+def _body(line: str, declared: bool) -> Optional[str]:
+    """The sshd MESSAGE of a line that sshd wrote, or None. Everything the grammar matches is anchored to its start,
+    so text inside a client-chosen account name is never read as a message kind."""
+    places, _ = tag_places(line)
+    body = sshd_message(places)
+    if body is None and declared:
+        places, writer = tag_places(line, through_any=True)
+        body = sshd_message(places)
+        if body is None and writer is None:
+            # an unknown header and no program named: the leftmost tag, since the server's precedes client text
+            rest = places[-1].text
+            m = _SSHD.search(rest)
+            body = _after_tag(rest, m.start(), m.end()) if m else None
+    return body
+
+
+def sshd_message(places: Sequence[Place]) -> Optional[str]:
+    """The text after sshd's own tag in the first of ``places`` that has one (a bare ``pam_*(sshd:...)`` module tag
+    is part of the message), minus an optional Solaris ``[ID n fac.lvl]`` decoration; None when sshd wrote none."""
+    for place in places:
+        if is_sshd_app(place.program):
+            # MSG is the message, so a tag typed into the account name further on is not one; only the header and
+            # tag that a relay left at its very start are skipped
+            inner = sshd_message([p for p in tag_places(place.text)[0] if p.program is None])
+            return inner if inner is not None else _undecorated(place.text)
+        m = _OWN_TAG.match(place.text) if place.program is None else None
+        if m:
+            return _after_tag(place.text, m.start("tag"), m.end())
+    return None
+
+
+def _after_tag(text: str, start: int, end: int) -> str:
+    body = text[start:] if text.startswith("pam_", start) else text[end:]
     return _undecorated(body.lstrip())
 
 
 def _undecorated(body: str) -> str:
+    """Without Solaris' message ID, a line end that the sender left in, sshd's ``[preauth]`` and rsyslog's
+    ``message repeated N times: [ .. ]`` (read as one event)."""
     sid = _SOLARIS_ID.match(body)
-    return body[sid.end():] if sid else body
+    if sid:
+        body = body[sid.end():]
+    body = strip_line_end(strip_line_end(body).removesuffix("[preauth]"))
+    repeated = _REPEATED.match(body)
+    return body[repeated.end():-1].rstrip() if repeated and body.endswith("]") else body
 
 
 def is_sshd_app(app: Optional[str]) -> bool:
@@ -245,17 +290,48 @@ def is_sshd_app(app: Optional[str]) -> bool:
     return app is not None and _SSHD_APP.fullmatch(app.rsplit("/", 1)[-1]) is not None
 
 
-def _body_5424(five: Header) -> Optional[str]:
-    """The sshd MESSAGE of an RFC 5424 line. APP sshd and no tag at the very start of MSG: MSG is the message,
-    so a tag typed into the account name further on is not one. Otherwise: the tag rules of ``_body``, on MSG."""
-    msg = five.msg.lstrip()
-    # only at the very start and directly before the tag: a header typed into the account name stays in the name
-    relayed = _RELAYED_HEADER.match(msg)
-    if relayed:
-        msg = msg[relayed.end():]
-    if is_sshd_app(five.app) and not _SSHD.match(msg):
-        return _undecorated(msg)
-    return _body(msg)
+def _authenticated(rest: str, known: bool, method: str):
+    """``<account> from <address> port <N> ssh2[: <extra>]`` -> (account, address, port), or None without that clause.
+
+    sshd writes the clause once, but the client may repeat it in two places. One is ``extra``, the text behind it: the
+    key ID of a certificate, the client's user and host name (hostbased), a principal (gssapi). The other is the
+    account, if it does not exist on the server; an existing one (``known``) has a name that the client did not choose.
+    So for an existing account the FIRST clause is sshd's, whatever follows. For another one:
+
+    * Without a method that has ``extra`` (a password, for example) the LAST clause is sshd's. With one:
+    * sshd writes at most 100 bytes of the account, so its clause starts within them. That also settles a message that
+      was cut off (sshd writes at most 1023 bytes, a relay may cut earlier): the cut is far behind that point.
+    * If the last such clause ends the message, or only a plain key follows, it is sshd's: behind an earlier one,
+      ``extra`` would run on to the end.
+    * Otherwise an earlier clause counts only if ``extra`` with client text follows it. If more than one is left,
+      nothing tells them apart, and the logon is recorded without account and with the sender's address, as for any
+      line that names no usable one."""
+    if known:
+        first = _CLAUSE.search(rest)
+        clauses = [first] if first else []
+    elif not _WITH_EXTRA.match(method):
+        clauses = list(_CLAUSE.finditer(rest))[-1:]
+    else:
+        clauses = []
+        for clause in _CLAUSE.finditer(rest):
+            if clause.start() > 4 * _MAX_ACCOUNT:  # an escaped byte takes at most four characters
+                break
+            if len(_ESCAPED.sub("x", rest[:clause.start()])) <= _MAX_ACCOUNT:
+                clauses.append(clause)
+        if not clauses:
+            return (None, None, None) if _CLAUSE.search(rest) else None
+        last = clauses[-1]
+        if last.end() == len(rest) or _KEY_END.fullmatch(rest, last.end()):
+            clauses = [last]
+        else:
+            client_text = _CERTIFICATE if method.startswith("publickey") else _ANY_EXTRA
+            clauses = [c for c in clauses if c is last or client_text.match(rest, c.end())]
+            if len(clauses) > 1:
+                return None, None, None
+    if not clauses:
+        return None
+    clause = clauses[0]
+    return rest[:clause.start()].strip() or None, clause.group("ip"), valid_port(_as_int(clause.group("port")))
 
 
 def _account_and_source(rest: str):
@@ -265,16 +341,14 @@ def _account_and_source(rest: str):
     the client-chosen account); non-IP words after it (``from feed``) are skipped. If that
     clause is IP-shaped but not a valid address (``999.999.999.999``), it still decides --
     parse() then drops the address -- so an earlier, forged, valid-looking clause can
-    never take its place. Linear: one finditer pass, no backtracking on client text."""
+    never take its place; the same holds for ``UNKNOWN``. Linear: one finditer pass, no backtracking on client text."""
     for c in reversed(list(_FROM.finditer(rest))):
         tok = c.group("ip")
         if not _IPSHAPE.search(tok):
             continue
-        account = rest[:c.start()].strip()
-        if not account:
-            return None
         pm = _PORT.match(rest, c.end())
-        return account, tok, valid_port(_as_int(pm.group(1))) if pm else None
+        # a blank name is what the client sent; the logon attempt is real without it
+        return rest[:c.start()].strip() or None, tok, valid_port(_as_int(pm.group(1))) if pm else None
     return None
 
 

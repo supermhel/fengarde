@@ -15,6 +15,11 @@ APP is the program, a numeric PROCID the pid, and facility, PROCID, MSGID and th
 are kept under ``unmapped.syslog``, with the timestamp as sent. A nil HOST or APP is left out. The header
 timestamp is the event time only within ``_MAX_PAST_MS`` / ``_MAX_FUTURE_MS`` of receipt, else receipt time is.
 
+An RFC 3164 timestamp has no year: the event gets the year of receipt, or last year when that date is closer to
+receipt, or next year when that date is at most one day ahead of receipt. The line cannot say
+that it is older: one from more than a year ago gets a date near receipt, and one from last year that is more than half
+a year old gets this year's date, which is then still to come.
+
 class_uid 1002 (Kernel / Process) is used — it covers "process exec,
 privilege use" and is the closest match for arbitrary system-level syslog
 messages that do not belong to a more-specific OCSF class.  activity_id 1
@@ -35,6 +40,7 @@ from __future__ import annotations
 import hashlib
 import re
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from .base import Parser, SEV_INFO, SEV_LOW, SEV_MEDIUM, SEV_HIGH, SEV_CRITICAL, SEV_FATAL
@@ -89,18 +95,40 @@ def _sev_from_pri(pri: int) -> int:
     return _SYSLOG_SEV_MAP.get(pri & 0x07, SEV_INFO)
 
 
-def _best_effort_epoch_ms(month_str: str, day: int, hms: str) -> int:
-    """Parse a no-year RFC 3164 timestamp to epoch ms (best-effort; uses current year)."""
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+#: 29 February of last year counts only up to half a year back, as any other day does by being the closer one.
+_HALF_YEAR = timedelta(days=183)
+#: How far ahead of receipt a line may be dated into next year: a fast clock or a zone ahead of UTC (up to 14 hours).
+_MAX_AHEAD = timedelta(milliseconds=_MAX_FUTURE_MS)
+
+
+def _received_ms(meta: dict) -> int:
+    """The time of receipt in epoch ms; the current time only when the record carries none."""
+    stamped = to_epoch_ms(meta.get("received_at"))
+    return stamped if stamped is not None else int(time.time() * 1000)
+
+
+def _best_effort_epoch_ms(month_str: str, day: int, hms: str, received_ms: int) -> int:
+    """Epoch ms of an RFC 3164 timestamp, read as UTC; the module docstring has the rule for the year.
+
+    A date that does not exist (30 February, hour 29) gives ``received_ms`` itself."""
     try:
-        import datetime
-        month = _MONTHS[month_str]
-        h, m, s = (int(x) for x in hms.split(":"))
-        year = datetime.datetime.now(datetime.timezone.utc).year
-        dt = datetime.datetime(year, month, day, h, m, s,
-                               tzinfo=datetime.timezone.utc)
-        return int(dt.timestamp() * 1000)
-    except Exception:
-        return int(time.time() * 1000)
+        received = _EPOCH + timedelta(milliseconds=received_ms)
+    except OverflowError:  # not a time of receipt at all
+        return _best_effort_epoch_ms(month_str, day, hms, int(time.time() * 1000))
+    hour, minute, second = (int(x) for x in hms.split(":"))
+    dates = []
+    for year in (received.year - 1, received.year, received.year + 1):
+        try:
+            date = datetime(year, _MONTHS[month_str], day, hour, minute, second, tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        if year == received.year or -_HALF_YEAR <= date - received <= _MAX_AHEAD:
+            dates.append(date)
+    if not dates:
+        return received_ms
+    return int(min(dates, key=lambda date: abs(date - received)).timestamp() * 1000)
 
 
 def _deterministic_ingest_id(line: str) -> str:
@@ -180,7 +208,7 @@ class GenericSyslogParser(Parser):
         pid_str = hdr.group("pid")
         msg = hdr.group("msg") or ""
 
-        time_ms = _best_effort_epoch_ms(month_str, day, hms)
+        time_ms = _best_effort_epoch_ms(month_str, day, hms, _received_ms(meta))
 
         # ingest_id: from meta, else deterministic from raw line
         ingest_id = meta.get("ingest_id") or _deterministic_ingest_id(line)

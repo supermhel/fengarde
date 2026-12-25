@@ -1,0 +1,73 @@
+
+### 08:11:02Z guide step 1: down (no -v)
+ Container siem-demo-profile-mark Removed 
+ Network infra_default Removing 
+ Network infra_default Removed 
+exit 0
+
+### 08:11:14Z guide step 2: copy the stores out of the volumes
+infra_hardened-profile-state infra_inventory-data infra_os-data infra_redis-data infra_tenants-config infra_ws1-spool infra_ws3-indexer-data 
+Unable to find image 'alpine:latest' locally
+latest: Pulling from library/alpine
+da0a1c98e295: Pulling fs layer
+3110d30f97bb: Download complete
+19992df94a42: Download complete
+da0a1c98e295: Download complete
+da0a1c98e295: Pull complete
+Digest: sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+Status: Downloaded newer image for alpine:latest
+exit 0
+exit 0
+exit 0
+stage:
+drwxr-xr-x  5     0     0 4096 Dec 24 08:11 .
+drwxr-xr-x 16     0     0 4096 Dec 24 08:11 ..
+drwxr-xr-x  2 10001   999 4096 Dec 24 08:10 inventory
+drwxr-xr-x  2 10001   999 4096 Dec 24 08:10 spool
+drwxr-xr-x  2 10001 10001 4096 Dec 24 08:10 ws3
+
+stage/inventory:
+drwxr-xr-x 2 10001 999   4096 Dec 24 08:10 .
+drwxr-xr-x 5     0   0   4096 Dec 24 08:11 ..
+-rw-r--r-- 1 10001 999   4096 Dec 24 08:10 inventory.db
+-rw-r--r-- 1 10001 999  32768 Dec 24 08:10 inventory.db-shm
+-rw-r--r-- 1 10001 999 177192 Dec 24 08:10 inventory.db-wal
+
+stage/spool:
+drwxr-xr-x 2 10001 999 4096 Dec 24 08:10 .
+drwxr-xr-x 5     0   0 4096 Dec 24 08:11 ..
+
+stage/ws3:
+drwxr-xr-x 2 10001 10001  4096 Dec 24 08:10 .
+drwxr-xr-x 5     0     0  4096 Dec 24 08:11 ..
+-rw-r--r-- 1 10001   999  1195 Dec 24 08:10 audit.jsonl
+-rw-r--r-- 1 10001   999     0 Dec 24 08:10 audit.jsonl.lock
+-rw-r--r-- 1 10001   999 12288 Dec 24 08:10 rbac.sqlite
+/usr/bin/sudo
+chown exit 0
+
+### 08:11:16Z guide step 2: backup.py with the guide's example flags
+[WARN] NOT backed up by this archive:
+  - WS-1 spool stage/spool/spool.jsonl (not present; spools are created on first shed)
+  - OpenSearch index data (events/alerts/reports): use OpenSearch's snapshot API
+  - Redis state (bus streams, detection windows, entity state): use Redis RDB/AOF
+  - FENGARDE_GEOIP_PATH operator GeoIP map: copy it yourself
+  - Docker named volumes are not read directly: extract the files first (docs/upgrade.md)
+{"backup": "backups/fengarde-backup-20261224T081116Z.tar.gz", "size_bytes": 117865}
+exit 0
+
+### 08:11:17Z the same without --spool (no spool is configured on this stack)
+[WARN] NOT backed up by this archive:
+  - OpenSearch index data (events/alerts/reports): use OpenSearch's snapshot API
+  - Redis state (bus streams, detection windows, entity state): use Redis RDB/AOF
+  - FENGARDE_GEOIP_PATH operator GeoIP map: copy it yourself
+  - Docker named volumes are not read directly: extract the files first (docs/upgrade.md)
+{"backup": "backups/fengarde-backup-20261224T081117Z.tar.gz", "size_bytes": 117833}
+exit 0
+total 240
+drwxr-xr-x  2 root root   4096 Dec 24 08:11 .
+drwxr-xr-x 17 root root   4096 Dec 24 08:11 ..
+-rw-------  1 root root 117865 Dec 24 08:11 fengarde-backup-20261224T081116Z.tar.gz
+-rw-------  1 root root 117833 Dec 24 08:11 fengarde-backup-20261224T081117Z.tar.gz
+?? backups/
+?? stage/

@@ -16,8 +16,10 @@ SERVICES = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(SERVICES))
 
-from router import claimed_tenant, route  # noqa: E402
+from router import claimed_tenant, route, route_with_tenant  # noqa: E402
 from storage.memory import MemoryStore  # noqa: E402
+from storage.opensearch import SERVER_WAITED  # noqa: E402
+from storage.outage import ItemRejected, judge, judging  # noqa: E402
 from canonical import canonical_base, place, place_many  # noqa: E402
 import seal  # noqa: E402
 from shared.authz import require_auth_or_die  # noqa: E402
@@ -42,6 +44,8 @@ TOPICS = ["normalized.events", "scored.events", "alerts", "ai.results", "inciden
           # in place (last write wins), day-bucketed by first-seen when first
           # stored (S7b; canonical.py keeps it in that index).
           "entity.updates", "incident.graph"]
+#: Topics on which a message replaces the document an earlier one wrote.
+REPLACING_TOPICS = ("alerts", "incidents", "entity.updates", "incident.graph")
 
 
 def make_store():
@@ -49,6 +53,10 @@ def make_store():
         from storage.opensearch import OpenSearchStore
         return OpenSearchStore()
     return MemoryStore()
+
+
+def _judged(results: list) -> list:
+    return [exc if exc is None else judge(exc) for exc in results]
 
 
 class BatchIndexHandler:
@@ -76,7 +84,9 @@ class BatchIndexHandler:
     that fail with 429/5xx are retried in-process a bounded number of times
     (``WS3_BULK_RETRIES``) before being reported failed, so a transient
     OpenSearch back-pressure blip does not wait out the 60 s claim window. A
-    whole-request failure fails every item that was in that request. Ordering:
+    whole-request failure fails every item that was in that request. A failure
+    that means "OpenSearch did not take it" is reported as DependencyUnavailable
+    (storage/outage.py): the message waits on the bus and is tried again. Ordering:
     bulk applies items in order, so two writes to one id inside a batch land
     in message order, same as sequential PUTs.
     """
@@ -102,7 +112,8 @@ class BatchIndexHandler:
 
     def __call__(self, payload: dict) -> None:
         try:
-            written = index_doc(self.store, payload, create_only=self.create_only, strict=True)
+            with judging():
+                written = index_doc(self.store, payload, create_only=self.create_only, strict=True)
         except ValueError:
             return  # unroutable doc -> drop, matches run()
         if self.leaves is not None and written is not NOT_WRITTEN:
@@ -166,6 +177,7 @@ class BatchIndexHandler:
             except Exception as exc:  # noqa: BLE001 - per-item failure -> unacked
                 for pos in positions:
                     results[pos] = exc
+        results = _judged(results)      # before the leaves: a publish that fails is not OpenSearch's
         if self.leaves is not None:
             self._publish_leaves(self.leaves, list(groups.values()), not_written, results)
         return results
@@ -270,12 +282,11 @@ class BatchIndexHandler:
                     self.stats["cas_conflicts"] += 1
                     fallback.append((positions, index, doc_id, orig))
                     continue
-                if status in self._RETRYABLE and attempt < self.retries:
+                if status in self._RETRYABLE and attempt < self.retries and out.get("error_type") not in SERVER_WAITED:
                     retry.append(item)
                     continue
                 self.stats["failed_items"] += 1
-                err = out.get("exc") or RuntimeError(
-                    f"bulk item rejected: HTTP {status} {out.get('error_type')}")
+                err = out.get("exc") or ItemRejected(status, out.get("error_type"))
                 for pos in positions:
                     results[pos] = err
             pending = retry
@@ -322,7 +333,8 @@ class SealIndexHandler(BatchIndexHandler):
 
     def __call__(self, payload: dict) -> None:
         for index, doc_id, doc in self._expand(payload):
-            self.store.index_if_absent(index, doc_id, doc)
+            with judging():
+                self.store.index_if_absent(index, doc_id, doc)
             self.stats["seal_docs"] += 1
 
     def handle_batch(self, payloads: list) -> list:
@@ -336,7 +348,7 @@ class SealIndexHandler(BatchIndexHandler):
         step = self.docs_per_request
         for k in range(0, len(pending), step):  # create-only: no CAS fallback
             self._flush(pending[k:k + step], results, [])
-        return results
+        return _judged(results)
 
 
 # Topics whose documents are sealed (ADR-013 WP-3: events and alerts).
@@ -437,7 +449,7 @@ def build_handlers(store, group: str = "cg-index", *, leaves: "seal.LeafPublishe
     """
     bulk = os.getenv("WS3_BULK", "1").lower() not in ("0", "false", "no") \
         and callable(getattr(store, "bulk_write", None))
-    out = {}
+    out: dict = {}
     for t in TOPICS:
         h = BatchIndexHandler(store, create_only=(t == "normalized.events"),
                               leaves=leaves if t in SEALED_TOPICS else None)
@@ -453,6 +465,8 @@ def build_handlers(store, group: str = "cg-index", *, leaves: "seal.LeafPublishe
         for t in TOPICS:  # not seal.SEAL_TOPICS, see above
             g, h = out[t]
             out[t] = (g, _gated(h, gate, bus_factory, t, g, _TOPIC_TENANT.get(t, claimed_tenant)))
+    for t in REPLACING_TOPICS:
+        out[t][1].record_of = record_of     # read by the runner, whatever wraps the handler
     return out
 
 
@@ -462,6 +476,18 @@ def _single_only(h: "BatchIndexHandler"):
     def handler(payload: dict) -> None:
         h(payload)
     return handler
+
+
+def record_of(payload) -> "tuple[str, str] | None":
+    """The document a message of :data:`REPLACING_TOPICS` replaces, for the runner
+    (shared/record_versions.py): an older version that had to wait must not
+    overwrite a newer one. Without the index name: its day can differ between two
+    versions of one document."""
+    try:
+        _index, doc_id, tenant = route_with_tenant(payload)
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return tenant, doc_id
 
 
 _ALERT_CAS_MAX_RETRIES = 5
@@ -818,7 +844,8 @@ def main():
     shutdown = threading.Event()
     reap_interval = float(os.getenv("STREAM_REAP_INTERVAL_S", "300"))
     reaper = start_stream_reaper(Bus(), log, shutdown, _ALL_BUS_TOPICS,
-                                 interval_s=reap_interval)
+                                 interval_s=reap_interval,
+                                 also_expected={"alerts": ("cg-webhook",)} if webhook_configs else None)
 
     # ADR-013 WP-3: seal.leaves for every event/alert write (WS3_SEAL_LEAVES=0 = off).
     leaves = seal.LeafPublisher(Bus(), log=log) if seal.leaves_enabled() else None

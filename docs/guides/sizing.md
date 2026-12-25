@@ -4,8 +4,9 @@ Operator guidance for picking a deployment size and for how long events stay.
 Every capacity number here is a **measured** number from
 [`benchmark/loadtest.md`](../../benchmark/loadtest.md) — running a live Docker
 stack on ONE contended laptop (Intel i5-8365U, 8 vCPU / 7.9 GB Docker VM,
-OpenSearch 512 MB heap), except the CI runner envelope below, which is labelled
-as such (loadtest section 8). **Nothing here is extrapolated to other hardware or
+OpenSearch 512 MB heap), except the CI runner envelope below (loadtest section 8)
+and the zero-infra table, measured without Docker on a shared cloud machine
+(loadtest section 10); both are labelled as such. **Nothing here is extrapolated to other hardware or
 to SIEM scale.** If a number for your situation is not in this file, it has
 not been measured; assume nothing between the rows.
 
@@ -68,7 +69,8 @@ above and nothing more:
 - **Not measured:** server hardware, a verified-idle host (the laptop was never
   one; section 8's CI runners had a load average below 1 before each run, not
   checked during it), runs longer than 12 minutes, a soak above 500 events/s,
-  a load run with today's 60 rules or with evidence sealing on (on by default since
+  a live-stack run with today's 60 rules (without Docker there is one, on a shared cloud
+  machine: loadtest section 10), any load run with evidence sealing on (on by default since
   2026-12-15), multi-node OpenSearch, real WS-1 UDP ingest, a
   Windows/Sysmon-heavy log mix, more than two replicas of WS-2 in the full
   pipeline (three ran only in §6b's isolated WS-2 drain test) or more than one of
@@ -99,11 +101,14 @@ above and nothing more:
 
 This section was the README's Performance section until 2026-12-16, when the README was
 shortened; the wording is unchanged except the laptop-scale paragraph, corrected
-2026-12-23. The figures in it are the ones register rows `perf-zero-infra`,
+2026-12-23, and the zero-infra table, replaced 2026-12-24 by a run on a shared cloud
+machine with the current 60 rules. The figures in it are the ones register rows `perf-zero-infra`,
 `perf-live` and `perf-ci-envelope` in [CLAIMS.md](../CLAIMS.md) quote from here.
 
-Measured 2026-10-28 on one laptop (Intel i5-8365U, 4C/8T, 15 GB, Windows 11,
-Docker Desktop 8 vCPU / 7.9 GB), shared with other running Docker projects.
+Two machines. The zero-infra table: a shared cloud machine (virtual, Intel Xeon 2.10 GHz,
+4 vCPU, 15.7 GiB, Linux), 2026-12-24. The live-stack table: one laptop (Intel i5-8365U,
+4C/8T, 15 GB, Windows 11, Docker Desktop 8 vCPU / 7.9 GB), shared with other running
+Docker projects, from 2026-10-28 on. Do not compare one table with the other.
 Full method, tables, raw outputs and limits: **[`benchmark/loadtest.md`](../../benchmark/loadtest.md)**.
 
 ```sh
@@ -111,18 +116,27 @@ python tools/fengarde_loadtest.py --repeat 3 --max-events 20000   # zero-infra, 
 python tools/fengarde_bench.py --events 20000 --mixed             # older one-shot batch baseline
 ```
 
-| Zero-infra (measured 2026-10-28 on the 46-rule build, in-memory bus, realistic mix, median of 3; not re-measured on the 60-rule set) | Value |
+| Zero-infra (measured 2026-12-24 with 60 rules on one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown; without Docker, Redis or OpenSearch, evidence sealing off; in memory, synthetic realistic mix, median of 3, two runs) | Run 1 / run 2 |
 |---|---|
-| WS-2 normalize, events/s (p50 / p95 per event) | ~2,100 (0.34 ms / 1.1 ms) |
-| WS-4 detect, events/s (p50 / p95 per event) | ~4,500 (0.08 ms / 0.6 ms) |
-| End to end, paced: highest rate sustained | 500 events/s (p50 3.5 ms, p95 22 ms); 1,000 events/s was not sustained |
-| End to end, unpaced ceiling | ~1,160 events/s (range 870-1,460) |
-| Alert-heavy stress mix (~1.3 alerts per event), unpaced ceiling | ~250 events/s |
-| Peak resident memory, 20,000 events | <100 MB |
+| WS-2 normalize, events/s (p50 / p95 per event) | ~12,800 (slower median): 13,315 / 12,816 (0.07 ms / 0.10-0.11 ms) |
+| WS-4 detect, events/s (p50 / p95 per event) | ~12,800 (slower median): 12,891 / 14,243 (0.04 ms / 0.13 ms) |
+| End to end, paced: highest rate sustained | 2,000 events/s for 10 s in both runs, the highest rate offered (p50 0.4 ms, p95 1.15 / 1.47 ms) |
+| End to end, unpaced ceiling | 5,241 / 4,744 events/s (range of all six repeats 4,481-6,266) |
+| Alert-heavy stress mix (~1.3 alerts per event), unpaced ceiling | 1,645 / 1,600 events/s |
+| Peak resident memory, 20,000 events | <100 MB: 98.0 / 97.8 MB |
 
-These are CPU-bound single-process ceilings for this host (no Redis or OpenSearch
-I/O). The previous rows (~985 / ~2,500 events/s, ~114 MB) did not reproduce and
-are retired.
+The ~ figures are the slower median of each stage, rounded down.
+These are CPU-bound single-process ceilings for this shared cloud machine (no Docker, Redis or
+OpenSearch), not a server figure and not a live-stack rate. Evidence sealing was off: the
+harness does not start it, while the stack has it on by default since 2026-12-15, and its cost
+was not measured here. "Idle inside the guest" is all that can be checked there: how busy the
+physical host was is unknown.
+
+The figures that stood here before (~2,100 normalize, ~4,500 detect, 500 events/s sustained)
+were measured 2026-10-28 on the laptop with 46 rules. They stay in loadtest section 1 as an
+older measurement. The difference between the two is not a speed-up of FENGARDE: the machine,
+the operating system, the Python build and the load differ, and so does the rule set. The
+rows before those (~985 / ~2,500 events/s, ~114 MB) did not reproduce and are retired.
 
 ```sh
 # live stack: isolated compose project, procedure in benchmark/loadtest.md
@@ -197,12 +211,28 @@ covered: WS-3 never writes an `assets` index (WS-6 keeps the inventory in
 SQLite), so the `assets` index template in `infra/provision.sh` is currently
 unused. Experiment and development indices also keep no policy.
 
+**First start of the base compose.** A policy attaches when an index is created. On
+fresh volumes `ws3-indexer` does not wait for `provision` and can create its first
+indices before the policies are installed: seen in 9 of 10 default starts on 2026-12-24
+(`docs/reports/live-checks-2026-12-24-correlation-cloud.md` section 3a). Those indices
+(the first start's only) are never deleted. The homelab profile is started in the right
+order: `ws3-indexer` waits there. Look for indices whose `policy_id` is `null` and add
+the policy from the table above, one call per index:
+
+```sh
+curl -s 'localhost:9200/_plugins/_ism/explain/*?pretty'
+curl -X POST 'localhost:9200/_plugins/_ism/add/<index>' \
+     -H 'Content-Type: application/json' -d '{"policy_id":"<policy>"}'
+```
+
+`<policy>` is the file name without `ism-` and `.json`, for example `reports-365d`.
+
 **Sealing (ADR-013 WP-3).** Three costs, two of them growing with event volume.
 - **Sealer memory: flat.** `ws10-sealer` keeps its tree and checkpoints on disk (`services/ws10-sealer/INTERFACE.md`, Capacity). It holds about 20 MiB per active tenant for its dedupe window (`SEAL_DEDUPE_WINDOW`) and a few KiB per tenant beside it, however many leaves the log has; `test_tile_store.py` measures that. Only tenants on the allow-list get a log (`services/ws10-sealer/INTERFACE.md`); about 10 active tenants fill a 256 MiB limit.
 - **Sealer disk: grows.** With about 2 leaves per event plus one per alert write, a leaf took 544 bytes on the `seal-log` volume at 100,000 leaves (two leaves per document, 1,200 per checkpoint: what the 60 s policy cuts at 10 events/s), and 894 when every leaf was a new document (1,000 per checkpoint). `leaves.bin` and `nodes.bin` are 64 of those bytes; the rest is mostly the per-document index (`map.bin`, `inputs.log`), and `map.bin` grows faster than the log. At 10 events/s that is about 1 GB a day or more, at 100 events/s about 9 to 15 GB a day or more **[estimate]**. Nothing is pruned.
 - **Sealer time to vouch: grows, and it is long.** The sealer takes leaves right after it starts, but signs no checkpoint until a background verify has re-read every leaf and recomputed the per-document map. Measured on one Windows development laptop (CPU seconds, 2026-12-24, `python services/ws10-sealer/test_tile_store.py --bench-docs N`; two runs unless stated):
 
-  | Leaves | Per checkpoint | Leaves per document | Verify | Per million leaves |
+  | Leaves | Per checkpoint | Leaves per document | Verify, CPU time | Per million leaves, CPU time |
   |---|---|---|---|---|
   | 10,000 | 10,000 | 1 | 0.9 to 1.1 s | about 100 s |
   | 25,000 | 10,000 | 1 | 2.9 to 3.5 s | about 130 s |
@@ -210,6 +240,18 @@ unused. Experiment and development indices also keep no policy.
   | 100,000 | 10,000 | 1 | 16.9 to 18.3 s | about 180 s |
   | 100,000 | 1,200 | 2 | 23.7 s | about 240 s |
   | 100,000 | 1,000 | 1 | 38 s (one run) | about 380 s |
+
+  The same command on Linux, **measured on a shared cloud machine** (2026-12-24; 4 virtual CPUs of an Intel Xeon at 2.10 GHz, 16 GB, Linux 6.18, ext4, Python 3.13; six runs per row, five on 23759bc9 and one on d44b1581). Both tables give **processor time** (CPU seconds); on Linux the clock time was the same to within 0.03 s. The verify and the full open use one CPU and little disk, so the two tables can be compared as a scale. They are not the same test: the Windows runs were fewer (two or one per row) and on an earlier commit without the signed tail record. (The `cryptography` version plays no part: this benchmark uses a test signer.) **All files were in the page cache on Linux,** for this table too, so a start after a reboot may take longer (not measured):
+
+  | Leaves | Per checkpoint | Leaves per document | Verify, CPU time | Full open, CPU time | Verify per million leaves, CPU time |
+  |---|---|---|---|---|---|
+  | 1,000 | 10,000 | 1 | 0.02 s | 0.02 s | about 20 s |
+  | 10,000 | 10,000 | 1 | 0.17 to 0.22 s | 0.17 to 0.22 s | 17 to 22 s |
+  | 100,000 | 10,000 | 1 | 3.2 to 5.1 s | 3.1 to 6.7 s | 32 to 51 s |
+  | 100,000 | 1,200 | 2 | 3.2 to 3.6 s | 3.1 to 4.0 s | 32 to 36 s |
+  | 100,000 | 1,000 | 1 | 4.4 to 5.7 s | 4.7 to 5.3 s | 44 to 57 s |
+
+  The fast open took 0.7 to 2.0 ms of clock time at 1,000, 10,000 and 100,000 leaves alike (7 opens each on logs built the same way with 10,000 per checkpoint, a scratch script that is not in the repository, because the benchmark prints only hundredths of a second). **That figure does not hold for a server:** every file was still in the page cache, and a 4 KiB write with `fsync` on that machine took 0.03 to 0.06 ms because it never asks the disk to empty its write cache (ADR-013, "Cost on Linux, measured later on a shared cloud machine"). The spread shows other load on the host. The estimates below stay on the laptop's slower figures.
 
   The cost per leaf **grows with the size of the log** (the map gets deeper), and with the number of checkpoints. At 10 events/s (about 1.7 million leaves a day, one checkpoint a minute), at the 240 s per million measured at 100,000 leaves, no new checkpoint is signed after a restart for about **7 minutes with a day of history, 3.5 hours with a month, and at least 1.75 days with a year** **[estimate]**. The month and year figures are more likely low than high: nothing above 100,000 leaves was measured here. At 100 events/s they are very roughly ten times as long. A restart during the verify starts it again from the beginning.
   - **The daily re-check** reads and recomputes the same things, plus a short pause per MiB, while signing goes on. One thread verifies one log at a time, and a log's next re-check is due one day after its last one **finished**: a re-check longer than a day does not overlap, queue or get skipped, it just comes round less often (and later for every other tenant's log). At 10 events/s it passes one day at about 360 million leaves, about seven months of history, or earlier **[estimate]**; at 100 events/s within about three weeks **[estimate]**.
@@ -284,11 +326,13 @@ OpenSearch Dashboards can show both copies of a moved record. One bucket per day
 and tenant adds shards; count them on a small cluster. The live OpenSearch CI
 lane (`storage/test_opensearch_live.py`, 2.13.0) tests that the policy patterns
 (`entities-*.*.*`, `incident-graphs-*.*.*`) attach to day buckets and not to
-flat indices, and that entity lookups work across buckets. The 365-day delete
-itself is not exercised; a short-age test policy attached the same way
-(`ism_template`) deleted its index by age on a live cluster on 2026-12-08
-(`docs/reports/live-checks-2026-12-08.md` section 2c). On your cluster, check
-`GET _plugins/_ism/explain/entities-*` after provisioning.
+flat indices, and that entity lookups work across buckets. The 365 days
+themselves are not exercised. What was: a short-age test policy attached the same
+way (`ism_template`) deleted its index by age on a live cluster on 2026-12-08
+(`docs/reports/live-checks-2026-12-08.md` section 2c), and on 2026-12-24 the shipped
+policies of all ten families did, with their ages edited to 5 minutes
+(`docs/reports/live-checks-2026-12-24-correlation-cloud.md` section 3). On your
+cluster, check `GET _plugins/_ism/explain/entities-*` after provisioning.
 
 ### Migrating the older flat indices
 

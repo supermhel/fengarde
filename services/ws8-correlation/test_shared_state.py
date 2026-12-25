@@ -56,7 +56,7 @@ class FakeRedis:
         self.d: dict = {}
         self.ttl: dict = {}
 
-    def pipeline(self):
+    def pipeline(self, transaction=True):
         return _Pipe(self)
 
     def info(self, section=None):
@@ -80,6 +80,16 @@ class FakeRedis:
     def zrange(self, k, a, b, withscores=False):
         z = sorted(self.d.get(k, {}).items(), key=lambda kv: kv[1])
         return z if withscores else [m for m, _ in z]
+
+    def zscore(self, k, member):
+        return self.d.get(k, {}).get(member)
+
+    def zmscore(self, k, members):
+        return [self.zscore(k, m) for m in members]
+
+    def zrem(self, k, *members):
+        for mem in members:
+            self.d.get(k, {}).pop(mem, None)
 
     def expire(self, k, s):
         if k in self.d:

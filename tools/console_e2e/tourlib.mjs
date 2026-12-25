@@ -109,7 +109,7 @@ export async function record(name, outDir, run, opts = {}) {
   return { mp4, seconds: dur };
 }
 
-/** After "Build + verify": bring the "Verified · N blocks" line into view and hold on it, so the result is on screen.
+/** After "Build + verify": bring the "Hash chain intact · N blocks" line into view and hold on it, so the result is on screen.
  *  Throws if it never appears: a chapter that says "built and checked" must not be recorded without it. */
 export async function showVerified(page, wait, holdMs = 2800) {
   const ok = page.locator(".ok-text").first();
