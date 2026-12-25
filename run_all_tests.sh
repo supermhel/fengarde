@@ -347,6 +347,9 @@ echo
 echo "== shared sealing (ADR-013 WP-1: RFC 9162 Merkle log, CT reference roots, inclusion/consistency proofs, leaf encodings) =="; LAST_HEADER="== shared sealing (ADR-013 WP-1) =="
 $PY services/shared/test_sealing.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== shared raw seal (ADR-013 Amendment 5, step 1: line hash, batch statement, collector key list; fixed vectors, every field changed once, odd text and deep JSON) =="; LAST_HEADER="== shared raw seal (ADR-013 Amendment 5) =="
+$PY services/shared/test_raw_seal.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+
 echo "== shared seal state (ADR-013 Amendment 4: which of two tail records counts, an earlier state of the log, where a record goes) =="; LAST_HEADER="== shared seal state (ADR-013 Amendment 4) =="
 $PY services/shared/test_seal_state.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
@@ -354,6 +357,8 @@ echo "== ws10 sealer core (ADR-013 WP-2a: append-only per-tenant log, checkpoint
 $PY services/ws10-sealer/test_sealer_core.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 Ed25519 signer (ADR-013: RFC 8032 vector, real-signer sealer without the test flag) =="; LAST_HEADER="== ws10 Ed25519 signer =="
 $PY services/ws10-sealer/test_ed25519_signer.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 raw batch leaf (ADR-013 Amendment 5, step 1: Ed25519 statements, batch and key leaves stored without a gap, old logs byte for byte the same) =="; LAST_HEADER="== ws10 raw batch leaf (ADR-013 Amendment 5) =="
+$PY services/ws10-sealer/test_raw_batch_leaf.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 service e2e (ADR-013 WP-2b: seal.leaves in on the memory bus -> signed seal.checkpoints out, inclusion proof from leaves.bin, receipts, dedupe) =="; LAST_HEADER="== ws10 service e2e (ADR-013 WP-2b) =="
 $PY services/ws10-sealer/test_service_e2e.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 poison/restart (ADR-013 WP-2b: poisoned log reopened, fatal on a changed log, restart, one writer, allow-list, key file) =="; LAST_HEADER="== ws10 poison/restart (ADR-013 WP-2b) =="

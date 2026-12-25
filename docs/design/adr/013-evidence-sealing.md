@@ -10,6 +10,9 @@ wait for a checkpoint; see "Amendment 3" below.
 **Amendment 4** (proposed 2026-12-23, with the owner's five answers; nothing built): a second copy of the newest record
 on another volume, and proof outside the host (WP-6, WP-7). It replaces parts of decisions 2 and 3; see "Amendment 4"
 below.
+**Amendment 5** (accepted 2026-12-25, with the owner's eight answers; only step 1 built, no service uses it): signed
+batches of raw lines instead of a hash per line. It drops WP-5 and replaces the "Raw leaves" part of decision 1; see
+"Amendment 5" below.
 Proposed 2026-12-02. Roadmap S1. This document changes no file in `services/` or `eval/`; it adds the planned
 sealing topics to `contracts/bus-topics.md` (marked planned, nothing produces them yet). Each work package
 below is its own PR with a deep review and the owner's per-PR merge OK.
@@ -166,6 +169,7 @@ compliance mode).
    - **Raw leaves:** ws10 reads ws1's raw records straight from `raw.events` (its own consumer group
      `cg-seal`), not via ws3. ws1 stamps `meta.raw_sha256` at receipt; ws10 recomputes it from `raw` and seals
      only a record whose hash matches (a mismatch is counted, not sealed).
+     *Replaced on 2026-12-25 (Amendment 5): WS-1 signs batches of line hashes, and WS-10 never reads `raw.events`.*
    - **Document leaves:** ws3 publishes the hash of each event and alert it indexes, on the new topic
      `seal.leaves` (document hash only, never content). The leaf covers the document **as first recorded**;
      fields added later by triage (status, notes) are outside the leaf and are listed in the package as
@@ -208,7 +212,7 @@ compliance mode).
 | Block content hashes, `prev_hash` links, head, count, `package_id` | yes | yes |
 | Envelope fields (`tenant_id`, `primary_alert_id`, `built_at_ms`, `provenance`, `missing_events`) | only `missing_events` (recomputed, S11) | all, via the manifest block |
 | Each event/alert block equals what was recorded at arrival | no | inclusion proof of its document leaf against a signed checkpoint |
-| Raw record unchanged since ws1 | no | raw-leaf inclusion proof, when the package carries the raw fragment |
+| Raw record unchanged since ws1 | no | the kept record, its batch statement and the collector key's entry (Amendment 5, step 7, not built) |
 | Checkpoint signature | no | Ed25519 against a pinned key id; unknown or revoked key = FAIL |
 | Checkpoint storage | no | always the "local, not write-once" warning (decision 2, changed 2026-12-24) |
 | Backfilled blocks | no | labelled "state at backfill time, not arrival" (decision 6) |
@@ -281,7 +285,7 @@ changes the claim row `evidence-tamper-evident` before WP-4 lands and is proven.
 | WP-2 | `ws10-sealer` service: per-tenant log, tiles and checkpoints in the local append-only directory (with the decision 2 warning), Ed25519 signing, tenant -> key id map, `seal.checkpoints` and `seal.receipts`; compose and helm entries; the topic contract rows move from planned to produced | L | WP-1 |
 | WP-3 | ws3: publish `seal.leaves` at index time, define the unsealed (later-mutable) field list, index `seal.checkpoints` and `seal.receipts` | M | WP-1, WP-2 |
 | WP-4 | Package v2 (manifest block, per-block proofs from the read-only tiles) and `fengarde-verify` v2 (`--trusted-key`, the storage warning, unsealed blocks reported). Moves the claim row only for sealed blocks with a valid signature | L | WP-3 |
-| WP-5 | Raw leaves: ws1 stamps `meta.raw_sha256`, ws10 consumes `raw.events` (`cg-seal`), ws2 carries the hash onto the event | M | WP-2 |
+| WP-5 | Raw leaves: ws1 stamps `meta.raw_sha256`, ws10 consumes `raw.events` (`cg-seal`), ws2 carries the hash onto the event. **Dropped on 2026-12-25, see Amendment 5** | M | WP-2 |
 | WP-6 | Sealed packages at incident close and the object-lock adapter (governance mode, 365 d) | M | WP-4 |
 | WP-7 | Opt-ins: RFC 3161 TSA (B) and Rekor (C), off by default, with the eIDAS and the Rekor-visibility notes | S each | WP-2, WP-4 |
 | WP-8 | ws7 evidence view: sealed/unsealed split, storage warning, backfill label | S | WP-4 |
@@ -413,7 +417,7 @@ of #335 (2026-12-16); each item states the decision.
 | Consistency proof between the package checkpoint and a later one | `fengarde-verify --later-checkpoint`; `shared/sealing.py` already generates and checks consistency proofs |
 | Signed revocation list | a `revocations` file signed by the deployment key, read by `--trusted-keys-file` |
 | Missing events: "leaf present" vs "no leaf" | look up receipts for each missing event id and list the leaf when one exists |
-| Raw-leaf proof | WP-5 (raw leaves) |
+| Raw-leaf proof | Dropped with WP-5; Amendment 5, step 7 |
 | Changes made inside the checkpoint interval | not detectable by design; shorter interval, or WP-6/WP-7 anchoring |
 | Live compose path (Docker) | the contract test runs WS-3 and WS-10 in one process; a live run of `make up` with the `seal-log` mount is open |
 | "Is it the newest version" (difference 4), and "pending or tampered" for a 409 (difference 3) | **Next WP, an ADR-013 amendment** (now "Amendment 1" below, WP-4b): a WS-10 per-document index holding each document's latest leaf and the hashes received but not yet checkpointed. With it the API answers "pending" only when WS-10 confirms the hash, and anything else stays a 409 for tampering. For offline files, the signed checkpoint commits to each document's latest version (a `doc_id` -> latest-leaf map root, with a lookup proof in the package) |
@@ -2175,6 +2179,104 @@ before steps 4 and 5 of Amendment 2, because both change how a log is opened.
 **Why answer 5:** a verifier accepts only the parts it knows (`evidence_package.py:714`), so every `fengarde-verify`
 from before would reject a package with a token in it. A package exported before the next hourly timestamp could never
 get one. And WS-10 would have signed "is in the bucket" before it was there.
+
+## Amendment 5: signed batches of raw lines (accepted 2026-12-25)
+
+**Status:** accepted by the owner on 2026-12-25, passed on by the coordinator. **Only step 1 is built: a library that
+no service calls.** No claim changes. The design, its options, costs and limits are in
+[raw-line-sealing.md](../raw-line-sealing.md); this amendment holds the decision and the exact formats.
+
+### In short
+
+- **WP-5 is dropped.** Its hash is not signed, so whoever can change a line on the bus can change the hash too, and it
+  cannot show that a line is missing.
+- Instead WS-1 numbers every line and signs one statement per batch (5 seconds or 1,000 lines, at least one a minute)
+  with a key of its own. WS-10 checks it and puts **one leaf per batch** into the tenant's log.
+- The event keeps the complete original record, and a check parses it again. Without that, a swapped event would not
+  be found.
+- WS-10 still reads no log content. The collector's key signs statements only, never a checkpoint.
+- It reports tampering afterwards. It does not prevent it, and it does not catch a sender that lies, a line lost
+  before WS-1 has it, a changed score or alert, or somebody who controls WS-1.
+
+### What it replaces
+
+| Text above | Now |
+|---|---|
+| Decision 1, "Raw leaves": WS-10 reads `raw.events`, WS-1 stamps `meta.raw_sha256` | WS-1 sends signed batches on `seal.raw`; WS-10 does not read `raw.events` |
+| WP-5 | Dropped. The steps below take its place |
+| "Raw-leaf proof: WP-5" in the WP-4 note | Step 7 below |
+| `sealing.raw_leaf_input` and `raw_sha256` (WP-1) | They stay, still without a caller in a service. The readers go on accepting such a leaf |
+
+### The formats (built in step 1, `services/shared/raw_seal.py`)
+
+`canonical` is the canonical JSON of WP-1. Every hash input starts with a scheme tag of its own.
+
+| What | Bytes |
+|---|---|
+| Record hash | `sha256(JSON of {source_type, raw, meta without raw_ref})`, sorted and compact like `canonical`, but with `NaN` and infinity as Python writes them |
+| Line hash (32) | `sha256(canonical ["fengarde.seal.raw-line.v1", run, seq, salt, record hash])` |
+| Tag (8) | the first 8 bytes of `sha256(canonical ["fengarde.seal.raw-tag.v1", run, ingest_id])` |
+| Root | RFC 9162 over the whole 40-byte entries, line hash and tag |
+| Statement | `canonical` of an object with `"scheme": "fengarde.seal.raw-batch.v1"`; the signature covers exactly these bytes |
+| Leaf of a batch | `canonical ["fengarde.seal.raw-batch-leaf.v1", tenant, key id, run, batch, sha256(statement)]` |
+| Leaf of a key entry | `canonical ["fengarde.seal.collector-key.v1", tenant, public key, name, ended_ms or null, stolen_since_ms or null]` |
+
+A statement has one form only: ranges are sorted and joined, each run is named once, and a list longer than 2,000
+bytes always travels beside the statement, which then holds its length and hash.
+
+**Where building it changed the design:**
+
+1. **One hash over the whole record**, not one for the text and one for the rest. `raw_sha256` gives a text and a JSON
+   object with the same characters the same hash. A writer on the bus could have turned one into the other: the parser
+   then does something else with it, and the hash still fits.
+2. **`NaN` and infinity are hashed.** Python's JSON reader accepts them, so they can be in a record. Refusing them
+   would leave a line without a number, which the check reports as planted. Whether OpenSearch stores an event whose
+   kept record holds one was not tested; step 3 has to.
+3. **An ended key and a stolen key use different clocks.** An ended key is refused for batches closed at or after its
+   end by the collector's clock, so that statements which waited out an outage still count. A stolen key is refused by
+   WS-10's clock, because a thief can write any time into a statement.
+4. **`not_sealed` names the lines as well as the batches** it gives up, so that the check can list them.
+5. **`closed_ms` may lie before `opened_ms`.** A clock can be set back, and the statement says what the clock said.
+
+**What the tag gives away.** It has no salt, because it must lead to the sealed entry after the event is deleted.
+Whoever can guess the event's id can confirm the guess. For random ids that means nothing. With an id derived from the
+line (an HTTP resend key that can be guessed; syslog has a switch for it that the service never sets) a guessed line
+gives the id. The sealer's
+log holds the id itself anyway, in the document's entry, so this adds nothing new to learn, but **it is not true that
+nobody can test a guess once the salt is gone.** This belongs to the open question about document ids (Amendment 2).
+
+### Steps, each its own PR
+
+| # | Scope | State |
+|---|---|---|
+| 0a | One Redis user per service | separate work |
+| 0b | Three parsers take every time from the record, never from WS-2's clock | separate work |
+| 1 | This amendment, the planned contract rows, the shared library, and readers that know the two new leaves | built |
+| 2 | WS-10 takes `seal.raw`: key file, check, order of batches, storing, alarms. It takes a statement only into the log of the tenant that its key is listed for, and refuses to start if the sealer's own key is on the collector list | not built |
+| 3 | WS-2 keeps the original record, WS-3 stores statements, WS-4 leaves the record out of `ai.requests` | not built |
+| 4 | WS-1 numbers, hashes and signs; off by default | not built |
+| 5 | `raw_check.py`, with the second parsing | not built |
+| 6 | The nightly run and its alarm | not built |
+| 7 | Package and `fengarde-verify`: record, statement, key entry | not built |
+| 8 | A run on the live stack at 10, 100 and 500 events/s, the sizing guide, then the claim | not built |
+
+Tests and sizes are in the design. Readers come first: WS-10 stores an input it does not know as a gap, which would
+move the signed `map_from` up for good. Step 1 therefore has to be in the images before anything writes such a leaf,
+and **going back to an older WS-10 after step 2 has written one is not safe**: the older code does not know the leaf
+and refuses the store. Step 2 has to say so in its upgrade notes.
+
+### Owner answers (2026-12-25)
+
+| | Question | Answer |
+|---|---|---|
+| 1 | Which way? | **Signed batches with the original record kept.** WP-5 is dropped |
+| 2 | Separate Redis users first? | **Yes** |
+| 3 | Keep the original record inside the event? | **Yes, the complete record.** Deleted with the event, never sent to the AI model |
+| 4 | A key per collector? | **Yes** |
+| 5 | Check every day, with an alarm? | **Yes, every night** |
+| 6 | How long do the hash lists stay? | **400 days.** The signed statements stay |
+| 7 | How long may lines lie in the error piles? | **90 days** |
+| 8 | On or off in the first release? | **Off at first** |
 
 ## Owner sign-off checklist
 

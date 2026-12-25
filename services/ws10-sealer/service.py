@@ -2,7 +2,7 @@
 
 Consumes `seal.leaves` (group `cg-seal`) and produces `seal.receipts` and
 `seal.checkpoints` (contracts/bus-topics.md, "Evidence sealing"). `raw.events`
-is not consumed yet: raw leaves are WP-5. WS-3 produces `seal.leaves` (WP-3).
+is not consumed yet: `seal.raw` is planned (Amendment 5). WS-3 produces `seal.leaves` (WP-3).
 
 Memory is bounded per tenant: the tree and the checkpoints stay on disk
 (`tile_store`, `log_store.CheckpointIndex`), and the dedupe map holds at most

@@ -1,8 +1,9 @@
 # Sealing raw log lines as they arrive: design (2026-12-24)
 
-**Status:** accepted by the owner on 2026-12-25, nothing built yet. Corrected after three rounds of outside review. No
-command marked **(new)** exists. It replaces work package WP-5 of [ADR-013](adr/013-evidence-sealing.md) (line
-284), which needs an amendment there first. Code references are to `main` at `8f06b9d4`.
+**Status:** accepted by the owner on 2026-12-25. Only step 1 is built, a library that no service uses. Corrected after
+three rounds of outside review. No command marked **(new)** exists. It replaces work package WP-5 of
+[ADR-013](adr/013-evidence-sealing.md) (line 284): see Amendment 5 there, which also holds the exact formats. Code
+references are to `main` at `8f06b9d4`.
 
 **How numbers are marked:** **[measured]** here, see [Measurements](#measurements). **[repo]** published in this
 repository. **[calculated]** from those two. **[estimate]** not measured.
@@ -187,7 +188,8 @@ This describes option B with the record kept.
 
 **On the line.** WS-1 adds `meta.raw_ref = {run, seq, salt}`: `run` is a random number for this start of the
 collector, `seq` counts up from 1, `salt` is 16 random bytes. WS-1 keeps one hash per line over `run`, `seq`, `salt`,
-the text's hash, and the hash of everything else in the record (`source_type` and `meta`).
+and one hash over the whole record (`source_type`, `raw` and `meta`). The exact formats, and what building them
+changed, are in ADR-013, Amendment 5.
 
 **A line gets its number before it goes to the bus *or to the spool*.** This matters: a line over the rate limit goes to
 the spool at `syslog_dispatch.py:274-275`, before the send at `:282`, and the spool later sends the stored record as it
@@ -548,7 +550,7 @@ Sizes as in ADR-013. The order matters: readers first, WS-1 last among the servi
 |---|---|---|---|
 | 0a | One Redis user per service. Separate work, useful without this design. The guide says plainly that a writer can still empty its own stream | M | Live: each service works with its user; each forbidden write is refused; for every stream the test shows who can push older entries out by adding one with a length limit; Sentinel setup too |
 | 0b | The three parsers take every time from the record, never from WS-2's clock. Also useful without this design | S | Every source type, with a date that does not exist and around New Year, parsed at two times: same event. A line from 31 December that arrives on 1 January keeps the old year |
-| 1 | Amendment to ADR-013 (WP-5 dropped), contract rows as planned, shared library for line hash, statement, key entry and check, `doc_of_input` knows the new leaves | M | Fixed test vectors; every field changed once must fail, each tag in the list included; property tests with odd text and deep JSON; an old store opens as before |
+| 1 (**built**, no service uses it) | Amendment to ADR-013 (WP-5 dropped), contract rows as planned, shared library for line hash, statement, key entry and check, `doc_of_input` knows the new leaves | M | Fixed test vectors; every field changed once must fail, each tag in the list included; property tests with odd text and deep JSON; an old store opens as before |
 | 2 | WS-10 takes `seal.raw`: key file, signature, list and numbering; stores, seals, publishes the statement; alarm for an unknown key, a contradiction, a jump in batch or line numbers inside a run, or 5 minutes without a statement | L | Kill at each write; a batch removed inside a run raises the alarm when the next one arrives; a batch reported as given up does not, and neither do statements that waited out a bus outage; twice delivered; same number with other content; two statements after the same predecessor; key unknown, replaced, ended, stolen; a bad message never blocks the queue; store size as calculated |
 | 3 | WS-2 keeps the original record and stamps its parser version. WS-3 stores statements; mapping, schema; `seal_lost.py` rebuilds batch leaves; `--requeue` unwraps the runner's entries. WS-4 leaves the record out of `ai.requests` | M | **A password in a field that no parser reads is neither on `ai.requests` nor in the prompt**, and it is still on `scored.events`; record survives adapters, scoring and both kinds of dead letter, control characters included; it is deleted with the event; `--upto` proves a log with batch leaves; switch off means byte for byte as today |
 | 4 | WS-1 numbers, hashes and signs: one object for UDP, TCP and HTTP, number before bus and spool, first statement at once, one a minute when idle, key one-shot, waiting file, `held` list at start and every hour, clean stop. Off by default | L | Many threads: no number twice or lost; rate limit with spool, 10 of 10 lines numbered; spool and replay across a restart; kill and restart, also before the last statement was sent; waiting file old, full or lost; bus gone and back while WS-1 runs: statements arrive oldest first; a line taken out of the spool and of `.dead`; bus down; at most 30 µs a line |

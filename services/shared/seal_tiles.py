@@ -260,15 +260,25 @@ def parse_input_line(line: bytes) -> tuple[int, bytes]:
     return int(head), rest
 
 
+def _is_text_list(v: object) -> bool:
+    return isinstance(v, list) and bool(v) and isinstance(v[0], str)
+
+
 def doc_of_input(leaf_input: bytes) -> tuple[str, str, str, str] | None:
     """(tenant, doc_type, doc_id, doc_sha256) of a document leaf input, None for
-    any other leaf (a raw leaf). Raises ValueError for an input that is not the
-    canonical encoding it claims to be."""
+    any other leaf (a raw leaf, a batch statement, a collector key). Raises
+    ValueError for an input that is not the canonical encoding it claims to be."""
     v = json.loads(leaf_input.decode("ascii"))
     if not isinstance(v, list) or not v or v[0] != sealing.DOC_LEAF_SCHEME:
         if isinstance(v, list) and v and v[0] == sealing.RAW_LEAF_SCHEME:
             return None
-        raise ValueError("unknown leaf input")
+        build = {sealing.BATCH_LEAF_SCHEME: sealing.batch_leaf_input,
+                 sealing.KEY_LEAF_SCHEME: sealing.key_leaf_input}.get(v[0] if _is_text_list(v) else "")
+        if build is None:
+            raise ValueError("unknown leaf input")
+        if len(v) != 6 or build(*v[1:]) != leaf_input:
+            raise ValueError("leaf input is not canonical")
+        return None
     if len(v) != 5:
         raise ValueError("document leaf input has the wrong length")
     _, tenant, doc_type, doc_id, sh = v

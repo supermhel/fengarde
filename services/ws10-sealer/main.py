@@ -4,7 +4,7 @@ Bus contract (contracts/bus-topics.md, "Evidence sealing"):
   consume  `seal.leaves`       (group `cg-seal`)  -- produced by WS-3 from WP-3 on
   produce  `seal.receipts`     keyed by tenant_id  -- leaf -> leaf index, after fsync
   produce  `seal.checkpoints`  keyed by tenant_id  -- signed tree heads + consistency proofs
-`raw.events` (group `cg-seal`) is WP-5 and not consumed here.
+`raw.events` is not consumed here; `seal.raw` is planned (ADR-013 Amendment 5).
 
 Startup, in this order; any failure refuses to start:
   1. prod gate (`FENGARDE_PROFILE=prod`): Redis password, no OpenSearch settings

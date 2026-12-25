@@ -22,6 +22,7 @@ nothing here should be read as "Kafka already works."
 | `entity.updates`   | WS-9 Resolver (2026-08-28, new — see ADR-009). WS-6 Inventory is ADR-009's planned second producer but does NOT produce this topic yet (2026-09-02 review: corrected, was listed as already producing) | WS-9 (self, `cg-entity-self`), **WS-3 (`cg-index`, Phase 5, 2026-09-04)** — indexed into day-bucketed `entities[-{tenant}]-YYYY.MM.DD` indices, one document per id (S7b, `services/ws3-indexer/canonical.py`), exposed at `GET /entities/{entity_id}` (`services/ws3-indexer/main.py`'s `TOPICS`, `router.py::route()`) | `{entity_id, entity_type, tenant_id, entity_value, first_seen_ms, last_seen_ms, attributes}` — deterministic `entity_id` = `sha256(tenant|type|canonical_value)`, idempotent under redelivery | `entity_id` |
 | `incident.graph`   | WS-8 Correlation (2026-08-28, new — see ADR-009; **upgraded to `version: 2` 2026-09-02, owner-ratified — see ADR-010**). WS-9 Resolver does NOT produce this topic (2026-09-02 review: corrected, was listed as a producer — see `services/ws9-resolver/INTERFACE.md`'s "Deliberately not built (this pass)") | **WS-3 (`cg-index`, Phase 5, 2026-09-04)** — indexed into day-bucketed `incident-graphs[-{tenant}]-YYYY.MM.DD` indices, one document per id (S7b, `services/ws3-indexer/canonical.py`), exposed at `GET /incidents/{incident_id}/graph`; also feeds `GET /incidents/{incident_id}/evidence`'s on-demand `evidence_package.build_evidence_package()` call (`services/ws3-indexer/main.py`'s `TOPICS`, `router.py::route()`, `triage_api.py::route_get_incident_graph`/`route_get_incident_evidence`). WS-9 still does not consume it | `{version: 2, incident_id, tenant_id, nodes: [{entity_id, entity_type, entity_value, label}…], edges: [{from, to, kind, event_id, ts_ms, first_ts_ms?, last_ts_ms?, evidence_count?, timed_evidence_count?}], tactic_sources, links?, links_truncated?}` — **ADR-012 (additive, `version` stays 2):** `links[]` = `{from_event_id, to_event_id, basis: process_tree|network_flow|agent_session|process_reconstructed, order: forward|concurrent|conflict|unordered, from_ts_ms, to_ts_ms, trust: observed|asserted|declared, hops?, grade?}` (`hops`/`grade` only on `process_reconstructed`, S13: nearest alerted ancestor, never causal) built from member alerts' `causal_keys`, one incident only (never merges incidents; cross-incident keys emit no link and bump `ws8_links_cross_incident_suppressed_total`), capped at 1,000 with `links_truncated`; no link is a causal claim (asserted/declared = key-linked; logon keys emit none); absent == empty — **ADR-011 (additive, `version` stays 2):** the four optional edge keys are the min/max sanitized event time and the distinct/timed counts over all member alerts carrying both endpoints (fallback-timed members counted in `evidence_count` only; both times `null` iff `timed_evidence_count` is 0; absent == `null` == no time claim; `ts_ms` meaning unchanged) — **v2 (WP-3-A/ADR-010):** SUPERSEDES v1 as the emitted payload; nodes are WS-9-canonical sha256 `entity_id` digests (entity_type/entity_value/label preserved for readability); edges gain typed kinds `caused_by`/`invoked`/`authenticated_as`/`wrote_to`/`changed` alongside v1's `used_ip`/`used_device`/`seen_at_ip` — a typed kind is a label on a single-alert-evidenced edge, NEVER a transitive join; still no transitive inference; edges carry `event_id`+`ts_ms` provenance. v1 builder stays in code byte-for-byte as the compat reference (emission is v2 only; consumers distinguish by `version`) | `incident_id` |
 | `assets.updates`   | WS-1            | WS-6 Inventory    | `{mac, ip, hostname, seen_at}`       | `mac or ip or "unknown"` |
+| `seal.raw` **(planned, ADR-013 Amendment 5: nothing produces or consumes it yet)** | WS-1 Collectors (step 4) | WS-10 Sealer (`cg-seal`, step 2) | `{v: 1, statement, signature, lines, lists}`: one signed statement per batch of raw lines, with 40 bytes per line (hashes only, never content; see "Evidence sealing" below) | `tenant_id` |
 | `seal.leaves`      | WS-3 Indexer (ADR-013 WP-3, `services/ws3-indexer/seal.py`; `WS3_SEAL_LEAVES=0` turns it off) | WS-10 Sealer (`cg-seal`, since WP-2b, `services/ws10-sealer/main.py`) | `{v: 1, tenant_id, doc_type, doc_id, doc_sha256, recorded_at_ms}` (hash only, never content; see "Evidence sealing" below; a leaf input over 4,000 bytes, i.e. a too-long `doc_id`, is dead-lettered, ADR-013 Amendment 1) | `tenant_id` |
 | `seal.checkpoints` | WS-10 Sealer (ADR-013 WP-2b, `services/ws10-sealer/service.py`) | WS-3 (`cg-index`, ADR-013 WP-3: stored create-only in `seal-checkpoints[-{tenant}]-*`) | `{v: 1, tenant_id, kind, tree_size, root_hash, time_ms, key_id, signature, prev_tree_size, consistency_proof, store}`, plus `map_root, map_size, map_from` on a v2 checkpoint (ADR-013 Amendment 1) | `tenant_id` |
 | `seal.catchup`     | WS-3's one-shot catch-up command (ADR-013 Amendment 1, `services/ws3-indexer/seal_catchup.py`) | WS-10 Sealer (`cg-seal-catchup`) | `{v: 1, tenant_id, leaf_index, doc_type, doc_id, doc_sha256}` (one stored receipt below WS-10's index start; hash only) | `tenant_id` |
@@ -99,15 +100,21 @@ partition-key change.
 The topic shapes ADR-013 (accepted 2026-12-03) fixes for its work packages. Produced and consumed today:
 `seal.leaves` (WS-3 -> WS-10, WP-3), `seal.checkpoints` and `seal.receipts` (WS-10 -> WS-3, WP-2b and WP-3),
 `seal.catchup` (WS-3's catch-up command -> WS-10, ADR-013 Amendment 1).
-Still planned: raw leaves from `raw.events` (WP-5).
+Still planned: `seal.raw`, signed batches of raw lines (ADR-013 Amendment 5, which drops WP-5).
 
 - **WS-10 Sealer** (`services/ws10-sealer`, WP-2) is the only holder of the signing key and the only writer of
   the per-tenant Merkle logs. It has no OpenSearch credentials (its prod gate refuses OpenSearch settings).
   One replica per deployment: an OS lock on the store refuses a second writer.
-- **`raw.events`, new consumer group `cg-seal` (WP-5).** WS-10 reads ws1's raw records directly, not via WS-3.
-  WS-1 adds `meta.raw_sha256` (sha256 of the raw record, additive). WS-10 recomputes it from `raw` and appends
-  the raw leaf `[tenant_id, ingest_id, received_at, raw_sha256]` only when the two match; a mismatch is
-  counted, not sealed. No change to the payload's other fields or the partition key.
+- **`seal.raw`** (WS-1 -> WS-10, **planned**, ADR-013 Amendment 5): `statement` is the text of a canonical JSON
+  object, `signature` the collector's Ed25519 signature over exactly these bytes (hex), `lines` the base64 of 40
+  bytes per line (32 of the line's hash, 8 that lead to the event's id), `lists` the lists too long to stand in the
+  statement, which then holds their hash. Format and check: `services/shared/raw_seal.py` (built, step 1).
+- **Planned additions to existing payloads** (Amendment 5, all additive, all off by default): `meta.raw_ref`
+  `{run, seq, salt}` on `raw.events` (step 4); `siem.raw_record` `{source_type, raw, meta}` and `siem.raw_parser` on
+  `normalized.events` and `scored.events`, never on `ai.requests` (step 3). `raw.events` gets no new consumer
+  group and no `meta.raw_sha256`: both belonged to WP-5.
+- **Planned time limit** for `raw.events.deadletter`, `normalized.events.deadletter` and
+  `scored.events.deadletter`: 90 days (owner answer 7). There is none today.
 - **`seal.leaves`** (WS-3 -> WS-10, WP-3): one message per event or alert write WS-3 acks (on
   `normalized.events`, `scored.events`, `alerts`; `ai.results` payloads do not route today), sent after the
   write and before the ack, so no such message is acked before its leaf is on the bus; a failed publish
@@ -170,7 +177,7 @@ spikes, add workers — nothing else changes. The LLM never sits inline on the l
 
 At-least-once. Consumers must be idempotent on `ingest_id` / `event_id` / `alert_id`.
 Consumer groups are per consuming role, not strictly one per workstream: `cg-normalize` (WS-2), `cg-detect` (WS-4), `cg-ai` (WS-5), `cg-inventory` (WS-6), `cg-index` (WS-3, also on `seal.checkpoints`/`seal.receipts` since ADR-013 WP-3) and `cg-webhook` (both WS-3, the second so a slow webhook receiver cannot delay indexing), `cg-correlate` (WS-8), `cg-entity` and `cg-entity-self` (WS-9), `cg-seal` (WS-10 on `seal.leaves`, ADR-013 WP-2b). Planned: `cg-seal`
-on `raw.events` (WS-10, ADR-013 WP-5).
+on `seal.raw` (WS-10, ADR-013 Amendment 5).
 
 ## Dev adapter
 

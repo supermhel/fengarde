@@ -38,6 +38,11 @@ CHECKPOINT_SCHEME_V2 = "fengarde.seal.checkpoint.v2"
 CHECKPOINT_SCHEMES = (CHECKPOINT_SCHEME, CHECKPOINT_SCHEME_V2)
 MAP_KEY_SCHEME = "fengarde.seal.mapkey.v1"
 MAP_VALUE_SCHEME = "fengarde.seal.mapval.v1"
+#: ADR-013 Amendment 5 (planned; nothing writes these leaves yet): a signed
+#: batch of raw lines, and an entry of the collector key list. What they stand
+#: for is built and checked in `shared/raw_seal.py`.
+BATCH_LEAF_SCHEME = "fengarde.seal.raw-batch-leaf.v1"
+KEY_LEAF_SCHEME = "fengarde.seal.collector-key.v1"
 
 #: Checkpoint kinds (ADR-013 decisions 2 and 6).
 CHECKPOINT_KINDS = ("regular", "backfill")
@@ -147,6 +152,24 @@ def doc_leaf_input(tenant_id: str, doc_type: str, doc_id: str, doc_hash: str) ->
     return canonical_json([DOC_LEAF_SCHEME, _require_text("tenant_id", tenant_id), doc_type,
                            _require_text("doc_id", doc_id),
                            _require_hex("doc_sha256", doc_hash)])
+
+
+def batch_leaf_input(tenant_id: str, collector: str, run: str, batch: int, statement_sha256: str) -> bytes:
+    """Leaf input for one signed batch statement: tenant, the collector's key
+    id, its run, the batch number and the sha256 of the statement's bytes."""
+    return canonical_json([BATCH_LEAF_SCHEME, _require_text("tenant_id", tenant_id),
+                           _require_hex("collector", collector, nbytes=8), _require_hex("run", run, nbytes=8),
+                           _require_int("batch", batch, 1), _require_hex("statement_sha256", statement_sha256)])
+
+
+def key_leaf_input(tenant_id: str, public_key: str, name: str, ended_ms: int | None,
+                   stolen_since_ms: int | None) -> bytes:
+    """Leaf input for one state of a collector's key: a line of the key list as
+    it was read. A changed line (an end, "stolen since") is a new leaf."""
+    return canonical_json([KEY_LEAF_SCHEME, _require_text("tenant_id", tenant_id),
+                           _require_hex("public_key", public_key), _require_text("name", name),
+                           None if ended_ms is None else _require_int("ended_ms", ended_ms),
+                           None if stolen_since_ms is None else _require_int("stolen_since_ms", stolen_since_ms)])
 
 
 #: The longest document leaf input WS-10 seals, in bytes of canonical JSON

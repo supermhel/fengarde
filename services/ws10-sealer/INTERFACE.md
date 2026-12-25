@@ -75,7 +75,8 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
 | out | `seal.checkpoints` | key `tenant_id` | `{v: 1, tenant_id, kind, tree_size, root_hash, time_ms, key_id, signature, prev_tree_size, consistency_proof, store}`. |
 | out | `seal.leaves.deadletter` | key `tenant_id` | `{topic, group, reason, payload}` for a message that fails validation, or whose tenant is not on the allow-list. |
 
-`raw.events` (`cg-seal`, raw leaves) is WP-5 and not consumed here.
+`raw.events` is not consumed here, and will not be: signed batches of raw lines on `seal.raw` take the place of WP-5
+(ADR-013 Amendment 5). `seal.raw` is planned and not consumed yet. The store can already hold their leaves.
 
 **At-least-once, and how the service stays correct under it:**
 - **Dedupe on the leaf hash.** A leaf input is deterministic in its message, so a redelivery gives the same hash.
@@ -492,5 +493,6 @@ release is tagged until it lands (owner decision 2026-12-16).
   crossed by measurement, so compaction (a verified compacted map the replay can start from) comes next.
 - **ws3 and ws4 on the allow-list** is built: both apply a configured list (`services/ws3-indexer/INTERFACE.md`);
   with none configured they take every tenant, whose unlisted documents ws10 then dead-letters.
-- **Inputs.** `raw.events` raw leaves are WP-5 (`seal.leaves` from WS-3 is built, WP-3).
+- **Inputs.** `seal.raw`, batches of raw lines, is planned (ADR-013 Amendment 5, step 2). `seal.leaves` from WS-3 is
+  built (WP-3).
 - **Helm.** There is no Helm chart in this repository.
