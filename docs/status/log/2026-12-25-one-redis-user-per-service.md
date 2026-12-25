@@ -20,7 +20,7 @@ The live run also found a fault of the first draft: Redis replays its append-onl
 `default` without rights made every restart drop the window counters and sessions. `default` is now switched off but
 keeps its rights, and `tools/test_redis_rights_live.py` restarts Redis and compares all keys.
 
-After a review the services also lost the right to send Redis Lua scripts: `infra/redis-scripts.sh` loads the known ones.
+After a review the services also lost the right to send Redis Lua scripts; `infra/redis-scripts.sh` loads them.
 The rights test keeps a list of its own for what a user may do without a key, and compares the key prefixes the code
 opens. All four profiles were run live again.
 
