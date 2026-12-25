@@ -1,0 +1,41 @@
+=== 2-base-main run 1, commit 311db01e530e5d9273ec660f594cb8086b07a878, 2026-12-25T06:08:52Z
+volumes of the project before the start: 0, containers: 0
+preflight exit 0
+up -d: exit 0 after 17 s
+console answers 18 s after the start
+sent: 12 sshd + 48 DNS from 203.0.113.77, 4 ASA, 2 CEF -> 127.0.0.1:5514
+06:09:26.542 sent marker=2-base-main-r1 events=36 addresses=3
+06:09:51.606 snap 2-base-main-r1-early
+  provision siem-provision: exited started=2026-12-25T06:09:21.603 finished=2026-12-25T06:09:23.903 exit=0 restarts=0 container=f7be97e28186 created=2026-12-25T06:09:04.892
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T06:09:21.469 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=027a26333801 created=2026-12-25T06:09:04.945
+  indexer started after the setup had ended with 0: False
+  seal-receipts-2026.12.25: WRONG {'tenant_id': 'text', 'leaf_kind': 'text', 'doc_type': 'text', 'doc_id': 'text', 'sha256': 'text', 'leaf_index': 'long', 'tree_size': 'long'}
+  data indices: 7, without a deletion policy: ['entities-2026.12.25', 'reports-2026.12.25']
+    alerts-2026.12.25 docs=18 created=2026-12-25T06:09:22.447Z uuid=5-8hP-CmQb2X3ZdLjITIlA
+    entities-2026.12.25 docs=23 created=2026-12-25T06:09:22.374Z uuid=TbxfLw0ZS5Cv4r2PGF97IA
+    events-common-2026.12.25 docs=116 created=2026-12-25T06:09:22.300Z uuid=NOk7obvcS6eNCfhO6B8Ljg
+    incident-graphs-2026.12.25 docs=1 created=2026-12-25T06:09:25.288Z uuid=KfqSKcTIRzmopsyl9v5EFA
+    incidents-2026.12.25 docs=1 created=2026-12-25T06:09:25.359Z uuid=WjvphyA8Tl-ZiaGY15-aVA
+    reports-2026.12.25 docs=0 created=2026-12-25T06:09:22.053Z uuid=Tsx6g2U7R_CfUEpZd6-s3g
+    seal-receipts-2026.12.25 docs=252 created=2026-12-25T06:09:23.773Z uuid=u1qnW1yuSwWyk6dWGYM_8w
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'pending': 62}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "2-base-main-r1-early", "indexer_after_setup": false, "receipt_types_right": false, "evidence_http": [200], "indices_without_policy": ["entities-2026.12.25", "reports-2026.12.25"]}
+06:10:57.021 count marker=2-base-main-r1 sent=36 stored=36 missing=0 doubled=0 addresses_with_alert=3/3 alerts=6
+06:10:57.079 snap 2-base-main-r1-late
+  provision siem-provision: exited started=2026-12-25T06:09:21.603 finished=2026-12-25T06:09:23.903 exit=0 restarts=0 container=f7be97e28186 created=2026-12-25T06:09:04.892
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T06:09:21.469 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=027a26333801 created=2026-12-25T06:09:04.945
+  indexer started after the setup had ended with 0: False
+  seal-receipts-2026.12.25: WRONG {'tenant_id': 'text', 'leaf_kind': 'text', 'doc_type': 'text', 'doc_id': 'text', 'sha256': 'text', 'leaf_index': 'long', 'tree_size': 'long'}
+  data indices: 8, without a deletion policy: ['entities-2026.12.25', 'reports-2026.12.25']
+    alerts-2026.12.25 docs=18 created=2026-12-25T06:09:22.447Z uuid=5-8hP-CmQb2X3ZdLjITIlA
+    entities-2026.12.25 docs=23 created=2026-12-25T06:09:22.374Z uuid=TbxfLw0ZS5Cv4r2PGF97IA
+    events-common-2026.12.25 docs=116 created=2026-12-25T06:09:22.300Z uuid=NOk7obvcS6eNCfhO6B8Ljg
+    incident-graphs-2026.12.25 docs=1 created=2026-12-25T06:09:25.288Z uuid=KfqSKcTIRzmopsyl9v5EFA
+    incidents-2026.12.25 docs=1 created=2026-12-25T06:09:25.359Z uuid=WjvphyA8Tl-ZiaGY15-aVA
+    reports-2026.12.25 docs=0 created=2026-12-25T06:09:22.053Z uuid=Tsx6g2U7R_CfUEpZd6-s3g
+    seal-checkpoints-2026.12.25 docs=1 created=2026-12-25T06:10:23.692Z uuid=olhltbMtTyeSSpkCSvp0cg
+    seal-receipts-2026.12.25 docs=252 created=2026-12-25T06:09:23.773Z uuid=u1qnW1yuSwWyk6dWGYM_8w
+  evidence default:ip:203.0.113.77:20812: HTTP 409 blocks={} body={"error": "evidence package failed verification", "detail": "changed after sealing (WS-10 has no record of this version)", "failures": ["block 'event:56028931-c321-4f49-946a-3bc8404828e2' (event): its content matches none of the 1 sealed version(s) of this document: changed after sealing (WS-10 has no record of this version)", "block 'event:71d2dcb3-40e2-40b0-8b75-cbcd565e8e17' (event): its conten
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "2-base-main-r1-late", "indexer_after_setup": false, "receipt_types_right": false, "evidence_http": [409], "indices_without_policy": ["entities-2026.12.25", "reports-2026.12.25"]}

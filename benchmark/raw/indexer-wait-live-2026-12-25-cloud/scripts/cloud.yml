@@ -1,0 +1,9 @@
+# Local to this cloud machine, NOT part of the product.
+# 1. The machine's root has no CAP_SYS_RESOURCE, so OpenSearch cannot raise RLIMIT_MEMLOCK ("error setting rlimit
+#    type 8"): locking off, 8 MiB limit.
+services:
+  opensearch:
+    environment:
+      - bootstrap.memory_lock=false
+    ulimits: !override
+      memlock: { soft: 8388608, hard: 8388608 }

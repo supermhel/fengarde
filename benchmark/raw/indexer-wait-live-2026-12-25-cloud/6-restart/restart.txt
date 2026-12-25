@@ -1,0 +1,398 @@
+=== point 6, commit ee1ef94327eb58ecbdaabe74b8c0bd11611ad8e1, 2026-12-25T07:03:52Z
+first start: exit 0
+console answers
+07:04:16.184 sent marker=p6-0 events=48 addresses=4
+sent: 12 sshd + 48 DNS from 203.0.113.77, 4 ASA, 2 CEF -> 127.0.0.1:5514
+07:05:48.961 snap p6-before
+  provision siem-provision: exited started=2026-12-25T07:04:12.269 finished=2026-12-25T07:04:13.811 exit=0 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:04:13.944 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=564197a6913f created=2026-12-25T07:03:55.722
+  indexer started after the setup had ended with 0: True
+  seal-receipts-2026.12.25: right {'tenant_id': 'keyword', 'leaf_kind': 'keyword', 'doc_type': 'keyword', 'doc_id': 'keyword', 'sha256': 'keyword', 'leaf_index': 'long', 'tree_size': 'long'}
+  data indices: 8, without a deletion policy: []
+    alerts-2026.12.25 docs=22 created=2026-12-25T07:04:14.869Z uuid=49zAnv-JTRqqQiulbKvzCw
+    entities-2026.12.25 docs=29 created=2026-12-25T07:04:14.807Z uuid=HdqCKvoES3Wrtk58RecxYg
+    events-common-2026.12.25 docs=128 created=2026-12-25T07:04:14.727Z uuid=IWxX3Je4QradzrRHDrXn0w
+    incident-graphs-2026.12.25 docs=1 created=2026-12-25T07:04:18.399Z uuid=jLdrqiL9QY-jZjM5WF-mXw
+    incidents-2026.12.25 docs=1 created=2026-12-25T07:04:18.315Z uuid=w9mkvPQvQbC8OTIawEMG_w
+    reports-2026.12.25 docs=0 created=2026-12-25T07:04:14.524Z uuid=Vy-vsJ-8SfWOPG1Vd2k9qw
+    seal-checkpoints-2026.12.25 docs=1 created=2026-12-25T07:05:19.813Z uuid=0X7TSUYgTdeog7Z-7pDn9A
+    seal-receipts-2026.12.25 docs=288 created=2026-12-25T07:04:15.331Z uuid=7SSVNN58Sj6cXuIPZ_4b2A
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'unverified': 57, 'superseded': 5}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "p6-before", "indexer_after_setup": true, "receipt_types_right": true, "evidence_http": [200], "indices_without_policy": []}
+
+--- 07:05:49 p6-up1: dc up -d
+  provision siem-provision: exited started=2026-12-25T07:04:12.269 finished=2026-12-25T07:04:13.811 exit=0 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:04:13.944 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=564197a6913f created=2026-12-25T07:03:55.722
+  command at 07:06:56.828
+  exit 0 after 2569 ms
+ Container infra-ws10-seal-keygen-1 Exited 
+ Container siem-provision Exited 
+07:07:00.457 sent marker=p6-up1 events=48 addresses=4
+  07:06:54.888 API answers 200
+  longest time without an answer of 200: 0.0 s
+  policies: 9 before, 9 after, removed=[] added=[] content changed=[]
+  templates: 11 before, 11 after, removed=[] added=[] content changed=[]
+  indices: 8 before, 8 after, removed=[] added=[] content changed=[]
+  policies written again (version counter moved): 9 of 9
+  alerts-2026.12.25: 22 documents before, removed=0 changed=0 added=18
+  entities-2026.12.25: 29 documents before, removed=0 changed=2 added=24
+  events-common-2026.12.25: 128 documents before, removed=0 changed=0 added=60
+  incident-graphs-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  incidents-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  reports-2026.12.25: 0 documents before, removed=0 changed=0 added=0
+  seal-checkpoints-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  seal-receipts-2026.12.25: 288 documents before, removed=0 changed=0 added=141
+  provision siem-provision: exited started=2026-12-25T07:06:58.256 finished=2026-12-25T07:06:59.197 exit=0 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:04:13.944 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=564197a6913f created=2026-12-25T07:03:55.722
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'unverified': 57, 'superseded': 5}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "x", "indexer_after_setup": false, "receipt_types_right": true, "evidence_http": [200], "indices_without_policy": []}
+07:07:55.457 count marker=p6-up1 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+
+--- 07:07:55 p6-re1: dc restart ws3-indexer
+  provision siem-provision: exited started=2026-12-25T07:06:58.256 finished=2026-12-25T07:06:59.197 exit=0 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:04:13.944 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=564197a6913f created=2026-12-25T07:03:55.722
+  command at 07:09:02.897
+  exit 0 after 955 ms
+ Container infra-ws3-indexer-1 Restarting 
+ Container infra-ws3-indexer-1 Started 
+07:09:04.907 sent marker=p6-re1 events=48 addresses=4
+  07:09:00.940 API answers 200
+  07:09:03.637 API answers 502
+  07:09:03.739 API answers 200
+  longest time without an answer of 200: 0.0 s
+  policies: 9 before, 9 after, removed=[] added=[] content changed=[]
+  templates: 11 before, 11 after, removed=[] added=[] content changed=[]
+  indices: 8 before, 8 after, removed=[] added=[] content changed=[]
+  policies written again (version counter moved): 0 of 9
+  alerts-2026.12.25: 40 documents before, removed=0 changed=0 added=16
+  entities-2026.12.25: 53 documents before, removed=0 changed=0 added=24
+  events-common-2026.12.25: 188 documents before, removed=0 changed=0 added=48
+  incident-graphs-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  incidents-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  reports-2026.12.25: 0 documents before, removed=0 changed=0 added=0
+  seal-checkpoints-2026.12.25: 2 documents before, removed=0 changed=0 added=0
+  seal-receipts-2026.12.25: 429 documents before, removed=0 changed=0 added=112
+  provision siem-provision: exited started=2026-12-25T07:06:58.256 finished=2026-12-25T07:06:59.197 exit=0 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:09:03.729 finished=2026-12-25T07:09:03.618 exit=0 restarts=0 container=564197a6913f created=2026-12-25T07:03:55.722
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'unverified': 57, 'superseded': 5}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "x", "indexer_after_setup": true, "receipt_types_right": true, "evidence_http": [200], "indices_without_policy": []}
+07:10:01.501 count marker=p6-re1 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+
+--- 07:10:01 p6-up2: dc up -d
+  provision siem-provision: exited started=2026-12-25T07:06:58.256 finished=2026-12-25T07:06:59.197 exit=0 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:09:03.729 finished=2026-12-25T07:09:03.618 exit=0 restarts=0 container=564197a6913f created=2026-12-25T07:03:55.722
+  command at 07:11:08.963
+  exit 0 after 2671 ms
+ Container infra-ws10-seal-keygen-1 Exited 
+ Container siem-provision Exited 
+07:11:12.692 sent marker=p6-up2 events=48 addresses=4
+  07:11:07.007 API answers 200
+  longest time without an answer of 200: 0.0 s
+  policies: 9 before, 9 after, removed=[] added=[] content changed=[]
+  templates: 11 before, 11 after, removed=[] added=[] content changed=[]
+  indices: 8 before, 8 after, removed=[] added=[] content changed=[]
+  policies written again (version counter moved): 9 of 9
+  alerts-2026.12.25: 56 documents before, removed=0 changed=0 added=18
+  entities-2026.12.25: 77 documents before, removed=0 changed=2 added=24
+  events-common-2026.12.25: 236 documents before, removed=0 changed=0 added=60
+  incident-graphs-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  incidents-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  reports-2026.12.25: 0 documents before, removed=0 changed=0 added=0
+  seal-checkpoints-2026.12.25: 3 documents before, removed=0 changed=0 added=0
+  seal-receipts-2026.12.25: 541 documents before, removed=0 changed=0 added=140
+  provision siem-provision: exited started=2026-12-25T07:11:10.498 finished=2026-12-25T07:11:11.338 exit=0 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:09:03.729 finished=2026-12-25T07:09:03.618 exit=0 restarts=0 container=564197a6913f created=2026-12-25T07:03:55.722
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'unverified': 57, 'superseded': 5}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "x", "indexer_after_setup": false, "receipt_types_right": true, "evidence_http": [200], "indices_without_policy": []}
+07:12:07.578 count marker=p6-up2 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+
+--- 07:12:07 p6-re2: dc restart ws3-indexer
+  provision siem-provision: exited started=2026-12-25T07:11:10.498 finished=2026-12-25T07:11:11.338 exit=0 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:09:03.729 finished=2026-12-25T07:09:03.618 exit=0 restarts=0 container=564197a6913f created=2026-12-25T07:03:55.722
+  command at 07:13:15.076
+  exit 0 after 1332 ms
+ Container infra-ws3-indexer-1 Restarting 
+ Container infra-ws3-indexer-1 Started 
+07:13:17.464 sent marker=p6-re2 events=48 addresses=4
+  asked 07:13:13.120, answered 07:13:13.127: 200
+  asked 07:13:16.124, answered 07:13:16.150: 502
+  asked 07:13:16.761, answered 07:13:16.778: 200
+  longest gap between two good answers: 0.75 s
+  policies: 9 before, 9 after, removed=[] added=[] content changed=[]
+  templates: 11 before, 11 after, removed=[] added=[] content changed=[]
+  indices: 8 before, 8 after, removed=[] added=[] content changed=[]
+  policies written again (version counter moved): 0 of 9
+  alerts-2026.12.25: 74 documents before, removed=0 changed=0 added=16
+  entities-2026.12.25: 101 documents before, removed=0 changed=0 added=24
+  events-common-2026.12.25: 296 documents before, removed=0 changed=0 added=48
+  incident-graphs-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  incidents-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  reports-2026.12.25: 0 documents before, removed=0 changed=0 added=0
+  seal-checkpoints-2026.12.25: 4 documents before, removed=0 changed=0 added=0
+  seal-receipts-2026.12.25: 681 documents before, removed=0 changed=0 added=115
+  provision siem-provision: exited started=2026-12-25T07:11:10.498 finished=2026-12-25T07:11:11.338 exit=0 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:13:16.281 finished=2026-12-25T07:13:16.153 exit=0 restarts=0 container=564197a6913f created=2026-12-25T07:03:55.722
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'unverified': 57, 'superseded': 5}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "x", "indexer_after_setup": true, "receipt_types_right": true, "evidence_http": [200], "indices_without_policy": []}
+07:14:13.694 count marker=p6-re2 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+
+--- 07:14:13 p6-up3: dc up -d
+  provision siem-provision: exited started=2026-12-25T07:11:10.498 finished=2026-12-25T07:11:11.338 exit=0 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:13:16.281 finished=2026-12-25T07:13:16.153 exit=0 restarts=0 container=564197a6913f created=2026-12-25T07:03:55.722
+  command at 07:15:21.106
+  exit 0 after 2454 ms
+ Container infra-ws10-seal-keygen-1 Exited 
+ Container siem-provision Exited 
+07:15:24.615 sent marker=p6-up3 events=48 addresses=4
+  asked 07:15:19.147, answered 07:15:19.154: 200
+  longest gap between two good answers: 0.13 s
+  policies: 9 before, 9 after, removed=[] added=[] content changed=[]
+  templates: 11 before, 11 after, removed=[] added=[] content changed=[]
+  indices: 8 before, 8 after, removed=[] added=[] content changed=[]
+  policies written again (version counter moved): 9 of 9
+  alerts-2026.12.25: 90 documents before, removed=0 changed=0 added=18
+  entities-2026.12.25: 125 documents before, removed=0 changed=2 added=24
+  events-common-2026.12.25: 344 documents before, removed=0 changed=0 added=60
+  incident-graphs-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  incidents-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  reports-2026.12.25: 0 documents before, removed=0 changed=0 added=0
+  seal-checkpoints-2026.12.25: 5 documents before, removed=0 changed=0 added=0
+  seal-receipts-2026.12.25: 796 documents before, removed=0 changed=0 added=139
+  provision siem-provision: exited started=2026-12-25T07:15:22.417 finished=2026-12-25T07:15:23.205 exit=0 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:13:16.281 finished=2026-12-25T07:13:16.153 exit=0 restarts=0 container=564197a6913f created=2026-12-25T07:03:55.722
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'unverified': 57, 'superseded': 5}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "x", "indexer_after_setup": false, "receipt_types_right": true, "evidence_http": [200], "indices_without_policy": []}
+07:16:19.698 count marker=p6-up3 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+
+--- 07:16:19 p6-re3: dc restart ws3-indexer
+  provision siem-provision: exited started=2026-12-25T07:15:22.417 finished=2026-12-25T07:15:23.205 exit=0 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:13:16.281 finished=2026-12-25T07:13:16.153 exit=0 restarts=0 container=564197a6913f created=2026-12-25T07:03:55.722
+  command at 07:17:27.158
+  exit 0 after 1272 ms
+ Container infra-ws3-indexer-1 Restarting 
+ Container infra-ws3-indexer-1 Started 
+07:17:29.489 sent marker=p6-re3 events=48 addresses=4
+  asked 07:17:25.199, answered 07:17:25.207: 200
+  asked 07:17:28.189, answered 07:17:28.191: 502
+  asked 07:17:28.291, answered 07:17:29.318: 200
+  longest gap between two good answers: 1.23 s
+  policies: 9 before, 9 after, removed=[] added=[] content changed=[]
+  templates: 11 before, 11 after, removed=[] added=[] content changed=[]
+  indices: 8 before, 8 after, removed=[] added=[] content changed=[]
+  policies written again (version counter moved): 0 of 9
+  alerts-2026.12.25: 108 documents before, removed=0 changed=0 added=16
+  entities-2026.12.25: 149 documents before, removed=0 changed=0 added=24
+  events-common-2026.12.25: 404 documents before, removed=0 changed=0 added=48
+  incident-graphs-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  incidents-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  reports-2026.12.25: 0 documents before, removed=0 changed=0 added=0
+  seal-checkpoints-2026.12.25: 6 documents before, removed=0 changed=0 added=0
+  seal-receipts-2026.12.25: 935 documents before, removed=0 changed=0 added=113
+  provision siem-provision: exited started=2026-12-25T07:15:22.417 finished=2026-12-25T07:15:23.205 exit=0 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:17:28.303 finished=2026-12-25T07:17:28.188 exit=0 restarts=0 container=564197a6913f created=2026-12-25T07:03:55.722
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'unverified': 57, 'superseded': 5}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "x", "indexer_after_setup": true, "receipt_types_right": true, "evidence_http": [200], "indices_without_policy": []}
+07:18:25.796 count marker=p6-re3 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+
+--- 07:18:25 without any events of this test, to see what the commands alone change
+
+--- 07:18:25 p6-quiet-up: dc up -d
+  provision siem-provision: exited started=2026-12-25T07:15:22.417 finished=2026-12-25T07:15:23.205 exit=0 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:17:28.303 finished=2026-12-25T07:17:28.188 exit=0 restarts=0 container=564197a6913f created=2026-12-25T07:03:55.722
+  command at 07:19:33.371
+  exit 0 after 2539 ms
+ Container infra-ws10-seal-keygen-1 Exited 
+ Container siem-provision Exited 
+  asked 07:19:31.418, answered 07:19:31.428: 200
+  longest gap between two good answers: 0.15 s
+  policies: 9 before, 9 after, removed=[] added=[] content changed=[]
+  templates: 11 before, 11 after, removed=[] added=[] content changed=[]
+  indices: 8 before, 8 after, removed=[] added=[] content changed=[]
+  policies written again (version counter moved): 9 of 9
+  alerts-2026.12.25: 124 documents before, removed=0 changed=0 added=2
+  entities-2026.12.25: 173 documents before, removed=0 changed=2 added=0
+  events-common-2026.12.25: 452 documents before, removed=0 changed=0 added=12
+  incident-graphs-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  incidents-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  reports-2026.12.25: 0 documents before, removed=0 changed=0 added=0
+  seal-checkpoints-2026.12.25: 7 documents before, removed=0 changed=0 added=0
+  seal-receipts-2026.12.25: 1048 documents before, removed=0 changed=0 added=26
+  provision siem-provision: exited started=2026-12-25T07:19:34.744 finished=2026-12-25T07:19:35.770 exit=0 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:17:28.303 finished=2026-12-25T07:17:28.188 exit=0 restarts=0 container=564197a6913f created=2026-12-25T07:03:55.722
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'unverified': 57, 'superseded': 5}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "x", "indexer_after_setup": false, "receipt_types_right": true, "evidence_http": [200], "indices_without_policy": []}
+
+--- 07:20:32 p6-quiet-restart: dc restart ws3-indexer
+  provision siem-provision: exited started=2026-12-25T07:19:34.744 finished=2026-12-25T07:19:35.770 exit=0 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:17:28.303 finished=2026-12-25T07:17:28.188 exit=0 restarts=0 container=564197a6913f created=2026-12-25T07:03:55.722
+  command at 07:21:39.561
+  exit 0 after 1447 ms
+ Container infra-ws3-indexer-1 Restarting 
+ Container infra-ws3-indexer-1 Started 
+  asked 07:21:37.606, answered 07:21:37.614: 200
+  asked 07:21:40.712, answered 07:21:40.738: 502
+  asked 07:21:40.839, answered 07:21:41.861: 200
+  longest gap between two good answers: 1.25 s
+  policies: 9 before, 9 after, removed=[] added=[] content changed=[]
+  templates: 11 before, 11 after, removed=[] added=[] content changed=[]
+  indices: 8 before, 8 after, removed=[] added=[] content changed=[]
+  policies written again (version counter moved): 0 of 9
+  alerts-2026.12.25: 126 documents before, removed=0 changed=0 added=0
+  entities-2026.12.25: 173 documents before, removed=0 changed=0 added=0
+  events-common-2026.12.25: 464 documents before, removed=0 changed=0 added=0
+  incident-graphs-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  incidents-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  reports-2026.12.25: 0 documents before, removed=0 changed=0 added=0
+  seal-checkpoints-2026.12.25: 8 documents before, removed=0 changed=0 added=0
+  seal-receipts-2026.12.25: 1074 documents before, removed=0 changed=0 added=0
+  provision siem-provision: exited started=2026-12-25T07:19:34.744 finished=2026-12-25T07:19:35.770 exit=0 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:21:40.867 finished=2026-12-25T07:21:40.739 exit=0 restarts=0 container=564197a6913f created=2026-12-25T07:03:55.722
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'unverified': 57, 'superseded': 5}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "x", "indexer_after_setup": true, "receipt_types_right": true, "evidence_http": [200], "indices_without_policy": []}
+
+--- 07:22:38 a changed setting, so that up -d replaces ws3-indexer
+
+--- 07:22:38 p6-replace1: dc up -d
+  provision siem-provision: exited started=2026-12-25T07:19:34.744 finished=2026-12-25T07:19:35.770 exit=0 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:21:40.867 finished=2026-12-25T07:21:40.739 exit=0 restarts=0 container=564197a6913f created=2026-12-25T07:03:55.722
+  command at 07:23:45.782
+  exit 0 after 3823 ms
+ Container infra-ws3-indexer-1 Starting 
+ Container infra-ws3-indexer-1 Started 
+07:23:50.675 sent marker=p6-replace1 events=48 addresses=4
+  asked 07:23:43.829, answered 07:23:43.837: 200
+  asked 07:23:46.944, answered 07:23:46.975: 502
+  asked 07:23:47.075, answered 07:23:48.096: 502
+  asked 07:23:48.197, answered 07:23:49.216: 502
+  asked 07:23:49.316, answered 07:23:50.344: 200
+  longest gap between two good answers: 3.50 s
+  policies: 9 before, 9 after, removed=[] added=[] content changed=[]
+  templates: 11 before, 11 after, removed=[] added=[] content changed=[]
+  indices: 8 before, 8 after, removed=[] added=[] content changed=[]
+  policies written again (version counter moved): 9 of 9
+  alerts-2026.12.25: 126 documents before, removed=0 changed=0 added=18
+  entities-2026.12.25: 173 documents before, removed=0 changed=2 added=24
+  events-common-2026.12.25: 464 documents before, removed=0 changed=0 added=60
+  incident-graphs-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  incidents-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  reports-2026.12.25: 0 documents before, removed=0 changed=0 added=0
+  seal-checkpoints-2026.12.25: 8 documents before, removed=0 changed=0 added=0
+  seal-receipts-2026.12.25: 1074 documents before, removed=0 changed=0 added=138
+  provision siem-provision: exited started=2026-12-25T07:23:48.276 finished=2026-12-25T07:23:49.175 exit=0 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:23:49.452 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=47d62a432e24 created=2026-12-25T07:23:46.265
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'unverified': 57, 'superseded': 5}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "x", "indexer_after_setup": true, "receipt_types_right": true, "evidence_http": [200], "indices_without_policy": []}
+07:24:44.477 count marker=p6-replace1 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+
+--- 07:24:44 p6-replace2: dc up -d
+  provision siem-provision: exited started=2026-12-25T07:23:48.276 finished=2026-12-25T07:23:49.175 exit=0 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:23:49.452 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=47d62a432e24 created=2026-12-25T07:23:46.265
+  command at 07:25:52.034
+  exit 0 after 4244 ms
+ Container infra-ws3-indexer-1 Starting 
+ Container infra-ws3-indexer-1 Started 
+07:25:57.358 sent marker=p6-replace2 events=48 addresses=4
+  asked 07:25:50.098, answered 07:25:50.108: 200
+  asked 07:25:53.555, answered 07:25:53.557: 502
+  asked 07:25:53.657, answered 07:25:56.660: 504
+  asked 07:25:56.760, answered 07:25:56.770: 200
+  longest gap between two good answers: 3.32 s
+  policies: 9 before, 9 after, removed=[] added=[] content changed=[]
+  templates: 11 before, 11 after, removed=[] added=[] content changed=[]
+  indices: 8 before, 8 after, removed=[] added=[] content changed=[]
+  policies written again (version counter moved): 9 of 9
+  alerts-2026.12.25: 144 documents before, removed=0 changed=0 added=18
+  entities-2026.12.25: 197 documents before, removed=0 changed=2 added=24
+  events-common-2026.12.25: 524 documents before, removed=0 changed=0 added=60
+  incident-graphs-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  incidents-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  reports-2026.12.25: 0 documents before, removed=0 changed=0 added=0
+  seal-checkpoints-2026.12.25: 9 documents before, removed=0 changed=0 added=0
+  seal-receipts-2026.12.25: 1212 documents before, removed=0 changed=0 added=138
+  provision siem-provision: exited started=2026-12-25T07:25:54.987 finished=2026-12-25T07:25:55.727 exit=0 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:25:56.147 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=80bb82b91fa9 created=2026-12-25T07:25:52.545
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'unverified': 57, 'superseded': 5}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "x", "indexer_after_setup": true, "receipt_types_right": true, "evidence_http": [200], "indices_without_policy": []}
+07:26:50.818 count marker=p6-replace2 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+
+--- 07:26:50 p6-replace3: dc up -d
+  provision siem-provision: exited started=2026-12-25T07:25:54.987 finished=2026-12-25T07:25:55.727 exit=0 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:25:56.147 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=80bb82b91fa9 created=2026-12-25T07:25:52.545
+  command at 07:27:58.337
+  exit 0 after 4655 ms
+ Container infra-ws3-indexer-1 Starting 
+ Container infra-ws3-indexer-1 Started 
+07:28:04.065 sent marker=p6-replace3 events=48 addresses=4
+  asked 07:27:56.383, answered 07:27:56.391: 200
+  asked 07:28:00.152, answered 07:28:00.192: 502
+  asked 07:28:00.292, answered 07:28:01.316: 502
+  asked 07:28:03.485, answered 07:28:03.515: 200
+  longest gap between two good answers: 3.46 s
+  policies: 9 before, 9 after, removed=[] added=[] content changed=[]
+  templates: 11 before, 11 after, removed=[] added=[] content changed=[]
+  indices: 8 before, 8 after, removed=[] added=[] content changed=[]
+  policies written again (version counter moved): 9 of 9
+  alerts-2026.12.25: 162 documents before, removed=0 changed=0 added=18
+  entities-2026.12.25: 221 documents before, removed=0 changed=2 added=24
+  events-common-2026.12.25: 584 documents before, removed=0 changed=0 added=60
+  incident-graphs-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  incidents-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  reports-2026.12.25: 0 documents before, removed=0 changed=0 added=0
+  seal-checkpoints-2026.12.25: 10 documents before, removed=0 changed=0 added=0
+  seal-receipts-2026.12.25: 1350 documents before, removed=0 changed=0 added=139
+  provision siem-provision: exited started=2026-12-25T07:28:01.672 finished=2026-12-25T07:28:02.504 exit=0 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:28:02.835 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=e4d7cd8281c6 created=2026-12-25T07:27:58.898
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'unverified': 57, 'superseded': 5}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "x", "indexer_after_setup": true, "receipt_types_right": true, "evidence_http": [200], "indices_without_policy": []}
+07:28:57.084 count marker=p6-replace3 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+
+--- 07:28:57 the setup fails while ws3-indexer runs unchanged (cluster read-only for policies only)
+{"acknowledged":true}
+
+--- 07:28:57 p6-fail: dc up -d
+  provision siem-provision: exited started=2026-12-25T07:28:01.672 finished=2026-12-25T07:28:02.504 exit=0 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:28:02.835 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=e4d7cd8281c6 created=2026-12-25T07:27:58.898
+  command at 07:30:04.641
+  exit 1 after 14210 ms
+ Container siem-provision Error service "provision" didn't complete successfully: exit 1
+service "provision" didn't complete successfully: exit 1
+07:30:19.926 sent marker=p6-fail events=48 addresses=4
+  asked 07:30:02.683, answered 07:30:02.691: 200
+  longest gap between two good answers: 0.13 s
+  policies: 9 before, 9 after, removed=[] added=[] content changed=[]
+  templates: 11 before, 11 after, removed=[] added=[] content changed=[]
+  indices: 8 before, 8 after, removed=[] added=[] content changed=[]
+  policies written again (version counter moved): 0 of 9
+  alerts-2026.12.25: 180 documents before, removed=0 changed=0 added=18
+  entities-2026.12.25: 245 documents before, removed=0 changed=2 added=24
+  events-common-2026.12.25: 644 documents before, removed=0 changed=0 added=60
+  incident-graphs-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  incidents-2026.12.25: 1 documents before, removed=0 changed=0 added=0
+  reports-2026.12.25: 0 documents before, removed=0 changed=0 added=0
+  seal-checkpoints-2026.12.25: 11 documents before, removed=0 changed=0 added=0
+  seal-receipts-2026.12.25: 1489 documents before, removed=0 changed=0 added=139
+  provision siem-provision: exited started=2026-12-25T07:30:06.203 finished=2026-12-25T07:30:18.527 exit=1 restarts=0 container=0d525936c7a2 created=2026-12-25T07:03:55.650
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:28:02.835 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=e4d7cd8281c6 created=2026-12-25T07:27:58.898
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'unverified': 57, 'superseded': 5}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "x", "indexer_after_setup": false, "receipt_types_right": true, "evidence_http": [200], "indices_without_policy": []}
+07:31:03.346 count marker=p6-fail sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+Installing ISM retention policies ...
+provision: FAILED: policy events-common-90d: curl: (22) The requested URL returned error: 403
+{"error":{"root_cause":[{"type":"cluster_block_exception","reason":"index [.opendistro-ism-config] blocked by: [FORBIDDEN/8/index write (api)];"}],"type":"cluster_block_exception","reason":"index [.opendistro-ism-config] blocked by: [FORBIDDEN/8/index write (api)];"},"status":403}
+provision: ws3-indexer starts only after this job has succeeded. Unless it is already running, no event
+provision: or alert is stored; they wait on the bus. Fix the cause, then run the same 'up -d' again.
+{"acknowledged":true}
+up -d afterwards: exit 0

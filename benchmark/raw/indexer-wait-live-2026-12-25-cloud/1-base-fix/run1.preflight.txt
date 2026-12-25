@@ -1,0 +1,17 @@
+FENGARDE pre-flight check
+----------------------
+1. Kernel: vm.max_map_count (OpenSearch requirement)
+  [ OK ]   vm.max_map_count = 262144 (>= 262144)
+
+2. Docker engine + memory
+  [ OK ]   Docker daemon is reachable.
+  [ OK ]   Docker has ~15 GiB RAM (>= 4 GB recommended).
+  [ OK ]   docker compose (v2) is available.
+
+3. Required ports are free (TCP: 6379 9200 5601 8000 8080 8554 5515; UDP: 5514)
+
+4. REDIS_PASSWORD (if set) contains no unencoded URL-reserved characters
+           (REDIS_PASSWORD unset -> Redis AUTH off; nothing to check.)
+
+----------------------
+PRE-FLIGHT PASSED. You're ready: run 'make demo'.
