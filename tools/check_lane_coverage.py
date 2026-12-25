@@ -414,10 +414,11 @@ LIVE_TEST_ALLOWLIST: dict[str, str] = {
         "run in the ws4 container by tools/sentinel_failover_live.py (make ha-verify, CI job ha-live), "
         "not by a workflow line directly."
     ),
-    # Starts its own redis-server, so it needs no CI service container. run_all_tests.sh runs it in the fast tier.
+    # Two ways to run, and neither is a line in a workflow of its own.
     "tools/test_redis_rights_live.py": (
-        "run by run_all_tests.sh (fast tier) wherever a redis-server program is installed, and skipped without one; "
-        "path to yes: a CI step with redis-server on the path."
+        "`make ha-verify`, which the ha-live job runs, tries every command as every user on that stack's Redis (--compose). "
+        "The other half starts its own redis-server: run_all_tests.sh runs it (fast tier) where that program is installed "
+        "and skips it without one; path to yes for that half: a CI step with redis-server on the path."
     ),
 }
 

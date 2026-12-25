@@ -60,6 +60,8 @@ ALPHABET = string.ascii_letters + string.digits + "-_"
 # A value must not look like a command-line option (see the module docstring).
 FIRST = string.ascii_letters + string.digits
 
+REDIS_MIN = 16      # infra/redis-users.sh refuses a shorter Redis password, as the prod gate does
+
 SENDERS_VAR = "FENGARDE_INGEST_SENDER_TOKENS"
 # The same rules as infra/hardened-sender-tokens.sh, which renders the list for ws1. The id rule is ws1's
 # (http_json_collector._check_pair); the token rule is a subset of ws1's (any printable ASCII, 32-512), narrowed to
@@ -365,7 +367,7 @@ def _redis_users(path: Path) -> tuple[int, str]:
             where[pair[0]], have[pair[0]] = i, pair[1]
     own = [n for n in names if n != "REDIS_PASSWORD"]
     first = not any(have.get(n) for n in own)
-    new = [n for n in names if not have.get(n) or (n != "REDIS_PASSWORD" and list(have.values()).count(have[n]) > 1)]
+    new = [n for n in names if len(have.get(n, "")) < REDIS_MIN or (n != "REDIS_PASSWORD" and list(have.values()).count(have[n]) > 1)]
     if first and "REDIS_PASSWORD" not in new:
         new.insert(0, "REDIS_PASSWORD")
     if not new:

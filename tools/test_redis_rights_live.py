@@ -8,18 +8,22 @@
    message holds no password.
 2. Each user tries each command of the table on each stream and key prefix: refused exactly where the table has no
    right. So do the commands nobody but the operator has (FLUSHALL, CONFIG, ACL, KEYS, DEL on a stream ...).
+   What each user may do without a key, and which users there are, comes from the list in test_redis_rights.py instead.
 3. The real client code (shared/bus.py, window.py, sessions.py, track_state.py) does its work with each user.
 4. A restart loses nothing: Redis replays its append-only file with the rights of the user `default`.
-5. What the rights do not stop, on purpose here so that the guide stays true: whoever may write to a stream can also
+5. No service can run a script of its own. Redis gets the known ones back by itself after it lost them, a stream at its
+   highest id makes messages wait, and the guide's repair (tools/redis_admin.py) loses none.
+6. What the rights do not stop, on purpose here so that the guide stays true: whoever may write to a stream can also
    empty it with XADD ... MAXLEN, and whoever may read a stream may do so in the name of another group.
 
-With --compose only (2) runs, and there the allowed commands are asked for with ACL DRYRUN, so that nothing is written
-to the installation; the refused ones are really sent.
+With --compose only (2) runs, and a look whether Redis knows the scripts. There the allowed commands are asked for with
+ACL DRYRUN, so that nothing is written to the installation; the refused ones are really sent.
 """
 from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import io
 import os
 import shutil
@@ -35,11 +39,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "services"))
 sys.path.insert(0, str(ROOT / "services" / "ws8-correlation"))
+import redis_admin  # noqa: E402
 import redis_rights as rr  # noqa: E402
+from test_redis_rights import MAY_WITHOUT_KEY  # noqa: E402
 
 INFRA = ROOT / "infra"
 FAILS: list[str] = []
-HA_USERS = (rr.REPLICA[0], rr.SENTINEL[0])
+HA_USERS = ("replica", "sentinel")
 
 # one harmless form of each command on a key
 ARGS: dict[str, tuple[str, ...]] = {
@@ -59,14 +65,23 @@ ARGS: dict[str, tuple[str, ...]] = {
     "zrange": ("ZRANGE", "{k}", "0", "-1"), "zrem": ("ZREM", "{k}", "m"), "zscore": ("ZSCORE", "{k}", "m"),
     "zmscore": ("ZMSCORE", "{k}", "m"), "zrangebyscore": ("ZRANGEBYSCORE", "{k}", "0", "1"),
     "zremrangebyscore": ("ZREMRANGEBYSCORE", "{k}", "0", "1"),
+    "hlen": ("HLEN", "{k}"), "hincrby": ("HINCRBY", "{k}", "n", "1"),
 }
 WITHOUT_KEY: dict[str, tuple[str, ...]] = {
     "ping": ("PING",), "info": ("INFO", "server"), "scan": ("SCAN", "0", "MATCH", "none", "COUNT", "1"),
     "script|load": ("SCRIPT", "LOAD", "return 1"), "script|exists": ("SCRIPT", "EXISTS", "0" * 40),
 }
+SENTINEL_MAY = {("PUBLISH", "none"), ("SUBSCRIBE", "none"), ("REPLICAOF", "none"), ("SCRIPT", "KILL"), ("CLIENT", "KILL")}
 # nobody but the operator; none of them would do harm if it were let through
 OPERATOR_ONLY: tuple[tuple[str, ...], ...] = (
-    ("CONFIG", "GET", "maxmemory"), ("ACL", "LIST"), ("ACL", "WHOAMI"), ("KEYS", "none"), ("CLIENT", "LIST"),
+    ("CONFIG", "GET", "maxmemory"), ("CONFIG", "SET", "no-such-setting", "1"), ("CONFIG", "RESETSTAT"),
+    ("FLUSHALL", "wrong-argument"), ("ACL", "SETUSER", "probe", "wrong-rule"), ("ACL", "DELUSER", "nobody"),
+    ("ACL", "LOAD"), ("EVAL", "return 1", "0"), ("EVAL_RO", "return 1", "0"),
+    ("FUNCTION", "LOAD", "wrong"), ("FCALL", "none", "0"), ("SCRIPT", "KILL"),
+    ("XSETID", "{raw}", "wrong"), ("MIGRATE", "127.0.0.1", "1", "none", "0", "1"), ("RESTORE", "{none}", "wrong", "x"),
+    ("MODULE", "LIST"), ("BGREWRITEAOF",), ("SAVE",), ("CLUSTER", "INFO"),
+    ("SWAPDB", "wrong", "wrong"), ("CLIENT", "KILL", "wrong"), ("SLOWLOG", "LEN"), ("LATENCY", "RESET", "none"),
+    ("ACL", "LIST"), ("ACL", "WHOAMI"), ("KEYS", "none"), ("CLIENT", "LIST"),
     ("DBSIZE",), ("SCRIPT", "FLUSH", "wrong-argument"), ("PUBLISH", "none", "x"), ("SUBSCRIBE", "none"), ("TIME",),
     ("REPLICAOF", "none", "none"), ("FLUSHDB", "wrong-argument"), ("SHUTDOWN", "wrong-argument"),
     ("XGROUP", "DESTROY", "{raw}", "none"), ("XGROUP", "SETID", "{raw}", "none", "0"),
@@ -119,6 +134,10 @@ def server(env: dict[str, str], data: Path | None = None) -> Iterator[int]:
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
+        ready = folder / "scripts.ready"
+        loader = subprocess.Popen(["sh", str(INFRA / "redis-scripts.sh"), str(rr.SCRIPTS_DIR)], stdout=subprocess.DEVNULL,
+                                  env={**os.environ, "REDIS_PASSWORD": env["REDIS_PASSWORD"], "REDIS_PORT": str(port),
+                                       "REDIS_SCRIPTS_READY": str(ready)})
         proc = subprocess.Popen(["redis-server", "--port", str(port), "--bind", "127.0.0.1", "--dir", str(data or tmp), "--save", "",
                                  "--appendonly", "yes" if data else "no",
                                  "--aclfile", str(folder / "users.acl")], stdout=subprocess.PIPE, text=True)
@@ -132,8 +151,15 @@ def server(env: dict[str, str], data: Path | None = None) -> Iterator[int]:
                 if proc.poll() is not None:
                     raise AssertionError("redis-server refused the user file: " + (proc.stdout.read() if proc.stdout else ""))
                 time.sleep(0.05)
+            for _ in range(200):
+                if ready.exists():
+                    break
+                time.sleep(0.05)
+            check(ready.exists(), "infra/redis-scripts.sh did not load the scripts within 10 s")
             yield port
         finally:
+            loader.kill()
+            loader.wait(10)
             proc.terminate()
             proc.wait(10)
 
@@ -148,7 +174,7 @@ def try_everything(send: Send, dry_run: Send | None = None, ha: bool = True) -> 
     patterns = sorted({p for s in rr.SERVICES for p in s.patterns()})
     let_through: dict[str, dict[str, set[str]]] = {}
     tried = refused = 0
-    users = [s.user for s in rr.SERVICES] + [rr.HEALTH[0], *(HA_USERS if ha else ())]
+    users = [*MAY_WITHOUT_KEY, "health", *(HA_USERS if ha else ())]
     for user in users:
         if send(user, ("PING",)).startswith(NO_LOGIN):
             check(False, f"{user} cannot log in")
@@ -167,14 +193,14 @@ def try_everything(send: Send, dry_run: Send | None = None, ha: bool = True) -> 
                                   f"the table says {'allowed' if may else 'forbidden'} ({error[:80]})")
                 if got:
                     let_through.setdefault(user, {}).setdefault(pattern, set()).add(command)
-        keyless = service.without_key() if service else {"ping"}
-        if user != rr.SENTINEL[0]:
-            for command, args in WITHOUT_KEY.items():
-                got = not send(user, args).startswith("NOPERM")
-                tried, refused = tried + 1, refused + (not got)
-                check(got == (command in keyless), f"{user}: {command} is {'let through' if got else 'refused'}")
+        # from the test's own list, not from the table: a right added there by mistake must show up here
+        keyless = MAY_WITHOUT_KEY.get(user, {"ping", "info"} if user == rr.SENTINEL[0] else {"ping"})
+        for command, args in WITHOUT_KEY.items():
+            got = not send(user, args).startswith("NOPERM")
+            tried, refused = tried + 1, refused + (not got)
+            check(got == (command in keyless), f"{user}: {command} is {'let through' if got else 'refused'}")
         for args in OPERATOR_ONLY:
-            if user == rr.SENTINEL[0] and args[0] in ("PUBLISH", "SUBSCRIBE", "REPLICAOF"):
+            if user == rr.SENTINEL[0] and args[:2] in SENTINEL_MAY:
                 continue
             words = tuple(w.replace("{raw}", "raw.events").replace("{none}", "none") for w in args)
             error = send(user, words)
@@ -266,9 +292,94 @@ def real_clients(port: int, env: dict[str, str]) -> None:
         check(waits is not None and waits.everything, "a missing right must make the message wait")
 
 
+def shas() -> list[str]:
+    return [hashlib.sha1(p.read_bytes()).hexdigest() for p in sorted(rr.SCRIPTS_DIR.iterdir())]     # noqa: S324 -- Redis's id
+
+
+def scripts_come_back(port: int, env: dict[str, str]) -> None:
+    """Redis has lost its scripts (a restart, a promoted replica, SCRIPT FLUSH): a service cannot load one itself, what it
+    is refused makes its message wait, and within seconds it works again without anybody doing something."""
+    import redis
+    from shared.dependency import as_unavailable
+    from shared.window import RedisWindowCounter
+    admin = redis.Redis(host="127.0.0.1", port=port, username="admin", password=env["REDIS_PASSWORD"], decode_responses=True)
+    ws4 = redis.Redis(host="127.0.0.1", port=port, username="ws4-detection", password=env["REDIS_WS4_PASSWORD"], decode_responses=True)
+    window = RedisWindowCounter(ws4)
+    window.hit("flushed", 1, 60000, "m1")
+    admin.script_flush()
+    start, waited = time.monotonic(), 0
+    while time.monotonic() - start < 20:
+        try:
+            count = window.hit("flushed", 2, 60000, "m2")
+            break
+        except redis.exceptions.RedisError as exc:
+            waits = as_unavailable(exc)
+            check(waits is not None and waits.everything, f"without its script a message must wait: {exc!r}")
+            waited += 1
+            time.sleep(0.2)
+    else:
+        count = 0
+    check(waited > 0 and count == 2, f"after SCRIPT FLUSH: refused {waited} times, then counted {count}")
+    check(all(admin.script_exists(*shas())), "not every script came back")
+    print(f"scripts gone: back after {time.monotonic() - start:.1f} s, {waited} refused calls in between")
+
+
+def a_stream_at_its_last_id(port: int, env: dict[str, str]) -> None:
+    """Whoever may write to a stream can also add an entry with the highest id there is; no right stops that. Then Redis
+    takes no more entries for that stream: the others' messages must wait, and the guide's repair must lose none."""
+    import redis
+    from shared.bus import _RedisBus
+    from shared.dependency import as_unavailable
+
+    def bus(user: str) -> _RedisBus:
+        return _RedisBus(f"redis://{user}:{env[dict(rr.USERS)[user]]}@127.0.0.1:{port}/0")
+
+    admin = redis.Redis(host="127.0.0.1", port=port, username="admin", password=env["REDIS_PASSWORD"], decode_responses=True)
+    ws5, ws4, ws8, ws9 = bus("ws5-ai"), bus("ws4-detection"), bus("ws8-correlation"), bus("ws9-resolver")
+    for stream in ("alerts", "alerts.deadletter"):
+        admin.delete(stream)
+    list(ws8.consume("alerts", group="cg-correlate", block_ms=1)), list(ws9.consume("alerts", group="cg-entity", block_ms=1))
+    ws4.produce("alerts", "k", {"n": 1})
+    early = [m.payload["n"] for m in ws8.consume("alerts", group="cg-correlate", block_ms=1)]
+    top = "18446744073709551615"
+    ws5.r.xadd("alerts", {"key": "k", "payload": '{"n": 2}'}, id=f"{top}-0")            # one after which others still fit
+    ws4.produce("alerts", "k", {"n": 3})
+    ws5.r.xadd("alerts", {"key": "k", "payload": '{"n": 4}'}, id=f"{top}-{top}")
+    early += [m.payload["n"] for m in ws8.consume("alerts", group="cg-correlate", block_ms=1)]
+    try:
+        ws4.produce("alerts", "k", {"n": 5})
+        check(False, "the stream still takes entries: correct the guide")
+    except redis.exceptions.RedisError as exc:
+        waits = as_unavailable(exc)
+        check(waits is not None and waits.everything, f"a stream at its last id must make messages wait: {exc!r}")
+    said = admin.eval(redis_admin.REPAIR_LUA, 1, "alerts")
+    check(str(said).startswith("repaired: 3 entries"), f"repair said {said!r}")
+    ws4.produce("alerts", "k", {"n": 5})
+    late8 = [m.payload["n"] for m in ws8.consume("alerts", group="cg-correlate", block_ms=1)]
+    all9 = [m.payload["n"] for m in ws9.consume("alerts", group="cg-entity", block_ms=1)]
+    check(set(early + late8) == {1, 2, 3, 4, 5} and early == [1, 2, 3, 4] and late8 == [2, 3, 4, 5],
+          f"the group that had read the highest id got {early}, then {late8}")
+    check(all9 == [1, 2, 3, 4, 5], f"the group that had read nothing got {all9}")
+    check(str(admin.eval(redis_admin.REPAIR_LUA, 1, "alerts")).startswith("nothing to repair"), "a second repair changes something")
+
+
+def no_endless_script(port: int, env: dict[str, str]) -> None:
+    import redis
+    for s in rr.SERVICES:
+        r = redis.Redis(host="127.0.0.1", port=port, username=s.user, password=env[s.secret])
+        for words in (("EVAL", "while true do end", "0"), ("SCRIPT", "LOAD", "while true do end"),
+                      ("FUNCTION", "LOAD", "#!lua name=x\nredis.register_function('x', function() while true do end end)")):
+            try:
+                r.execute_command(*words)
+                check(False, f"{s.user} may run a script of its own ({words[0]})")
+            except redis.exceptions.NoPermissionError:
+                pass
+
+
 def exercise_track_state(t) -> None:
     t.record("k", "a", {"tactic": "TA0001", "time": 1}, 1)
     t.snapshot("k"), t.prune("k", ["a"]), t.mark_truncated("k"), t.is_truncated("k")
+    t.mark_left("k"), t.revision("k")
     t.claim_incident("inc-1"), t.bind_incident_id("k", "inc-1"), t.forget_track("k"), t.forget_incident("inc-1")
 
 
@@ -378,7 +489,10 @@ def local(matrix: bool) -> int:
         if matrix:
             print_matrix(got)
     with server(env) as port:
+        no_endless_script(port, env)
         real_clients(port, env)
+        scripts_come_back(port, env)
+        a_stream_at_its_last_id(port, env)
         what_stays_open(port, env)
     survives_a_restart(env)
     return report()
@@ -395,9 +509,11 @@ while IFS= read -r line; do
   eval "export REDISCLI_AUTH=\${$name:-wrong}"
   printf '%s\n' "$(redis-cli --no-auth-warning --user "$user" -p ${PROBE_PORT:-6379} "$@" 2>&1 </dev/null | head -1)"
 done'''
-    inspect = subprocess.run(["docker", "inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}", container],
-                             capture_output=True, text=True, check=True).stdout
-    ha = any(line.partition("=")[0] == rr.REPLICA[1] and line.partition("=")[2] for line in inspect.splitlines())
+    env = redis_admin.container_env(container) if shutil.which("docker") else {}
+    if not env.get("REDIS_HEALTH_PASSWORD"):
+        print(f"[SKIP] redis rights live: no container {container} with Redis users; nothing was tried")
+        return 1 if os.environ.get("FENGARDE_E2E_STRICT") == "1" else 0
+    ha = bool(env.get("REDIS_REPLICA_PASSWORD"))
     secret = dict(rr.USERS)
     plan: list[str] = []
 
@@ -426,6 +542,8 @@ done'''
             replies = r.stdout.splitlines()
             assert len(replies) == len(plan), f"{len(replies)} answers to {len(plan)} commands: {r.stderr[-400:]}"
             answers = dict(zip(plan, replies))
+    loaded = redis_admin.redis_cli(container, "script", "exists", *shas()).stdout.split()
+    check(loaded == ["1"] * len(shas()), f"{container} does not know every script: {loaded}")
     if matrix:
         print_matrix(got)
     return report("")

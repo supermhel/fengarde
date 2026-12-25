@@ -13,7 +13,8 @@ This holds in every profile that sets a Redis password: the base files with `RED
 ## Who may do what
 
 The table is written from `tools/redis_rights.py`, the one place where rights are defined. `infra/redis-users.acl` and
-`infra/redis-sentinel-users.acl` are generated from the same file.
+`infra/redis-sentinel-users.acl` are generated from the same file, and so is `infra/redis-scripts/`, the Lua scripts that
+Redis has to know (see below).
 
 | User | Reads (consumer group) | Writes | Also |
 |---|---|---|---|
@@ -34,11 +35,17 @@ The table is written from `tools/redis_rights.py`, the one place where rights ar
 | `sentinel` (HA) | - | - | the commands a Sentinel needs to watch the nodes and to change their role |
 
 `tools/test_redis_rights.py` reads the code of the services and compares it with this table, in both directions. A new
-topic, consumer group or Redis command without a right makes it red, and so does a right nobody uses.
+topic, consumer group or Redis command without a right makes it red, and so does a right nobody uses. What each user may do to the server as a whole (commands without a key, the
+list of users, the special users) is written in that test a second time, so that a mistake in the table is noticed.
 `tools/test_redis_rights_live.py` tries every command of every user on a real Redis server.
 
 **Adding a topic or a command:** change the entry of the service in `tools/redis_rights.py`, run
 `python tools/redis_rights.py --write`, put the output of `--table` here, run both tests.
+
+**Lua scripts:** no service may send Redis a script (`EVAL`, `SCRIPT LOAD`), because one that never ends would make Redis
+refuse every other service. A service may only run a script Redis already knows (`EVALSHA`). `infra/redis-scripts.sh` runs
+beside every Redis node and loads the project's scripts as the operator; Redis forgets them at a restart, so it looks every
+five seconds and loads what is missing. The container is healthy only once they are there. Until then messages wait.
 
 ## Passwords
 
@@ -49,10 +56,25 @@ hardened profile, where `hardened_env.py --write` already creates them for a new
 `REDIS_PASSWORD` switches the login on and is the operator's own password (user `admin`). No service has it.
 
 `infra/redis-users.sh` writes the user file inside the Redis container at every start, with the SHA-256 of each password.
-It is not on a volume and not in an image. If a password is missing, or two users share one, Redis does not start and the
+It is not on a volume and not in an image. If a password is missing or
+shorter than 16 characters, or two users share one, Redis does not start and the
 log names the variables. `FENGARDE_PROFILE=prod` and `tools/check_open_surfaces.py` refuse a shared login too.
 
-`tools/rotate_hardened.py` renews all of them with the rest.
+### Change the passwords
+
+**Hardened:** `make rotate-hardened` renews all of them with the rest.
+
+**Base files, homelab, HA:** take the Redis lines out of the env file, create new ones, and start again with the same `-f`
+files (and `--profile ha`) as always. Messages wait meanwhile; none is lost.
+
+```sh
+sed -i.old '/^REDIS_[A-Z0-9_]*PASSWORD=/d' infra/.env
+python tools/hardened_env.py --redis-users infra/.env
+docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml up -d
+rm infra/.env.old             # the old passwords
+```
+
+To change only some, delete only their lines. A log shipper on the host needs its new password too.
 
 ## Update an existing installation
 
@@ -130,12 +152,41 @@ as `tools/dlq_peek.py` take `REDIS_URL=redis://admin:<REDIS_PASSWORD>@127.0.0.1:
 A service whose user lacks a right reports it (`NoPermissionError` in its log, `/health` down) and keeps its messages until
 the right is there.
 
+### A stream takes no new entries
+
+The log of a service says `a stream takes no new entries`, and its messages wait. Somebody added an entry with the highest
+id there is, and Redis gives every new entry a higher id than the last. Redis has no right against that: a user that may
+write to a stream may also choose the id. Find out who did it first (only the users that may write to the stream, see the
+table), then repair it:
+
+```sh
+docker exec siem-bus sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user admin xrevrange alerts + - count 3'   # look at it
+python tools/redis_admin.py repair-stream siem-bus alerts        # HA: the node that is master, for example siem-bus-ha-1
+```
+
+The command gives such entries a new id and sets the stream and the consumer groups that had read them back. No entry is
+deleted or skipped; a group that had read them gets them a second time. The stream may also be a `.deadletter` one.
+
+### Redis answers BUSY
+
+A script that does not end makes Redis refuse every other command. No service can start one; the operator's own can still
+do it. End it with
+`docker exec siem-bus sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user admin script kill'`. The services wait.
+
 ## What this does not stop
 
 - **A service can still fill or empty its own stream.** Redis has no right for "append only": whoever may write to a stream may
   also add an entry with a length limit (`XADD ... MAXLEN 1`) and so push all older entries out, or add entries until
   Redis is full. For `raw.events` that is `ws1-collectors`, `ws6-inventory`, `devkit-feeder` and `shipper`. *What would:* a
   record of what arrived that is kept outside the writer's reach.
+- **A service can block its own stream for everybody**, by adding an entry with the highest possible id: Redis then refuses
+  every new entry. The services treat that as "Redis does not take anything now" and wait, so nothing goes to the dead
+  letters, but nothing moves either until the operator repairs it ("A stream takes no new entries" above). *What would:* a
+  gateway in front of Redis that chooses the ids itself.
+- **A reader can stop the clean-up of a stream** by creating another consumer group on it and never reading: the clean-up
+  waits for every group, and Redis fills up. The log of `ws3-indexer` names a group once nobody has read with it for an
+  hour, and `xinfo groups <stream>` lists them all. As the operator, remove it with `xgroup destroy <stream> <group>`.
+- **A service can still slow Redis down** with many or large requests. The users limit what it may touch, not how often.
 - **`ws3-indexer` can delete from every stream it cleans up**, and can read the newest entry of each. It runs the
   clean-up for all topics. *What would:* a clean-up service of its own that does nothing else.
 - **Consumer groups are not separated.** Redis cannot limit a user to one group of a stream. Services that read the same

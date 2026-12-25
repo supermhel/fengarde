@@ -48,7 +48,7 @@ services:
     command: >
       sh -c '
       if [ -n "$$REDIS_PASSWORD" ]; then
-        sh /redis-users.sh /redis-users.acl /tmp/redis-users.acl &&
+        sh /redis-users.sh /redis-users.acl /tmp/redis-users.acl && { sh /redis-scripts.sh & } &&
         exec redis-server --appendonly yes --aclfile /tmp/redis-users.acl;
       else
         exec redis-server --appendonly yes;
@@ -57,12 +57,14 @@ services:
       - redis-data:/data
       - ./redis-users.sh:/redis-users.sh:ro
       - ./redis-users.acl:/redis-users.acl:ro
+      - ./redis-scripts.sh:/redis-scripts.sh:ro
+      - ./redis-scripts:/redis-scripts:ro
     healthcheck:
       # R3-#21: no more silent unauth fallback. With REDIS_PASSWORD set the
       # ONLY healthy answer is a successful AUTH ping; falling back to a bare
       # `redis-cli ping` made a wrong/rotated password report healthy while the
       # bus rejected everyone. Auth off => plain ping is correct.
-      test: ["CMD-SHELL", "if [ -n \"$$REDIS_PASSWORD\" ]; then REDISCLI_AUTH=\"$$REDIS_HEALTH_PASSWORD\" redis-cli --user health ping | grep -q PONG || exit 1; else redis-cli ping | grep -q PONG || exit 1; fi"]
+      test: ["CMD-SHELL", "if [ -n \"$$REDIS_PASSWORD\" ]; then [ -e /tmp/redis-scripts.ready ] && REDISCLI_AUTH=\"$$REDIS_HEALTH_PASSWORD\" redis-cli --user health ping | grep -q PONG || exit 1; else redis-cli ping | grep -q PONG || exit 1; fi"]
       interval: 5s
       timeout: 3s
       retries: 5

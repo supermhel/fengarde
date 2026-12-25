@@ -75,6 +75,8 @@ import math
 
 from collections import defaultdict, deque
 
+from shared.redis_scripts import run_script
+
 
 # How often (in hits) the deque backend sweeps idle group keys. A group that
 # stops producing events is never re-trimmed on its own (we only touch a key on
@@ -471,7 +473,7 @@ local n = redis.call('ZCARD', KEYS[1])
 redis.call('EXPIRE', KEYS[1], ARGV[4])
 return n
 """
-#: Redis >= 6.2 (ZADD GT). Older servers keep using _DISTINCT_LUA via eval().
+#: Redis >= 6.2 (ZADD GT). Older servers keep using _DISTINCT_LUA.
 _HIT_DISTINCT_GT_LUA = _HIT_LUA.replace("'ZADD', KEYS[1], ARGV[2]", "'ZADD', KEYS[1], 'GT', ARGV[2]")
 
 
@@ -594,8 +596,9 @@ class RedisWindowCounter:
     def _script(self, name: str, source: str):
         """Registered script, created on first use (registering contacts Redis
         on some redis-py versions, and a Redis that is down at construction must
-        not fail ws4's startup). redis-py's Script re-loads itself on NOSCRIPT,
-        which is what a Sentinel failover to a fresh master looks like."""
+        not fail ws4's startup). On NOSCRIPT redis-py's Script loads itself, or, where
+        the service's Redis user may not do that, the call is refused and the event
+        waits until infra/redis-scripts.sh has loaded it (a Redis that just started)."""
         sc = self._scripts.get(name)
         if sc is None:
             sc = self._scripts[name] = self.r.register_script(source)
@@ -675,7 +678,7 @@ class RedisWindowCounter:
         horizon = now_ms - window_ms
         ttl = max(1, window_ms // 1000 + 1)
         if not self._gt_supported():
-            return int(self.r.eval(_DISTINCT_LUA, 1, zkey, m, now_ms, horizon - 1, ttl))
+            return int(run_script(self.r, _DISTINCT_LUA, [zkey], [m, now_ms, horizon - 1, ttl]))
         if self._use_lua:
             return int(self._script("hit_distinct", _HIT_DISTINCT_GT_LUA)(
                 keys=[zkey], args=[m, now_ms, horizon - 1, ttl]))
@@ -742,7 +745,7 @@ class RedisWindowCounter:
         args = [str(tag), now_ms, horizon - 1, max(1, window_ms // 1000 + 1), str(member)]
         if self._use_lua:
             return int(self._script("record_keyed", _RECORD_KEYED_LUA)(keys=self._keyed_keys(key), args=args))
-        return int(self.r.eval(_RECORD_KEYED_LUA, 2, *self._keyed_keys(key), *args))
+        return int(run_script(self.r, _RECORD_KEYED_LUA, self._keyed_keys(key), args))
 
     def keyed_members_capped(self, key: str, cap: int) -> tuple:
         """``(members of the oldest `cap` tags, how many more tags there are)``, one round trip."""
@@ -750,7 +753,7 @@ class RedisWindowCounter:
         if self._use_lua:
             out = self._script("keyed_read", _KEYED_READ_LUA)(keys=self._keyed_keys(key), args=[cap])
         else:
-            out = self.r.eval(_KEYED_READ_LUA, 2, *self._keyed_keys(key), cap)
+            out = run_script(self.r, _KEYED_READ_LUA, self._keyed_keys(key), [cap])
         card, page = int(out[0]), [m.decode() if isinstance(m, bytes) else m for m in out[1:]]
         return page, max(0, card - cap)
 

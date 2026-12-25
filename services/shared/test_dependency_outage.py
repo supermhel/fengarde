@@ -526,12 +526,15 @@ def test_redis_failures_inside_a_handler():
     everything = {e.ConnectionError("Error 111 connecting to 10.0.0.5:6379"): True, e.OutOfMemoryError("OOM"): True,
                   e.BusyLoadingError("loading"): True, e.ReadOnlyError("replica"): True,
                   e.NoPermissionError("this user has no permissions to run the 'xadd' command"): True,
+                  e.ResponseError("BUSY Redis is busy running a script. You can only call SCRIPT KILL"): True,
+                  e.ResponseError("The stream has exhausted the last possible ID, unable to add more items"): True,
                   e.ResponseError("MISCONF Redis is configured to save"): True, e.TimeoutError("t"): False}
     for exc, want in everything.items():
         got = as_unavailable(exc)
         check(got is not None and got.everything is want, f"{exc!r}: {got!r}")
         check(got is not None and "10.0.0.5" not in got.what, f"the reason names an address: {got}")
-    for own in (e.ResponseError("WRONGTYPE"), e.DataError("x"), ValueError("x"), ConnectionError("x"), RuntimeError()):
+    for own in (e.ResponseError("WRONGTYPE"), e.ResponseError("BUSYGROUP Consumer Group name already exists"), e.DataError("x"), ValueError("x"),
+                ConnectionError("x"), RuntimeError()):
         check(as_unavailable(own) is None, f"{own!r} is not known to be a dependency's failure")
 
     # A service whose results do not fit into a full Redis: its input must wait, not be given up on.

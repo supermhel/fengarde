@@ -1,18 +1,54 @@
-"""The operator's Redis login for the live test tools (chaos_failover_test.py, ha_recovery_live.py, ws8_ha_*.py ...).
+"""Redis as the operator: a repair command, and the login for the live test tools.
 
-They run code inside a service's container and write to streams that service has no right for: their own test streams,
+    python tools/redis_admin.py repair-stream CONTAINER STREAM     # docs/guides/redis-users.md, "A stream takes no new entries"
+
+The tools (chaos_failover_test.py, ha_recovery_live.py, ws8_ha_*.py ...):
+
+run code inside a service's container and write to streams that service has no right for: their own test streams,
 or topics of other services. So they log in as the user `admin` (tools/redis_rights.py). Its password is read from the
 Redis container that already holds it and passed on through the environment, never as an argument that `ps` would show.
 A stack without own Redis users (no password) is left as it is.
 """
 from __future__ import annotations
 
+import argparse
 import os
 import re
 import subprocess
+import sys
 from typing import Any
 
 NODES = ("siem-bus-ha-1", "siem-bus-ha-2", "siem-bus-ha-3", "siem-bus")
+# In one step: take the entries with the highest possible time out, set the stream back to its last ordinary id, and add
+# them again behind it (one of them blocked the stream; the others may be real messages that came after a similar one).
+# A group that has read one of them would never be given a new entry again, so it is set back too. It had read every
+# ordinary entry before, and gets the ones added again a second time, which every service copes with.
+REPAIR_LUA = """
+local TOP = '18446744073709551615'
+local high = redis.call('XRANGE', KEYS[1], TOP .. '-0', '+')
+local info = redis.call('XINFO', 'STREAM', KEYS[1])
+local last
+for i = 1, #info, 2 do if info[i] == 'last-generated-id' then last = info[i + 1] end end
+if string.sub(last, 1, #TOP) ~= TOP then return 'nothing to repair: the last id of the stream is ' .. last end
+for _, e in ipairs(high) do redis.call('XDEL', KEYS[1], e[1]) end
+local rest = redis.call('XREVRANGE', KEYS[1], '+', '-', 'COUNT', 1)
+local now = redis.call('TIME')
+local base = rest[1] and rest[1][1] or string.format('%d%03d-0', now[1], math.floor(now[2] / 1000))
+redis.call('XSETID', KEYS[1], base)
+for _, e in ipairs(high) do redis.call('XADD', KEYS[1], '*', unpack(e[2])) end
+local groups = 0
+for _, g in ipairs(redis.call('XINFO', 'GROUPS', KEYS[1])) do
+  local name, seen
+  for i = 1, #g, 2 do
+    if g[i] == 'name' then name = g[i + 1] elseif g[i] == 'last-delivered-id' then seen = g[i + 1] end
+  end
+  if string.sub(seen, 1, #TOP) == TOP then
+    redis.call('XGROUP', 'SETID', KEYS[1], name, base)
+    groups = groups + 1
+  end
+end
+return 'repaired: ' .. #high .. ' entries got a new id, ' .. groups .. ' group(s) set back to ' .. base
+"""
 SENTINEL_MASTER = os.getenv("REDIS_SENTINEL_MASTER", "mymaster")
 
 
@@ -58,3 +94,18 @@ def sentinel_master(sentinel: str = "siem-sentinel-ha-1") -> str:
     """The master's address as that Sentinel names it, or ''."""
     r = redis_cli(sentinel, "sentinel", "get-master-addr-by-name", SENTINEL_MASTER, port=26379)
     return (r.stdout.split() or [""])[0]
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Redis as the operator")
+    ap.add_argument("command", choices=["repair-stream"])
+    ap.add_argument("container", help="the Redis container, in HA the one that is master")
+    ap.add_argument("stream")
+    args = ap.parse_args(argv)
+    r = redis_cli(args.container, "eval", REPAIR_LUA, "1", args.stream)
+    print(r.stdout.strip() or r.stderr.strip())
+    return 0 if r.stdout.startswith(("repaired", "nothing to repair")) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

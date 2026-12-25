@@ -6,12 +6,12 @@
 # Lines that start with "ha " are only for the HA profile. The output belongs in the container, not on a volume: it is
 # written again at each start.
 #
-# A missing password, or one that two users share, stops the start with a message that names the variables, never
-# their values. One shared password would undo the separation: every service could log in as any other.
+# A missing password, one under 16 characters, or one that two users share, stops the start with a message that names
+# the variables, never their values. One shared password would undo the separation: every service could log in as any other.
 set -eu
 umask 077
 TEMPLATE=$1 OUT=$2 MODE=${3:-}
-HOWTO="Create the missing or shared ones with: python tools/hardened_env.py --redis-users <your env file>
+HOWTO="Create new ones for these with: python tools/hardened_env.py --redis-users <your env file>
 Then start again. Redis was not started and its data was not touched. See docs/guides/redis-users.md."
 
 lines=$(grep -v -e '^#' -e '^$' "$TEMPLATE")
@@ -19,10 +19,11 @@ if [ "$MODE" = ha ]; then lines=$(printf '%s\n' "$lines" | sed 's/^ha //'); else
 # Redis 7.0 has no CLIENT SETINFO (the client library's version note, 7.2 and newer) and refuses a file that names it.
 case $(redis-server --version) in *v=7.0.*) lines=$(printf '%s\n' "$lines" | sed 's/ +client|setinfo//');; esac
 
-missing="" hashes=""
+missing="" short="" hashes=""
 for name in $(printf '%s\n' "$lines" | grep -o '@[A-Z0-9_]*@' | tr -d '@'); do
   eval "value=\${$name:-}"
   if [ -z "$value" ]; then missing="$missing $name"; continue; fi
+  [ "${#value}" -ge 16 ] || short="$short $name"
   hash=$(printf '%s' "$value" | sha256sum | cut -c1-64)
   hashes="$hashes$hash $name
 "
@@ -30,6 +31,11 @@ for name in $(printf '%s\n' "$lines" | grep -o '@[A-Z0-9_]*@' | tr -d '@'); do
 done
 if [ -n "$missing" ]; then
   echo "ERROR: Redis has a password but these users have none:$missing
+$HOWTO" >&2
+  exit 1
+fi
+if [ -n "$short" ]; then
+  echo "ERROR: these Redis passwords are shorter than 16 characters:$short
 $HOWTO" >&2
   exit 1
 fi

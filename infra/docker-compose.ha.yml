@@ -84,7 +84,7 @@ services:
         # asynchronous, so a write acked in the last moment before the kill can
         # still be missing on the promoted replica. None was in 25 measured kills
         # (docs/reports/ha-recovery-2026-12-24.md).
-        sh /redis-users.sh /redis-users.acl /tmp/redis-users.acl ha &&
+        sh /redis-users.sh /redis-users.acl /tmp/redis-users.acl ha && { sh /redis-scripts.sh & } &&
         exec sh /redis-node-entrypoint.sh redis-server --appendonly yes --aclfile /tmp/redis-users.acl --min-replicas-to-write 1 --min-replicas-max-lag 10;
       else
         echo "REDIS_PASSWORD must be set for HA" >&2; exit 1;
@@ -111,9 +111,11 @@ services:
       - ./redis-node-entrypoint.sh:/redis-node-entrypoint.sh:ro
       - ./redis-users.sh:/redis-users.sh:ro
       - ./redis-users.acl:/redis-users.acl:ro
+      - ./redis-scripts.sh:/redis-scripts.sh:ro
+      - ./redis-scripts:/redis-scripts:ro
       - redis-data-ha-1:/data
     healthcheck:
-      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_HEALTH_PASSWORD\" redis-cli --user health ping | grep -q PONG"]
+      test: ["CMD-SHELL", "[ -e /tmp/redis-scripts.ready ] && REDISCLI_AUTH=\"$$REDIS_HEALTH_PASSWORD\" redis-cli --user health ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -148,7 +150,7 @@ services:
         # FIX 23 must survive promotion: a replica ignores min-replicas-* while it
         # is a replica and enforces it the moment Sentinel promotes it, so every
         # data node carries the same flags (tools/check_ha_min_replicas.py gates it).
-        sh /redis-users.sh /redis-users.acl /tmp/redis-users.acl ha &&
+        sh /redis-users.sh /redis-users.acl /tmp/redis-users.acl ha && { sh /redis-scripts.sh & } &&
         exec sh /redis-node-entrypoint.sh redis-server --appendonly yes --replicaof ${REDIS_PRIMARY_IP:-172.28.0.11} 6379 --aclfile /tmp/redis-users.acl --min-replicas-to-write 1 --min-replicas-max-lag 10;
       else
         echo "REDIS_PASSWORD must be set for HA" >&2; exit 1;
@@ -158,10 +160,12 @@ services:
       - ./redis-node-entrypoint.sh:/redis-node-entrypoint.sh:ro
       - ./redis-users.sh:/redis-users.sh:ro
       - ./redis-users.acl:/redis-users.acl:ro
+      - ./redis-scripts.sh:/redis-scripts.sh:ro
+      - ./redis-scripts:/redis-scripts:ro
       - redis-data-ha-2:/data
     depends_on: {redis-1: {condition: service_healthy}}
     healthcheck:
-      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_HEALTH_PASSWORD\" redis-cli --user health ping | grep -q PONG"]
+      test: ["CMD-SHELL", "[ -e /tmp/redis-scripts.ready ] && REDISCLI_AUTH=\"$$REDIS_HEALTH_PASSWORD\" redis-cli --user health ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -180,7 +184,7 @@ services:
         # FIX 23 must survive promotion: a replica ignores min-replicas-* while it
         # is a replica and enforces it the moment Sentinel promotes it, so every
         # data node carries the same flags (tools/check_ha_min_replicas.py gates it).
-        sh /redis-users.sh /redis-users.acl /tmp/redis-users.acl ha &&
+        sh /redis-users.sh /redis-users.acl /tmp/redis-users.acl ha && { sh /redis-scripts.sh & } &&
         exec sh /redis-node-entrypoint.sh redis-server --appendonly yes --replicaof ${REDIS_PRIMARY_IP:-172.28.0.11} 6379 --aclfile /tmp/redis-users.acl --min-replicas-to-write 1 --min-replicas-max-lag 10;
       else
         echo "REDIS_PASSWORD must be set for HA" >&2; exit 1;
@@ -190,10 +194,12 @@ services:
       - ./redis-node-entrypoint.sh:/redis-node-entrypoint.sh:ro
       - ./redis-users.sh:/redis-users.sh:ro
       - ./redis-users.acl:/redis-users.acl:ro
+      - ./redis-scripts.sh:/redis-scripts.sh:ro
+      - ./redis-scripts:/redis-scripts:ro
       - redis-data-ha-3:/data
     depends_on: {redis-1: {condition: service_healthy}}
     healthcheck:
-      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_HEALTH_PASSWORD\" redis-cli --user health ping | grep -q PONG"]
+      test: ["CMD-SHELL", "[ -e /tmp/redis-scripts.ready ] && REDISCLI_AUTH=\"$$REDIS_HEALTH_PASSWORD\" redis-cli --user health ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 5

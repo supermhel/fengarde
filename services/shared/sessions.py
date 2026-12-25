@@ -54,6 +54,8 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
+from shared.redis_scripts import run_script
+
 DEFAULT_SESSION_TTL_S = 8 * 3600  # 8-hour session, a work-day
 
 _REDIS_KEY_PREFIX = "fengarde:session:"
@@ -309,7 +311,7 @@ class RedisSessionStore:
         # Compare-and-set in one Redis step (re-review of #258, N1): write only while the row still
         # carries the signature read above. A row deleted in between (logout, invalidate_user) is
         # not brought back, and HSET keeps the key's TTL.
-        return bool(self.r.eval(_MARK_MFA_LUA, 1, key, str(sig), _sign(data, key)))
+        return bool(run_script(self.r, _MARK_MFA_LUA, [key], [str(sig), _sign(data, key)]))
 
     def invalidate_user(self, username: str, keep: str = "") -> int:
         """End every session of `username` except the token `keep` (a scan, like count())."""

@@ -1027,7 +1027,8 @@ claims:
     - path: docs/reports/redis-users-live-2026-12-25.md
   note: >-
     The gate compares the rights table with the code in both directions (topics, consumer groups, Redis commands) and checks
-    that the generated ACL files, the compose files and the guide match it. That Redis really refuses what the table does
+    that the generated ACL files, the compose files and the guide match it; what a user may do without a key is compared with
+    a second list in the test. That Redis really refuses what the table does
     not grant is shown on a real server: locally, and on the Compose stack in the recorded run of 2026-12-25; the gate
     skips that part on a machine without redis-server. Not claimed: consumer groups are not separated, a service can fill
     or empty the streams it may write to, and ws3-indexer may trim every stream it cleans up (the guide's last section).

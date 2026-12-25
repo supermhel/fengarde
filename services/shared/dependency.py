@@ -8,7 +8,7 @@ service does not take it. For that a handler raises :class:`DependencyUnavailabl
 message waits on the bus. There are two kinds:
 
 **Nothing can get through** (``everything=True``: nobody listens, wrong password,
-missing right, Redis gone or full). The runner stops the topic and tries the oldest message
+missing right, Redis gone, full or busy, a stream at its last id). The runner stops the topic and tries the oldest message
 again after 1, 2, 4 ... 30 seconds, until one gets through. However long it
 takes, nothing is dead-lettered for it.
 
@@ -48,8 +48,12 @@ class DependencyUnavailable(RuntimeError):
         self.everything = everything
 
 
-# Redis answers these to any write: no disk space for its snapshot, too few replicas.
-_REDIS_REFUSES_WRITES = ("MISCONF", "NOREPLICAS")
+# Redis answers these whatever is written: no disk space for its snapshot, too few replicas, a script that does not end
+# (with the blank: BUSYGROUP is something else).
+_REDIS_REFUSES_WRITES = ("MISCONF", "NOREPLICAS", "BUSY ")
+# A stream that holds the highest possible entry id takes no new entry until the operator has repaired it
+# (docs/guides/redis-users.md, "A stream takes no new entries").
+_STREAM_IS_FULL_UP = "The stream has exhausted the last possible ID"
 
 
 def as_unavailable(exc: BaseException) -> DependencyUnavailable | None:
@@ -62,6 +66,8 @@ def as_unavailable(exc: BaseException) -> DependencyUnavailable | None:
         return None
     # NoPermissionError: the service's own Redis user lacks a right (tools/redis_rights.py), whatever the message was.
     down = (errors.ConnectionError, errors.OutOfMemoryError, errors.ReadOnlyError, errors.NoPermissionError)
+    if _STREAM_IS_FULL_UP in str(exc):
+        return DependencyUnavailable("Redis: a stream takes no new entries (see redis-users.md)", everything=True)
     if isinstance(exc, down) or str(exc).startswith(_REDIS_REFUSES_WRITES):
         return DependencyUnavailable(f"Redis: {type(exc).__name__}", everything=True)
     if isinstance(exc, errors.TimeoutError):

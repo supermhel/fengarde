@@ -1,7 +1,7 @@
 """Who may do what on Redis: one user per service, with only the rights its code uses.
 
     python tools/redis_rights.py            # check that the generated files match this table
-    python tools/redis_rights.py --write    # write infra/redis-users.acl and infra/redis-sentinel-users.acl
+    python tools/redis_rights.py --write    # write infra/redis-users.acl, infra/redis-sentinel-users.acl, infra/redis-scripts/
     python tools/redis_rights.py --table    # print the table (docs/guides/redis-users.md shows it)
 
 This file is the source. The two ``.acl`` files are templates: ``@NAME@`` stands for the SHA-256 of the password in
@@ -17,6 +17,7 @@ groups below say who uses which; Redis does not enforce them. See docs/guides/re
 from __future__ import annotations
 
 import argparse
+import importlib
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,6 +25,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 USERS_FILE = ROOT / "infra" / "redis-users.acl"
 SENTINEL_FILE = ROOT / "infra" / "redis-sentinel-users.acl"
+SCRIPTS_DIR = ROOT / "infra" / "redis-scripts"
+#: the files whose Lua constants Redis has to know
+SCRIPT_SOURCES = ("services/shared/sessions.py", "services/shared/window.py", "services/ws8-correlation/track_state.py")
 DEADLETTER = ".deadletter"
 
 #: What each way of using a topic needs. ``METHODS`` names the methods of shared/bus.py behind it; the test derives
@@ -52,10 +56,12 @@ METHODS: dict[str, tuple[str, ...]] = {
     "clean": ("trim_blocked_by", "trim_stalled_by", "trim_acked"),
 }
 
+# EVALSHA, but neither EVAL nor SCRIPT LOAD: a script somebody else wrote can run for ever, and then Redis answers BUSY to
+# every service. infra/redis-scripts.sh loads the known ones (SCRIPTS below) into Redis as the operator's user.
 WINDOW_COMMANDS = frozenset({
     "zadd", "zremrangebyscore", "zrangebyscore", "zcard", "zscore", "zmscore", "zrange", "zrem", "expire",
-    "hset", "hdel", "hmget", "eval", "evalsha"})
-WINDOW_KEYLESS = frozenset({"info", "script|load", "script|exists", "multi", "exec"})
+    "hset", "hdel", "hmget", "evalsha"})
+WINDOW_KEYLESS = frozenset({"info", "script|exists", "multi", "exec"})
 
 
 @dataclass(frozen=True)
@@ -129,7 +135,7 @@ SERVICES: tuple[Service, ...] = (
                     "seal.checkpoints", "seal.receipts"),
             # only used with FENGARDE_SESSION_BACKEND=redis
             keys=(Keys("fengarde:session:", "services/shared/sessions.py",
-                       frozenset({"hset", "hget", "hgetall", "expire", "del", "eval"}),
+                       frozenset({"hset", "hget", "hgetall", "expire", "del", "evalsha"}),
                        frozenset({"scan", "multi", "exec"})),)),
     Service("ws4-detection", "REDIS_WS4_PASSWORD",
             consumes={"normalized.events": ("cg-detect",)},
@@ -147,8 +153,8 @@ SERVICES: tuple[Service, ...] = (
             produces=("incidents", "incident.graph", "incident.members"),
             keys=(Keys("ws8:corr:", "services/shared/window.py", WINDOW_COMMANDS, WINDOW_KEYLESS),
                   Keys("ws8:state:", "services/ws8-correlation/track_state.py",
-                       frozenset({"eval", "hset", "hget", "hgetall", "hdel", "hlen", "hincrby", "sadd", "smembers", "set", "get",
-                                  "expire"}),
+                       frozenset({"evalsha", "hset", "hget", "hgetall", "hdel", "hlen", "hincrby", "sadd", "smembers",
+                                  "set", "get", "expire"}),
                        frozenset({"multi", "exec"})))),
     Service("ws9-resolver", "REDIS_WS9_PASSWORD",
             consumes={"alerts": ("cg-entity",), "entity.updates": ("cg-entity-self",)},
@@ -221,6 +227,21 @@ def render_sentinel() -> str:
     return HEADER + "\n".join(lines) + "\n"
 
 
+def scripts() -> dict[str, str]:
+    """file name -> text of every Lua script the services run, taken from the constants in their modules."""
+    out = {}
+    for path in (ROOT / "services", *((ROOT / source).parent for source in SCRIPT_SOURCES)):
+        if str(path) not in sys.path:
+            sys.path.insert(0, str(path))
+    for source in SCRIPT_SOURCES:
+        stem = Path(source).stem
+        module = importlib.import_module(f"shared.{stem}" if "/shared/" in source else stem)
+        for name, value in vars(module).items():
+            if isinstance(value, str) and "redis.call(" in value:
+                out[f"{stem}{name.lower().removesuffix('_lua')}.lua"] = value
+    return out
+
+
 def table() -> str:
     """Markdown for docs/guides/redis-users.md."""
     rows = ["| User | Reads (consumer group) | Writes | Also |", "|---|---|---|---|"]
@@ -242,14 +263,22 @@ def table() -> str:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Redis users and their rights")
-    ap.add_argument("--write", action="store_true", help="write the two .acl templates")
+    ap.add_argument("--write", action="store_true", help="write the two .acl templates and the Lua files")
     ap.add_argument("--table", action="store_true", help="print the rights as a Markdown table")
     args = ap.parse_args(argv)
     if args.table:
         print(table(), end="")
         return 0
     stale = []
-    for path, text in ((USERS_FILE, render_users()), (SENTINEL_FILE, render_sentinel())):
+    files = {USERS_FILE: render_users(), SENTINEL_FILE: render_sentinel(),
+             **{SCRIPTS_DIR / name: text for name, text in scripts().items()}}
+    for old in set(SCRIPTS_DIR.glob("*")) - set(files):
+        if args.write:
+            old.unlink()
+        else:
+            stale.append(old.name)
+    SCRIPTS_DIR.mkdir(exist_ok=True)
+    for path, text in files.items():
         if args.write:
             path.write_text(text, encoding="utf-8", newline="\n")
         elif not path.is_file() or path.read_text(encoding="utf-8") != text:
@@ -257,7 +286,7 @@ def main(argv: list[str] | None = None) -> int:
     if stale:
         print(f"[FAIL] out of date: {', '.join(stale)}. Run: python tools/redis_rights.py --write", file=sys.stderr)
         return 1
-    print(f"[ok] {USERS_FILE.name} and {SENTINEL_FILE.name} {'written' if args.write else 'match the table'}")
+    print(f"[ok] {USERS_FILE.name}, {SENTINEL_FILE.name} and {SCRIPTS_DIR.name}/ {'written' if args.write else 'are current'}")
     return 0
 
 

@@ -19,6 +19,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
 from shared.window import (  # noqa: E402
+    _DISTINCT_LUA,
     _HIT_DISTINCT_GT_LUA,
     _HIT_LUA,
     _KEYED_READ_LUA,
@@ -112,14 +113,10 @@ def test_legacy_redis_and_use_lua_false_and_fakes_keep_old_paths():
         def info(self, section=None):
             return {"redis_version": "6.0.9"}
 
-        def eval(self, *a):
-            self.calls.append(("eval", a))
-            return 3
-
     o = _Old()
-    check(RedisWindowCounter(o).hit_distinct("k", 10, 1000, value="v") == 3
-          and o.calls[0][0] == "eval" and o.registered == [],
-          "Redis < 6.2 distinct stays on the existing eval() script")
+    check(RedisWindowCounter(o).hit_distinct("k", 10, 1000, value="v") == 7
+          and o.calls[0][0] == _DISTINCT_LUA and o.registered == [_DISTINCT_LUA],
+          "Redis < 6.2 distinct stays on its own script, sent by its SHA-1")
     f = _PipeOnlyClient()
     w = RedisWindowCounter(f)
     check(w._use_lua is False, "client without register_script -> auto-off")

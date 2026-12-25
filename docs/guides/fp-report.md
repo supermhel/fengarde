@@ -22,7 +22,8 @@ replay of the `alerts` topic). The tool never mutates anything.
 # then append each hit._source on its own line to alerts.ndjson.
 
 # Or replay the bus topic (redis-cli, verbose output):
-#   docker exec siem-bus redis-cli xrange alerts - + | \
+#   docker exec siem-bus redis-cli xrange alerts - + | \        # without a Redis password
+#   docker exec siem-bus sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user admin xrange alerts - +' | \   # with one
 #     awk '/^payload$/{getline; print}' > alerts.ndjson
 # (for the actual storage doc incl. ws3-indexer envelope fields, prefer the
 #  OpenSearch export — the aggregates only read rule_id/time/src_endpoint.*)

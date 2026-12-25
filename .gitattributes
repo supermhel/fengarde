@@ -16,3 +16,5 @@ eval/twin/ratchet_history.jsonl merge=union
 *.gif binary
 *.ico binary
 *.xz  binary
+# Redis knows them by their SHA-1 (tools/redis_rights.py)
+*.lua text eol=lf

@@ -174,6 +174,7 @@ test-live:
 # the kill from the host, because the HA Redis nodes are not host-published and
 # the defect classes both need ONE long-lived client spanning the promotion.
 ha-verify:
+	@$(PYTHON) tools/test_redis_rights_live.py --compose siem-bus-ha-1
 	@$(PYTHON) tools/sentinel_failover_live.py
 	@$(PYTHON) tools/chaos_failover_test.py
 

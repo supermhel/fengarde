@@ -19,8 +19,6 @@ import re
 import sys
 from pathlib import Path
 
-import yaml
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "services"))
@@ -39,11 +37,48 @@ CLIENT = {
     "zmscore": {"zmscore"}, "zrangebyscore": {"zrangebyscore"}, "zremrangebyscore": {"zremrangebyscore"},
     "hset": {"hset"}, "hget": {"hget"}, "hgetall": {"hgetall"}, "hdel": {"hdel"}, "hmget": {"hmget"},
     "sadd": {"sadd"}, "smembers": {"smembers"}, "set": {"set"}, "get": {"get"}, "delete": {"del"},
-    "expire": {"expire"}, "eval": {"eval"}, "register_script": {"evalsha", "script|load", "script|exists"}, "info": {"info"},
+    "expire": {"expire"}, "info": {"info"},
+    # and SCRIPT LOAD when Redis does not know the script: not granted on purpose (services/shared/redis_scripts.py)
+    "register_script": {"evalsha", "script|exists"},
     "ping": {"ping"}, "scan_iter": {"scan"}, "execute": set(),
 }
 PIPELINE = {"multi", "exec"}        # redis-py wraps a pipeline in a transaction unless told otherwise
-KEYLESS = {"info", "script|load", "script|exists", "multi", "exec", "scan", "ping"}
+KEYLESS = {"info", "script|exists", "multi", "exec", "scan", "ping"}
+
+# ---- What the user files must say, written down a second time on purpose. The table is not asked: a right somebody adds
+# there by mistake (FLUSHALL, CONFIG SET, ACL SETUSER ...) must not become its own proof. Changing one of these lines
+# means: this user may now do more or less with the whole Redis server, not with one stream.
+_BASIC = {"ping", "client|setinfo"}
+_WINDOWS = _BASIC | {"info", "script|exists", "multi", "exec"}
+MAY_WITHOUT_KEY: dict[str, set[str]] = {
+    "ws1-collectors": _BASIC, "ws2-normalization": _BASIC, "ws3-indexer": _BASIC | {"scan", "multi", "exec"},
+    "ws4-detection": _WINDOWS, "ws5-ai": _BASIC, "ws6-inventory": _BASIC, "ws8-correlation": _WINDOWS,
+    "ws9-resolver": _BASIC, "ws10-sealer": _BASIC, "devkit-feeder": _BASIC, "shipper": _BASIC,
+}
+#: every command any service may use on a key; nothing here empties the server, changes its settings or runs foreign code
+MAY_ON_KEYS = set("""xadd xlen xack xtrim xrange xrevrange xreadgroup xautoclaim xclaim xpending xgroup|create xinfo|groups
+    xinfo|consumers zadd zcard zrange zrem zscore zmscore zrangebyscore zremrangebyscore hset hget hgetall hdel hmget hlen
+    hincrby sadd smembers set get del expire evalsha""".split())
+MAY_PREFIXES = {"ws3-indexer": {"fengarde:session:*"}, "ws4-detection": {"ws4:win:*"},
+                "ws8-correlation": {"ws8:corr:*", "ws8:state:*"}}
+_ON = "on #@{}@ resetkeys resetchannels -@all "
+OTHER_USERS = {
+    "user default": "off resetpass ~* &* +@all",
+    "user admin": _ON.format("REDIS_PASSWORD") + "~* &* +@all",
+    "user health": _ON.format("REDIS_HEALTH_PASSWORD") + "+ping",
+    "ha user replica": _ON.format("REDIS_REPLICA_PASSWORD") + "+psync +replconf +ping",
+    "ha user sentinel": _ON.format("REDIS_SENTINEL_PASSWORD") + (
+        "&__sentinel__:hello +multi +slaveof +ping +exec +subscribe +config|rewrite +role +publish +info +client|setname "
+        "+client|kill +script|kill"),
+}
+ON_A_SENTINEL = {
+    "user default": "off resetpass resetkeys resetchannels -@all",
+    "user admin": OTHER_USERS["user admin"],
+    "user health": _ON.format("REDIS_HEALTH_PASSWORD") + "+ping +sentinel|get-master-addr-by-name",
+    "user sentinel": _ON.format("REDIS_SENTINEL_PASSWORD") + (
+        "&__sentinel__:hello +ping +publish +client|setname +sentinel|is-master-down-by-addr"),
+}
+ASKS_SENTINEL = set(MAY_WITHOUT_KEY) - {"devkit-feeder"}
 CALLS_OF_A_CLIENT = re.compile(r"^(self\.)?(r|_r|pipe|look|write|client)$")
 
 # (file, topic expression) that the reader below cannot follow -> what it is. None: not a use of the service's own.
@@ -51,6 +86,7 @@ BY_HAND: dict[tuple[str, str], tuple[str, ...] | None] = {
     # the batch path of the offline tools; its topics are TOPICS, which the daemon's handler map also covers
     ("ws3-indexer/main.py", "topic"): (),
 }
+SENDS_OR_READS = {"produce", "consume", "xadd", "xreadgroup"}
 SKIP_FILES = {"demo_round_trip.py"}     # a demo on the memory bus
 
 
@@ -68,6 +104,8 @@ def client_calls(tree: ast.AST, clients: re.Pattern = CALLS_OF_A_CLIENT) -> tupl
     commands: set[str] = set()
     unknown: set[str] = set()
     for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "run_script":
+            commands.add("evalsha")
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
             continue
         if not clients.match(ast.unparse(node.func.value)):
@@ -256,6 +294,61 @@ def uses(folder: str, files: list[Path] | None = None) -> dict[str, set]:
     return found
 
 
+# Code in services/shared/ runs inside every service, so `uses` above, which looks at one service, does not see what it
+# sends. It may pass a topic on that the service gave it, in these places. (file, function, what it calls, topic)
+SHARED_PASSES_ON = {
+    ("bus.py", "produce", "xadd", "topic"), ("bus.py", "consume", "xreadgroup", "{topic: '>'}"),
+    ("bus.py", "_decode_entry", "xadd", "f'{topic}.deadletter'"),
+    ("fairness.py", "consume", "consume", "topic"),
+    ("runner.py", "_topic_worker", "consume", "topic"), ("runner.py", "run_once", "consume", "topic"),
+    ("runner.py", "_process_message", "produce", "f'{topic}.deadletter'"),
+    ("runner.py", "_process_batch", "produce", "f'{topic}.deadletter'"),
+    ("tenant_gate.py", "admit", "produce", "stream"),       # f"{topic}.deadletter"
+}
+
+
+def shared_uses(path: Path, text: str) -> set[tuple[str, str, str, str]]:
+    """Every place in a shared file that sends to or reads from a stream, or hands such a method on. A name that can
+    be a constant anywhere in the file stands for that constant."""
+    tree = ast.parse(text)
+    names = Names([tree])
+    out: set[tuple[str, str, str, str]] = set()
+
+    def visit(node: ast.AST, function: str) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            function = node.name
+        called = node.func if isinstance(node, ast.Call) else None
+        if isinstance(node, ast.Call) and isinstance(called, ast.Attribute) and called.attr in SENDS_OR_READS:
+            at = 2 if called.attr == "xreadgroup" else 0        # xreadgroup(group, consumer, {stream: id})
+            by_name = next((k.value for k in node.keywords if k.arg == "topic"), None)
+            topic = node.args[at] if len(node.args) > at else by_name
+            constants = names.strings(topic) if topic is not None else set()
+            for what in map(repr, constants) if constants else [ast.unparse(topic) if topic is not None else "?"]:
+                out.add((path.name, function, called.attr, what))
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.Attribute) and child is not called and child.attr in SENDS_OR_READS:
+                out.add((path.name, function, child.attr, "(handed on)"))
+            visit(child, function)
+
+    visit(tree, "")
+    return out
+
+
+def test_shared_code_names_no_topic() -> None:
+    found: set[tuple[str, str, str, str]] = set()
+    for path in sorted((ROOT / "services" / "shared").rglob("*.py")):
+        if not path.name.startswith(("test", "sim_")):
+            found |= shared_uses(path, path.read_text(encoding="utf-8"))
+    for where in sorted(found - SHARED_PASSES_ON):
+        check(False, f"services/shared/{where[0]}, {where[1]}: {where[2]} on {where[3]}. Every service that runs this needs "
+                     "the right in tools/redis_rights.py; grant it there, then add the place to SHARED_PASSES_ON")
+    check(SHARED_PASSES_ON <= found, f"SHARED_PASSES_ON names what is gone: {sorted(SHARED_PASSES_ON - found)}")
+    # the reader itself: a constant, a name, and a method handed on
+    probe = shared_uses(Path("x.py"), "def f(bus, t):\n bus.produce('a', 1)\n g(bus.produce)\n bus.consume(topic=t)\n")
+    check(probe == {("x.py", "f", "produce", "'a'"), ("x.py", "f", "produce", "(handed on)"), ("x.py", "f", "consume", "t")},
+          f"shared_uses reads {sorted(probe)}")
+
+
 def compare(service: rr.Service, found: dict[str, set]) -> None:
     dead = {t + rr.DEADLETTER for t in service.consumes}
     table = {"produce": set(service.produces), "watch": set(service.watches), "clean": set(service.cleans),
@@ -316,6 +409,77 @@ def test_key_prefixes() -> None:
 # ---------------------------------------------------------------- files
 
 
+def _users(text: str) -> dict[str, str]:
+    """"user NAME" or "ha user NAME" -> the rest of its line."""
+    out: dict[str, str] = {}
+    for line in text.splitlines():
+        if line and not line.startswith("#"):
+            m = re.fullmatch(r"((?:ha )?user \S+) (.+)", line)
+            check(m and m[1] not in out, f"a line of the user file cannot be read, or a user is in it twice: {line[:60]}")
+            if m:
+                out[m[1]] = m[2]
+    return out
+
+
+def test_user_files_say_what_is_written_here() -> None:
+    """The files Redis reads, against the lists at the top of this file and not against the table they come from."""
+    nodes = _users(rr.USERS_FILE.read_text(encoding="utf-8"))
+    sentinels = _users(rr.SENTINEL_FILE.read_text(encoding="utf-8"))
+    check(set(nodes) == {*OTHER_USERS, *(f"user {u}" for u in MAY_WITHOUT_KEY)}, f"Redis users changed: {sorted(nodes)}")
+    check(set(sentinels) == {*ON_A_SENTINEL, *(f"user {u}" for u in ASKS_SENTINEL)}, f"Sentinel users: {sorted(sentinels)}")
+    for name, want in OTHER_USERS.items():
+        check(nodes.get(name) == want, f"{name}: {nodes.get(name)!r}, expected {want!r}")
+    for name, want in ON_A_SENTINEL.items():
+        check(sentinels.get(name) == want, f"on a Sentinel, {name}: {sentinels.get(name)!r}, expected {want!r}")
+    for user, keyless in MAY_WITHOUT_KEY.items():
+        secret = next((s.secret for s in rr.SERVICES if s.user == user), "?")
+        start = _ON.format(secret)
+        if user in ASKS_SENTINEL:
+            check(sentinels.get(f"user {user}") == start + "+ping +client|setinfo +sentinel|masters",
+                  f"on a Sentinel, {user}: {sentinels.get(f'user {user}')!r}")
+        line = nodes.get(f"user {user}", "")
+        check(line.startswith(start), f"{user}: its line starts with {line[:80]!r}")
+        selectors = re.findall(r"\(([^()]*)\)", line)
+        rest = re.sub(r"\([^()]*\)", "", line.removeprefix(start)).split()
+        check(set(rest) == {"+" + c for c in keyless}, f"{user}: without a key it may {sorted(rest)}, expected {sorted(keyless)}")
+        for word in " ".join(selectors).split():
+            if word.startswith("~"):
+                check("*" not in word or word[1:] in MAY_PREFIXES.get(user, set()), f"{user}: too many keys: {word}")
+            else:
+                check(word[:1] == "+" and word[1:] in MAY_ON_KEYS, f"{user}: may {word} on keys")
+
+
+def test_redis_loads_the_scripts() -> None:
+    """No service may send Redis a script, so Redis must be given exactly the ones in the code."""
+    files = {p.name: p.read_bytes() for p in rr.SCRIPTS_DIR.iterdir()}
+    check(files == {name: text.encode() for name, text in rr.scripts().items()} and files,
+          "infra/redis-scripts/ does not match the code: run tools/redis_rights.py --write")
+    check("*.lua text eol=lf" in (ROOT / ".gitattributes").read_text(encoding="utf-8"),
+          ".gitattributes: with other line ends in a checkout the scripts would have another SHA-1")
+    for path in sorted((ROOT / "services").rglob("*.py")):
+        name = path.relative_to(ROOT).as_posix()
+        if path.name.startswith("test"):
+            continue
+        text = path.read_text(encoding="utf-8")
+        check(not re.search(r"redis\.p?call\(", text) or name in rr.SCRIPT_SOURCES,
+              f"{name} has a Lua script and is not in SCRIPT_SOURCES")
+        if name != "services/shared/redis_scripts.py":
+            check(not re.search(r"\b(r|client|pipe)\.(eval|script_load|execute_command)\(", text),
+                  f"{name}: use shared.redis_scripts.run_script")
+    for file, services in (("docker-compose.yml", ("redis",)), ("docker-compose.ha.yml", ("redis-1", "redis-2", "redis-3"))):
+        for svc in services:
+            body = _compose(file)[svc]
+            check({"./redis-scripts.sh:/redis-scripts.sh:ro", "./redis-scripts:/redis-scripts:ro"} <= set(body["volumes"]),
+                  f"{file}: {svc} does not get the scripts")
+            check("[ -e /tmp/redis-scripts.ready ]" in str(body["healthcheck"]["test"]),
+                  f"{file}: {svc} is healthy without the scripts")
+    for file in ("docker-compose.yml", "docker-compose.homelab.yml", "docker-compose.ha.yml"):
+        for svc, body in _compose(file).items():
+            command = str(body.get("command", ""))
+            if "redis-users.sh" in command:
+                check("{ sh /redis-scripts.sh & } &&" in command, f"{file}: {svc} does not load the scripts")
+
+
 def test_generated_files() -> None:
     check(rr.USERS_FILE.read_text(encoding="utf-8") == rr.render_users()
           and rr.SENTINEL_FILE.read_text(encoding="utf-8") == rr.render_sentinel(),
@@ -331,6 +495,7 @@ def test_generated_files() -> None:
 
 
 def _compose(name: str) -> dict:
+    import yaml     # here, because the live test takes its lists from this file and runs where PyYAML may be missing
     loader = type("L", (yaml.SafeLoader,), {"yaml_multi_constructors": {"!": lambda ld, _s, n: (
         ld.construct_mapping(n, deep=True) if isinstance(n, yaml.MappingNode)
         else ld.construct_sequence(n, deep=True) if isinstance(n, yaml.SequenceNode) else ld.construct_scalar(n))}})
@@ -384,7 +549,8 @@ def test_compose_gives_each_service_its_own_user() -> None:
         check("--requirepass" not in text and "redis-cli -a" not in text, f"{name}: one password for everybody is back")
 
 
-TESTS = (test_bus_commands, test_other_key_commands, test_topics, test_groups_match_the_contract, test_key_prefixes,
+TESTS = (test_bus_commands, test_other_key_commands, test_topics, test_shared_code_names_no_topic,
+         test_user_files_say_what_is_written_here, test_redis_loads_the_scripts, test_groups_match_the_contract, test_key_prefixes,
          test_generated_files, test_compose_gives_each_service_its_own_user)
 
 

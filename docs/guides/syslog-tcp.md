@@ -115,6 +115,7 @@ tcp_events_produced: 1, tcp_events_dropped: 0, tcp_syslog_conn_accepted: 1,
 tcp_syslog_conn_closed: 1
 
 # the frame landed on raw.events with the full envelope
+# with a Redis password: docker exec siem-bus sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user admin ...'
 $ docker exec siem-bus redis-cli xrange raw.events - + COUNT 1
 {"source_type": "generic_syslog",
  "raw": "firewall: %ASA-4-106023: Deny tcp src outside:198.51.100.9/4444 dst inside:10.0.0.5/22",
