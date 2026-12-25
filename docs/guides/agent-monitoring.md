@@ -5,13 +5,14 @@ covers yet: tool-call activity from AI coding agents and MCP (Model Context
 Protocol) servers. This doc gets a real agent/MCP session log firing real
 alerts in your dashboard.
 
-**Honest scope, read this first:** there is no live "just point FENGARDE at
-your MCP server" network listener yet — WS-1's real collectors handle syslog
-(UDP), and mock SNMP/NetFlow. What ships instead is a small shipper script,
+**Honest scope, read this first:** FENGARDE does not connect to your MCP
+server. If your tooling can POST JSON, WS-1's HTTP ingest accepts these records
+with `source_type=mcp_agent` ([ingest-http.md](ingest-http.md)). For a log file
+there is a small shipper script,
 `tools/agent_log_shipper.py`, that reads a JSONL log file (or stdin) and
 writes each line onto the bus in the shape the `mcp_agent` parser expects.
 That's a real, tested path — not a stub — but it's a script you run
-alongside your agent/MCP process, not a network endpoint it POSTs to.
+alongside your agent/MCP process. The rest of this page uses the script.
 
 ## What gets detected
 
@@ -22,7 +23,7 @@ five heuristic signals, each with its own detection rule:
 | Rule | Fires on | Level |
 |---|---|---|
 | `agent_credential_file_access` (R1) | A tool call's arguments reference a path shaped like secret material (`.env`, `id_rsa`, `.aws/credentials`, `.ssh/`, a `.pem` file, a `.key` file named by a path, kube config, `.netrc`) | high |
-| `agent_tool_call_burst` (R2) | An unusually high rate of tool calls from one agent identity in a short window | medium |
+| `agent_tool_call_burst` (R2) | An unusually high rate of tool calls from one agent session in a short window | medium |
 | `agent_prompt_injection_indicator` (R3) | Tool-call arguments contain phrasing common in prompt-injection attempts ("ignore previous instructions", "reveal your system prompt", ...) | medium |
 | `agent_egress_non_allowlisted_domain` (R4) | A tool call reaches a URL whose hostname isn't on your egress allowlist (`contracts/allowlists/agent_egress_domains.yml`, ships empty) | high |
 | `agent_destructive_command` (R5) | Tool-call arguments contain a catastrophic pattern: `rm -rf`, `DROP TABLE`/`DATABASE`, `TRUNCATE TABLE`, in SQL or a command also a bare `TRUNCATE` or an unconditional `DELETE FROM`, `format`/`mkfs`, a fork bomb | critical |
@@ -30,9 +31,11 @@ five heuristic signals, each with its own detection rule:
 Where R1 and R5 look closer, because the same words are ordinary text elsewhere:
 
 - **`DELETE FROM x` without a `WHERE`, and `TRUNCATE x`** count in an argument named like SQL or a command (`sql`,
-  `statement`, `cmd`, `command`, `script`, ...; `query` when the tool or server is a database), handed to a SQL client or
+  `statement`, `cmd`, `command`, `script`, ...), in `query` of a database tool, handed to a SQL client or
   an `execute()` call, or as a statement closed with `;`. The same words in another argument (`{"q": "delete from users"}`)
-  do **not** fire, and neither does `WHERE 1=1`.
+  do **not** fire, and neither does `WHERE 1=1`. A `WITH ... DELETE` counts like the `DELETE` alone.
+  Database tools go by name (`postgres`, `db`, `run_query`). Another tool with "query" in its name (`query_data`,
+  `query_logs`) fires on `DELETE FROM users` but **not** on a bare `TRUNCATE users`.
 - **`.key`** counts as a path (`certs/server.key`), in an argument named like a file, or given to a program such as `cat`. A
   bare `server.key` anywhere else does **not** fire, because `issue.key` looks the same. Text that reads like a path
   (`ctrl/alt.key`) does.
@@ -62,7 +65,7 @@ Field names are aliased tolerantly (`tool`/`tool_name`/`name`,
 `session_id`/`session`/`sessionId`, `agent`/`agent_id`/`agentId`, and so on
 — see `mcp_agent.py`'s `_pick()` calls for the full list per field), so a
 close-but-not-identical shape from your actual agent/MCP tooling likely
-works without modification. A malformed line is skipped (logged, counted),
+works without modification. A malformed line is skipped (logged),
 never aborts the rest of the file.
 
 ## Try it in 5 minutes (zero infra)
@@ -115,8 +118,8 @@ other source's alerts do — no agent-specific UI, because none is needed.
 
 ## What this does NOT cover
 
-- No live network listener (see the scope note above) — you run the shipper
-  alongside your process, it doesn't run a server your tooling POSTs to.
+- The shipper is not a server — you run it alongside your process. To POST
+  records instead, use the HTTP ingest (see the scope note above).
 - No semantic understanding of what a tool call is actually *for* — every
   signal above is pattern-matching, stated as such in both this doc and each
   rule's YAML description.

@@ -88,8 +88,8 @@ dictionaries; each entry is one normalized OCSF event:
 - The corpus deliberately covers **stateless** rules, one event per case, so a
   case either fires or it does not, unambiguously. Stateful rules (thresholds
   over a window) are out of scope for the built-in corpus — reproducing one
-  would mean replaying many events through a shared window counter, which is a
-  different harness than fire_check.py, not this canary.
+  would mean replaying many events through a shared window counter, which is
+  what `eval/attack/fire_check.py` does, not this canary.
 
 ## How the harness loads the engine and rules
 
@@ -139,6 +139,7 @@ move the metrics away from the current baseline.
    It exists only to turn a *catastrophic regression* red (an engine that stops
    firing entirely collapses recall to 0 and the macro-F1 to 0, failing the
    gate) while staying green through the normal, intentional imperfections above.
+   A second floor fails the gate when any single scored rule has F1 = 0.
    It is a trip-wire, not a quality target, and it must not be used as "FENGARDE
    is 87.5% accurate" evidence.
 4. **Stateful and boundary behavior is out of scope here.** Threshold/window
@@ -150,7 +151,7 @@ move the metrics away from the current baseline.
 
 ```sh
 export PYTHON=python
-python tools/detection_quality_eval.py      # gate: exit 0 iff macro-F1 >= 0.5
+python tools/detection_quality_eval.py      # gate: exit 0 iff macro-F1 >= 0.5 and no scored rule at F1 0
 python tools/test_detection_quality.py      # self-test of the metric math + floor
 ```
 

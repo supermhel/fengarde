@@ -1,0 +1,22 @@
+# state after live-ramp-ws2x2-ws4x3, 2026-12-24T11:49:40Z
+## ws3-indexer /metrics (counters that are not zero, plus conflicts, failed, retried)
+{"service": "ws3-indexer", "topics": {"ai.results": {"acked": 983}, "entity.updates": {"acked": 225828}, "normalized.events": {"acked": 474790}, "alerts": {"acked": 113897}, "scored.events": {"acked": 474790}}, "extra": {"normalized.events.deadletter_depth": 0, "scored.events.deadletter_depth": 0, "alerts.deadletter_depth": 0, "ai.results.deadletter_depth": 0, "incidents.deadletter_depth": 0, "entity.updates.deadletter_depth": 0, "incident.graph.deadletter_depth": 0, "seal.checkpoints.deadletter_depth": 0, "seal.receipts.deadletter_depth": 0, "bulk": {"normalized.events": {"bulk_requests": 9794, "bulk_docs": 474790, "conflicts_409": 55343, "retried_items": 0, "failed_items": 0, "cas_conflicts": 0}, "scored.events": {"bulk_requests": 9902, "bulk_docs": 474790, "conflicts_409": 0, "retried_items": 0, "failed_items": 0, "cas_conflicts": 0}, "alerts": {"bulk_requests": 23937, "bulk_docs": 33059, "conflicts_409": 0, "retried_items": 0, "failed_items": 0, "cas_conflicts": 0}, "ai.results": {"bulk_requests": 0, "bulk_docs": 0, "conflicts_409": 0, "retried_items": 0, "failed_items": 0, "cas_conflicts": 0}, "incidents": {"bulk_requests": 0, "bulk_docs": 0, "conflicts_409": 0, "retried_items": 0, "failed_items": 0, "cas_conflicts": 0}, "entity.updates": {"bulk_requests": 26916, "bulk_docs": 129715, "conflicts_409": 0, "retried_items": 0, "failed_items": 0, "cas_conflicts": 0}, "incident.graph": {"bulk_requests": 0, "bulk_docs": 0, "conflicts_409": 0, "retried_items": 0, "failed_items": 0, "cas_conflicts": 0}, "seal.checkpoints": {"bulk_requests": 0, "bulk_docs": 0, "conflicts_409": 0, "retried_items": 0, "failed_items": 0, "cas_conflicts": 0, "seal_docs": 0, "seal_invalid": 0}, "seal.receipts": {"bulk_requests": 0, "bulk_docs": 0, "conflicts_409": 0, "retried_items": 0, "failed_items": 0, "cas_conflicts": 0, "seal_docs": 0, "seal_invalid": 0}}, "tenant_allow_list_enforced": 0, "tenants_allowed": 0, "unknown_tenant_deadlettered": 0, "unknown_tenant_dropped": 0, "unknown_tenant_dropped_oversize": 0, "tenant_list_errors": 0, "tenant_list_stale": 0, "seal": {"leaves_published": 984594, "leaf_publish_errors": 0, "leaves_unhashable": 0, "leaves_unsealable": 0}}}
+## container restarts
+/fgloadtest-opensearch-1 restarts=0 oom=false started=2026-12-24T11:31:24.333261765Z
+/fgloadtest-redis-1 restarts=0 oom=false started=2026-12-24T11:31:24.67423114Z
+/fgloadtest-ws2-normalization-1 restarts=0 oom=false started=2026-12-24T11:31:31.082210992Z
+/fgloadtest-ws2-normalization-2 restarts=0 oom=false started=2026-12-24T11:31:41.987262928Z
+/fgloadtest-ws3-indexer-1 restarts=0 oom=false started=2026-12-24T11:31:40.51346228Z
+/fgloadtest-ws4-detection-1 restarts=0 oom=false started=2026-12-24T11:31:30.622109039Z
+/fgloadtest-ws4-detection-2 restarts=0 oom=false started=2026-12-24T11:31:42.15821036Z
+/fgloadtest-ws4-detection-3 restarts=0 oom=false started=2026-12-24T11:31:42.342328914Z
+/fgloadtest-ws5-ai-1 restarts=0 oom=false started=2026-12-24T11:31:31.3505594Z
+/fgloadtest-ws8-correlation-1 restarts=0 oom=false started=2026-12-24T11:31:30.856822244Z
+/fgloadtest-ws9-resolver-1 restarts=0 oom=false started=2026-12-24T11:31:30.427500966Z
+## dead-letter streams
+## warnings and errors in the service logs, grouped
+     35 "service": "ws4-detection"	"msg": "topic backlog crossed warning threshold
+     24 "service": "ws2-normalization"	"msg": "topic backlog crossed warning threshold
+      3 "service": "ws4-detection"	"msg": "no tenant allow-list is configured: enforcement is OFF and every tenant is processed (set 
+      1 "service": "ws3-indexer-triage"	"msg": "auth disabled: FENGARDE_API_KEY not set
+      1 "service": "ws3-indexer"	"msg": "no tenant allow-list is configured: enforcement is OFF and every tenant is processed (set 

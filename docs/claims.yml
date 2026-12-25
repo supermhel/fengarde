@@ -11,6 +11,11 @@
 # Fields per row
 #   id        stable slug; never reuse a retired id
 #   claim     the claim as the public sees it (short; the README has the long form)
+#   state     optional: this claim as one sentence of the State cell in SSOT.md section 1, without a
+#             full stop. It is the claim in fewer words: no word or number that the claim does not
+#             have, and every limiting word of the claim ("not", "only", "synthetic", ...) kept.
+#             tools/ssot.py checks that and that SSOT.md says exactly this, with the id and status;
+#             `python tools/ssot.py --write` copies it there.
 #   source    where it is said: README.md, a docs page (the capability table is
 #             docs/guides/capabilities.md), docs/index.html, or an open PR
 #   readme    README anchor this row covers (see tools/claims.py: hero, intro,
@@ -254,7 +259,8 @@ claims:
 
 - id: intro-limits
   area: performance
-  claim: "Against a SIEM: throughput measured at laptop scale, not yet on server hardware; detection content is the repo's own rule set, not a vendor library. Path: idle-host and server re-measure, new rules each with a sample log that makes it fire."
+  claim: "Against a SIEM: throughput measured at laptop scale, not yet on server hardware; detection content is the repo's own rule set, not a vendor library. Path: a server-hardware run, new rules each with a sample log that makes it fire."
+  state: "Throughput is measured at laptop scale, not yet on server hardware"
   source: README.md
   readme: intro
   quote: "Throughput is measured at laptop scale, not yet on server hardware"
@@ -270,10 +276,9 @@ claims:
     A limit statement, true as worded: every throughput number in the README, the performance summary in
     docs/guides/sizing.md and benchmark/loadtest.md comes from one laptop, a GitHub-hosted 4-vCPU runner
     (CI runner envelope, labelled as such) or a shared 4-vCPU cloud machine (loadtest section 10, without
-    Docker, labelled as such), none from server hardware. The rule
+    Docker, and section 11, the live stack, both labelled as such), none from server hardware. The rule
     count in the sentence is checked by tools/check_counts.py. Path to the
-    stronger claim (claim exactly, build boldly): the perf-live exit (idle-host
-    re-measure with the current rule set) and a server-hardware run; new rules go
+    stronger claim (claim exactly, build boldly): a server-hardware run; new rules go
     through fire_check, which already requires each MITRE-tagged rule to fire on
     its own sample log (its producer fixture). The README's next steps are in the
     intro sentence itself and in the "Next" line of the performance summary
@@ -336,6 +341,7 @@ claims:
 - id: why-ocsf
   area: parsers
   claim: "OCSF-native: every source normalizes to one schema (the events name OCSF 1.10.0 but do not yet validate against it; FENGARDE mapping in contracts/ocsf-classes.md), so one rule covers SSH, Windows and AD logins."
+  state: "Every source normalizes to one schema; events name OCSF 1.10.0 but do not yet validate"
   source: README.md
   readme: "OCSF-native, not retrofitted."
   quote: "an SSH login, a Windows login and an Active Directory login are one brute-force detection"
@@ -355,6 +361,7 @@ claims:
 - id: why-ot-it
   area: inventory-ot
   claim: "OPC UA and Modbus/TCP normalize into the same schema and run through the same engine, console and report path."
+  state: "OPC UA and Modbus/TCP normalize into the same schema and run through the same engine"
   source: README.md
   readme: "OT and IT in one pipeline."
   quote: "OPC UA and Modbus/TCP normalize into the same schema"
@@ -371,6 +378,7 @@ claims:
 - id: why-ai-local
   area: ai-triage
   claim: "AI triage never leaves your network: local Ollama when OLLAMA_URL is set, otherwise a labelled offline stub; the console names the engine."
+  state: "Local Ollama when OLLAMA_URL is set, otherwise a labelled offline stub; triage never leaves your network"
   source: README.md
   readme: "AI triage that never leaves your network."
   quote: "Alert data is never piped through a third-party LLM API"
@@ -432,6 +440,7 @@ claims:
 - id: why-honest
   area: governance
   claim: "What is proven, claimed and stubbed is written down in SSOT.md and enforced by tests."
+  state: "What is claimed and stubbed is written down in SSOT.md"
   source: README.md
   readme: "Honest status."
   quote: "written down in [SSOT.md](SSOT.md) and enforced by tests"
@@ -444,7 +453,7 @@ claims:
       cmd: python tools/check_counts.py
     - path: tools/generate_scorecard.py
       cmd: python tools/generate_scorecard.py --check --lint-docs
-  note: "Counts, the scorecard and this register are test-enforced; most SSOT rows are prose that no test reads. H1, 2026-12-15: ten rows moved from manual or none onto the gate or a CI job, and tools/claims.py --check now fails a manual row that does not name its recorded run (date, command, output) and why it is not automated. Rows still manual or none keep this row INSUFFICIENT. On 2026-12-24 those are 13 manual rows (why-ai-quality, cap-ai-triage, perf-zero-infra, perf-live, perf-ci-envelope, try-make-demo, causal-real-capture, reconstructed-real-capture, ci-gates-required, ci-gates-other, agent-rules-table, perf-measured-capacity, testing-paths) and seven none rows (ocsf-strict-structural, ocsf-upstream-semantics, ocsf-fengarde-extension, shipping-outage-delivery, shipping-live-runs, shipping-second-pass, sealer-verify-time). In docs/CLAIMS.md every manual row shows its recorded run and reason; RECORD_PENDING in tools/claims.py is empty."
+  note: "Counts, the scorecard, this register, and since 2026-12-25 the State, Claims and status texts of SSOT.md sections 1 and 2 and the trust levels of section 3 are read by tests (rows ssot-area-state, ssot-doc-trust); the definitions in section 2 are prose. What is left is the exit rule: the rows with runs_in manual or none. No list of them stands here, because it went stale twice; docs/CLAIMS.md shows where each row runs, each manual one with its recorded run and reason. tools/test_claim_guards.py fails when this row is PASS while such a row exists, or not PASS once none does. Several of them need hardware, a real network, a person or a model run, so they stay open until such a run can sit in CI."
   exit: "Every register row's evidence runs in a gate (runs_in: gate or live-ci)."
 
 # --------------------------------------------------------------------- callouts
@@ -481,6 +490,7 @@ claims:
 - id: try-project-page
   area: site-docs
   claim: "The project page shows the real console on a recording of a lab run, with both replays, audience pages, every claim with its status and the full rule list generated from the rule files."
+  state: "The project page shows the console on a recording of a lab run and every claim with its status"
   source: README.md
   readme: "The project page"
   quote: "the rule list generated from the rule files (all 60 rules the repo ships today)"
@@ -498,6 +508,7 @@ claims:
 - id: try-one-minute
   area: demo
   claim: "`pip install -e .` (in a venv) then `fengarde-demo`: synthetic raw lines to an incident, a built-and-verified evidence package and NIS2 drafts in a few seconds, stub AI, no Docker."
+  state: "`fengarde-demo`: synthetic raw lines to an incident, an evidence package and NIS2 drafts in a few seconds, stub AI, no Docker"
   source: README.md
   readme: "pip install -e . then fengarde-demo (in a venv, see Quickstart)"
   quote: "A test fails if any stage is skipped"
@@ -576,6 +587,7 @@ claims:
 - id: try-make-e2e
   area: demo
   claim: "`make e2e`: SSH brute-force to a real alert, idempotent under replay, no Docker, Redis or OpenSearch."
+  state: "`make e2e`: a real alert, idempotent under replay, no Docker"
   source: README.md
   readme: "make e2e"
   quote: "SSH brute-force to a real alert, idempotent under replay"
@@ -588,11 +600,12 @@ claims:
 
 - id: try-make-demo
   area: demo
-  claim: "`make demo`: the full live stack; a real brute-force alert appears in the console within about a minute (README Quickstart: ~30-60 s)."
+  claim: "`make demo`: the full live stack. With the images built and the machine not overloaded, a real brute-force alert was on a console page opened once it existed 42 to 61 seconds after the start of the demo on a quiet Windows laptop and 20 to 22 seconds after it on a cloud machine; on a page that was already open it took 47 to 68 and 20 to 31 seconds. One of 18 starts on the cloud machine took 51 seconds."
+  state: "`make demo`, images built, not overloaded: alert in the console 42 to 68 seconds after the start on a laptop"
   source: README.md
   readme: "make demo"
-  quote: "a real brute-force alert appears in the console within about a minute"
-  status: FAIL
+  quote: "With the images built and the machine not overloaded, a real brute-force alert was on a console page opened once it existed 42 to 61 seconds after the start of the demo on a quiet Windows laptop and 20 to 22 seconds after it on a cloud machine; on a page that was already open it took 47 to 68 and 20 to 31 seconds. One of 18 starts on the cloud machine took 51 seconds"
+  status: PASS
   runs_in: manual
   evidence:
     - path: docs/reports/fresh-clone-2026-12-02.md
@@ -600,7 +613,23 @@ claims:
     - path: Makefile
     - path: docs/reports/live-checks-2026-12-08.md
     - path: docs/reports/live-checks-2026-12-11.md
+    - path: docs/reports/demo-start-pc-2026-12-25.md
+    - path: docs/reports/demo-and-speed-2026-12-24-cloud.md
+    - path: tools/test_claim_guards.py
+      cmd: python tools/test_claim_guards.py
   note: >-
+    PASS by the owner's decision of 2026-12-25 ("Exact text, then passed"): the README names the measured times and
+    their conditions, and the row is proven for exactly that sentence. A review of the same day found that the first
+    wording held only for a page opened after the alert existed; the sentence now says so and gives the times of a page
+    that was already open. Commit d5206c32, images built beforehand, preflight then `docker compose up -d`. Laptop, 5
+    starts: 60.5, 48.3, 42.1, 44.1 and 47.5 s on a page opened then, 67.9, 47.6, 49.7, 51.3 and 47.3 s on an open page
+    (docs/reports/demo-start-pc-2026-12-25.md). Cloud machine, 18 starts seen in a browser: 20.1 to 21.7 s and 19.7 to
+    30.6 s, one start 51.0 and 50.4 s (docs/reports/demo-and-speed-2026-12-24-cloud.md). An open page asks for new alerts
+    every 10 s, so it can be that much later. tools/test_claim_guards.py takes these ranges from the raw files again. Outside the
+    sentence: the first start also builds the images (9 minutes on the laptop with base images present; on the cloud
+    machine clone, downloads and build took under a minute), and on the busy laptop one trial on 2026-12-24 took 453.7 s. Not measured:
+    a fresh clone on the laptop for this commit, a home connection, `make demo` as typed.
+    Earlier, while the README said "within about a minute" and this row was FAIL:
     Measured 2026-12-02 on main 44254c39 (live-verification-2026-12-02.md section 1),
     fresh volumes, images already built (build 101 s with a warm cache): 78.4 s and
     84.9 s from `compose up` to the first alert in alerts-*. A third run of about 10
@@ -619,16 +648,14 @@ claims:
     Re-measured 2026-12-08 on main e2f87ad3 (docs/reports/live-checks-2026-12-08.md section 1), busy host (about 1.1 GB of 15.3 GB RAM free, other test tiers running), fresh volumes, images built: run 1 aborted (`up` exit 1, "dependency failed to start": OpenSearch took 172 s to start, its healthcheck allowed about 100 s, ws3 never started, no alert); runs 2 and 3 reached the first alert in 188 s and 180 s, OpenSearch starting being most of it. The same PR gives the demo profile's OpenSearch healthcheck start_period 180s so a slow boot no longer aborts `up` (tools/test_check_open_surfaces.py); it does not make the demo faster. Still over a minute on the idle host of 2026-12-02 (78 s, 85 s) and on this busy one, so FAIL stands.
     Re-measured 2026-12-11 on main 5004f333 (docs/reports/live-checks-2026-12-11.md section 4), quiet host (no test gate running, 2.5-6.0 GB RAM free), start_period 180s in place, fresh volumes, images built beforehand (16-20 s, not timed): first alert 50.9 s, 44.6 s and 54.2 s after `compose up`, `up` exit 0 every time, OpenSearch healthy at 38.6-46.5 s. FAIL stays by the owner's decision until the console itself, a cold build and a fresh clone are measured; the alert was read from OpenSearch.
   recorded:
-    date: "2026-12-11"
-    cmd: "docker compose -p <project> build, then docker compose -p <project> up -d with a once-a-second poller for the first alert in alerts-* (3 runs, fresh volumes)"
-    output: docs/reports/live-checks-2026-12-11.md
+    date: "2026-12-25"
+    cmd: "sh infra/preflight.sh, then docker compose -p <project> up -d, timed to the alarm row in a real browser (demo_timing.py, console_watch.mjs; 5 starts on the laptop, fresh volumes)"
+    output: docs/reports/demo-start-pc-2026-12-25.md
   why_manual: >-
-    The claim is a person's first `make demo` on their own machine, timed until the alert is in the
-    console, and the owner's FAIL stands until the console itself, a cold build and a fresh clone are
-    measured. A CI runner measures a different machine with a warm Docker layer cache, so a CI number
-    could not move this row. Path: a timed fresh-clone run that reads the alert in the console
-    (check.mjs, now in CI job container-smoke), recorded per release.
-  exit: "The README states the measured time (about 80-140 s from `compose up` to the first alert once the images are built, plus preflight and the build), or a fix gets it under a minute and the stall is explained."
+    The claim is about a person's start of the demo on their own machine, timed until the alarm is in the console. A CI
+    runner is a different machine with its own layer cache, so a CI number could not stand for it. Path: repeat the timed
+    starts per release (benchmark/raw/pc-2026-12-25-demo/run_series.py).
+  exit: "FAIL again if a recorded start with the images built on a quiet Windows laptop or a cloud machine that is not overloaded shows no alarm in the console, or shows it later than its limit and the sentence does not name that start, as it names the one of 51 s; or if the README states a time without these conditions. Limits: 1.5 times the median of the recorded starts of that machine on a page opened once the alert exists, so 71 s on the laptop (median 47.5 s) and 32 s on the cloud machine (21.1 s); 10 s more on a page that was already open, because it asks every 10 s, so 81 s and 42 s. The 1.5 is a choice: the slowest laptop start was 1.27 times the median, 17 of the 18 cloud starts at most 1.03 times, the known slow one 2.4 times."
 
 # --------------------------------------------------- What is real: pipeline/detection
 - id: cap-pipeline
@@ -699,6 +726,7 @@ claims:
 - id: cap-rules
   area: detection
   claim: "60 detection rules (53 stable, 7 experimental); 57 carry a MITRE tag."
+  state: "60 detection rules (53 stable, 7 experimental)"
   source: docs/guides/capabilities.md
   anchor: "Detection rules (60)"
   quote: "| **Detection rules (60)** | ✅ Works (53 stable; 7 experimental"
@@ -715,6 +743,7 @@ claims:
 - id: cap-rule-grammar
   area: detection
   claim: "Rule grammar: boolean logic, comparisons, CIDR/exact allowlists, time of day; fails closed on malformed input."
+  state: "Rule grammar with boolean logic, allowlists and time of day; fails closed"
   source: docs/guides/capabilities.md
   anchor: "Rule grammar and prefilter"
   quote: "| Rule grammar and prefilter | ✅ Works |"
@@ -729,6 +758,7 @@ claims:
 - id: cap-anti-dormancy
   area: detection
   claim: "CI proves every rule is satisfiable by a real parser's output and that declared thresholds are enforced."
+  state: "Every rule is satisfiable by a real parser's output and thresholds are enforced"
   source: docs/guides/capabilities.md
   anchor: "Anti-dormancy and rule-boundary guardrails"
   quote: "| Anti-dormancy and rule-boundary guardrails | ✅ Works |"
@@ -745,6 +775,7 @@ claims:
 - id: cap-ws8
   area: correlation
   claim: "WS-8 promotes an incident once an entity shows two or more distinct MITRE tactics; deterministic incident_id."
+  state: "WS-8 promotes an incident once an entity shows two or more distinct MITRE tactics; deterministic incident_id"
   source: docs/guides/capabilities.md
   anchor: "Cross-alert correlation (WS-8)"
   quote: "| **Cross-alert correlation** (WS-8) | ✅ Works |"
@@ -775,6 +806,7 @@ claims:
 - id: cap-ws9
   area: entity-resolution
   claim: "WS-9 entity resolution: deterministic entity ids, idempotent under redelivery."
+  state: "Deterministic entity ids, idempotent under redelivery"
   source: docs/guides/capabilities.md
   anchor: "Entity resolution (WS-9)"
   quote: "| Entity resolution (WS-9) | ✅ Works |"
@@ -787,7 +819,8 @@ claims:
 
 - id: cap-chaos
   area: pipeline-core
-  claim: "`make chaos`: 40 scenarios, every pipeline service SIGKILLed mid-replay, zero lost and zero duplicate alerts."
+  claim: "`make chaos`: 40 scenarios, every pipeline service but ws10-sealer SIGKILLed mid-replay, zero lost and zero duplicate alerts."
+  state: "SIGKILL of every service but ws10-sealer: zero lost or duplicate alerts"
   source: docs/guides/capabilities.md
   anchor: "Chaos-tested delivery"
   quote: "| Chaos-tested delivery | ✅ Works |"
@@ -823,6 +856,7 @@ claims:
 - id: cap-ha
   area: ha
   claim: "HA profile: Sentinel promotion under 8 s, CI-enforced (measured 6.2-6.3 s in CI run 49611876435), no acked message lost, and OpenSearch write round-robin, live-kill-tested in CI job ha-live."
+  state: "HA profile: Sentinel promotion under 8 s, no acked message lost, live-kill-tested"
   source: docs/guides/capabilities.md
   anchor: "HA profile (Redis Sentinel and 3-node OpenSearch)"
   quote: "promotion under 8 s, CI-enforced: measured 6.2-6.3 s in CI run 49611876435"
@@ -889,6 +923,7 @@ claims:
 - id: cap-console
   area: console
   claim: "React console: eleven views, DE/EN, light/dark, phone widths, MFA sign-in; check.mjs (93 checks, three roles) and mfa.mjs pass live."
+  state: "React console, eleven views, DE/EN, MFA sign-in"
   source: docs/guides/capabilities.md
   anchor: "Console (React) (console rebuild)"
   quote: "| **Console (React)** (console rebuild) | ✅ Works |"
@@ -935,6 +970,7 @@ claims:
 - id: cap-static-demo
   area: console
   claim: "Static console demo: the real console on a recording of a lab run, labelled as recorded data."
+  state: "Static demo on a recording of a lab run, labelled as recorded data"
   source: docs/guides/capabilities.md
   anchor: "Static console demo (console rebuild)"
   quote: "| **Static console demo** (console rebuild) | ✅ Works |"
@@ -963,6 +999,7 @@ claims:
 - id: cap-triage
   area: console
   claim: "Triage workflow: status and note per alert; concurrent writes protected."
+  state: "Triage with status and note per alert; concurrent writes protected"
   source: docs/guides/capabilities.md
   anchor: "Triage workflow"
   quote: "| Triage workflow | ✅ Works |"
@@ -976,6 +1013,7 @@ claims:
 - id: cap-ai-triage
   area: ai-triage
   claim: "AI triage (local Ollama): optional helper, wired and local-only; quality not proven, all four models measured miss the bar."
+  state: "Optional helper, quality not proven: all four models measured miss the bar"
   source: docs/guides/capabilities.md
   anchor: "AI triage (local Ollama)"
   quote: "| AI triage (local Ollama) | ⚠️ Optional helper, wired and local-only; quality not proven, all four models measured miss the bar |"
@@ -1003,6 +1041,7 @@ claims:
 - id: cap-reports
   area: nis2
   claim: "Generic markdown draft and a deterministic German/English NIS2 Art. 23 / §32 BSIG draft; placeholders, never fabricated facts."
+  state: "Deterministic German/English NIS2 Art. 23 / §32 BSIG draft; placeholders, never fabricated facts"
   source: docs/guides/capabilities.md
   anchor: "Alert and incident reports"
   quote: "| Alert and incident reports | ✅ Works |"
@@ -1018,6 +1057,7 @@ claims:
 - id: cap-evidence-package
   area: evidence
   claim: "Evidence package: Merkle hash chain over an incident's alerts, events and graph; the route verifies before serving (409 on failure)."
+  state: "Merkle hash chain over an incident's alerts, events and graph"
   source: docs/guides/capabilities.md
   anchor: "Evidence package"
   quote: "| Evidence package | ✅ Works |"
@@ -1034,6 +1074,7 @@ claims:
 - id: cap-ot-context
   area: inventory-ot
   claim: "OT business context and exposure scoring from contracts/ot-points/*.yml."
+  state: "OT business context and exposure scoring from contracts/ot-points/*.yml"
   source: docs/guides/capabilities.md
   anchor: "OT business context and exposure scoring"
   quote: "| OT business context and exposure scoring | ✅ Works, opt-in |"
@@ -1048,6 +1089,7 @@ claims:
 - id: cap-auth
   area: hardened-access
   claim: "Opt-in auth, RBAC, MFA/TOTP, append-only audit log."
+  state: "Opt-in auth, RBAC, MFA/TOTP and audit log"
   source: docs/guides/capabilities.md
   anchor: "Opt-in auth, RBAC, MFA/TOTP, audit log"
   quote: "| Opt-in auth, RBAC, MFA/TOTP, audit log | ✅ Works, opt-in |"
@@ -1076,6 +1118,7 @@ claims:
 - id: cap-tenancy
   area: multi-tenancy
   claim: "Multi-tenancy: tenant_id end to end; per-tenant indices, rule enablement and fair consume ordering."
+  state: "tenant_id end to end; per-tenant indices, rule enablement and fair consume ordering"
   source: docs/guides/capabilities.md
   anchor: "Multi-tenancy"
   quote: "| Multi-tenancy | ✅ Works |"
@@ -1152,6 +1195,7 @@ claims:
 - id: cap-twin
   area: eval-harness
   claim: "AI-to-OT digital twin: offline harness, every number harness-measured, honest null where nothing exists."
+  state: "AI-to-OT digital twin, offline, every number harness-measured, honest null where nothing exists"
   source: docs/guides/capabilities.md
   anchor: "AI-to-OT digital twin (eval/twin/)"
   quote: "| AI-to-OT digital twin (`eval/twin/`) | ✅ Works |"
@@ -1166,6 +1210,7 @@ claims:
 - id: cap-adversarial
   area: adversarial
   claim: "Adversarial mutation validation: blocking 8-axis matrix, curated corpus, advisory nightly adversary."
+  state: "Blocking 8-axis matrix, curated corpus, advisory nightly adversary"
   source: docs/guides/capabilities.md
   anchor: "Adversarial mutation validation (eval/adversarial/)"
   quote: "| Adversarial mutation validation (`eval/adversarial/`) | ✅ Works |"
@@ -1179,6 +1224,7 @@ claims:
 - id: cap-trend-viewer
   area: eval-harness
   claim: "eval/trend.jsonl viewer renders the nightly history."
+  state: "A viewer renders the nightly history"
   source: docs/guides/capabilities.md
   anchor: "eval/trend.jsonl viewer"
   quote: "| `eval/trend.jsonl` viewer | ✅ Works |"
@@ -1214,7 +1260,8 @@ claims:
 
 - id: ops-ism-retention
   area: pipeline-core
-  claim: "Every OpenSearch index WS-3 writes has an ISM policy installed by provision.sh or a reasoned exemption; since S7b no index is exempt."
+  claim: "Every OpenSearch index WS-3 writes is matched by an ISM policy that provision.sh installs, with no exemption since S7b; on the base compose the indices of the first start can miss it."
+  state: "Every index WS-3 writes is matched by an ISM policy, no exemption; on the base compose the first start can miss it"
   source: docs/guides/capabilities.md
   anchor: "Index retention (ISM)"
   quote: "Every OpenSearch index WS-3 writes is matched by an ISM policy that `infra/provision.sh` installs"
@@ -1234,12 +1281,13 @@ claims:
     installs, or an exemption with a reason; a stale exemption fails. Not tested here:
     that the policies run on a live cluster. S7b (PR #260, row ops-s7b-buckets)
     closed the two exemptions (incident-graphs and entities): EXEMPT is now empty.
-    Live 2026-12-08 (docs/reports/live-checks-2026-12-08.md section 2c, hardened profile): the shipped events-common-90d was attached to the live events-common-* index, and a short-age TEST policy attached the same way (ism_template, delete at 3m, job interval 1 min for the test) deleted its index about 5 min after creation. The shipped policies' own ages were not run.
+    Live 2026-12-08 (docs/reports/live-checks-2026-12-08.md section 2c, hardened profile): the shipped events-common-90d was attached to the live events-common-* index, and a short-age TEST policy attached the same way (ism_template, delete at 3m, job interval 1 min for the test) deleted its index about 5 min after creation. The shipped policies' own ages were not run. Live 2026-12-24 (docs/reports/live-checks-2026-12-24-correlation-cloud.md section 3): all ten index families were deleted by age with the ages set to 5 minutes; on the base compose, where ws3-indexer does not wait for provision, 9 of 10 first starts left at least one index without its policy, and such an index is never deleted until the operator adds it (docs/guides/sizing.md). Path: ws3-indexer waits for provision in the base compose, as in the homelab overlay.
   exit: "tools/test_ism_coverage.py fails, or an index WS-3 writes has neither a policy nor a reasoned exemption."
 
 - id: release-verify
   area: supply-chain
   claim: "A CI workflow verifies a published release as a consumer would: cosign signatures on the tarball and every service image and the SLSA provenance, pinned to this repository and the exact tag; green against v0.13.0 (a manual run; release.yml's own trigger conditions for the run after a tag push are not yet proven)."
+  state: "A workflow verifies a published release: cosign signatures and SLSA provenance, green against v0.13.0 by a manual run; release.yml's own run after a tag push is not yet proven"
   source: docs/guides/capabilities.md
   anchor: "Release signature and provenance check"
   quote: "verifies a published release as a consumer would"
@@ -1272,6 +1320,7 @@ claims:
 - id: perf-ci-envelope
   area: performance
   claim: "CI runner envelope (GitHub-hosted 4 vCPU, not server hardware): one run held 100-800 events/s, the other held through 1,200 and fell behind at 1,600; a 12-minute 500 events/s soak held on both."
+  state: "On a CI runner, not server hardware, a 12-minute 500 events/s soak held"
   source: docs/guides/sizing.md
   quote: "the other held through 1,200 events/s and fell behind at"
   status: PASS
@@ -1493,17 +1542,19 @@ claims:
     re-verified with its own capped back-off, and the other logs keep their own re-check schedule.
     tools/integration_e2e.py runs the same leg after WS-1 to WS-4. The sealer keeps its tree
     and checkpoints on disk (tile_store.py): test_tile_store.py checks every root and proof
-    against the in-memory reference, a restart, nodes.bin rebuilt at open, and memory held flat
-    at four times the leaves (tracemalloc), so sealing is on in every profile, homelab
-    included. Not proven: a live-stack run (Redis, OpenSearch). The store is local, not write-once. Evidence
+    against the in-memory reference, a restart, nodes.bin rebuilt at open, and what it keeps held
+    flat at four times the leaves (tracemalloc; the process still grows under load, a known fault, benchmark/loadtest.md
+    section 11h), so sealing is on in every profile, homelab
+    included. Live only by hand: docs/reports/sealer-upgrade-live-2026-12-24.md (Compose stack with Redis and OpenSearch, logs up to 1,459 leaves); no CI job seals on a live stack. The store is local, not write-once. Evidence
     packages cite the checkpoints and proofs since WP-4 (row evidence-tamper-evident, sealed blocks only).
-    Path to a live claim: a live run of the sealing path (L1 lane).
+    Path to a live claim: a CI job that seals on a live stack (L1 lane).
   exit: "Any cited test fails, or a README or capability table row claims tamper evidence of packages beyond row evidence-tamper-evident."
 
 # ------------------------------------------------------------ What is real: not done
 - id: notdone-parsers
   area: parsers
   claim: "SNMP, NetFlow, custom-JSON and proxy parsers are planned (SNMP/NetFlow read mock files today)."
+  state: "SNMP, NetFlow, custom-JSON and proxy parsers are planned"
   source: docs/guides/capabilities.md
   anchor: "SNMP, NetFlow, custom-JSON, proxy parsers"
   quote: "| SNMP, NetFlow, custom-JSON, proxy parsers | 🚧 Planned |"
@@ -1549,6 +1600,21 @@ claims:
     not implemented until it was corrected on 2026-12-22, with a demo console rebuild. 2026-12-23: WS-2 reads the
     RFC 5424 header; the test drives the TCP listener's framing code in process, not a socket or a real syslog-ng.
   exit: "A real RFC 5424 sender (syslog-ng) reaches a running ws1 and the line is parsed (then the row leaves Not done), or a cited test goes red."
+
+- id: notdone-kafka
+  area: pipeline-core
+  claim: "Kafka is not implemented as a bus: services/shared/bus.py has an in-memory bus and Redis Streams; the Sentinel variant is Redis Streams too."
+  state: "Kafka is not implemented"
+  source: SSOT.md
+  quote: "Kafka is not implemented"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/test_claim_guards.py
+      cmd: python tools/test_claim_guards.py
+    - path: docs/design/adr/001-redis-streams-as-the-bus.md
+  note: "A not-done row, as notdone-syslog. SSOT.md section 1 said it without a row until 2026-12-25. The test calls Bus() for memory, redis, redis-sentinel and eleven Kafka names and reads its branches; every Kafka name gets the memory bus, as any unknown name does. Six planted Kafka backends (among them startswith and a missing client library) turn it red."
+  exit: "A Kafka backend lands with a test (the guard then fails until this row changes)."
 
 - id: notdone-s7
   area: parsers
@@ -1628,6 +1694,7 @@ claims:
 - id: eval-attack-scorecard
   area: detection
   claim: "`make attack-scorecard`: declared ATT&CK coverage, each tagged rule fires on its own producer fixture, stateful rules stay silent under threshold."
+  state: "Each tagged rule fires on its own fixture"
   source: docs/guides/detection-quality.md
   anchor: "make attack-scorecard"
   quote: "Declared MITRE ATT&CK/ATT&CK-ICS/ATLAS coverage"
@@ -1641,6 +1708,7 @@ claims:
 - id: eval-detection
   area: accuracy-corpora
   claim: "`make eval-detection`: independent-oracle replay of real Windows Security/Sysmon attack corpora."
+  state: "`make eval-detection`: independent-oracle replay of real Windows Security/Sysmon attack corpora"
   source: docs/guides/detection-quality.md
   anchor: "make eval-detection"
   quote: "Independent-oracle replay: real Windows Security/Sysmon attack corpora"
@@ -1680,6 +1748,7 @@ claims:
 - id: eval-nis2-demo
   area: nis2
   claim: "`make nis2-demo`: a real alert becomes a structurally-compliant NIS2 draft across 12 synthetic scenarios x 3 stages x 2 languages."
+  state: "`make nis2-demo`: a real alert becomes a structurally-compliant draft across 12 synthetic scenarios"
   source: docs/guides/detection-quality.md
   anchor: "make nis2-demo"
   quote: "A real alert becomes a structurally-compliant NIS2 draft"
@@ -1695,6 +1764,7 @@ claims:
 - id: eval-detection-quality
   area: accuracy-corpora
   claim: "detection_quality_eval.py: precision/recall/F1 trip-wire against a small hand-labelled corpus."
+  state: "A precision/recall trip-wire against a small hand-labelled corpus"
   source: docs/guides/detection-quality.md
   anchor: "python tools/detection_quality_eval.py"
   quote: "Precision/recall/F1 regression trip-wire against a small hand-labeled corpus"
@@ -1757,51 +1827,76 @@ claims:
 
 - id: perf-live
   area: performance
-  claim: "Live stack holds on the order of 100 events/s with three WS-4 replicas for 12 minutes; laptop-scale, not SIEM-scale."
+  claim: "Live stack (Docker Compose, 60 rules, evidence sealing on, three WS-4 replicas, synthetic mix) with one WS-2 held 100 events/s for 12 minutes in all three runs (commits dfacdb69, d5206c32 and a53149d1), on shared 4-vCPU cloud machines, idle inside the guest, physical host unknown, OpenSearch without its memory lock (no-memlock.yml, so not exactly as shipped). 500 events/s did not hold with two WS-2 (409 to 467 stored per second in four runs, on the two older commits). Not SIEM-scale."
+  state: "Live stack, synthetic mix, OpenSearch without its memory lock: 100 events/s held for 12 minutes on shared cloud machines, 500 did not hold; not SIEM-scale"
   source: docs/guides/sizing.md
   anchor: "Performance: live stack"
-  quote: "This is a laptop-scale result, not SIEM-scale."
-  table_rows: 6
-  status: INSUFFICIENT
+  quote: "with 60 rules, evidence sealing on and three WS-4 replicas it held 100 events/s for 12 minutes, in all three runs"
+  table_rows: 7
+  status: PASS
   runs_in: manual
   evidence:
     - path: benchmark/loadtest.md
+    - path: benchmark/raw/cloud-2026-12-25-dfacdb69/hold100-ws2x1-ws4x3-sealer.json
+    - path: benchmark/raw/cloud-2026-12-25-dfacdb69/hold100-ws2x1-ws4x3-sealer.host.jsonl
+    - path: benchmark/raw/cloud-2026-12-25-dfacdb69/capacity.sh
+    - path: benchmark/raw/cloud-2026-12-25-ws2-cost/ws2_cost.txt
+    - path: docs/reports/demo-and-speed-2026-12-24-cloud.md
+    - path: benchmark/raw/cloud-2026-12-24-d5206c32/hold100-ws2x1-ws4x3-sealer.json
+    - path: benchmark/raw/cloud-2026-12-24-d5206c32/hold500-ws2x2-ws4x3-sealer.json
+    - path: benchmark/raw/cloud-2026-12-24-d5206c32/hold500-repeat.json
+    - path: benchmark/raw/cloud-2026-12-24-d5206c32/hold500-control-a53149d1.json
+    - path: benchmark/raw/cloud-2026-12-24-d5206c32/hold.sh
+    - path: docs/reports/live-checks-2026-12-24-cloud.md
+    - path: benchmark/raw/cloud-2026-12-24/live-hold100-ws2x1-ws4x3-sealer.json
+    - path: benchmark/raw/cloud-2026-12-24/live-hold500-ws2x2-ws4x3-sealer.json
+    - path: benchmark/raw/cloud-2026-12-24/host-load.jsonl
+    - path: benchmark/raw/cloud-2026-12-24/no-memlock.yml
     - path: tools/fengarde_loadtest_live.py
-    - path: .github/workflows/capacity-envelope.yml
   note: >-
-    Contended host, one laptop, nothing longer than 12 minutes, measured before the
-    58-rule set. In the performance summary (docs/guides/sizing.md) the 100 events/s hold
-    is the whole pipeline with one WS-2 (loadtest section 4d); the 500 events/s for 12 min
-    (section 7a, host CPU mean 78%) is the event path only, with WS-2 x2, while WS-8 fell
-    behind. The summary's prose, which said nothing above 400 events/s had been offered,
-    was corrected 2026-12-23.
-    CI runner envelope 2026-12-03 (benchmark/loadtest.md section 8, roadmap S4): on
-    two GitHub-hosted 4-vCPU runners, run 1 (AMD EPYC 7763) held its whole 100-800
-    events/s ramp; run 2 (Xeon 6975P-C) held through 1,200 events/s and fell behind
-    at 1,600 (WS-4 x3 first). A 12-minute 500 events/s soak held on both, with the
-    WS-8 backlog flat. Labelled "CI runner
-    envelope, not server hardware": it does not settle this row, which needs an idle
-    host measurement with the performance summary's table and prose in agreement.
-    The recorded run below is the last laptop soak with three WS-4 replicas (section 7a). The
-    claim's 100 events/s hold is the earlier 2026-10-28 run of section 4d
-    (benchmark/raw/live-soak-alerts-ws4x3-2026-10-28.json).
+    Measured 2026-12-25 on commit dfacdb69, whose services are those of main 311db01e with its changed bus code
+    (benchmark/loadtest.md section 11i). Earlier runs: d5206c32 on the evening of 2026-12-24 (11g), a53149d1 that
+    morning (11d).
+    100 events/s, one run on each commit: 72,010 events offered and stored each time, every backlog back at 0,
+    nothing lost. 500 events/s (WS-2 x2, WS-4 x3), two runs on each of the two older commits: WS-3 stored 409 and 439
+    a second on d5206c32, 430 and 467 on a53149d1, and its backlog grew; nothing was lost. Not run on dfacdb69.
+    60 rules: counted by starting WS-4's own Detector once more inside each of the three running WS-4 containers of
+    the dfacdb69 and d5206c32 runs (60 loaded in each, 2 of them off by default), not reported by the working
+    process. The raw files of the a53149d1 morning run carry neither commit nor rule count.
+    Idle inside the guest: for dfacdb69 a full minute of samples before the load (96% CPU idle). For d5206c32 only a
+    load average of 0.52 to 0.59 and two 2-second samples before each run.
+    The recorded command is only the load generator. The stack was started before it by capacity.sh, with
+    ws10-sealer added to the harness's service list and with no-memlock.yml.
+    Owner decision 2026-12-24: a shared cloud machine idle inside the guest counts for this row if the text
+    says so, the rule of perf-zero-infra.
+    Before that date the row was INSUFFICIENT: its figures came from one contended laptop, before the
+    58-rule set and before evidence sealing, and its 500 events/s soak covered the event path only.
+    Those runs stay in loadtest sections 2-7.
+    Run-to-run spread: none seen at 100 events/s in three runs, 409 to 467 a second at 500 in four, all within one day.
+    WS-2's log parsers changed after these runs (pull requests 410 and later); WS-3, WS-4, WS-8 and the bus did not.
+    Checked on 2026-12-25 without Docker: the harness's events cost WS-2 57 to 100 us of CPU each before and 67 to 130 after
+    (benchmark/raw/cloud-2026-12-25-ws2-cost/), at most 2% of a core at 150 events/s, and WS-2 was not the limit.
+    The live stack was not run again.
+    Not known: the spread over more runs or days, 500 events/s on main after d5206c32, server hardware,
+    an idle physical host, runs longer than 12 minutes, the highest rate that holds for 12 minutes between 100 and 500 events/s.
   recorded:
-    date: "2026-10-29"
-    cmd: "python tools/fengarde_loadtest_live.py --rates --soak-rate 500 --soak-min 12 --out benchmark/raw/live-soak-idle-500-2026-10-29"
-    output: benchmark/raw/live-soak-idle-500-2026-10-29.json
+    date: "2026-12-25"
+    cmd: "python tools/fengarde_loadtest_live.py --rates --soak-rate 100 --soak-min 12 --out benchmark/raw/cloud-2026-12-25-dfacdb69/hold100-ws2x1-ws4x3-sealer"
+    output: benchmark/raw/cloud-2026-12-25-dfacdb69/hold100-ws2x1-ws4x3-sealer.json
   why_manual: >-
-    It needs the full Docker stack with WS-2 x2 and WS-4 x3 under load for 12 minutes, and the claim is
-    about one laptop. The gate runs without Docker. The Capacity envelope workflow runs the same harness on
-    a GitHub runner, which is another machine (row perf-ci-envelope), so its numbers cannot settle this row.
-    The output file says idle in its name, but the host was contended (loadtest section 7). Path: a CI job
-    on a reserved, idle reference host (a self-hosted runner) that runs the soak and fails below a stated
-    bound.
-  exit: "Re-measured on an idle host with the current rule set, and the performance summary's table and prose (docs/guides/sizing.md) agree."
+    It needs the full Docker stack with the sealer and WS-4 x3 under load for 12 minutes, and the claim is
+    recorded runs on shared machines. The gate runs without Docker. The recorded command ran with
+    ws10-sealer added to the harness's service list and with no-memlock.yml (capacity.sh; loadtest section 11i). The
+    Capacity envelope workflow runs the same harness on a GitHub runner, another machine (row
+    perf-ci-envelope). Path: a CI job on a reserved, idle reference host that runs the soak and fails below
+    a stated bound.
+  exit: "PASS holds only while the figures are measured on the current rule set with evidence sealing on, on a host that is idle at least inside the guest, and the table and prose of docs/guides/sizing.md agree with them; otherwise -> INSUFFICIENT, also when WS-2, WS-3, WS-4, WS-8 or the bus change in a way that can move them and nothing is measured again. A re-run on a comparable machine that does not hold 100 events/s for 12 minutes -> FAIL. A run on server hardware or a reserved host gets its own figures and names its machine."
 
 # ------------------------------------------------------- claims outside README.md
 - id: page-rule-count
   area: site-docs
   claim: "Project site: rule, MITRE-tag and parser counts (English and German) equal the repository's."
+  state: "Rule, MITRE-tag and parser counts on the project site equal the repository's"
   source: docs/index.html
   status: PASS
   runs_in: gate
@@ -1830,6 +1925,7 @@ claims:
     own ingest token (ADR-012 S2), synthetic data only; keyed coverage 161 of
     297 attack alerts (~54%), 143 (~48%) with a key ws8 can link (17 of
     them an agent key the agent declares, never causal).
+  state: "Key-linked causal links only on Sysmon process trees and Suricata/Zeek flows, synthetic data only; an agent key is never causal"
   source: "README wording (PR #215)"
   status: INSUFFICIENT
   runs_in: gate
@@ -2031,6 +2127,7 @@ claims:
 - id: causal-real-capture
   area: causal-keys
   claim: "Key-linked causal links hold on a real Sysmon, Suricata or Zeek capture."
+  state: "Key-linked causal links on a real capture"
   source: "not claimed publicly (guard row)"
   status: INSUFFICIENT
   runs_in: manual
@@ -2085,6 +2182,7 @@ claims:
     lifetime_tracked and lifetime_untracked each precision 1.0 (Wilson 95 % lower bound 0.997) on
     1453 and 1468 links from 2 hosts, with every gating control of proposal 6.3 holding. They are
     labelled "reconstructed" and are never causal.
+  state: "Reconstructed process links (4688 / 4689 without Sysmon) pass on a synthetic estate and are never causal"
   source: "eval/SCORECARD.md (reconstructed rows); not stated in the README"
   status: PASS
   runs_in: gate
@@ -2184,6 +2282,7 @@ claims:
 - id: evidence-tamper-evident
   area: evidence
   claim: "For the alert and event blocks an evidence package marks sealed, fengarde-verify with a pinned --trusted-key detects a change made to the stored document after sealing: the block fails (its proof or content does not match the signed checkpoint, or WS-10 has no record of it). In a v3 package (ADR-013 Amendment 1) a sealed block is also proven to be the newest version of its document as of the signed checkpoint, when its leaf is at or above the signed map_from: a block stated sealed while the signed map names a newer version fails. With a pinned key, unsealed and pending blocks, sealed blocks whose newest version is not proven (below map_from, or any v2 package), and v1 packages fail unless --allow-unsealed is given (v1: always); incident and graph blocks are listed, not verified."
+  state: "With a pinned --trusted-key, fengarde-verify detects a change made after sealing to an alert or event block a package marks sealed; unsealed blocks fail unless --allow-unsealed is given, incident and graph blocks are not verified"
   source: docs/guides/capabilities.md
   anchor: "Evidence sealing (ADR-013)"
   quote: "an alert or event changed in the store after sealing fails"
@@ -2241,7 +2340,7 @@ claims:
     by path copies, measured about 816 MB a day at 13 leaves/s and a worst checkpoint of 1.4 s at 120,000
     documents, so both owner thresholds (1 GB, 1 s) are crossed (path to yes: compaction, the next work
     package; map_bytes is on WS-10's /metrics); (4) incident and graph blocks are not sealed (path: WS-3
-    publishing leaves for them); (5) not run on a live stack (path: the L1 lane with the seal-log volume
+    publishing leaves for them); (5) on a live stack only by hand (docs/reports/sealer-upgrade-live-2026-12-24.md: every alert block sealed, most packages with superseded event blocks, exit 3), not in CI (path: the L1 lane with the seal-log volume
     mounted read-only into ws3); (6) the log is local, not write-once, so the host admin is not covered
     (path: WP-6 object lock, WP-7 anchoring); (7) no consistency proof against a later checkpoint and no
     revocation list yet (path: --later-checkpoint and a signed revocations file); (8) leaves after the last
@@ -2290,6 +2389,7 @@ claims:
 - id: hardened-profile-config
   area: hardened-access
   claim: "The hardened profile (make up-hardened) has no open surface in the configuration check: TLS edge, console login (RBAC), OpenSearch and Dashboards security, prod gate, Redis and OpenSearch unpublished, syslog UDP on loopback, Grafana refuses admin/admin; a missing secret refuses to render."
+  state: "`make up-hardened` has no open surface in the configuration check"
   source: README.md
   quote: "The hardened profile has no open surface in the configuration check"
   status: PASS
@@ -2358,6 +2458,7 @@ claims:
 - id: hardened-profile-live
   area: hardened-access
   claim: "The hardened profile boots: OpenSearch with its security plugin and the three FENGARDE users, provisioning, WS-3 indexing as fengarde_indexer, console login over the Caddy TLS edge."
+  state: "The hardened profile boots with console login over the TLS edge"
   source: docs/guides/capabilities.md
   anchor: "Hardened profile (make up-hardened)"
   quote: "| **Hardened profile** (`make up-hardened`) | ✅ Works, opt-in; booted in CI on every PR |"
@@ -2462,15 +2563,16 @@ claims:
   anchor: "Area | State | Claims | Newest log entry | History"
   table_rows: 22
   quote: "A row describes `main`"
-  status: INSUFFICIENT
+  status: PASS
   runs_in: gate
   evidence:
     - path: tools/ssot.py
       cmd: python tools/ssot.py --check
     - path: tools/test_ssot.py
       cmd: python tools/test_ssot.py
-  note: "Checked: one row per area, the claim ids exist and belong to the area, the newest log entry is the newest, the state sentence keeps its length limit and does not describe unmerged work. Not checked: whether the state sentence is true. It is written by hand, and a claim id beside it does not tie the sentence to that claim."
-  exit: "Every fact in a State sentence is a claim id with a status in this register, and tools/ssot.py fails when a sentence states one that is not."
+  note: "State is no longer typed. Each of its sentences is the `state` of one row here, a shorter form of that row's claim, and SSOT.md shows its id and where it is proven, or its status in capitals (python tools/ssot.py --write). tools/ssot.py fails when SSOT.md holds anything else in State or Claims, when a state has a word or number that its claim and quote do not have, drops a limiting word of the claim (not, only, synthetic, laptop-scale, ...), or uses a word of proof while its row is not PASS; section 2 must give each row's status as it is here. Not checked: grammar (a state could join the claim's own words in a misleading order) and whether a claim itself is true, which is what its own row and evidence are for. Until 2026-12-25 the sentences were typed by hand; facts of theirs that no row held (tool-lock markers, the benchmark snapshot, rotation runs) are no longer in section 1, they are in the status log."
+  exit: "tools/ssot.py accepts a State sentence that is not the state of a row with a status, or test_ssot.py no longer turns red on the planted ones."
+
 
 - id: ssot-doc-trust
   area: governance
@@ -2479,7 +2581,7 @@ claims:
   anchor: "File | Purpose | Trust level"
   table_rows: 24
   quote: "what each file is for, and its trust level"
-  status: INSUFFICIENT
+  status: PASS
   runs_in: gate
   evidence:
     - path: SSOT.md
@@ -2487,12 +2589,14 @@ claims:
       cmd: python tools/check_doc_links.py
     - path: tools/claims.py
       cmd: python tools/claims.py --check
-  note: "The generated files (docs/CLAIMS.md, eval/SCORECARD.md) and the API spec have a drift check. For every other row 'Current' is a judgement by hand, some with a date from August 2026, and nothing fails when the document goes stale. Example found on 2026-12-24: the guides are called current, and docs/guides/agent-monitoring.md lists patterns that the parser misses (row agent-rules-table)."
-  exit: "Each row that says Current names the check that fails when the document drifts, or the date and commit of its last review, and a gate test reads that."
+  note: "Every row that says Current names its check (the script runs in run_all_tests.sh and names the document) or the date and commit of its last review. tools/ssot.py measures how much each reviewed document changed since that commit, in words, and fails above 30 % (DRIFT_LIMIT there says how the limit was chosen), for a file that did not exist then, and for a commit that cannot be had. All reviewed documents were read against the code on 2026-12-25; the commit is the one before the corrections, so these count as change. A review is a reading, not a proof: outside facts, live runs and measurements in the documents were not run again. The changelog check covers its format and fragments, not its entries. Not checked: a document that stays the same while the code under it changes; only its next review finds that. Path to it: name the code files of a document and measure their change too."
+  exit: "A row says Current without a wired check or a dated review, or a document changed by more than the limit since its review, and tools/ssot.py passes."
+
 
 - id: ci-gates-required
   area: governance
   claim: "Every required CI check was seen to fail on a defect planted for it (13 plants, 2026-12-16); hardened-boot only at its static check, container-smoke through its panel test because its wait step let the plant pass."
+  state: "Every required CI check was seen to fail on a defect planted for it, hardened-boot only at its static check, container-smoke through its panel test"
   source: docs/guides/ci-gates.md
   anchor: "Required checks › Gate | The defect it exists for | Planted | Red? | Evidence"
   table_rows: 13
@@ -2599,11 +2703,11 @@ claims:
 
 - id: prod-gate-entrypoints
   area: hardened-access
-  claim: "Under FENGARDE_PROFILE=prod the listed service entrypoints refuse to start without their credentials. The ws1 HTTP ingest is not part of that gate: without a token it refuses to start, except on a loopback address with the dev switch FENGARDE_INGEST_DEV_LOOPBACK set, which prod does not close. ws7 has no gate."
+  claim: "Under FENGARDE_PROFILE=prod the listed service entrypoints refuse to start without their credentials, and ws1 also while the dev switch FENGARDE_INGEST_DEV_LOOPBACK is set, to any value. Without any token ws1 starts, but its HTTP ingest listener does not. ws7 has no gate."
   source: docs/guides/secure-defaults.md
   anchor: "Service | Gate | Why"
-  table_rows: 6
-  quote: "| ws1, ws2, ws4, ws5, ws8, ws9 `main` | Redis-bus password only |"
+  table_rows: 7
+  quote: "| ws1 `main` | Redis-bus password, and `FENGARDE_INGEST_DEV_LOOPBACK` not set |"
   status: PASS
   runs_in: gate
   evidence:
@@ -2616,8 +2720,8 @@ claims:
     - path: services/ws10-sealer/test_poison_restart.py
       cmd: python services/ws10-sealer/test_poison_restart.py
     - path: docs/reports/claim-tables-2026-12-24.md
-  note: "test_prodcheck.py starts each entrypoint under prod and expects the refusal; for the ws1 HTTP ingest it starts ws1 without a token: with nothing set, and with the switch on all interfaces, the listener refuses; with the switch on loopback, at 1 and at 0, it accepts an event with status 200 (report section 5). The shipped compose files do not pass the switch. The ws10 key-file and OpenSearch checks are tested as functions, its Redis password as a start. Until 2026-12-24 the page and this row said the HTTP ingest refuses without a token in every profile, which was not true; ws10 was missing from the table. Path to the stronger claim: the prod gate refuses the dev switch (a task of its own)."
-  exit: "One of the tests fails or a listed entrypoint loses its gate -> FAIL. The prod gate refuses the dev switch -> the exception leaves the table, this claim and the test."
+  note: "test_prodcheck.py starts each entrypoint under prod and expects the refusal; it starts ws1 with the dev switch at six values, with another spelling of prod and with a token next to it, and each start exits 1 before a listener opens; without the switch and without a token ws1 runs and the ingest does not listen. The shipped compose files do not pass the switch. The ws10 key-file and OpenSearch checks are tested as functions, its Redis password as a start. Until 2026-12-24 the page and this row said the HTTP ingest refuses without a token in every profile, which was not true under the switch (report section 5); prod refuses the switch since 2026-12-25 (pull request 413). ws10 was missing from the table."
+  exit: "One of the tests fails or a listed entrypoint loses its gate -> FAIL."
 
 - id: ingest-http-status-codes
   area: parsers
@@ -2672,16 +2776,17 @@ claims:
       cmd: python services/ws2-normalization/test_adapters.py
     - path: tools/test_shipping_recipes.py
       cmd: python tools/test_shipping_recipes.py
+    - path: docs/guides/shipping/samples/docker-sshd-stderr.fluentbit.json
     - path: docs/guides/shipping/README.md
-  note: "All four adapters are tested field by field on fixtures. The Fluent Bit winevtlog shape rests on a captured record and the journald one on a journalctl capture; the Winlogbeat fixtures are built from Elastic's field reference and no real Winlogbeat output was ever read, and the Docker fixture is a documented example."
-  exit: "A captured, scrubbed record of a real Winlogbeat 7 or 8 and of a Fluent Bit Docker tail is committed as a sample and maps as the fixtures do."
+  note: "All four adapters are tested field by field on fixtures. The Fluent Bit winevtlog shape rests on a captured record and the journald one on a journalctl capture. Docker half done 2026-12-25: a record of Fluent Bit 5.2.2 tailing the log of a container with a real sshd is a sample and maps as the fixture does (generic_syslog, 1002). Still open: the Winlogbeat fixtures are built from Elastic's field reference and no real Winlogbeat output was ever read. That needs a Windows host and is handled apart from this Linux run."
+  exit: "A captured, scrubbed record of a real Winlogbeat 7 or 8 is committed as a sample beside the Fluent Bit Docker one and maps as the fixtures do."
 
 - id: shipping-recipes-parsers
   area: parsers
   claim: "Each committed shipping sample reaches the parser its recipe names, through the real WS-2 path, and becomes a valid OCSF event; the unmapped Windows Application record becomes none, as the table says."
   source: docs/guides/shipping/README.md
   anchor: "Source / shipper | Recipe | Ingest path | Parser (source_type in the registry) | Sample checked | Sample provenance"
-  table_rows: 20
+  table_rows: 21
   quote: "Each recipe names the parser that handles the data"
   status: PASS
   runs_in: gate
@@ -2689,7 +2794,7 @@ claims:
     - path: tools/test_shipping_recipes.py
       cmd: python tools/test_shipping_recipes.py
     - path: docs/reports/claim-tables-2026-12-24.md
-  note: "The row is about the committed samples, and only three of the 20 are captures (row shipping-sample-provenance). Since 2026-12-24 the test compares this table's Parser cells too: the first name in each cell with the parser the sample reaches. Before, a wrong cell planted there stayed green."
+  note: "The row is about the committed samples, and only four of the 21 are captures (row shipping-sample-provenance). Since 2026-12-24 the test compares this table's Parser cells too: the first name in each cell with the parser the sample reaches. Before, a wrong cell planted there stayed green."
   exit: "The test fails, or a sample is added without a case in it."
 
 - id: shipping-sample-provenance
@@ -2705,7 +2810,7 @@ claims:
     - path: tools/test_shipping_recipes.py
       cmd: python tools/test_shipping_recipes.py
     - path: docs/guides/shipping/README.md
-  note: "The test holds the recipe table, the class table and the link texts to one class list; since 2026-12-24 that includes this class table, row by row (an illustrative sample put into the captured row stayed green before). It cannot show that a sample called captured was captured; for the three captures that rests on the record in the same page (software, version, date)."
+  note: "The test holds the recipe table, the class table and the link texts to one class list; since 2026-12-24 that includes this class table, row by row (an illustrative sample put into the captured row stayed green before). It cannot show that a sample called captured was captured; for the four captures that rests on the record in the same page (software, version, date)."
   exit: "The test fails, or a sample called captured turns out not to be one."
 
 - id: shipping-outage-delivery
@@ -2715,13 +2820,25 @@ claims:
   anchor: "Shipper and config | What ran (60 s outage) | Verdict"
   table_rows: 12
   quote: "**proven** = ran as stated, **contradicted** = ran and the earlier claim was wrong, **unverified** = not run"
-  status: INSUFFICIENT
-  runs_in: none
+  status: PASS
+  runs_in: manual
   evidence:
-    - path: docs/guides/shipping/README.md
-    - path: docs/guides/shipping/configs
-  note: "Run by hand on 2026-11-11 against a real ws1 listener. The page holds the counts, but the driver script and the raw output were not kept, so nobody can repeat or check them, and 'proven' in the Verdict column means no more than that. Some cells say unverified themselves (the Windows, Docker, dnsmasq and journald configs). At most 40 records per run, connection refused only."
-  exit: "The outage driver is committed and a run's raw counts per shipper with it, or a CI job runs it."
+    - path: tools/shipping_proof.py
+    - path: tools/test_shipping_proof.py
+      cmd: python tools/test_shipping_proof.py
+    - path: docs/reports/shipping-proof-2026-12-25.md
+    - path: docs/reports/shipping-proof/outage-refused.json
+    - path: docs/reports/shipping-proof/outage-refused-vector-0.61.0.json
+    - path: docs/reports/shipping-proof/outage-dropped.json
+    - path: docs/reports/shipping-proof/outage-dropped-idle-600.json
+    - path: docs/reports/shipping-proof/support-files.json
+  recorded:
+    date: "2026-12-25"
+    cmd: "python tools/shipping_proof.py outage-refused; python tools/shipping_proof.py outage-dropped"
+    output: docs/reports/shipping-proof/outage-dropped.json
+  why_manual: "It pulls about 2.7 GB of images, needs root to drop packets and takes 12 minutes. Path: a scheduled job that runs both commands and compares the counts with the table."
+  note: "PASS means the table states what was measured, losses included, not that nothing is lost. 16 cases, with and without a restart of the shipper, connection refused and packets dropped, every record with its times. The page was wrong and is corrected: every plain TCP sender, with a disk queue or not, loses all 30 records of an outage in which packets are dropped, because ws1 closes a connection after 30 silent seconds; with 600 seconds they deliver 30 of 30. The gate counts the records again, compares them with the table and fails when a config's settings, or those of the Lua script or parsers file it loads, change without a new run. The runs of 2026-12-25 recorded only the main config; the hashes of the other files were taken afterwards from the commit the runs name (support-files.json), and the recorded results were not touched. The Windows config was not run and its cell says unverified. At most 66 records per case, one run each."
+  exit: "A repeated run contradicts a cell, or a config changes and the gate test is made green without a new run -> FAIL or INSUFFICIENT."
 
 - id: shipping-live-runs
   area: parsers
@@ -2731,13 +2848,22 @@ claims:
   table_rows: 12
   quote: "configs copied with the placeholder address / ports substituted, nothing else changed unless noted"
   status: INSUFFICIENT
-  runs_in: none
+  runs_in: manual
   evidence:
-    - path: docs/guides/shipping/README.md
+    - path: tools/shipping_proof.py
+    - path: tools/test_shipping_proof.py
+      cmd: python tools/test_shipping_proof.py
+    - path: docs/reports/shipping-proof-2026-12-25.md
+    - path: docs/reports/shipping-proof/recipes.json
     - path: docs/status/log/2026-11-05-shipper-recipes.md
     - path: tools/lint_shipping_recipes.sh
-  note: "Run by hand on 2026-11-05 and 2026-11-11. The page says the driver script lives outside the repository; no raw output was kept. The configs changed after some of these runs."
-  exit: "The driver is committed and a CI job or a recorded run with its raw output shows each committed config delivering to its parser."
+  recorded:
+    date: "2026-12-25"
+    cmd: "python tools/shipping_proof.py recipes"
+    output: docs/reports/shipping-proof/recipes.json
+  why_manual: "It pulls about 2.7 GB of images and takes 4 minutes. Path: a scheduled job that runs the command; its exit status is the result."
+  note: "12 of the 13 committed configs ran unchanged with the shipper's own image on 2026-12-25 and their records reached the named parser; the gate sends the recorded records through WS-2 again. fluent-bit-docker.conf did not start (two input settings under [FILTER] since 2026-11-11) and is corrected. INSUFFICIENT because the exit asks for each committed config: fluent-bit-windows.conf needs Windows, and that exact file was never run there (rows shipping-windows-channels and shipping-windows-dst hold what was)."
+  exit: "A recorded run with its raw output shows fluent-bit-windows.conf, unchanged, delivering to its parser on a Windows host, as recipes.json does for the other 12 configs."
 
 - id: shipping-second-pass
   area: parsers
@@ -2746,15 +2872,25 @@ claims:
   anchor: "Item | Setup | Result"
   table_rows: 5
   quote: "81 log lines committed as `samples/pihole-v6.dnsmasq.txt`"
-  status: INSUFFICIENT
-  runs_in: none
+  status: PASS
+  runs_in: manual
   evidence:
-    - path: docs/guides/shipping/README.md
+    - path: tools/shipping_proof.py
+    - path: tools/test_shipping_proof.py
+      cmd: python tools/test_shipping_proof.py
+    - path: docs/reports/shipping-proof-2026-12-25.md
+    - path: docs/reports/shipping-proof/relay.json
+    - path: docs/reports/shipping-proof/recipes.json
     - path: docs/guides/shipping/samples/pihole-v6.dnsmasq.txt
     - path: tools/test_shipping_recipes.py
       cmd: python tools/test_shipping_recipes.py
-  note: "The Pi-hole log is committed and the gate checks its 81 lines and 25 queries. The other four items were run by hand on 2026-11-05 and left no output. The unit filter was replaced on 2026-11-11, so that row describes a config that no longer ships."
-  exit: "The relay and host-field checks run from a committed script with their output kept, and the unit-filter row describes the config that ships."
+  recorded:
+    date: "2026-12-25"
+    cmd: "python tools/shipping_proof.py relay; python tools/shipping_proof.py recipes"
+    output: docs/reports/shipping-proof/relay.json
+  why_manual: "It pulls container images and needs Docker with a fixed test network. Path: the same scheduled job as row shipping-live-runs."
+  note: "Relay bindings: without an option both datagram paths arrive, with the LAN address only that one, with 127.0.0.1 only loopback, for rsyslog and syslog-ng. Host field: both committed relay configs keep FWHOST; syslog-ng without keep-hostname(yes) replaces it. The unit-filter row described include_units, which no longer ships; it now describes the shipped SYSLOG_IDENTIFIER filter: 30 of 30 sshd entries, against 16 of 30 with include_units in its place. The gate checks the Pi-hole log's 81 lines and 25 queries and counts the recorded relay lines again. The datagrams came from /dev/udp, not from an appliance."
+  exit: "A repeated run contradicts a row, or a relay config or vector-journald.toml changes without a new recorded run."
 
 - id: shipping-network-gear
   area: parsers
@@ -2825,26 +2961,47 @@ claims:
 
 - id: perf-measured-capacity
   area: performance
-  claim: "Measured on one laptop, 12 minutes without loss: 100 events/s with three WS-4 replicas, and about 150 with one while its lag grew; 300 events/s only in a 40-second step."
+  claim: "Current stack (60 rules, evidence sealing on, synthetic mix) on a shared 4-vCPU cloud machine, idle inside the guest, physical host unknown, OpenSearch without its memory lock: 12 minutes without loss at 100 events/s with three WS-4 replicas (three runs) and at 150 with one (two runs); 300 events/s only in a 40-second step (two runs); 500 for 12 minutes not held."
   source: docs/guides/sizing.md
   anchor: "Configuration | Rate (measured) | Evidence"
-  table_rows: 3
-  quote: "Every capacity number here is a **measured** number"
-  status: INSUFFICIENT
+  table_rows: 4
+  quote: "All four rows are the current stack: 60 rules, evidence sealing on, on a **shared cloud machine**"
+  status: PASS
   runs_in: manual
   evidence:
     - path: benchmark/loadtest.md
-    - path: benchmark/raw/live-soak-lua-cap-r1-2026-10-29.json
-    - path: benchmark/raw/live-soak-alerts-ws4x3-2026-10-28.json
-    - path: benchmark/raw/live-ramp-lua-cap-ws4x3-2026-10-29.json
+    - path: benchmark/raw/cloud-2026-12-25-capacity/soak150-ws4x1-run1.json
+    - path: benchmark/raw/cloud-2026-12-25-capacity/soak150-ws4x1-run2.json
+    - path: benchmark/raw/cloud-2026-12-25-capacity/ramp300-ws4x3-run1.json
+    - path: benchmark/raw/cloud-2026-12-25-capacity/ramp300-ws4x3-run2.json
+    - path: benchmark/raw/cloud-2026-12-25-capacity/capacity.sh
+    - path: benchmark/raw/cloud-2026-12-25-ws2-cost/ws2_cost.txt
+    - path: benchmark/raw/cloud-2026-12-25-dfacdb69/hold100-ws2x1-ws4x3-sealer.json
+    - path: benchmark/raw/cloud-2026-12-24-d5206c32/hold100-ws2x1-ws4x3-sealer.json
+    - path: benchmark/raw/cloud-2026-12-24-d5206c32/hold500-ws2x2-ws4x3-sealer.json
     - path: tools/fengarde_loadtest_live.py
   recorded:
-    date: "2026-10-29"
-    cmd: "python tools/fengarde_loadtest_live.py --rates 300 400 500 600 --step-s 40 --drain-timeout-s 1500 --out benchmark/raw/live-ramp-lua-cap-ws4x3-2026-10-29"
-    output: benchmark/raw/live-ramp-lua-cap-ws4x3-2026-10-29.json
-  why_manual: "Same as perf-live: the numbers belong to one laptop with the full Docker stack under load. Same path: a CI job on a reserved, idle reference host."
-  note: "The three rows match benchmark/loadtest.md sections 5c, 4d and 5b, which name their raw files. The host was contended, and the table says 'current engine' for runs made on the 46-rule build; the shipped set is now 60 rules, and section 9 found a slowdown at 58 and its fix without a new capacity figure. The recorded run is the last table row; its command is put together from the parameters in the raw file."
-  exit: "Re-measured on an idle host with the current rule set, together with perf-live."
+    date: "2026-12-25"
+    cmd: "python tools/fengarde_loadtest_live.py --redis-port 16379 --os-port 19200 --project fgloadtest --rates --soak-rate 150 --soak-min 12 --out benchmark/raw/cloud-2026-12-25-capacity/soak150-ws4x1-run1"
+    output: benchmark/raw/cloud-2026-12-25-capacity/soak150-ws4x1-run1.json
+  why_manual: "Same as perf-live: the numbers belong to one kind of machine with the full Docker stack under load. Same path: a CI job on a reserved, idle reference host."
+  note: >-
+    Was INSUFFICIENT with the figures of one busy laptop on the 46-rule build, before evidence sealing (loadtest sections
+    4d, 5b, 5c, which stay). Measured again with the same rates and durations: 150 events/s with one WS-4 replica held in both runs
+    with a flat backlog, better than the laptop, where the lag grew; the 300 events/s step held in both runs, 400 as well, 500
+    and 600 did not (section 11j, commit 711db02d). 100 events/s: the three runs of perf-live (sections 11i, 11g, 11d).
+    500 events/s for 12 minutes with two WS-2: not held in four runs (11g, 11d).
+    The recorded command is only the load generator for one of the runs; capacity.sh starts the stack, with ws10-sealer and
+    no-memlock.yml. 60 rules counted in each WS-4 container by starting its Detector once more, except for the morning run of
+    2026-12-24, whose raw file has no rule count. "Idle inside the guest" follows the owner's decision of 2026-12-24 for
+    perf-live; a full minute of samples before each run of 2026-12-25 shows it (96 to 97% CPU idle).
+    WS-2's log parsers changed after these runs (pull requests 410 and later); WS-3, WS-4, WS-8 and the bus did not.
+    Checked on 2026-12-25 without Docker: the harness's events cost WS-2 57 to 100 us of CPU each before and 67 to 130 after
+    (benchmark/raw/cloud-2026-12-25-ws2-cost/), at most 2% of a core at 150 events/s, and WS-2 was not the limit.
+    The live stack was not run again.
+    Not known: longer runs, other
+    days or machines, server hardware, more than 150 events/s with one replica.
+  exit: "PASS holds only while the figures are measured on the current rule set with evidence sealing on and the table agrees with them, together with perf-live; otherwise -> INSUFFICIENT, also when WS-2, WS-3, WS-4, WS-8 or the bus change in a way that can move them and nothing is measured again. A re-run on a comparable machine in which one of the held rows does not hold -> FAIL."
 
 - id: sealer-verify-time
   area: evidence
@@ -2906,7 +3063,7 @@ claims:
 
 - id: upgrade-persistence
   area: pipeline-core
-  claim: "On the shipped Compose file alone the WS-3 audit log and the evidence sealer's log and signing key persist; the RBAC database, the WS-6 inventory and keys, and the WS-1 spools do not until the operator sets the named setting."
+  claim: "On the shipped Compose file alone the WS-3 audit log and the evidence sealer's log and signing key and the WS-6 inventory with its API keys persist; the RBAC database and the WS-1 spools do not until the operator sets the named setting."
   source: docs/guides/upgrade.md
   anchor: "store | setting that makes it persistent | default on the shipped compose"
   table_rows: 7
@@ -2918,7 +3075,7 @@ claims:
       cmd: python tools/test_claim_guards.py
     - path: infra/docker-compose.yml
     - path: docs/guides/upgrade.md
-  note: "The test reads infra/docker-compose.yml: per store, whether its setting is set, passed but empty, or not passed, the volume and its mount, and WS-6's in-memory default in its code. It does not start the stack; the upgrades that were run (Windows 2026-11-19, Linux 2026-12-24 for the sealing log) are recorded on the page. Until 2026-12-24 the table was listed as making no claim, and it said wrongly that the RBAC line is commented out and that the HTTP ingest spool setting is not passed. The hardened and homelab overlays switch some of these stores on; the table is about the base file only."
+  note: "The test reads infra/docker-compose.yml: per store, whether its setting is set, passed but empty, or not passed, the volume and its mount, and the setting that the WS-6 image brings (services/ws6-inventory/Dockerfile). Until 2026-12-25 row, page and test read the compose alone and said that the inventory and its keys do not persist; the image's INVENTORY_DB was missed. It does not start the stack; the upgrades that were run (Windows 2026-11-19, Linux 2026-12-24 for the sealing log) are recorded on the page. Until 2026-12-24 the table was listed as making no claim, and it said wrongly that the RBAC line is commented out and that the HTTP ingest spool setting is not passed. The hardened and homelab overlays switch some of these stores on; the table is about the base file only."
   exit: "The test fails, or a store of the table is found to persist, or not, against what its row says."
 
 - id: ops-ism-policies
@@ -2982,13 +3139,25 @@ claims:
   claim: "The optional visit counter (GoatCounter 2.7.0) sets no cookie for visitors and sends nothing out of your network."
   source: docs/guides/running-the-stack.md
   quote: "cookie-free, nothing leaves your network"
-  status: INSUFFICIENT
-  runs_in: none
+  status: PASS
+  runs_in: manual
   evidence:
+    - path: docs/reports/live-claims-2026-12-25-cloud.md
+    - path: benchmark/raw/cloud-2026-12-25-visit-counter/run.sh
+    - path: benchmark/raw/cloud-2026-12-25-visit-counter/run-from-first-packet.sh
+    - path: benchmark/raw/cloud-2026-12-25-visit-counter/first-packet.txt
     - path: infra/docker-compose.yml
     - path: docs/guides/deployment.md
-  note: "Split from row stack-ports on 2026-12-24. The image and its loopback port are in the compose file; that a page view sets no cookie and that the container opens no outside connection is what its makers say, and nothing here measures it. deployment.md says the same."
-  exit: "A recorded run of the pinned image: one page view answers without a Set-Cookie header, and the container opens no connection to another host."
+  note: "Split from row stack-ports on 2026-12-24. Recorded with the pinned image and the shipped settings: page views, the counter script and the sign-in page answer without Set-Cookie, and a visitor's browser holds no cookie. The owner's dashboard does set cookies: a 60-second message for somebody not signed in, and the session after signing in. In 22 minutes with a restart, and in 17 minutes captured from before the program's first packet, the container opened no connection and looked up no name; a control lookup and connection from the same place were seen. Settings that make it send mail or download a location database were not used."
+  recorded:
+    date: "2026-12-25"
+    cmd: "MINUTES=20 benchmark/raw/cloud-2026-12-25-visit-counter/run.sh"
+    output: benchmark/raw/cloud-2026-12-25-visit-counter/run.txt
+  why_manual: >-
+    It needs root for the packet capture, a pull of the counter's image and at least 15 minutes of waiting, for an
+    optional third-party image that changes only when its pinned version does. Path: run both scripts again in the
+    pull request that changes the version. No check enforces that.
+  exit: "The pinned version or its settings change, or a recorded run shows a Set-Cookie on a page view or an outgoing connection."
 
 - id: console-views
   area: console
@@ -3053,38 +3222,49 @@ claims:
 
 - id: homelab-outage-buffer
   area: ha
-  claim: "How long the homelab profile's 768 MB of Redis hold events while OpenSearch is down: from 5 days at 1 event per second and 1.7 KB per event to 1.1 hours at 50 per second and 4 KB."
+  claim: "How long the homelab profile's 768 MB of Redis hold events while OpenSearch is down: from 4.9 days at 1 event per second and 1.7 KB per event to 57 minutes at 50 per second and 4 KB. The 50 per second row is measured, the others are calculated from it."
   source: docs/guides/homelab.md
   anchor: "Events per second | 1.7 KB per event | 4 KB per event"
   table_rows: 3
-  quote: "Calculated from that, not measured on a running installation"
-  status: INSUFFICIENT
-  runs_in: none
+  quote: "The 50 per second row was measured on a running homelab stack, the other two are calculated from the same runs"
+  status: PASS
+  runs_in: manual
   evidence:
-    - path: docs/guides/homelab.md
-    - path: infra/docker-compose.homelab.yml
+    - path: docs/reports/live-claims-2026-12-25-cloud.md
+    - path: benchmark/raw/cloud-2026-12-25-outage-buffer/run.sh
+    - path: benchmark/raw/cloud-2026-12-25-outage-buffer/model.py
     - path: services/ws3-indexer/test_store_outage.py
       cmd: python services/ws3-indexer/test_store_outage.py
-  note: "The six figures are 768 MiB divided by the rate and the size, rounded; recalculated 2026-12-24. The test shows that messages wait and are stored after a store outage, not how many fit. The memory an event takes in Redis was not measured on a running stack, and the 50 per second row assumes nothing else fills Redis."
-  exit: "OpenSearch is stopped on a running homelab stack at a stated rate and event size until Redis refuses writes, and the recorded time is at least the one in the table."
+  note: "The table this row had until 2026-12-25 did not hold and was corrected: it promised 1.1 and 2.6 hours at 50 per second; Redis refused writes after 57.9 minutes and 2.35 hours. It had divided 768 MiB by the size of the JSON; Redis needs 1,890 bytes for 1.7 KB and 4,492 bytes for 4 KB, plus up to 300 s of raw lines. The rows for 1 and 5 per second are calculated and were not run over their full time. Lines that raise no alerts; alerts need more. Every line was in OpenSearch afterwards, but for those that came after ws1's spool was full, which ws1 counted. The guide's way out of a full Redis did not work with full spools and was replaced by one that did."
+  recorded:
+    date: "2026-12-25"
+    cmd: "benchmark/raw/cloud-2026-12-25-outage-buffer/run.sh slow50-4000 50 1395 2"
+    output: benchmark/raw/cloud-2026-12-25-outage-buffer/slow50-4000.jsonl
+  why_manual: >-
+    Filling Redis at 50 events per second takes one hour with 4 KB events and more than two with 1.7 KB, on a full
+    homelab stack with OpenSearch stopped; CI jobs here are kept to minutes. Path: a scheduled job that fills it at
+    900 per second (about 7 minutes) and compares the bytes per event with the ones recorded here. Not built.
+  exit: "A stored event gets larger, the memory limit or the clean-up interval changes, or a run at a stated rate and size is refused earlier than the table says. A full run at 5 per second would replace a calculated row."
 
 - id: testing-paths
   area: demo
-  claim: "What each way to try FENGARDE needs, takes and shows; for `make demo`, a brute-force alert within about a minute."
+  claim: "What each way to try FENGARDE needs, takes and shows; for `make demo`, with the images built and the machine not overloaded, a brute-force alert on a console page opened once it exists 42 to 61 seconds after the start of the demo on a quiet Windows laptop and 20 to 22 seconds after it on a cloud machine, on a page that was already open 47 to 68 and 20 to 31 seconds (one of 18 starts on the cloud machine: 51 seconds)."
   source: docs/guides/testing.md
   anchor: "Path | Needs | Time | What it shows | What it does not show"
   table_rows: 5
-  quote: "a brute-force alert within about a minute"
-  status: FAIL
+  quote: "with the images built and the machine not overloaded, a brute-force alert on a console page opened once it exists 42 to 61 seconds after the start of the demo on a quiet Windows laptop and 20 to 22 seconds after it on a cloud machine, on a page that was already open 47 to 68 and 20 to 31 seconds (one of 18 starts on the cloud machine: 51 seconds)"
+  status: PASS
   runs_in: manual
   evidence:
+    - path: docs/reports/demo-start-pc-2026-12-25.md
+    - path: docs/reports/demo-and-speed-2026-12-24-cloud.md
     - path: docs/reports/live-checks-2026-12-11.md
     - path: docs/reports/live-verification-2026-12-02.md
     - path: docs/reports/fresh-clone-2026-12-02.md
   recorded:
-    date: "2026-12-11"
-    cmd: "docker compose -p <project> build, then docker compose -p <project> up -d with a once-a-second poller for the first alert in alerts-* (3 runs, fresh volumes)"
-    output: docs/reports/live-checks-2026-12-11.md
+    date: "2026-12-25"
+    cmd: "as row try-make-demo: preflight, then docker compose up -d, timed to the alarm row in the console"
+    output: docs/reports/demo-start-pc-2026-12-25.md
   why_manual: "Same as try-make-demo: the claim is about a person's first run on their own machine. Same path: a timed fresh-clone run per release."
-  note: "The table repeats the claim of row try-make-demo, which is FAIL by the owner's decision (78 to 188 seconds in earlier runs; 45 to 54 on a quiet host with images built on 2026-12-11; it stays FAIL until the console itself, a cold build and a fresh clone are measured). The other four rows are covered by rows try-one-minute, try-make-e2e and try-project-page, all PASS; make test has no row of its own."
-  exit: "try-make-demo changes status, or the table states the measured time."
+  note: "The full-stack row of the table says what row try-make-demo says, which is PASS by the owner's decision of 2026-12-25; it was FAIL while the table said \"within about a minute\". The other four rows are covered by rows try-one-minute, try-make-e2e and try-project-page, all PASS; make test has no row of its own."
+  exit: "try-make-demo turns back to FAIL, or the table states a time without its conditions."

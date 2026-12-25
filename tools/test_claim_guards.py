@@ -14,14 +14,21 @@ row's claim says, so the public text and the register have to change in the same
                       is still used in the source of that view
   intro-limits        every throughput section of benchmark/loadtest.md is classified as laptop, CI runner or
                       shared cloud machine, none as server hardware
+  why-honest          PASS exactly when no row runs outside gate and CI
+  try-make-demo       the demo times in the public sentences are the recorded ones, and so are the limits of its exit
+  notdone-kafka       Bus() gives the memory bus or a Redis one for every backend name, also for Kafka names
 
 Zero infra; pyyaml only (already the gate's one dependency).
 """
 from __future__ import annotations
 
 import ast
+import json
+import os
 import re
+import statistics
 import sys
+import types
 from pathlib import Path
 from typing import Callable
 
@@ -165,7 +172,7 @@ def static_demo_bundle_labels_recorded_data():
 
 @case
 def upgrade_table_says_what_the_compose_persists():
-    """upgrade-persistence: per store, is its setting set, passed but empty, or not passed by the base compose?"""
+    """upgrade-persistence: per store, is its setting set, passed but empty, or not passed by image and base compose?"""
     doc = yaml.load((ROOT / "infra" / "docker-compose.yml").read_text(encoding="utf-8"), Loader=_ComposeLoader)  # noqa: S506
     stores = {  # first words of the table row: (service, the settings its store needs, the mount the file goes into)
         "WS-3 audit log": ("ws3-indexer", ["FENGARDE_AUDIT_LOG"], "ws3-indexer-data:/app/ws3-indexer/data"),
@@ -185,6 +192,8 @@ def upgrade_table_says_what_the_compose_persists():
         service, variables, mount = stores[name]
         env = dict(str(e).partition("=")[::2] for e in doc["services"][service]["environment"])
         # what an operator gets who sets nothing: ${VAR:-x} is x
+        image = (ROOT / "services" / service / "Dockerfile").read_text(encoding="utf-8")
+        env = dict(re.findall(r"^ENV (\w+)=(\S+)$", image, re.M)) | env
         shipped = {v: re.sub(r"\$\{\w+:-([^}]*)\}", r"\1", env[v]) for v in variables if v in env}
         state = "not passed" if not shipped else "set" if any(shipped.values()) else "off"
         assert default.startswith(f"**{state}**"), f"upgrade.md, {store}: the compose says {state!r} ({shipped}): {default!r}"
@@ -204,7 +213,7 @@ def upgrade_table_says_what_the_compose_persists():
 # classified here; a section on server hardware means the README's "not yet on server hardware" (row intro-limits)
 # has to change in the same PR.
 LOADTEST_HOSTS = {1: "laptop", 2: "laptop", 3: "laptop", 4: "laptop", 5: "laptop", 6: "laptop", 7: "laptop",
-                  8: "ci-runner", 9: "laptop", 10: "cloud-vm"}
+                  8: "ci-runner", 9: "laptop", 10: "cloud-vm", 11: "cloud-vm"}
 
 
 @case
@@ -221,8 +230,9 @@ def loadtest_sections_are_not_server_hardware():
     assert "Intel Core i5-8365U" in text.split("## 1.")[0], "the Machine table no longer names the laptop"
     sec8 = text.split("## 8.")[1].split("\n## ")[0]
     assert "GitHub-hosted" in sec8, "section 8 no longer says it ran on a GitHub-hosted runner"
-    sec10 = " ".join(text.split("## 10.")[1].split("\n## ")[0].split())
-    assert "shared cloud virtual machine, not a server" in sec10, "section 10 no longer says it ran on a shared cloud VM"
+    for n in (10, 11):
+        sec = " ".join(text.split(f"## {n}.")[1].split("\n## ")[0].split())
+        assert "shared cloud virtual machine, not a server" in sec, f"section {n} no longer says it ran on a shared cloud VM"
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "not yet on server hardware" in re.sub(r"\s+", " ", readme), "README dropped 'not yet on server hardware'"
 
@@ -299,6 +309,129 @@ def sealer_verify_times_are_the_committed_ones():
             assert abs(shown_per - cpu_s * 1e6 / leaves) <= 0.51, f"{row[:3]}: per million {row[5]}, measured {cpu_s * 1e6 / leaves}"
     cold = runs["100000 --cold"]
     assert f"With the files read from disk: {span([v for v, _ in cold])}" in " ".join(guide.split()), span([v for v, _ in cold])
+
+
+@case
+def honest_status_waits_for_the_last_row_outside_ci():
+    # Row why-honest: PASS exactly when every row's evidence runs in the gate or a CI job.
+    rows = yaml.safe_load((ROOT / "docs/claims.yml").read_text(encoding="utf-8"))["claims"]
+    outside = [r["id"] for r in rows if r["runs_in"] not in ("gate", "live-ci")]
+    status = next(r["status"] for r in rows if r["id"] == "why-honest")
+    assert (status == "PASS") == (not outside), f"why-honest is {status}, rows outside gate and CI: {outside}"
+
+
+def demo_times() -> dict[str, list[tuple[float, float]]]:
+    """Per machine, for each recorded start: seconds to the alarm row on a page opened then, and on a page left open."""
+    cloud = ROOT / "benchmark/raw/cloud-2026-12-24-d5206c32"
+    pre = {ln.split()[0]: float(re.findall(r"preflight_s=([\d.]+)", ln)[0])
+           for ln in (cloud / "preflight.txt").read_text(encoding="utf-8").splitlines()}
+    times: dict[str, list[tuple[float, float]]] = {"laptop": [], "cloud": []}
+    for name, before in sorted(pre.items()):
+        seen = {e.get("ev"): e["s"] for e in json.loads((cloud / f"{name}.json").read_text(encoding="utf-8"))["console"]}
+        times["cloud"].append((before + seen["opened-alarm-row"], before + seen["left-open-alarm-row"]))
+    raw = (ROOT / "benchmark/raw/pc-2026-12-25-demo/series-20261225T054201.jsonl").read_text(encoding="utf-8")
+    for run in map(json.loads, raw.splitlines()):
+        times["laptop"].append(tuple(run["preflight_s"] + run[f"console_page_{k}_s"] for k in ("opened_on_alert", "left_open")))
+    return times
+
+
+@case
+def demo_times_are_the_recorded_ones():
+    """try-make-demo, testing-paths: the ranges in the public sentences are the smallest and largest recorded start, the
+    limits in the row's exit follow from the recorded median, and a start over its limit is named."""
+    def full(x: float) -> int:  # 60.5 is written as 61
+        return int(round(x, 1) + 0.5)
+    times = demo_times()
+    assert (len(times["laptop"]), len(times["cloud"])) == (5, 18), {k: len(v) for k, v in times.items()}
+    limits, spans, slow = {}, {}, []
+    for machine, runs in times.items():
+        limit = 1.5 * statistics.median(a for a, _ in runs)
+        limits[machine] = (full(limit), full(limit + 10))
+        slow += [(machine, full(a), len(runs)) for a, b in runs if a > limit or b > limit + 10]
+        usual = [r for r in runs if r[0] <= limit and r[1] <= limit + 10]
+        spans[machine] = [(full(min(x)), full(max(x))) for x in zip(*usual)]
+    assert slow == [("cloud", 51, 18)], f"starts over their limit: {slow}"
+    (l0, l1), (c0, c1) = spans["laptop"], spans["cloud"]
+    rows = {r["id"]: r for r in yaml.safe_load((ROOT / "docs/claims.yml").read_text(encoding="utf-8"))["claims"]}
+    for text in (rows["try-make-demo"]["quote"], rows["testing-paths"]["quote"]):
+        for want in (f"{l0[0]} to {l0[1]} seconds", f"{c0[0]} to {c0[1]} seconds", "page opened once it exist",
+                     f"already open {'it took ' if 'it took' in text else ''}{l1[0]} to {l1[1]} and {c1[0]} to {c1[1]} seconds",
+                     "ne of 18 starts on the cloud machine"):
+            assert want in text, f"{want!r} is not in: {text}"
+        assert re.search(r"18 starts on the cloud machine(?: took|:) 51 seconds", text), text
+    banner = (ROOT / "Makefile").read_text(encoding="utf-8")
+    for a, b in (l0, l1, c0, c1):
+        assert f"{a}-{b} s" in banner, f"the make demo banner lacks {a}-{b} s"
+    ending = rows["try-make-demo"]["exit"]
+    (la, lb), (ca, cb) = limits["laptop"], limits["cloud"]
+    assert f"{la} s on the laptop" in ending and f"{ca} s on the cloud machine" in ending and f"so {lb} s and {cb} s" in ending, limits
+    poll = (ROOT / "services/ws7-dashboard/app/src/store.tsx").read_text(encoding="utf-8")
+    assert "POLL_MS = DEMO ? 3_000 : 10_000" in poll, "the console no longer asks every 10 s; the texts say so"
+
+
+KAFKA_NAMES = ("kafka", "KAFKA", "kafka-cluster", "kafka-sasl", "kafka://broker:9092", "kafka3", "apache-kafka",
+               "confluent-kafka", "aiokafka", "my-kafka-bus", "redpanda")
+
+
+def bus_backend_problems(source: str) -> list[str]:
+    """What ``Bus()`` of this source of services/shared/bus.py makes of each backend name, where it is not what row
+    notdone-kafka says. No server is asked: the two Redis classes are replaced by empty ones first."""
+    module = types.ModuleType("shared._bus_under_test")
+    sys.modules[module.__name__] = module  # dataclasses look their module up there
+    before = os.environ.get("BUS_BACKEND")
+    try:
+        exec(compile(source, "bus.py", "exec"), module.__dict__)  # noqa: S102 - this repository's own file
+        redis = {n: type(n, (), {"__init__": lambda self, *a, **k: None}) for n in ("_RedisBus", "_RedisSentinelBus")}
+        module.__dict__.update(redis)
+        out = []
+        for name, want in (("memory", "_MemoryBus"), ("redis", "_RedisBus"), ("redis-sentinel", "_RedisSentinelBus"),
+                           *((n, "_MemoryBus") for n in KAFKA_NAMES)):
+            os.environ["BUS_BACKEND"] = name
+            try:
+                got = type(module.Bus()).__name__
+            except Exception as e:  # a Kafka client that is not installed, or no broker: that is a backend, too
+                got = f"{type(e).__name__}: {e}"
+            if got != want:
+                out.append(f"BUS_BACKEND={name}: {got}, not {want}")
+    finally:
+        sys.modules.pop(module.__name__, None)
+        os.environ.pop("BUS_BACKEND", None)
+        if before is not None:
+            os.environ["BUS_BACKEND"] = before
+    # A branch that gives up quietly (`except ImportError`) ends in the memory bus here and would not show above.
+    tree = ast.parse(source)
+    bus = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "Bus")
+    tests = {ast.unparse(n.test) for n in ast.walk(bus) if isinstance(n, (ast.If, ast.IfExp, ast.While))}
+    if tests != {"backend == 'redis'", "backend == 'redis-sentinel'"} or any(isinstance(n, ast.Match) for n in ast.walk(bus)):
+        out.append(f"Bus() decides on {sorted(tests)}")
+    kinds = {n for n, c in vars(module).items() if isinstance(c, type) and hasattr(c, "produce") and hasattr(c, "consume")}
+    if kinds - {"_MemoryBus"}:
+        out.append(f"another bus class: {sorted(kinds - {'_MemoryBus'})}")
+    return out
+
+
+@case
+def kafka_is_no_bus_backend():
+    """notdone-kafka: Bus() is asked for each backend name. A Kafka name gets the memory bus, as any unknown name does."""
+    if str(ROOT / "services") not in sys.path:
+        sys.path.insert(0, str(ROOT / "services"))
+    source = (ROOT / "services/shared/bus.py").read_text(encoding="utf-8")
+    problems = bus_backend_problems(source)
+    assert not problems, problems
+    # The same check has to see a Kafka backend, however it is asked for.
+    last = "    return _MemoryBus()\n"
+    assert source.endswith(last), "Bus() no longer ends in the memory bus; adapt the planted backends"
+    head, kafka = source[:-len(last)], "class _KafkaBus(_MemoryBus):\n    pass\n\n\ndef Bus():"
+    for planted in (
+            '    if "kafka" in backend:\n        return _KafkaBus()\n',
+            '    if backend.startswith("kafka"):\n        return _KafkaBus()\n',
+            '    if backend == "kafka":\n        return _KafkaBus()\n',
+            '    if "kafka" in backend:\n        import confluent_kafka_not_here\n        return confluent_kafka_not_here\n',
+            '    if "kafka" in backend:\n        try:\n            import confluent_kafka_not_here\n'
+            '            return confluent_kafka_not_here\n        except ImportError:\n            pass\n',
+            '    return {"kafka": _KafkaBus}.get(backend, _MemoryBus)()\n'):
+        changed = head.replace("def Bus():", kafka) + planted + last
+        assert bus_backend_problems(changed), f"a planted Kafka backend is not noticed:\n{planted}"
 
 
 def main() -> int:

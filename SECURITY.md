@@ -45,7 +45,7 @@ So an empty advisories page does not mean that nothing was fixed: read the `### 
 There is no mailing list and no other channel.
 
 Published limits are described in this file, in the hardened profile guide
-([Known limits](docs/guides/hardened-profile.md#known-limits-the-check-prints-them-as-limit)) and in the document of the
+([Known limits](docs/guides/hardened-profile.md#known-limits)) and in the document of the
 feature they belong to. The [threat assessment](docs/security/threat-assessment.md) sums up the main ones for each release.
 
 ---
@@ -82,10 +82,14 @@ network on a trusted machine. They are **not** designed to be reachable from the
 public internet or an untrusted network.
 
 - Do **not** expose the published ports (`6379`, `9200`, `5601`, `8000`, `8080`)
-  to untrusted networks. As of v0.4, all published ports (`6379`, `9200`, `5601`,
-  `8000`, `8080` — and `9090`/`3000` where the stack runs Prometheus/grafana)
-  are bound to `127.0.0.1` in `infra/docker-compose.yml` by default — rebinding
+  to untrusted networks. As of v0.4, these ports (and `5515`, `8554`, and
+  `9090`/`3000`/`8081` with the `observability` profile) are bound to
+  `127.0.0.1` in `infra/docker-compose.yml` by default — rebinding
   them to `0.0.0.0` is a deliberate choice you're making, not an accident.
+- **One port is open on all interfaces in the demo profile: syslog UDP `5514`**
+  (`5514:5514/udp` on `ws1-collectors`), and it has no authentication (§5). Block
+  it with a firewall on an untrusted network; the hardened profile binds it to
+  loopback.
 - The bundled OpenSearch runs with its security plugin **disabled** for
   zero-friction local development (`DISABLE_SECURITY_PLUGIN=true` in
   `infra/docker-compose.yml`). It must not be exposed beyond the local host.
@@ -104,13 +108,17 @@ shared-secret layer; M4.2 adds a second, independent opt-in layer
 with actual per-user identity and roles:
 
 - **`FENGARDE_API_KEY`** — a shared secret checked via `X-Api-Key` on the WS-3
-  triage API and the WS-6 inventory API (`services/shared/authz.py`,
-  `services/ws6-inventory/authz.py`). **Unset (default) = every request
+  triage API (`services/shared/authz.py`). **Unset (default) = every request
   allowed**, with one warning logged at service start
   (`"auth disabled: FENGARDE_API_KEY not set"`). Set it and every write/read on
-  those two APIs requires the matching header. The dashboard's nginx does NOT
-  inject or serve the key (WP-6.1): browsers use RBAC sessions, the key is for
-  machine clients.
+  that API requires the matching header or, with RBAC on, a session.
+  The WS-6 inventory API checks `X-Api-Key` against its own store of hashed,
+  per-tenant keys (`services/ws6-inventory/keystore.py`): `FENGARDE_API_KEY` and
+  `FENGARDE_API_KEYS` only seed that store, `manage_keys.py` adds and revokes
+  keys, and an empty store allows every request, also with a warning.
+  The dashboard's nginx never sends a key to the browser (WP-6.1): browsers use
+  RBAC sessions, the key is for machine clients. For the inventory route it adds
+  a server-side key itself (see "Inventory route" below).
 - **The tenant allow-list is not an API control.** WS-3, WS-4 and WS-6 apply a configured list
   (`FENGARDE_TENANTS` or `allowed-tenants.txt`) to bus messages. The writes of the WS-3 triage API and
   WS-6's `POST /assets/upsert` are not checked against it: which tenant a request may write is decided
@@ -131,10 +139,13 @@ with actual per-user identity and roles:
   `services/shared/rbac.py::LoginRateLimiter`; wrong TOTP codes count as failures; the count is in memory, so
   a locked-out user waits out the 5 minutes or an operator restarts ws3). First boot with an empty
   user DB creates one `admin` account **only if** the operator supplies
-  `FENGARDE_ADMIN_PASSWORD` (read once at first boot; unset it afterwards).
-  The service never generates, logs, or stores a plaintext credential —
-  only the scrypt hash reaches disk — and there is no `admin/admin` or any
-  other default credential, ever. Env var unset + empty store = fail-closed
+  `FENGARDE_ADMIN_PASSWORD` (read once at first boot; unset it afterwards) or,
+  with `FENGARDE_PROFILE=prod`, names a `FENGARDE_FIRST_BOOT_FILE`. In that
+  second case the service generates a password and writes it in plaintext to
+  that file (mode 0600): change the password after the first login, then delete
+  the file. Otherwise it never generates or stores a plaintext credential, only
+  the scrypt hash reaches disk; it never logs one, and there is no `admin/admin`
+  or any other default credential, ever. Neither set + empty store = fail-closed
   (nobody can log in) with a loud startup warning. See
   `services/ws3-indexer/test_rbac_api.py` for the full behavior proven over
   real HTTP.
@@ -176,11 +187,12 @@ with actual per-user identity and roles:
   never rewritten in place), fail-open (a write failure is swallowed and
   logged, never breaks the request it's auditing). Records login
   success/failure, triage updates, and report generation. `GET /audit`
-  requires the `admin` role. Default location is a path inside the
-  ws3-indexer container's own tree (`FENGARDE_AUDIT_LOG` to override) — on an
-  ephemeral container filesystem this does not survive a restart unless the
-  path is mounted to a persistent volume; treat it as operational trail, not
-  a durable compliance record, unless you mount it.
+  requires the `admin` role. The Compose stack writes it to the named volume
+  `ws3-indexer-data` (`FENGARDE_AUDIT_LOG=/app/ws3-indexer/data/audit.jsonl`),
+  so it survives a new container, but `make down` deletes it. Without that
+  setting the default is a path inside the container's own tree, which is lost
+  with the container. Because of the cap, treat it as operational trail, not a
+  durable compliance record.
 - **Dashboard basic-auth** — opt-in via the `infra/docker-compose.auth.yml`
   override (nginx `auth_basic` + htpasswd). The main compose file ships this
   **off by default** so `docker compose up` stays zero-prerequisite.
@@ -203,13 +215,14 @@ with actual per-user identity and roles:
 
 **What M4.2's RBAC does NOT give you:** TLS anywhere (see
 `docs/guides/deployment.md` for a reverse-proxy example), protection for
-OpenSearch/Dashboards/the syslog listener (still `FENGARDE_API_KEY`/network-
-boundary only), session sharing between replicas by default (sessions live in
+OpenSearch/Dashboards/the syslog listener (network boundary only),
+session sharing between replicas by default (sessions live in
 the WS-3 process; several replicas need `FENGARDE_SESSION_BACKEND=redis` and
 `FENGARDE_SESSION_SECRET`, above; CI tests that session store against a real
 Redis, `services/shared/test_sessions.py`), or
-coverage of the WS-6 inventory API (RBAC is wired into WS-3's triage/report
-routes only this pass — WS-6 stays `FENGARDE_API_KEY`-only). If you need
+coverage of the WS-6 inventory API itself (RBAC is wired into WS-3's routes;
+WS-6 checks only API keys, and the console reaches it through a session check in
+nginx). If you need
 TLS or don't yet need real per-user accounts, `FENGARDE_API_KEY` behind a
 reverse proxy/VPN you control remains the right minimum for a trusted LAN.
 
@@ -301,9 +314,10 @@ egress path you are opting into, same posture as WS-5's outbound LLM calls
   receiver can confirm a request actually came from this deployment and
   wasn't tampered with in transit — but the body itself is **not**
   encrypted beyond whatever TLS the `url` scheme provides. Use `https://`
-  URLs for anything beyond a local trusted network; `http://` is accepted
-  (useful for a same-host/Compose-network receiver in dev) but sends alert
-  content in cleartext.
+  URLs; `http://` is accepted but sends alert content in cleartext. A webhook
+  whose host is or resolves to a private, loopback or link-local address is
+  skipped with a warning when the config is loaded, so a receiver on the same
+  host or Compose network does not work.
 - **Secret handling**: `secret_env` in a webhook config names an environment
   variable, never the secret itself — `contracts/webhooks/*.yml` stays safe
   to commit (§4). An unset secret env var fails that one webhook closed
@@ -326,9 +340,11 @@ egress path you are opting into, same posture as WS-5's outbound LLM calls
 
 `FENGARDE_API_KEY_PEPPER` (WS-6 keystore, `services/ws6-inventory/keystore.py`)
 defaults to an **empty** byte string. When unset, API keys are HMAC-SHA256-hashed
-with an empty key, so a leak of the keys table alone still exposes every key to
-an offline brute force — the pepper's entire purpose (protecting against a
-DB-only leak *without* also leaking the pepper) is **inactive**. A startup
+with an empty key, so a leak of the keys table alone lets an attacker test guesses
+offline. Keys that `manage_keys.py` generates are 256-bit random values and cannot
+be guessed that way; a short key you chose yourself (`FENGARDE_API_KEY`) can. The
+pepper's purpose (protecting against a DB-only leak *without* also leaking the
+pepper) is **inactive**. A startup
 warning is logged. **Set `FENGARDE_API_KEY_PEPPER` to a high-entropy random
 value for production deployments.** Note the trade-off aired in `SSOT.md`:
 rotating the pepper invalidates all provisioned keys by design (now detected and
@@ -752,9 +768,10 @@ yanked.
 
 ## Dashboard session gate (WP-6.1, replaces gap-hunt R4-52)
 
-The dashboard no longer serves or injects `FENGARDE_API_KEY`: `/api/config.js` and
-the nginx key comparison are gone, and the dashboard container is not given the
-key. Browsers authenticate with the RBAC session cookie only (`FENGARDE_RBAC_DB`).
+The dashboard no longer serves `FENGARDE_API_KEY` to the browser: `/api/config.js` and
+the nginx key comparison are gone. The dashboard container holds one key, for the
+inventory route only (below), and it is `FENGARDE_API_KEY` unless you set
+`INVENTORY_API_KEY`. Browsers authenticate with the RBAC session cookie only (`FENGARDE_RBAC_DB`).
 Read the limits before exposing port 8080:
 
 - **Sessions require RBAC.** With RBAC off the browser has no credential and the
@@ -786,10 +803,10 @@ Read the limits before exposing port 8080:
   port 9200 directly bypasses all of the above, so do not publish it. Tenant
   scoping applies to documents by their `tenant_id` (events: `siem.tenant`); a
   document stored without one is treated as tenant `default`, as in the other
-  list routes. The scoping was tested against the in-memory store and the
-  OpenSearch query bodies (wire-format test) and the nginx config with
-  `nginx -t`; it has NOT been exercised against a live OpenSearch + console
-  stack.
+  list routes. The gate tests the scoping against the in-memory store and the
+  OpenSearch query bodies (wire-format test). Through nginx and a live OpenSearch
+  it was checked by hand, with two tenants, on 2026-11-19
+  (`docs/reports/live-verification-2026-11-19.md`, section 2).
 - **Inventory route.** `/api/inventory/` (GET/HEAD only, ws6) is gated with the same
   `auth_request /api/auth/check` (session or key). Browsers hold no key, so nginx
   sends the server-side key `WS6_INVENTORY_KEY` (compose: `INVENTORY_API_KEY`, else

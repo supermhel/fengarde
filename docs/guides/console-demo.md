@@ -26,7 +26,7 @@ names each line's ADR-012 kind; "Causal timeline" / "Kausaler Ablauf" no longer 
 recording are that stack's own history: the `make demo` feeder burst and the 40 scenarios of `make chaos`
 (203.0.113.1-40), closed before the attack. On 2026-12-24 the incident's two reports (EN, DE) were rendered again from the
 recorded evidence package with the current template: only their evidence lines changed ("Hash chain: intact", "Seal: not
-proven ...", because that package carries no seals), and the recording's own note says so. Nothing else in it was touched. The previous recording (50 alarms, 3 incidents, 14 assets) is in git history.
+proven ...", because that package carries no seals, and "Completeness: incomplete", because 48 cited events are not in it), and the recording's own note says so. Nothing else in it was touched. The previous recording (50 alarms, 3 incidents, 14 assets) is in git history.
 
 ## The second scenario: AI agent to OT (generated, not recorded)
 
@@ -107,7 +107,7 @@ Before "Replay the attack" the attack is **hidden**: the banner is quiet and the
 runs. After it, events appear at their recorded offsets; the alarms and the incident appear after an approximate
 processing delay (2.5 s and 5 s). **The real stage latencies were not recorded**, so those two delays are
 estimates, and the demo says so in its tooltip. The page that embeds the demo can start the replay and receives
-`alarm`, `incident`, `verified` and `replay-done` messages (`postMessage`, same origin).
+`replay-start`, `alarm`, `incident`, `verified`, `replay-done`, `reset` and `scenario` messages (`postMessage`, same origin).
 
 ## Re-recording the fixtures
 
@@ -117,6 +117,7 @@ node close_alarms.mjs                                     # earlier lab alarms c
 python ../console_tour_traffic.py 127.0.0.1 5514 203.0.113.50   # one fresh attack, wait ~45 s
 node record_fixtures.mjs 203.0.113.50                    # writes src/demo/fixtures.json
 cd ../../services/ws7-dashboard/app && npm run build:demo
+python -m http.server 8737 --directory ../../../docs     # in another shell; the two checks below open it
 node ../../../tools/console_e2e/demo.mjs                 # checks against docs/console (scenarios, EN and DE)
 node ../../../tools/console_e2e/pages.mjs                # checks against docs/ (every site page, both replays, EN/DE, light/dark, phone width)
 ```

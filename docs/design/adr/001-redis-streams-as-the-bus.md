@@ -4,7 +4,7 @@
 
 ## Context
 
-The workstreams (seven when this was decided, nine today) communicate *only* through a message bus (`contracts/bus-topics.md`)
+The workstreams (seven when this was decided, ten today) communicate *only* through a message bus (`contracts/bus-topics.md`)
 — no service imports or calls another directly (ADR 004). That bus needs:
 at-least-once delivery, consumer groups (so WS-4 can scale detection workers
 horizontally without double-processing), a pending-entries mechanism for
@@ -52,6 +52,9 @@ is actually built (YAGNI), not before.
   pattern). Anything depending on real PEL behavior (XAUTOCLAIM timing,
   `times_delivered` counters) is verified against real Redis in CI's
   `redis-integration` job, not assumed from the memory-bus test suite alone.
+  Checked 2026-12-25: `_MemoryBus` has since gained a pending list per consumer
+  group and `claim_pending()`. It lives in the process only, so the rest of
+  this point stands.
 - If a central/multi-tenant tier is ever built and needs a different bus,
   implement `_KafkaBus` (or equivalent) behind the same `Bus()` interface at
   that point — the abstraction already proves the shape a third backend

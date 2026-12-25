@@ -26,6 +26,9 @@ cd services/ws2-normalization && python test_contract.py
 
 ## The four edits
 
+These make the parser work and pass its own tests. The full gate asks for a few
+more, listed under [Verify](#verify).
+
 We'll add a fictional `acme_firewall` parser as the running example. Substitute your
 real source type and OCSF mapping.
 
@@ -73,13 +76,13 @@ Now edit `acme_firewall.py`. The key pieces of a parser are:
                  activity_id=6,           # per contracts/ocsf-classes.md
                  severity_id=SEV_HIGH,
                  time_ms=...,             # event time in epoch ms
-                 meta=meta,               # the raw pre-parser log record (source_type + raw + extras)
+                 meta=meta,               # the payload's "meta" dict (received_at, trace_id, tenant_id, ...)
                  ingest_id=meta.get("ingest_id"),
                  sector="common",         # bank | datacenter | common -- feeds siem.sector for rules
                  status="...",            # optional
                  message="...",           # optional human-readable summary
              )
-       event["src_endpoint"] = {"ip": src_ip}   # parser fills these in
+       event["src_endpoint"] = {"ip": src_ip}   # parser fills these in; only when valid_ip() accepts src_ip
        # event["dst_endpoint"] = {...}
        # event["actor"] = {"user": {"name": user}}
        return event
@@ -90,7 +93,8 @@ Now edit `acme_firewall.py`. The key pieces of a parser are:
    `class_uid // 1000` (floored), and — importantly — **derives** `type_uid` via
    `make_type_uid(class_uid, activity_id)`. Never hand-set `type_uid`; the contract
    test enforces the invariant `type_uid == class_uid * 100 + activity_id`. It also
-   always sets the `siem.*` block (`sector`, `source_type`, `ingest_id`). You only add
+   always sets the `siem.*` block (`sector`, `source_type`, `ingest_id`, `trace_id`,
+   `tenant`). You only add
    `src_endpoint` / `dst_endpoint` / `actor` on the returned dict.
 
 3. Rename the class and delete the SSH-specific regexes/classification you copied,
@@ -120,11 +124,11 @@ _REGISTRY: dict[str, Parser] = {
 }
 ```
 
-That's all the wiring there is. `get_parser(source_type)` now returns your parser, and
+That's all the wiring WS-2 needs. `get_parser(source_type)` now returns your parser, and
 `resolve(...)` will route to it on an exact `source_type` match. If your source is a
 text syslog line that arrives over WS-1's UDP listener, it will arrive labelled
 `source_type=generic_syslog` (WS-1 stamps every datagram that way): add a branch to
-`_sniff_text()` in `parsers/__init__.py` so `resolve()` can hand the line to your
+`_sniffed()` in `parsers/__init__.py` so `resolve()` can hand the line to your
 parser. For that label the sniffed parser is used only if its `parse()` returns an
 event; otherwise the line falls back to `generic_syslog`. Any other explicit
 `source_type` stays authoritative and is never re-routed by content.
@@ -208,6 +212,20 @@ Finally, run the full gate before opening your PR:
 ```sh
 make test     # or: ./run_all_tests.sh
 ```
+
+With only the four edits the full gate still fails. It also asks for:
+
+- **WS-1's list of source types**: add yours to `REGISTERED_SOURCE_TYPES` in
+  `services/ws1-collectors/collectors/http_json_collector.py`; without it HTTP ingest
+  answers 400. If your parser keeps `TEXT_LINE = True` from the template, also add it to
+  `TEXT_LINE_SOURCE_TYPES` in `collectors/text_line_types.py`.
+- **A fuzz harness**: `tools/fuzz/fuzz_acme_firewall.py`, copied from a neighbour. The
+  fuzz workflow finds it by its file name.
+- **The parser count**: `python tools/check_counts.py` names each page to update,
+  `python tools/build_site.py` rebuilds the project site. `docs/claims.yml` quotes the
+  count too: change it there and run `python tools/claims.py`.
+- **Hostile values**: `parsers/test_extreme_values.py` mutates your Edit-4 fixture, and
+  every event that still comes out must be valid OCSF.
 
 ---
 

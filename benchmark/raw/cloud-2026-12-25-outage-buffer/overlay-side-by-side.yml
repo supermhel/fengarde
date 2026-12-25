@@ -1,0 +1,12 @@
+# Several homelab stacks on one machine: no fixed container names, own loopback ports (OB_*), no console ports.
+services:
+  redis: { container_name: !reset null, ports: !override ["127.0.0.1:${OB_REDIS_PORT}:6379"] }
+  opensearch: { container_name: !reset null, ports: !override ["127.0.0.1:${OB_OS_PORT}:9200"] }
+  dashboards: { container_name: !reset null, ports: !reset [] }
+  provision: { container_name: !reset null }
+  demo-profile-mark: { container_name: !reset null }
+  ws1-spool-init: { container_name: !reset null }
+  ws3-indexer-init: { container_name: !reset null }
+  ws1-collectors: { ports: !override ["127.0.0.1:${OB_SYSLOG_PORT}:5515/tcp"] }
+  ws6-inventory: { ports: !reset [] }
+  ws7-dashboard: { ports: !reset [] }

@@ -1,0 +1,27 @@
+{
+  "vcpu": 4,
+  "cpu_model": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "ram_gib": 15.7,
+  "os": "Ubuntu 24.04.5 LTS",
+  "kernel": "6.18.44-fc-v5705",
+  "loadavg_1_5_15": [
+    2.21,
+    0.72,
+    0.25
+  ],
+  "docker": {
+    "ncpu": 4,
+    "mem_gib": 15.7,
+    "server_version": "29.10.2"
+  },
+  "runner": {
+    "os": null,
+    "arch": null,
+    "name": null,
+    "environment": null,
+    "image_os": null,
+    "image_version": null
+  },
+  "git_sha": null,
+  "run_id": null
+}

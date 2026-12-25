@@ -286,7 +286,12 @@ aside what lies past the signed tail record, and refuses the log if it holds les
 writing `HALT` failed too, nothing on disk stops a restart: stop the service (`docker compose stop
 ws10-sealer`) and do the same check before starting it again.
 
-**Capacity.** Memory no longer grows with the log (the tile store, `tile_store.py`).
+**Capacity.** What the service keeps in memory on purpose no longer grows with the log (the tile store, `tile_store.py`). The process
+still grows under load. **That is a known fault, not fixed in this version.**
+- **Process memory under load:** each checkpoint leaves its map records in reference cycles (`seal_index.py`, `apply_updates`;
+  `tile_store.py`, `checked_leaves`), and only a full pass of Python's garbage collector frees them. Measured: 46 to 268-346 MB in 12
+  minutes at 500 events/s, 46 to 96 MB at 100. Under a 256 MiB limit a test at about 100 events/s was killed (`benchmark/loadtest.md`
+  section 11h).
 - **Per tenant in memory:** the tree's frontier (at most 64 hashes), the last checkpoint and one file offset per
   256 checkpoints (the one part that still grows: about 100 KB a year at one checkpoint a minute). The dedupe map takes about 200 bytes per remembered leaf, up to `SEAL_DEDUPE_WINDOW`: about
   19 MiB per active tenant at the default.
@@ -339,8 +344,8 @@ ws10-sealer`) and do the same check before starting it again.
   checkpoint or reopen; one that changed while it was stopped is refused by the start (The signed tail).
 - **Watching it:** `/metrics` reports `leaves_total` (all tenants), `vouching` and the verify progress.
 - **Tenants:** only allowed tenants get a log (above), so memory and disk grow with the allow-list, not with
-  what arrives on the bus. At the default dedupe window, about 10 active tenants fill the homelab profile's
-  256 MiB limit.
+  what arrives on the bus. At the default dedupe window, the dedupe maps of about 10 active tenants fill the
+  homelab profile's 256 MiB limit; under load one tenant can (Capacity, process memory).
 
 ## The signing key
 

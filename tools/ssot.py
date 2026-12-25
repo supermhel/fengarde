@@ -1,7 +1,8 @@
 """SSOT.md split (issue #246): check SSOT.md and the append-only status log, print the log index.
 
     python tools/ssot.py                  # = --check
-    python tools/ssot.py --check          # hard checks (exit 1) + one line of report-only cap numbers
+    python tools/ssot.py --check          # hard checks (exit 1), the size limits included
+    python tools/ssot.py --write          # set the State and Claims cells of section 1 from docs/claims.yml
     python tools/ssot.py --print          # the log index (by area, then newest first: date, PR number) to stdout
     python tools/ssot.py --report         # measurements: size, long lines, sections, legacy section 1, doc lint
     python tools/ssot.py --base REF [--head REF]   # append-only guard: no entry at merge-base(REF, head) changed
@@ -17,18 +18,38 @@ Hard checks (exit 1):
     inside a code fence or carries a URL;
   - once section 1 uses the new table (header NEW_HEADER): one row per area, every area present, the state
     sentence within STATE_CAP characters, claim ids known and of that row's area, and no "not merged" or
-    "branch `wp/" (a row describes main).
+    "branch `wp/" (a row describes main);
+  - the State cell is exactly the `state` texts of that area's register rows, each followed by its claim id and by
+    where it is proven, or by its status when that is not PASS; the Claims cell lists the area's other rows. A fact
+    typed into SSOT.md, a clause without a row or a status that changed is a difference (--write renders both);
+  - a `state` says no more than its row's `claim`: each of its words and numbers is in the claim (or its quote), each
+    limiting word of the claim (QUALIFIERS) is kept, and a row that is not PASS uses no word of proof (STRONG);
+  - section 2 names no claim id with another status than the register has;
+  - section 3: every trust level starts with a word of TRUST. One that says "current" names the check that fails when
+    the document drifts ("`tools/x.py` fails when it drifts": the script runs in run_all_tests.sh and names the
+    document), or its last review ("reviewed 2026-12-25 at [`311db01e`](.../commit/<full sha>)", for one file of a
+    folder with "`that-file.md` " before it). A reviewed document that changed by more than DRIFT_LIMIT since that
+    commit, or did not exist then, fails. A shallow clone fetches the commit; without git only the form is checked.
+Not checked: whether a claim is true (its evidence is for that); that the words of a state, all of them the claim's
+own, were put together with the same meaning; a reviewed document whose text stayed while the code changed.
 
-Report-only until M4 flips CAPS_ENFORCED: the 30 KB file cap, the line cap, the table-row cap, and the count of
-legacy section 1 rows that still say "not merged". The index is not committed: --print (and, from M2, the site
+  - the size limits of SSOT.md (owner, 2026-12-25; report-only before, CAPS_ENFORCED): 30 KB for the file (SIZE_CAP),
+    LINE_CAP characters per line, TABLE_ROW_CAP per table row, and no legacy section 1 row that says "not merged".
+    The failure names the lines and says what to do. The way out is to move text to docs/status/log/, not to raise
+    a limit: the numbers are the owner's.
+
+The index is not committed: --print (and, from M2, the site
 build) renders it. Only dependency: pyyaml.
 """
 from __future__ import annotations
 
 import argparse
+import datetime
 import re
 import subprocess
 import sys
+import time
+from collections import Counter
 from pathlib import Path
 
 import yaml
@@ -40,6 +61,7 @@ sys.path.insert(0, str(HERE))
 import claims as claims_mod  # noqa: E402
 
 SSOT = Path("SSOT.md")
+REGISTER = claims_mod.REGISTER.as_posix()
 LOG_DIR = "docs/status/log"
 LOG_README = f"{LOG_DIR}/README.md"
 SECTION1_PREFIX = "## 1."
@@ -50,14 +72,32 @@ LINE_CAP = 600          # characters per line outside table rows (owner, #246 Q2
 TABLE_ROW_CAP = 800     # characters per table row; set from the M1 report (owner, #246 Q2)
 STATE_CAP = 300         # characters per section 1 state sentence (owner, #246 Q2)
 LOG_WRAP = 120          # characters per log body line (tables, code, URLs and migrated entries exempt)
-CAPS_ENFORCED = False   # M4 turns the caps into failures
+CAPS_ENFORCED = True    # owner, 2026-12-25 (#246 M4): a pull request that breaks a limit is stopped
 
+# Words added plus words removed since the review, as a share of the words the document had then. New line breaks and
+# moved text do not count, a replaced word counts twice. Measured 2026-12-25 on the 62 reviewed documents over the week
+# before: the 11 that were rewritten or doubled changed by 41 % to 268 %, all others by 22 % or less. 30 % lies in that
+# gap: a rewrite needs a new review, a correction does not.
+DRIFT_LIMIT = 0.30
+TRUST = ("current", "mostly current", "dated", "historical", "ignore")
+TRUST_HEADER = "| File | Purpose | Trust level |"
+DRIFT_CHECK_RE = re.compile(r"`((?:[\w.-]+/)+[\w.-]+\.py)[^`]*` fails when it drifts")
+REVIEW_RE = re.compile(r"(?:`([\w./-]+)` )?\breviewed (\d{4}-\d{2}-\d{2}) at \[`([0-9a-f]{7,40})`\]\(\S*?/commit/([0-9a-f]{40})\)")
 NEW_HEADER = "| Area | State | Claims | Newest log entry | History |"
 ENTRY_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})-([a-z0-9][a-z0-9-]*)\.md$")
 FRONT_KEYS = ("date", "area", "prs", "claims", "supersedes", "migrated")
 FRONT_REQUIRED = ("date", "area", "prs")
 NOT_MERGED = re.compile(r"not merged", re.IGNORECASE)
 FORBIDDEN_IN_ROW = (NOT_MERGED, re.compile(r"branch `wp/"))
+STEM = 5                # two words are the same when their first STEM letters are ("reads" / "read" / "reader" are not told apart)
+FILLER = frozenset("a an the and or of to in on at is are be by for from with as it its that this which into".split())
+# A claim that carries one of these is limited by it, so its state has to carry it too.
+QUALIFIERS = frozenset("not no never only except unless but without yet synthetic laptop planned deferred optional opt-in draft "
+                       "drafts advisory laptop-scale".split())
+STRONG = re.compile(r"(?<!not )\b(prove[ns]?|verified|guarantee[ds]?|always|passes|enforced)\b", re.IGNORECASE)
+WORD_RE = re.compile(r"[a-z0-9]+(?:[.,:_-][a-z0-9]+)*", re.IGNORECASE)
+PROOF = {"gate": "gate", "live-ci": "CI", "manual": "recorded run", "none": "no run"}
+STATUS_AFTER_RE = re.compile(r"`([a-z0-9][a-z0-9-]*)`(?:\s+\(?|\s*\()(" + "|".join(claims_mod.STATUSES) + r")\b")
 TICK_RE = re.compile(r"`([a-z0-9][a-z0-9-]*)`")
 SEP_RE = re.compile(r"^\|\s*:?-{3,}")
 NUM_HEAD_RE = re.compile(r"^##\s+(\d+)\.")
@@ -223,6 +263,84 @@ def _supersede_problems(log: list[dict]) -> list[str]:
     return out
 
 
+# ------------------------------------------------------- section 1 cells from the register
+def _words(text: str) -> list[str]:
+    return [w.lower() for w in WORD_RE.findall(text)]
+
+
+def state_problems(row: dict) -> list[str]:
+    """Why a register row's `state` says more than its `claim` (see the module docstring)."""
+    rid, state = row.get("id"), _ws(str(row.get("state") or ""))
+    if not state:
+        return []
+    out = []
+    if state[-1] in ".;:," or state.count("`") % 2:
+        out.append(f"{REGISTER}: state of '{rid}' ends with punctuation or has an open code span: {state!r}")
+    claim = str(row.get("claim", ""))
+    source = {w[:STEM] if w.isalpha() else w for w in _words(f"{claim} {row.get('quote') or ''}")}
+    new = [w for w in _words(state) if w not in FILLER and w != "only" and (w[:STEM] if w.isalpha() else w) not in source]
+    if new:
+        out.append(f"{REGISTER}: state of '{rid}' says {', '.join(map(repr, new))}, which its claim does not")
+    same = {"no": "not", "drafts": "draft"}
+    limits = [{same.get(w, w) for w in _words(t)} for t in (claim, state)]
+    dropped = sorted(QUALIFIERS & limits[0] - limits[1])
+    if dropped:
+        out.append(f"{REGISTER}: state of '{rid}' drops {', '.join(map(repr, dropped))} from its claim, so it says more")
+    strong = STRONG.search(state)
+    if row.get("status") != "PASS" and strong:
+        out.append(f"{REGISTER}: state of '{rid}' says {strong[0]!r}, but its status is {row.get('status')}")
+    return out
+
+
+def section1_cells(rows: list[dict], area: str) -> tuple[str, str, str]:
+    """(State cell, Claims cell, the state sentences without the ids) of an area, from its register rows."""
+    mine = [r for r in rows if isinstance(r, dict) and r.get("area") == area]
+    stated = [r for r in mine if r.get("state")]
+    cells = []
+    for r in stated:
+        proof = PROOF.get(str(r.get("runs_in")), "?") if r.get("status") == "PASS" else r.get("status")
+        cells.append(f"{_ws(str(r['state']))} (`{r['id']}`: {proof}).")
+    rest = ", ".join(f"`{r['id']}`" for r in mine if not r.get("state")) or "none"
+    return " ".join(cells).replace("|", "\\|"), rest, " ".join(f"{_ws(str(r['state']))}." for r in stated)
+
+
+def write_section1(root: Path) -> int:
+    """Set the State and Claims cells of every section 1 row from the register; the number of rows changed."""
+    rows, p = claims_mod.load(root), root / SSOT
+    slugs = {a["slug"] for a in claims_mod.load_areas(root)}
+    lines, inside, changed = p.read_text(encoding="utf-8").split("\n"), False, 0
+    for i, line in enumerate(lines):
+        inside = line.strip() == NEW_HEADER or (inside and line.startswith("|"))
+        cells = _cells(line) if inside else []
+        area = TICK_RE.findall(cells[0]) if len(cells) == 5 else []
+        if len(area) == 1 and area[0] in slugs:
+            cells[1:3] = section1_cells(rows, area[0])[:2]
+            new = "| " + " | ".join(cells) + " |"
+            changed += new != line
+            lines[i] = new
+    p.write_text("\n".join(lines), encoding="utf-8", newline="\n")
+    return changed
+
+
+def status_problems(root: Path, text: str) -> list[str]:
+    """Section 2 names claims with their status; each must be the register's."""
+    status = {str(r.get("id")): r.get("status") for r in claims_mod.load(root) if isinstance(r, dict)}
+    out = []
+    for head, start, lines in sections(text):
+        if not head.startswith("## 2."):
+            continue
+        for off, line in enumerate(lines, start=1):
+            stated = dict(STATUS_AFTER_RE.findall(line))
+            for cid in TICK_RE.findall(line):
+                if cid not in status:
+                    continue
+                if cid not in stated:
+                    out.append(f"{SSOT}:{start + off}: write the status of `{cid}` right after it: `{cid}` ({status[cid]})")
+                elif stated[cid] != status[cid]:
+                    out.append(f"{SSOT}:{start + off}: `{cid}` is {status[cid]} in {REGISTER}, not {stated[cid]}")
+    return out
+
+
 # ---------------------------------------------------------------- SSOT.md
 def check_ssot(root: Path) -> list[str]:
     p = root / SSOT
@@ -237,7 +355,7 @@ def check_ssot(root: Path) -> list[str]:
         problems.append(f"{SSOT}: the section 2 heading must stay exactly '{SECTION2}' (code comments point at it)")
     if not (root / LOG_README).exists():
         problems.append(f"{LOG_README} does not exist")
-    return problems + check_new_section1(root, text)
+    return problems + check_new_section1(root, text) + status_problems(root, text) + trust_problems(root, text)
 
 
 def check_new_section1(root: Path, text: str) -> list[str]:
@@ -247,8 +365,9 @@ def check_new_section1(root: Path, text: str) -> list[str]:
         return []
     start, lines = s1
     areas, claim_area = register(root)
+    rows = claims_mod.load(root)
     slugs = [a["slug"] for a in areas]
-    problems: list[str] = []
+    problems: list[str] = [p for r in rows if isinstance(r, dict) for p in state_problems(r)]
     seen: list[str] = []
     in_table = False
     for off, line in enumerate(lines, start=1):
@@ -274,8 +393,16 @@ def check_new_section1(root: Path, text: str) -> list[str]:
         if a in seen:
             problems.append(f"{where}: area '{a}' has a second row")
         seen.append(a)
-        if len(cells[1]) > STATE_CAP:
-            problems.append(f"{where}: the state of '{a}' has {len(cells[1])} characters (cap {STATE_CAP})")
+        state, rest, bare = section1_cells(rows, a)
+        if len(bare) > STATE_CAP:
+            problems.append(f"{where}: the state of '{a}' has {len(bare)} characters without the ids (cap {STATE_CAP})")
+        if not state:
+            problems.append(f"{where}: no register row of '{a}' has a 'state', so nothing can be said here")
+        if cells[1] != state:
+            problems.append(f"{where}: the state of '{a}' is not what its claims say. A fact belongs in the 'state' of a "
+                            f"register row; then run python tools/ssot.py --write. Expected: {state}")
+        if cells[2] != rest:
+            problems.append(f"{where}: the Claims cell of '{a}' must list the area's other rows: {rest}")
         for cid in TICK_RE.findall(cells[2]):
             if cid not in claim_area:
                 problems.append(f"{where}: claim id '{cid}' is not in docs/claims.yml")
@@ -289,12 +416,120 @@ def check_new_section1(root: Path, text: str) -> list[str]:
     return problems
 
 
+# ----------------------------------------------------------- section 3: trust levels
+def _files_of(root: Path, cell: str) -> tuple[list[str], list[str]]:
+    """(files, problems) named in backticks in a File cell: files, globs and folders (their *.md), as repo paths."""
+    out, problems = [], []
+    for name in re.findall(r"`([^`]+)`", cell):
+        if name.endswith("/") and "*" not in name:
+            hits = [p for p in (root / name).rglob("*.md")] or ([root / name] if (root / name).is_dir() else [])
+        else:
+            hits = list(root.glob(name))
+        if not hits:
+            problems.append(f"no file {name!r}")
+        out += [p.relative_to(root).as_posix() for p in hits]
+    return sorted(set(out)), problems
+
+
+def _have_commit(root: Path, sha: str) -> bool:
+    """Is the commit here? CI's gate job clones one commit only, so ask the remote for this one, three times."""
+    def has() -> bool:
+        return subprocess.run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], cwd=root, capture_output=True).returncode == 0
+    for wait in (0, 2, 5):
+        if has():
+            return True
+        time.sleep(wait)
+        subprocess.run(["git", "fetch", "--quiet", "--no-tags", "--depth=1", "origin", sha], cwd=root, capture_output=True)
+    return has()
+
+
+def drift(root: Path, sha: str, rel: str) -> float | None:
+    """Changed words of `rel` between the commit and the working tree, as a share of its words then; None: no such file."""
+    old = subprocess.run(["git", "show", f"{sha}:{rel}"], cwd=root, capture_output=True)
+    if old.returncode:
+        return None
+    a, b = (Counter(t.decode("utf-8", "replace").split()) for t in (old.stdout, (root / rel).read_bytes()))
+    return ((a - b) + (b - a)).total() / max(1, a.total())
+
+
+def trust_problems(root: Path, text: str) -> list[str]:
+    rows: list[tuple[int, list[str]]] = []
+    inside = False
+    for n, line in enumerate(text.splitlines(), start=1):
+        inside = line.strip() == TRUST_HEADER or (inside and line.startswith("|"))
+        if inside and line.strip() != TRUST_HEADER and not SEP_RE.match(line):
+            rows.append((n, _cells(line)))
+    if not rows:
+        return [f"{SSOT}: section 3 has no table '{TRUST_HEADER}'"]
+    problems: list[str] = []
+    gate_file = root / "run_all_tests.sh"
+    gate = [ln.split("#")[0] for ln in gate_file.read_text(encoding="utf-8").splitlines()] if gate_file.exists() else []
+    single = {f for _, c in rows for f in re.findall(r"`([^`]+)`", c[0]) if not f.endswith("/") and "*" not in f}
+    is_repo = (root / ".git").exists()
+    for n, cells in rows:
+        where = f"{SSOT}:{n}"
+        if len(cells) != 3:
+            problems.append(f"{where}: a section 3 row has 3 cells")
+            continue
+        trust = cells[2].replace("**", "")
+        if not trust.lower().startswith(TRUST):
+            problems.append(f"{where}: the trust level starts with one of {', '.join(TRUST)}, got {trust[:40]!r}")
+        if not re.search(r"\bcurrent\b", trust, re.IGNORECASE):
+            continue
+        files, bad = _files_of(root, cells[0].split("(from ")[0])
+        problems += [f"{where}: {b}" for b in bad]
+        checks, reviews = DRIFT_CHECK_RE.findall(trust), REVIEW_RE.findall(trust)
+        if not checks and not reviews:
+            problems.append(f"{where}: says current, so it needs '`tools/x.py` fails when it drifts' or 'reviewed YYYY-MM-DD "
+                            "at [`sha`](https://github.com/.../commit/<full sha>)'")
+        for script in checks:
+            names = [Path(f).name for f in files] if not cells[0].startswith("`") or len(files) == 1 else [cells[0].split("`")[1]]
+            if not (root / script).is_file():
+                problems.append(f"{where}: no file {script}")
+            elif not any(script in ln and "fail=1" in ln for ln in gate):
+                problems.append(f"{where}: {script} does not run in run_all_tests.sh, so nothing fails when the document drifts")
+            elif not any(name in (root / script).read_text(encoding="utf-8") for name in names):
+                problems.append(f"{where}: {script} does not name {' or '.join(names)}")
+        if not reviews:
+            continue
+        base = [r for r in reviews if not r[0]]
+        own = {name: r for r in reviews if (name := r[0])}
+        if len(base) > 1:
+            problems.append(f"{where}: two reviews for the same files")
+        for _, date, short, sha in reviews:
+            tomorrow = datetime.date.today() + datetime.timedelta(days=1)          # a reviewer east of the CI runner
+            if not claims_mod._real_date(date) or datetime.date.fromisoformat(date) > tomorrow:
+                problems.append(f"{where}: {date} is not a day a review can have")
+            if not sha.startswith(short):
+                problems.append(f"{where}: the link of {short} goes to commit {sha[:8]}")
+        for name in own:
+            if not any(f == name or f.endswith("/" + name) for f in files):
+                problems.append(f"{where}: reviewed file {name} is not in this row")
+        for f in files:
+            if f in single and f"`{f}`" not in cells[0]:
+                continue   # it has a row of its own
+            mine = next((r for name, r in own.items() if f == name or f.endswith("/" + name)), base[0] if base else None)
+            if mine is None:
+                problems.append(f"{where}: {f} has no review")
+            elif is_repo and not _have_commit(root, mine[3]):
+                problems.append(f"{where}: commit {mine[2]} of the review is not in this clone and could not be fetched")
+            elif is_repo:
+                d = drift(root, mine[3], f)
+                if d is None:
+                    problems.append(f"{where}: {f} did not exist at {mine[2]}, so it was not reviewed there. Review it, then add "
+                                    f"'`{Path(f).name}` reviewed <date> at <commit>' to the row")
+                elif d > DRIFT_LIMIT:
+                    problems.append(f"{where}: {f} changed by {d:.0%} since its review at {mine[2]} (limit {DRIFT_LIMIT:.0%}). "
+                                    "Read it against the code again, then set the date and commit")
+    return problems
+
+
 def cap_findings(text: str) -> dict:
     lines = text.splitlines()
     s1 = section1(text)
-    legacy = 0
+    legacy: list[int] = []
     if s1 and not any(ln.strip() == NEW_HEADER for ln in s1[1]):
-        legacy = sum(1 for ln in s1[1] if ln.startswith("|") and NOT_MERGED.search(ln))
+        legacy = [s1[0] + i for i, ln in enumerate(s1[1], start=1) if ln.startswith("|") and NOT_MERGED.search(ln)]
     return {"bytes": len(text.encode("utf-8")), "lines": len(lines),
             "long_lines": [(i, len(ln)) for i, ln in enumerate(lines, start=1)
                            if not ln.startswith("|") and len(ln) > LINE_CAP],
@@ -304,15 +539,24 @@ def cap_findings(text: str) -> dict:
 
 
 def cap_problems(f: dict) -> list[str]:
+    """One sentence per broken limit: where, how much, and what to do."""
+    def where(pairs: list) -> str:
+        return ", ".join(f"line {i} has {n}" for i, n in pairs[:5]) + (f" and {len(pairs) - 5} more" if len(pairs) > 5 else "")
+
+    move = f"move history and detail to a new file in {LOG_DIR}/ and link it"
     out = []
     if f["bytes"] > SIZE_CAP:
-        out.append(f"{SSOT} is {f['bytes']} bytes (cap {SIZE_CAP})")
+        out.append(f"{SSOT} is {f['bytes']} bytes (cap {SIZE_CAP}), {f['bytes'] - SIZE_CAP} too many: {move}")
     if f["long_lines"]:
-        out.append(f"{len(f['long_lines'])} line(s) over {LINE_CAP} characters")
+        out.append(f"{len(f['long_lines'])} line(s) over {LINE_CAP} characters in {SSOT} ({where(f['long_lines'])}): "
+                   f"wrap the line, or {move}")
     if f["long_rows"]:
-        out.append(f"{len(f['long_rows'])} table row(s) over {TABLE_ROW_CAP} characters")
+        out.append(f"{len(f['long_rows'])} table row(s) over {TABLE_ROW_CAP} characters in {SSOT} "
+                   f"({where(f['long_rows'])}): a row cannot be wrapped, so shorten it: {move}")
     if f["legacy_not_merged"]:
-        out.append(f"{f['legacy_not_merged']} legacy section 1 row(s) say 'not merged'")
+        out.append(f"{len(f['legacy_not_merged'])} legacy section 1 row(s) in {SSOT} say 'not merged' (line "
+                   f"{', '.join(map(str, f['legacy_not_merged'][:5]))}): a row describes main, so say what is merged and "
+                   "leave open work to its pull request")
     return out
 
 
@@ -415,7 +659,7 @@ def report(root: Path) -> list[str]:
     s1 = section1(text)
     if s1:
         rows = [ln for ln in s1[1] if ln.startswith("|") and not SEP_RE.match(ln)]
-        out += ["", f"legacy section 1: {len(rows)} table rows (header included), {f['legacy_not_merged']} say "
+        out += ["", f"legacy section 1: {len(rows)} table rows (header included), {len(f['legacy_not_merged'])} say "
                 f"'not merged', longest {max((len(r) for r in rows), default=0)} characters"]
     areas, claim_area = register(root)
     out += ["", f"new-format section 1, worst-case row per area (state at the {STATE_CAP}-character cap, newest log "
@@ -474,6 +718,7 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="hard checks (the default)")
+    mode.add_argument("--write", action="store_true", help="set section 1's State and Claims cells from docs/claims.yml")
     mode.add_argument("--print", dest="print_index", action="store_true", help="print the log index")
     mode.add_argument("--report", action="store_true", help="print measurements (never fails)")
     mode.add_argument("--base", default="", help="append-only guard against merge-base(BASE, --head)")
@@ -486,6 +731,9 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
         reconfigure(encoding="utf-8")
     root = a.root
     try:
+        if a.write:
+            print(f"[OK] ssot: {write_section1(root)} section 1 row(s) rewritten")
+            return 0
         if a.print_index:
             print(render_index(root))
             return 0
@@ -507,7 +755,9 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
         for p in problems:
             print(f"[FAIL] {p}")
         if caps and not CAPS_ENFORCED:
-            print(f"[REPORT] caps not enforced until M4: {'; '.join(caps)}")
+            print(f"[REPORT] caps not enforced (CAPS_ENFORCED is False): {'; '.join(caps)}")
+        if not (root / ".git").exists():
+            print("[NOTICE] not a git checkout: the change of each document since its review was not measured")
         if not problems:
             n = len(entries(root))
             print(f"[OK] ssot: {SSOT} headings stable, {n} log entr{'y' if n == 1 else 'ies'} valid")

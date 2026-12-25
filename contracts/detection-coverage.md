@@ -3,36 +3,38 @@
 Ground truth: OCSF classes actually emitted by shipped parsers, cross-referenced against
 detection rules. Update this file in the same PR as any parser or rule change.
 
-> **Enforcement note (R3-#48, 2026-08-27):** this matrix is a maintained *document*,
-> not a machine-checked gate. The operative automated enforcement is
+> **Enforcement note (R3-#48, 2026-08-27):** most of this matrix is a maintained *document*,
+> not a machine-checked gate. Checked are only that every rule has a row in the rule table
+> (`tools/check_lane_coverage.py`) and that the two GENERATED blocks are current
+> (`technique_matrix.py`, `evasion_cost.py`). The operative automated enforcement is
 > `tools/check_rule_producers.py` (in the CI gate), which proves every rule's
 > selections are satisfiable by values a real parser emits, and
 > `eval/attack/fire_check.py`, which proves a tagged rule fires on its own real
 > fixture. This file is the human-readable map of which class has which real
-> producer/rule -- it can drift on its own without breaking the gate, so treat the
+> producer/rule -- the rest of it can drift without breaking the gate, so treat the
 > two tools as the source of truth for "is a rule dormant", not this doc.
 >
-> **Rule filename convention (R3-#47, 2026-08-27):** the `<sector>_<name>.yml`
-> naming is a strong convention, not a validator-enforced invariant. 23 of the 46
-> shipped files (counted 2026-10-22) use a rule-family prefix instead (`agent_*`,
+> **Rule filename convention (R3-#47, 2026-08-27):** a file is named `<family>_<name>.yml`, and
+> `tools/validate_rules.py` (`FILENAME_FAMILIES`) refuses any other name. A family is a sector
+> (`common`, `bank`, `dc`) or a topic: 34 of the 60 shipped files (counted 2026-12-25) use a topic (`agent_*`,
 > `cloud_*`, `n8n_*`, `ot_*`, and since 2026-10-20 `win_*`, `email_*`, `m365_*`) -- that's deliberate: the sector is DECLARED inside each file
 > (`siem.sector`), never inferred from the filename, so the prefix is a grouping
-> convenience, not the source of truth. Do not "fix" these names to match a
-> `<sector>_` regex; the validator correctly does not enforce it.
+> convenience, not the source of truth. Do not "fix" the topic names to match a
+> `<sector>_` regex.
 
 ## Classes emitted by parsers today
 
 | class_uid | Class | Emitted by | Rules covering it |
 |---|---|---|---|
 | 1001 | File System Activity | sysmon (P0-3, 2026-07-21 audit fix plan — first producer, closes the long-standing gap below; EventID 11 FileCreate) | none yet — see "under-covered" below |
-| 1002 | Kernel/Process | generic_syslog, windows_eventlog (4688/4672; 7045/4697 service install, 1102/104 log cleared, 4104/4103/800 PowerShell added 2026-10-20), sysmon (P0-3, EventID 1 ProcessCreate; EventID 5 ProcessTerminate added 2026-09-10; EventID 10 ProcessAccess added 2026-10-20) | win_audit_log_cleared, win_service_installed_suspicious_path, win_lsass_access_suspicious, win_powershell_suspicious_script (2026-10-20), win_office_spawns_shell (2026-10-20, T1204.002), the eight EID 1 command-line rules (2026-11-21: win_powershell_encoded_command, win_lsass_dump_cmdline, win_event_log_cleared_cmdline, win_service_created_cmdline, win_shadow_copy_deleted, win_scheduled_task_created, win_certutil_download, win_local_account_created), common_after_hours_admin (4672 activity 2) |
-| 3002 | Authentication | linux_ssh, active_directory, windows_eventlog (4624/4634/4647), opcua_audit (v0.4 P2, session events), n8n_audit (v0.4 P3, login/logout — no dedicated rule yet), cef (v0.5, auth-shaped extension keys), cloudtrail (v0.5, ConsoleLogin), m365_audit (2026-10-14, `UserLoggedIn` activity 1 and `UserLoginFailed` activity 4; `parsers/m365_audit.py`), siemens_netsyslog (2026-12-08, SCALANCE/RUGGEDCOM logon, logoff, failed and default-account logons; synthetic lines from Siemens doc 109805218 V1.0), ruggedcom_ros (2026-12-15, RUGGEDCOM ROS logon, logoff and failed logons; since 2026-12-24 also 802.1X port authorized and authentication failed, which carry a client MAC but no account or source IP, so no rule counts them; synthetic lines from the ROS v5.5 Configuration Manual C79000-G8976-1472-01) | common_bruteforce, common_bruteforce_by_account (2026-10-01), common_bruteforce_sourceless (P0-2, 2026-07-21 audit fix plan), common_lateral_movement, common_lateral_movement_by_source (2026-10-01), common_password_spray, common_password_spray_by_source (2026-10-20), common_credential_stuffing_sustained (Q16), common_impossible_travel (v0.4 P4), ot_new_engineering_connection, cloud_root_console_login (v0.5), ot_netdevice_failed_logon_burst (2026-12-08, siemens_netsyslog; ruggedcom_ros since 2026-12-16) and ot_netdevice_default_credential_logon (2026-12-08, siemens_netsyslog only) |
+| 1002 | Kernel/Process | generic_syslog, windows_eventlog (4688/4672/4689; 7045/4697 service install, 1102/104 log cleared, 4104/4103/800 PowerShell added 2026-10-20), sysmon (P0-3, EventID 1 ProcessCreate; EventID 5 ProcessTerminate added 2026-09-10; EventID 10 ProcessAccess added 2026-10-20) | win_audit_log_cleared, win_service_installed_suspicious_path, win_lsass_access_suspicious, win_powershell_suspicious_script (2026-10-20), win_office_spawns_shell (2026-10-20, T1204.002), the eight EID 1 command-line rules (2026-11-21: win_powershell_encoded_command, win_lsass_dump_cmdline, win_event_log_cleared_cmdline, win_service_created_cmdline, win_shadow_copy_deleted, win_scheduled_task_created, win_certutil_download, win_local_account_created), common_after_hours_admin (4672 activity 2) |
+| 3002 | Authentication | linux_ssh, active_directory, windows_eventlog (4624/4634/4647/4648), opcua_audit (v0.4 P2, session events), n8n_audit (v0.4 P3, login/logout — no dedicated rule yet), cef (v0.5, auth-shaped extension keys), cloudtrail (v0.5, ConsoleLogin), m365_audit (2026-10-14, `UserLoggedIn` activity 1 and `UserLoginFailed` activity 4; `parsers/m365_audit.py`), siemens_netsyslog (2026-12-08, SCALANCE/RUGGEDCOM logon, logoff, failed and default-account logons; synthetic lines from Siemens doc 109805218 V1.0), ruggedcom_ros (2026-12-15, RUGGEDCOM ROS logon, logoff and failed logons; since 2026-12-24 also 802.1X port authorized and authentication failed, which carry a client MAC but no account or source IP, so no rule counts them; synthetic lines from the ROS v5.5 Configuration Manual C79000-G8976-1472-01) | common_bruteforce, common_bruteforce_by_account (2026-10-01), common_bruteforce_sourceless (P0-2, 2026-07-21 audit fix plan), common_lateral_movement, common_lateral_movement_by_source (2026-10-01), common_password_spray, common_password_spray_by_source (2026-10-20), common_credential_stuffing_sustained (Q16), common_impossible_travel (v0.4 P4), ot_new_engineering_connection, cloud_root_console_login (v0.5), ot_netdevice_failed_logon_burst (2026-12-08, siemens_netsyslog; ruggedcom_ros since 2026-12-16) and ot_netdevice_default_credential_logon (2026-12-08, siemens_netsyslog only) |
 | 3003 | Account Change | windows_eventlog (4720/4722/4726/4728/4732, added v0.3; 5136 directory change added 2026-10-20), siemens_netsyslog (2026-12-08, SCALANCE account create/delete and password changes, RUGGEDCOM WebUI set-password; target account under unmapped.target_user, so common_rapid_account_lifecycle reads it), ruggedcom_ros (2026-12-15, ROS password change per access level and account delete; the deleted name under unmapped.target_user) | common_priv_grant, common_rapid_account_lifecycle (v0.5), win_ad_sensitive_attribute_modified (2026-10-20) |
 | 4001 | Network Activity | cisco_asa, cef (v0.5, non-auth-shaped extension keys), sysmon (P0-3, EventID 3 NetworkConnect, always activity 7/Accept), modbus_anomaly (M7, 2026-07-22 — protocol-anomaly detector, NOT a vendor-log parser, see its module docstring), inventory_diff (M7 Track Y, 2026-08-05 — inventory worker's new-device notifications, OT-aware), suricata_eve + zeek_json (WP-1.5, 2026-11-05 — activity 2 Close for flow/conn records, activity 99 Other for IDS alerts, Zeek notices and Modbus/DNP3 application events; see "Network-sensor producers" below), siemens_netsyslog (2026-12-08, SCALANCE M-800/S615/SC-600 firewall records: ACCEPT -> 7, REJECT/DROP -> 6) | common_port_scan, common_port_scan_by_target (2026-10-01), common_port_sweep (2026-10-20), common_refused_connection_scan (2026-11-13, Zeek S0/REJ), common_ids_high_severity_alert (2026-11-20, Suricata severity 1), common_large_outbound_flow (2026-11-20, 1 GiB+ per flow), ot_write_unlisted_source (2026-11-20, default-off), common_beaconing (v0.5, periodicity primitive), ot_modbus_unauthorized_write (M7), ot_modbus_unauthorized_write_ticketed (2026-08-28, LOW downgrade companion), ot_new_device_on_segment (M7 Track Y) |
-| 4002 | DNS/HTTP Activity | dns_query (v0.5, first producer — closes the long-standing gap below), suricata_eve + zeek_json (WP-1.5, 2026-11-05 — activity 1 for queries, activity 2 for Suricata responses) | common_dns_exfil (v0.5), common_dns_tunnel_by_domain (2026-10-01) |
+| 4002 | DNS Activity | dns_query (v0.5, first producer — closes the long-standing gap below), suricata_eve + zeek_json (WP-1.5, 2026-11-05 — activity 1 for queries, activity 2 for Suricata responses) | common_dns_exfil (v0.5), common_dns_tunnel_by_domain (2026-10-01) |
 | 4009 | Email Activity | mail_gateway (2026-10-14, secure-email-gateway message log; attachment summary incl. macro-capable flag) | email_macro_attachment_delivered (2026-10-20); no other mail-shape rule yet (phishing_bec phish_delivery stays a declared gap, T1566.001) |
 | 5019 | Device Config State Change | siemens_netsyslog and ruggedcom_ros (2026-12-24, a changed device configuration; synthetic lines only) | none |
-| 6003 | API Activity | vmware_vsphere, m365_audit (2026-10-14, mailbox-rule facts under unmapped.m365.inbox_rule -- m365_inbox_rule_external_forward reads them since 2026-10-20 (T1114.003)), mcp_agent (v0.4 P1), opcua_audit (v0.4 P2, write/method events), n8n_audit (v0.4 P3), k8s_audit (v0.5, first k8s producer), cloudtrail (v0.5, non-ConsoleLogin management events) | dc_mass_vm_delete, dc_mass_vm_delete_by_source (2026-10-01), agent_credential_file_access, agent_tool_call_burst, agent_prompt_injection_indicator, agent_destructive_command, agent_egress_non_allowlisted_domain, ot_write_outside_maintenance, ot_config_change, ot_opcua_write_unauthorized_node (experimental, `siem.default_enabled: false`: off until a tenant opts in), n8n_new_webhook_exposed, n8n_workflow_modified_after_hours, dc_privileged_container (v0.5) |
+| 6003 | API Activity | vmware_vsphere, m365_audit (2026-10-14, mailbox-rule facts under unmapped.m365.inbox_rule -- m365_inbox_rule_external_forward reads them since 2026-10-20 (T1114.003)), mcp_agent (v0.4 P1), opcua_audit (v0.4 P2, write/method events), n8n_audit (v0.4 P3), k8s_audit (v0.5, first k8s producer), cloudtrail (v0.5, non-ConsoleLogin management events) | m365_inbox_rule_external_forward (2026-10-20), dc_mass_vm_delete, dc_mass_vm_delete_by_source (2026-10-01), agent_credential_file_access, agent_tool_call_burst, agent_prompt_injection_indicator, agent_destructive_command, agent_egress_non_allowlisted_domain, ot_write_outside_maintenance, ot_config_change, ot_opcua_write_unauthorized_node (experimental, `siem.default_enabled: false`: off until a tenant opts in), n8n_new_webhook_exposed, n8n_workflow_modified_after_hours, dc_privileged_container (v0.5) |
 | 6005 | Datastore Activity | db_audit (v0.3 — fixed the dormancy below) | bank_db_priv_esc, bank_mass_card_read (v0.5) |
 
 ## Network-sensor producers (WP-1.5, 2026-11-05)
@@ -50,7 +52,7 @@ by accident:
 - **4001 activity 2 (Close)** — Suricata `flow` and Zeek `conn` records (written at flow end), stamped with the END of
   the flow: Suricata `flow.end` (the record `timestamp` is the engine clock at logging, not the flow), Zeek `ts` +
   `duration` (`ts` is the first packet); detail under
-  `unmapped.suricata.flow.*` / `unmapped.zeek.conn.*`. Only `common_refused_connection_scan` reads activity 2 (Zeek `conn_state` S0/REJ, 15+ distinct ports from one source / 60 s). Zeek `S0`/`REJ` are NOT mapped to activity 6 (owner decision 2026-11-13: they do not reliably mean
+  `unmapped.suricata.flow.*` / `unmapped.zeek.conn.*`. Two rules read these records: `common_refused_connection_scan` (Zeek `conn_state` S0/REJ, 15+ distinct ports from one source / 60 s) and `common_large_outbound_flow` (1 GiB+ in one flow). Zeek `S0`/`REJ` are NOT mapped to activity 6 (owner decision 2026-11-13: they do not reliably mean
   denied); the raw state is read by that rule instead. Suricata flow state is not mapped to Deny either.
 - **4002 activity 1 (query)** — Suricata `dns` requests and Zeek `dns.log` rows. These DO feed `common_dns_exfil` and
   `common_dns_tunnel_by_domain` (via `dst_endpoint.hostname` and `unmapped.dns.parent_domain`, computed with
@@ -89,11 +91,10 @@ this is now a rule gap, not a parser gap.
   different tool for the same act is not covered (each rule file lists what it
   misses). Still unbuilt: general suspicious-binary-path and unexpected-parent
   anomaly detection across arbitrary launches.
-- **4001 (Network Activity, sysmon slice):** sysmon's EventID 3 producer feeds
-  `common_port_scan`/`common_beaconing` structurally (same class/activity shape
-  as cisco_asa), but neither rule has a dedicated fixture proving it fires on
-  sysmon-shaped events specifically — same class, unverified producer pairing,
-  tracked here rather than assumed.
+- **4001 (Network Activity, sysmon slice):** sysmon's EventID 3 is always activity 7
+  (Accept), so it feeds `common_beaconing` (which fires on it in the twin storylines,
+  e.g. `eval/twin/storyline_endpoint_macro_c2.py`) and never `common_port_scan`,
+  which reads activity 6 (Deny).
 - **6005 (Datastore Activity):** ~~`bank_db_priv_esc.yml` referenced class 6005 with
   no producer — dormant on real data~~ **FIXED (v0.3):** `services/ws2-normalization/
   parsers/db_audit.py` added, a vendor-agnostic DB-audit parser emitting
@@ -149,7 +150,7 @@ this is now a rule gap, not a parser gap.
 | ot_new_engineering_connection | class 3002, activity 1, distinct src_endpoint.ip per unmapped.ot.server_id | yes (opcua_audit, added v0.4) | ATT&CK-ICS T0864 / TA0108 |
 | ot_config_change | class 6003, unmapped.ot.is_config_node=true | yes (opcua_audit, added v0.4) | ATT&CK-ICS T0836 / TA0106 |
 | ot_opcua_write_unauthorized_node | class 6003, activity 3, siem.source_type=opcua_audit, unmapped.ot.node_id not_in opcua_authorized_nodes (allowlist-first; ships empty = alerts on every write until populated; added 2026-10-01; status experimental and score_weight 0 since 2026-10-02 so it does not inflate the two older OT-write rules it overlaps; **OFF by default since 2026-10-02** (`siem.default_enabled: false`) -- opt in per tenant with `enabled_rules` in contracts/tenants/<tenant>.yml or FENGARDE_OPT_IN_RULES, after populating the allowlist) | yes (opcua_audit) | ATT&CK-ICS T0855 / TA0106 |
-| ot_new_device_on_segment | class 4001, activity 1, siem.source_type=inventory_diff, siem.sector=datacenter, unmapped.ot.sector=ot | yes, zero-infra proven end to end (inventory_diff, WS-6 bus_consumer.py added M7 Track Y follow-up 2026-08-05 -- not yet live-verified against a real Docker/Redis stack, see SSOT.md) | ATT&CK-ICS T0864 / TA0108 |
+| ot_new_device_on_segment | class 4001, activity 1, siem.source_type=inventory_diff, siem.sector=datacenter, unmapped.ot.sector=ot | yes, zero-infra proven end to end (inventory_diff, WS-6 bus_consumer.py added M7 Track Y follow-up 2026-08-05 -- live on a real Docker/Redis stack in CI job `ot-new-device-live-e2e`, `tools/ot_new_device_e2e.py`) | ATT&CK-ICS T0864 / TA0108 |
 | n8n_new_webhook_exposed | class 6003, activity 1, api.operation=webhook.created | yes (n8n_audit, added v0.4) | ATT&CK T1133 / TA0003 |
 | n8n_workflow_modified_after_hours | class 6003, siem.source_type=n8n_audit, time outside_hours | yes (n8n_audit, added v0.4) | ATT&CK T1078 / TA0004 |
 | common_dns_exfil | class 4002, activity 1, distinct dst_endpoint.hostname | yes (dns_query, added v0.5) | ATT&CK T1071.004 / TA0011 |
@@ -167,11 +168,11 @@ this is now a rule gap, not a parser gap.
 **C3 rule (v0.5):** MITRE tagging is a SHAPE-checked, honest-effort mapping
 (`tools/validate_rules.py`'s `mitre` block), not a claim of MITRE endorsement --
 each id above was individually verified against MITRE's published corpus at the
-time it was added. A rule with no defensible single-technique mapping (only
-`agent_tool_call_burst` today) omits the field entirely rather than forcing one;
+time it was added. A rule with no defensible single-technique mapping (today
+`agent_tool_call_burst`, `common_ids_high_severity_alert` and `common_large_outbound_flow`) omits the field entirely rather than forcing one;
 `tools/validate_rules.py` treats `mitre` as fully optional for exactly this
 reason. The dashboard's coverage heatmap (`services/ws7-dashboard/`) renders
-straight from this passthrough field on real alerts (`GET /api/v1/rules` +
+straight from this passthrough field on real alerts (`GET /api/rules` +
 alert data), so an omitted mapping shows as a real gap, not a hidden one.
 
 ## A6 guardrail (implemented)
@@ -263,8 +264,7 @@ Techniques a storyline demonstrates for which its oracle declares `no_rule_exist
 How to read it: a row means a storyline performs that technique end to end on the real parsers and the
 shipped rules stay silent. It is a product backlog, not a claim that FENGARDE detects the technique. Each
 row is also a self-updating tripwire: when a rule starts firing there, `oracle_consistency` reports a stale
-gap and the row has to go. Storylines still being added (ransomware, insider exfiltration, cloud IAM abuse,
-supply-chain CI, OPC UA sabotage) contribute their rows when they land; `technique_matrix.py` fails the gate
+gap and the row has to go. A new storyline contributes its rows when it lands; `technique_matrix.py` fails the gate
 while this block is out of date.
 
 Weaknesses of the detection or of the harness that the same instruments measured on `phishing_bec`, kept here

@@ -6,8 +6,8 @@ home install needs (named volumes, loopback ports, memory ceilings, restart poli
 multi-tenant, and it does not add TLS (see [deployment.md](deployment.md)).
 
 **Collect now, label later.** That is the owner's decision for this install: ingest first, tag/label the data afterwards.
-The labelling tooling (WP-2.2) is **not built yet**. Today you can collect and search; nothing here lets you mark events as
-benign or malicious.
+The labelling tool (WP-2.2, `tools/alert_labeller.py`) works on exported **alerts**, see [labelling.md](labelling.md);
+nothing here lets you mark events as benign or malicious.
 
 ## Start, stop
 
@@ -17,9 +17,11 @@ From the source history, checked 2026-11-07: the `!override` tag first appears i
 stack on a throwaway run (2026-11-06, `docker stats --no-stream`, no data ingested): about **2.0 GiB**, of which OpenSearch
 1.6 GiB, OpenSearch Dashboards 0.17 GiB, each Python service 10-30 MiB, Redis 6 MiB. The evidence sealer (`ws10-sealer`,
 256 MiB) is on here, as in the base file: WS-3 feeds it one leaf per stored event or alert version (ADR-013 WP-3; an
-event's normalized and scored copies are two). It keeps its tree and checkpoints on disk, so its memory stays flat
-however long it runs: about 20 MiB per tenant for its dedupe window (`services/ws10-sealer/INTERFACE.md`, Capacity;
-measured with `tracemalloc` in `test_tile_store.py`). What grows is the `seal-log` volume, roughly 550 to 900 bytes per leaf as measured
+event's normalized and scored copies are two). It keeps its tree and checkpoints on disk, and keeps about 20 MiB
+per tenant in memory for its dedupe window. **Its memory is not flat, though. This is a known fault, not fixed in this version:** data of finished checkpoints stays until Python's
+full garbage collection frees it. In a test under this 256 MiB limit it survived the leaves of about 14 hours at about 10 events/s, but at
+about 100 events/s the kernel killed it after the leaves of 15 to 23 minutes (`benchmark/loadtest.md` section 11h). The live service was not killed in 25 minutes at 300 events/s, but had filled 242 MB of the limit. If this profile is to take
+such a rate, raise the limit of `ws10-sealer`; how much is enough was not measured. What also grows is the `seal-log` volume, roughly 550 to 900 bytes per leaf as measured
 at 100,000 leaves (about 1 GB a day or more at 10 events/s **[estimate]**), and the time it needs to vouch after a start:
 it takes leaves at once, but signs no checkpoint until a background verify has re-read every leaf and recomputed the
 per-document map, about 240 s of CPU per million leaves at 100,000 leaves on a development laptop, more for a larger log
@@ -174,7 +176,7 @@ iptables rules and skip the host's `ufw`/`firewalld` INPUT rules, so a `ufw deny
 documented place for your own filtering is the `DOCKER-USER` chain. On Windows hosts the equivalent is Windows Defender
 Firewall inbound rules for Docker Desktop (also untested here). Either way, verify from another machine that the port is
 closed to addresses you did not allow. The listeners are on 5514/5515, not 514; point devices at those ports. RFC 6587 framing is `newline` by default; senders
-that use octet-counting (rsyslog `omfwd` with `TCP_Framing="octet-counting"`) need `SYSLOG_TCP_FRAMING=octet-counting` set on
+that use octet-counting (rsyslog `omfwd` with `TCP_Framing="octet-counted"`) need `SYSLOG_TCP_FRAMING=octet-counting` set on
 `ws1-collectors`, which then applies to every TCP sender.
 
 ## Redis memory cap
@@ -186,25 +188,29 @@ until the container is OOM-killed. With it, Redis stays up and **refuses writes 
 Tested on a throwaway Redis started from this override, filled with 100 KB stream entries: at the cap `XADD` returned
 `OOM command not allowed when used memory > 'maxmemory'` (1993 of 9000 attempts refused, memory stopped at 767.9 MiB),
 `XREADGROUP`, `XACK` and `XTRIM` still worked, trimming freed the memory (12 MiB), and writes succeeded again. The container
-was not killed. What the services do on that error is from reading the code, **not run**: ws1's syslog and HTTP paths treat
-any bus write error like an outage (spool the line if a spool is on, else count it dropped / answer HTTP 503 so the shipper
+was not killed. What the services do on that error was run for syslog (below); for HTTP it is from reading the code, **not
+run**: ws1's syslog and HTTP paths treat any bus write error like an outage (spool the line if a spool is on, else count it dropped / answer HTTP 503 so the shipper
 retries); downstream services leave the message unacked, retry every 30 s at most, and count no redelivery for it. The cap is a
 safety net, not capacity planning: if you hit it, find the stalled consumer (`docker compose ... logs`), do not just raise the
 limit. Caveat found while testing: one large Lua script can overshoot `maxmemory` (Redis checks before a script starts);
 FENGARDE's scripts are small.
 
 **When OpenSearch is down**, events and alerts wait in Redis until it is back, so the cap decides how long that can last. Each
-event waits twice (normalized and scored), about 1.6 KB together for the short events of the test suite, more for long log
-lines. Calculated from that, not measured on a running installation:
+event waits twice (normalized and scored). The columns are the JSON of both copies together: 1.7 KB is a syslog line with about
+245 characters of text, 4 KB one with about 1,400. Redis needs 1.9 KB and 4.5 KB for them, and up to five minutes of raw lines
+on top. The 50 per second row was measured on a running homelab stack, the other two are calculated from the same runs
+([report](../reports/live-claims-2026-12-25-cloud.md)); events that raise alerts need more:
 
 | Events per second | 1.7 KB per event | 4 KB per event |
 |---|---|---|
-| 1 | 5 days | 2 days |
-| 5 | 26 hours | 11 hours |
-| 50 | 2.6 hours | 1.1 hours |
+| 1 | 4.9 days | 2 days |
+| 5 | 23 hours | 9.8 hours |
+| 50 | 2.3 hours | 57 minutes |
 
 After that Redis refuses writes, the services before the indexer wait as well, and ws1 writes new lines to its spools (on in
-this profile, 64 MiB each). Lines that no longer fit there are lost and counted for syslog; HTTP senders get a 503. You see
+this profile, 64 MiB each: about 128,000 of the short lines, 40,000 of the long ones). Lines that no longer fit there are lost
+and counted for syslog (`events_dropped` on ws1's `/metrics`; in five runs exactly the lines counted there were missing
+afterwards, no others); HTTP senders get a 503 (not run). You see
 the outage on `ws3-indexer`: `/ready` answers 503, `/metrics` shows `<topic>.waiting_s`, and the log has an error line every
 minute.
 
@@ -214,23 +220,46 @@ goes to the dead letters after 30 to 60 minutes in which others got through, if 
 
 **Plan for about three hours of room, not one.** While OpenSearch catches up after an outage or a busy hour, older messages
 still get through first and a refused one waits longer: 1 to 2.3 hours around a busy hour in our simulations, and up to 3.2
-hours after a two-hour outage (outage included). These are examples, not limits. At 50 events per second the table gives 1.1 to
-2.6 hours, so Redis can be full before such a message is given up; at 5 per second or less there is room. If your row is
+hours after a two-hour outage (outage included). These are examples, not limits. At 50 events per second the table gives about 1 to
+2.3 hours, so Redis can be full before such a message is given up; at 5 per second or less there is room. If your row is
 shorter than three hours, unblock the index soon after `/metrics` shows `<topic>.waiting_s` rising, or send fewer events. A
 lower `BUS_REFUSED_MAX_WAIT_HOURS` (default 1) gives up sooner, but does not shorten an outage or the catch-up; a higher one
 leaves you more time to unblock the index and needs more memory. Two cases have no end at all: if more arrives than OpenSearch
 takes for good, the pile itself grows and refused messages may stay in it, and when nothing else gets through, refused
 messages stay. From the dead letters, `tools/dlq_peek.py --requeue` brings the messages back once the index takes writes.
 
-**If Redis is already full when OpenSearch comes back, the indexer cannot go on by itself**: before it may release a message it
-has to write a small sealing record to Redis, which is refused too. Nothing is lost, but Redis needs room. Raise the limit for
-the time of the catch-up, inside the 1 GiB of the container (not run against a real installation):
+**If Redis is already full when OpenSearch comes back, the indexer can stand still**: before it may release a message it
+has to write a small sealing record to Redis, which is refused too. Nothing is lost. Do not count
+on it getting through by itself: with almost empty spools one run did in 11 minutes, another had done 3 % after 16. If the
+spools are full, a higher limit alone is not enough: the spools and the
+services before the indexer used up the new room within a minute, and nothing moved any more. So stop those two services, give
+Redis more room inside the 1 GiB of the container, and let `ws3-indexer` clean up every 5 seconds instead of every 5 minutes.
+Leave ws1 running, it keeps taking lines. Save this as `catch-up.yml`:
 
-```sh
-docker compose <your -f files> exec redis redis-cli CONFIG SET maxmemory 900mb     # with a password: redis-cli -a "$REDIS_PASSWORD"
+```yaml
+services:
+  ws3-indexer:
+    environment: ["STREAM_REAP_INTERVAL_S=5"]
 ```
 
-A restart of the container brings the 768 MB back.
+```sh
+docker compose <your -f files> stop ws2-normalization ws4-detection
+docker compose <your -f files> exec redis redis-cli CONFIG SET maxmemory 900mb     # with a password: redis-cli -a "$REDIS_PASSWORD"
+docker compose <your -f files> -f catch-up.yml up -d --no-deps ws3-indexer
+```
+
+When `redis-cli XINFO GROUPS normalized.events` and `XINFO GROUPS scored.events` show lag 0 and pending 0 for `cg-index`, start
+the two services again and go back to the normal settings:
+
+```sh
+docker compose <your -f files> start ws2-normalization ws4-detection
+docker compose <your -f files> up -d --no-deps ws3-indexer
+docker compose <your -f files> exec redis redis-cli CONFIG SET maxmemory 768mb
+```
+
+Run twice on 2026-12-25 with Redis full: with an almost empty spool, all steps, done after 5.5 minutes; with a full syslog
+spool, without the last step, done after 9. Every line ws1 had taken was in OpenSearch afterwards. A restart of the Redis
+container also brings the 768 MB back.
 
 ## Retention
 
@@ -276,9 +305,7 @@ this repo adds no disk guard for it (`docs/guides/ops-lifecycle.md`).
 
 ## Sending your sources
 
-Recipes (config, parser, what each does and does not cover) live in `docs/guides/shipping/` and land with
-[PR #151](https://github.com/supermhel/fengarde/pull/151) (branch `wp/1.4-shipper-recipes`). **Until that PR merges the links
-below are dead on `main`.** Transport details: [ingest-http.md](ingest-http.md), [syslog-tcp.md](syslog-tcp.md),
+Recipes (config, parser, what each does and does not cover) live in `docs/guides/shipping/`. Transport details: [ingest-http.md](ingest-http.md), [syslog-tcp.md](syslog-tcp.md),
 [input-adapters.md](input-adapters.md).
 
 | Source | Recipe | Path |
@@ -391,11 +418,10 @@ migration, backup and restore on throwaway volumes, `ws3-indexer` starting after
 (minimal project), idle memory of the full stack.
 - **Not run:** any real shipper (Vector, Fluent Bit, Winlogbeat, rsyslog, syslog-ng) against this stack; LAN publication
   (`FENGARDE_*_BIND` was only config-validated, not tested from another machine); octet-counting framing through compose;
-  restore or migration of a large OpenSearch dataset (a small one was, on 2026-12-24); Docker-published ports versus `ufw`/`firewalld`; an ISM policy edit on this profile (it was run on the base stack, see Retention) and the real retention ages; the spool actually draining after a bus outage (it is switched
-  on and the log shows it enabled, nothing more); `vm.max_map_count` preflight (not runnable on the Windows test host); a
+  restore or migration of a large OpenSearch dataset (a small one was, on 2026-12-24); Docker-published ports versus `ufw`/`firewalld`; an ISM policy edit on this profile (it was run on the base stack, see Retention) and the real retention ages; the HTTP spool draining after a bus outage (the syslog
+  spool did, on 2026-12-25); `vm.max_map_count` preflight (not runnable on the Windows test host); a
   long-running soak, disk growth, and memory ceilings under real load (limits are idle-measured plus margin).
 - **Unit/synthetic only:** the HTTP and TCP listeners (WP-1.1, WP-1.2) have unit tests and the synthetic runs quoted in their
-  docs; nothing here is evidence against real devices. The HTTP listener's own spool (`INGEST_HTTP_SPOOL_PATH`) has no drain
-  loop, so this profile does not enable it: with the bus down and no spool, HTTP records are answered 503 and the shipper must retry
-  (send `X-Fengarde-Idempotency-Key`).
-- **Labelling (WP-2.2): not built.**
+  docs; nothing here is evidence against real devices. This profile enables the HTTP listener's own spool
+  (`INGEST_HTTP_SPOOL_PATH`): with the bus down, HTTP records are answered 202 and sent on later; once the spool is full they are
+  answered 503 and the shipper must retry (send `X-Fengarde-Idempotency-Key`).

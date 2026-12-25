@@ -1,0 +1,23 @@
+container address: 172.21.0.2
+
+== bridge.pcap: TCP connections opened (SYN without ACK), source -> destination:port, count
+    129 172.21.0.1 -> 172.21.0.2.8081
+      1 172.21.0.3 -> 192.0.2.1.80
+
+== bridge.pcap: everything the container sent that is not an answer on its port 8081, by protocol
+      1 05:40:20.198427 76:2c:7a:fa:5e:43 > ff:ff:ff:ff:ff:ff, ethertype ARP (0x0806), length 42: Request who-has 172.21.0.2 tell 172.21.0.2, length 28
+      1 05:40:26.102848 ce:b6:bb:b8:4d:75 > 5e:32:aa:83:a9:15, ethertype ARP (0x0806), length 42: Reply 172.21.0.2 is-at ce:b6:bb:b8:4d:75, length 28
+      1 05:41:15.059630 ce:b6:bb:b8:4d:75 > 5e:32:aa:83:a9:15, ethertype ARP (0x0806), length 42: Request who-has 172.21.0.1 tell 172.21.0.2, length 28
+      3 05:40:20.818655 ce:b6:bb:b8:4d:75 > ff:ff:ff:ff:ff:ff, ethertype ARP (0x0806), length 42: Request who-has 172.21.0.2 tell 172.21.0.2, length 28
+      3 06:00:21.606613 d6:69:6b:17:4d:1e > ff:ff:ff:ff:ff:ff, ethertype ARP (0x0806), length 42: Request who-has 172.21.0.2 tell 172.21.0.2, length 28
+
+== bridge.pcap: DNS packets (the control container's are expected)
+
+== inside-1.pcap: connections and DNS seen inside the container's own network namespace, answers on 8081 left out
+(1449 packets in total)
+
+== inside-2.pcap: connections and DNS seen inside the container's own network namespace, answers on 8081 left out
+(4 packets in total)
+
+2026-12-25 05:40:20.198427 ARP, Request who-has 172.21.0.2 tell 172.21.0.2, length 28
+2026-12-25 06:02:21.821150 IP 192.0.2.1.80 > 172.21.0.3.42008: Flags [R.], seq 0, ack 1548753341, win 0, length 0
