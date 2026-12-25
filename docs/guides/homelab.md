@@ -20,7 +20,7 @@ stack on a throwaway run (2026-11-06, `docker stats --no-stream`, no data ingest
 event's normalized and scored copies are two). It keeps its tree and checkpoints on disk, and keeps about 20 MiB
 per tenant in memory for its dedupe window. **Its memory is not flat, though:** data of finished checkpoints stays until Python's
 full garbage collection frees it. In a test under this 256 MiB limit it survived the leaves of about 14 hours at about 10 events/s, but at
-about 100 events/s the kernel killed it after the leaves of 15 to 23 minutes (`benchmark/loadtest.md` section 11h). If this profile is to take
+about 100 events/s the kernel killed it after the leaves of 15 to 23 minutes (`benchmark/loadtest.md` section 11h). The live service was not killed in 25 minutes at 300 events/s, but had filled 242 MB of the limit. If this profile is to take
 such a rate, raise the limit of `ws10-sealer`; how much is enough was not measured. What also grows is the `seal-log` volume, roughly 550 to 900 bytes per leaf as measured
 at 100,000 leaves (about 1 GB a day or more at 10 events/s **[estimate]**), and the time it needs to vouch after a start:
 it takes leaves at once, but signs no checkpoint until a background verify has re-read every leaf and recomputed the
