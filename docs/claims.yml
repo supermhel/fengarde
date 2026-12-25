@@ -357,19 +357,76 @@ claims:
 
 - id: why-evidence
   area: evidence
-  claim: "Incidents carry a typed graph and a Merkle hash-chain evidence package that the API verifies before serving it; links are causal only on key-linked Sysmon process trees and Suricata/Zeek flows (sender identified by its own ingest token, ADR-012 S2), synthetic data, keyed coverage 161 of 299 attack alerts (~54%), 143 (~48%) linkable (17 of them an agent key the agent declares, never causal)."
+  claim: >-
+    Incidents carry a typed graph and a Merkle hash-chain evidence package that the API verifies before serving
+    it; links are causal only on key-linked Sysmon process trees and Suricata/Zeek flows (sender identified by
+    its own ingest token, ADR-012 S2), measured on synthetic data and, for Sysmon and Zeek, on own-lab
+    recordings (not independent, made-up attacks, sender token set by the grader); keyed coverage on the
+    synthetic data 161 of 299 attack alerts (~54%), 143 (~48%) linkable (17 of them an agent key the agent
+    declares, never causal).
   source: README.md
   readme: "Evidence, not just alerts."
   quote: "Incidents carry a typed graph and a"
-  status: INSUFFICIENT
-  runs_in: gate
+  status: PASS
+  runs_in: manual
   evidence:
     - path: services/ws3-indexer/test_evidence_package.py
     - path: docs/design/adr/012-causal-evidence-keys.md
+    - path: eval/real/storyline-gate-2026-12-25.json
+    - path: docs/reports/windows-recording-2026-12-25.md
   note: >-
-    The hash-chain half is PASS as a consistency check (row cap-evidence-package), with its limit: the route builds the package fresh from the store on every request and verifies it in the same call (services/ws3-indexer/triage_api.py _build_incident_evidence); nothing is signed, anchored or persisted. 'Verified' therefore means the package is internally consistent (hash chain), NOT that stored alerts or events were not modified: a changed store yields a new, valid chain. The 409 path is reachable only by test mutation.
-    The README bullet uses ADR-012 wording: "causal" only where a source-assigned id backs the link, scope observed (sender identified by a per-sender ingest token, ADR-012 S2; W3c measured it with FENGARDE_WS1_DIRECT=1, now retired), measured on synthetic builder-authored data (observed pass on main via PR #214: 61 of 61 gradable links, key_shuffle collapses, key_forge at event level through ws4), keyed coverage 161/299 = 0.5385 (143/299 = 0.4783 linkable; 18 twin 4624 / 4672 logon keys are keyed, never linkable, 2026-12-03; the 17 MCP alerts carry an agent key the agent declares, never causal, S12), split by source and rule family in row causal-keyed-coverage (B4). The intro line now says "a typed graph" (D1, row intro-pipeline). B3 is merged (PR #221): the mirror, swap and shift_1h order controls exist and pass on the same synthetic data (mirror takes direction to 0/61, swap to 42/57), and the multi-hop rule is a tested labelling function (ws8 still emits single-hop links only). INSUFFICIENT, not PASS: every keyed storyline is builder-authored; the first real capture (RD1 Windows Sandbox, 2026-12-10, one machine) went through the same gate and gave 1 gradable process_tree link, matched, verdict insufficient_n (row causal-real-capture); the first real Zeek capture (2026-12-24, own cloud lab, not independent, one made-up DNS tunnel) gave 36 of 36 planned network_flow links, none wrong, verdict insufficient_n too, because it is one storyline and one basis (docs/reports/network-recording-2026-12.md); no real Windows capture with enough links has been graded (roadmap RD1). See causal-key-linked.
-  exit: "Real Sysmon, Suricata or Zeek captures pass the same gate (RD1/RD2, row causal-real-capture) -> PASS for the qualified text."
+    2026-12-25: the grader stamped the sender token on these recordings itself, and ws1 was not in the path;
+    without a token the same process links come out as 'asserted', which may not be called causal. Claim
+    sentence changed 2026-12-25 (owner's yes): it said 'synthetic data, keyed coverage 161 of 297 ...', which
+    left out the recordings of 2026-12-25; the README bullet's 'no real capture yet' was untrue and is replaced
+    the same way. Limits: own lab (Windows) and own cloud lab (network), not independent, made-up attacks,
+    sender token set by the grader; no counted real recording backs Suricata links. The exit condition is met.
+    eval/real/storyline_gate.py passes on real recordings of the project's own lab (Windows Sandbox on the
+    owner's PC, and the cloud network recording of 2026-12-24; not independent, attacks the project made up): 82
+    of 82 planned process_tree links (Sysmon) and 36 of 36 planned network_flow links (Zeek), Wilson 95 % lower
+    bound of the gate over both 0.9685, 5 storylines, key_shuffle precision 0.1136 and recall 0.0847, mirror /
+    swap / shift_1h ok. Direction evidence comes from process_tree only. Keyed coverage per basis, never pooled:
+    process_tree (Windows) 110 of 222 alerts carry any key (49.5 %), 102 (45.9 %) a process key (the other 8 are
+    logon keys from 4672, which never link; 4688 alerts carry none); network_flow (Zeek) 222 of 222. A guess by
+    process number alone gets 82 right of 83 drawn on the storylines, and the 82 links are 41 different ones,
+    each run twice. A third attempt, without exit records, is listed beside the gate and not pooled (alone:
+    insufficient_n). key_drop, key_collide and key_forge are not run on the recordings. Report:
+    docs/reports/windows-recording-2026-12-25.md. The hash-chain half stays a consistency check only. The
+    hash-chain half is PASS as a consistency check (row cap-evidence-package), with its limit: the route builds
+    the package fresh from the store on every request and verifies it in the same call
+    (services/ws3-indexer/triage_api.py _build_incident_evidence); nothing is signed, anchored or persisted.
+    'Verified' therefore means the package is internally consistent (hash chain), NOT that stored alerts or
+    events were not modified: a changed store yields a new, valid chain. The 409 path is reachable only by test
+    mutation. The README bullet uses ADR-012 wording: "causal" only where a source-assigned id backs the link,
+    scope observed (sender identified by a per-sender ingest token, ADR-012 S2; W3c measured it with
+    FENGARDE_WS1_DIRECT=1, now retired), measured on synthetic builder-authored data (observed pass on main via
+    PR #214: 61 of 61 gradable links, key_shuffle collapses, key_forge at event level through ws4), keyed
+    coverage 161/299 = 0.5385 (143/299 = 0.4783 linkable; 18 twin 4624 / 4672 logon keys are keyed, never
+    linkable, 2026-12-03; the 17 MCP alerts carry an agent key the agent declares, never causal, S12), split by
+    source and rule family in row causal-keyed-coverage (B4). The intro line now says "a typed graph" (D1, row
+    intro-pipeline). B3 is merged (PR #221): the mirror, swap and shift_1h order controls exist and pass on the
+    same synthetic data (mirror takes direction to 0/61, swap to 42/57), and the multi-hop rule is a tested
+    labelling function (ws8 still emits single-hop links only). Before 2026-12-25 the row was INSUFFICIENT:
+    every keyed storyline was builder-authored; the first real capture (RD1 Windows Sandbox, 2026-12-10, one
+    machine) went through the same gate and gave 1 gradable process_tree link, matched, verdict insufficient_n
+    (row causal-real-capture); the first real Zeek capture (2026-12-24, own cloud lab, not independent, one
+    made-up DNS tunnel) gave 36 of 36 planned network_flow links, none wrong, verdict insufficient_n too,
+    because it is one storyline and one basis (docs/reports/network-recording-2026-12.md); no real Windows
+    capture with enough links had been graded then. See causal-key-linked.
+  recorded:
+    date: "2026-12-25"
+    cmd: "python eval/real/storyline_gate.py --capture <Windows attempt 1>=machine-1 --capture <Windows attempt 2>=machine-1 --capture <Windows attempt 3>=machine-1 --network <Zeek folder> --network <Suricata folder> --out eval/real/storyline-gate-2026-12-25.json"
+    output: eval/real/storyline-gate-2026-12-25.json
+  why_manual: >-
+    The row turns on a recorded run over real recordings. The Windows recording holds raw lab records and
+    stays local, so no gate or CI job can read it; only the aggregate is committed. The graders run in the
+    gate on made-up recordings (eval/real/test_storyline_gate.py), and the synthetic checks named in the
+    evidence still run there. Anyone can re-grade the network half from the published archive; alone it is
+    insufficient_n.
+  exit: >-
+    Met 2026-12-25 (the condition was: real Sysmon, Suricata or Zeek captures pass the same gate, row
+    causal-real-capture -> PASS for the qualified text). Leaves PASS if a later grade of the counted recordings
+    does not pass.
 
 - id: why-honest
   area: governance
@@ -701,20 +758,65 @@ claims:
 
 - id: cap-causal-graph
   area: causal-keys
-  claim: "Causal incident graph: works."
+  claim: >-
+    Causal incident graph: partial; causal only for Sysmon process trees and Suricata/Zeek flows from a sender
+    with its own ingest token, measured on synthetic data and, for Sysmon and Zeek, on own-lab recordings (not
+    independent, made-up attacks, sender token set by the grader); keyed coverage on the synthetic data 161 of
+    299 attack alerts (~54%), 143 (~48%) with a key ws8 can link.
   source: docs/guides/capabilities.md
   anchor: "Causal incident graph"
   quote: "| **Causal incident graph** | ⚠️ Partial |"
-  status: INSUFFICIENT
-  runs_in: gate
+  status: PASS
+  runs_in: manual
   evidence:
     - path: services/ws8-correlation/test_incident_graph_v2.py
     - path: docs/design/adr/012-causal-evidence-keys.md
     - path: eval/twin/test_causal_gate_wiring.py
       cmd: python eval/twin/test_causal_gate_wiring.py
+    - path: eval/real/storyline-gate-2026-12-25.json
+    - path: docs/reports/windows-recording-2026-12-25.md
   note: >-
-    The typed DAG with per-edge evidence is tested. The capability table row says Partial and carries the ADR-012 qualification: "causal" only for key-linked links on Sysmon process trees and Suricata/Zeek flows with ws1 directly reachable, synthetic data only, keyed coverage 161/299 (~54%), 143/299 (~48%) linkable (17 declared agent keys, never causal). The observed-scope gate pass is on main (PR #214) and the ADR-012 order controls (mirror, swap, shift_1h) and the hop labelling rule are on main (B3, PR #221); on the 4 flow-only storylines mirror and swap pass by construction, so only the 40 process_tree links test a key-carried direction. What is still missing is a real-capture PASS: the first real capture (RD1 Windows Sandbox, 2026-12-10, one machine) gave 1 gradable link, matched, verdict insufficient_n (row causal-real-capture; roadmap RD1/RD2). See causal-key-linked.
-  exit: "Real Sysmon, Suricata or Zeek captures pass the same gate (RD1/RD2, row causal-real-capture) -> PASS for the qualified row."
+    2026-12-25: the grader stamped the sender token on these recordings itself, and ws1 was not in the path;
+    without a token the same process links come out as 'asserted', which may not be called causal. Claim
+    sentence changed 2026-12-25 (owner's yes): it said 'Causal incident graph: works.', which was never shown:
+    the capability table says Partial and only key-linked links are causal. Limits: own lab (Windows) and own
+    cloud lab (network), not independent, made-up attacks, sender token set by the grader; no counted real
+    recording backs Suricata links. The exit condition is met. eval/real/storyline_gate.py passes on real
+    recordings of the project's own lab (Windows Sandbox on the owner's PC, and the cloud network recording of
+    2026-12-24; not independent, attacks the project made up): 82 of 82 planned process_tree links (Sysmon) and
+    36 of 36 planned network_flow links (Zeek), Wilson 95 % lower bound of the gate over both 0.9685, 5
+    storylines, key_shuffle precision 0.1136 and recall 0.0847, mirror / swap / shift_1h ok. Direction evidence
+    comes from process_tree only. Keyed coverage per basis, never pooled: process_tree (Windows) 110 of 222
+    alerts carry any key (49.5 %), 102 (45.9 %) a process key (the other 8 are logon keys from 4672, which never
+    link; 4688 alerts carry none); network_flow (Zeek) 222 of 222. A guess by process number alone gets 82 right
+    of 83 drawn on the storylines, and the 82 links are 41 different ones, each run twice. A third attempt,
+    without exit records, is listed beside the gate and not pooled (alone: insufficient_n). key_drop,
+    key_collide and key_forge are not run on the recordings. Report:
+    docs/reports/windows-recording-2026-12-25.md. The capability row still says Partial; the recordings do not
+    involve ws1. The typed DAG with per-edge evidence is tested. The capability table row says Partial and
+    carries the ADR-012 qualification: "causal" only for key-linked links on Sysmon process trees and
+    Suricata/Zeek flows from a sender with its own ingest token; measured on synthetic data and, for Sysmon and
+    Zeek, on own-lab recordings; keyed coverage 161/299 (~54%), 143/299 (~48%) linkable (17 declared agent keys,
+    never causal). The observed-scope gate pass is on main (PR #214)
+    and the ADR-012 order controls (mirror, swap, shift_1h) and the hop labelling rule are on main (B3, PR
+    #221); on the 4 flow-only storylines mirror and swap pass by construction, so only the 40 process_tree links
+    test a key-carried direction. Before 2026-12-25 a real-capture PASS was missing: the first real capture (RD1
+    Windows Sandbox, 2026-12-10, one machine) gave 1 gradable link, matched, verdict insufficient_n (row
+    causal-real-capture; roadmap RD1/RD2). See causal-key-linked.
+  recorded:
+    date: "2026-12-25"
+    cmd: "python eval/real/storyline_gate.py --capture <Windows attempt 1>=machine-1 --capture <Windows attempt 2>=machine-1 --capture <Windows attempt 3>=machine-1 --network <Zeek folder> --network <Suricata folder> --out eval/real/storyline-gate-2026-12-25.json"
+    output: eval/real/storyline-gate-2026-12-25.json
+  why_manual: >-
+    The row turns on a recorded run over real recordings. The Windows recording holds raw lab records and
+    stays local, so no gate or CI job can read it; only the aggregate is committed. The graders run in the
+    gate on made-up recordings (eval/real/test_storyline_gate.py), and the synthetic checks named in the
+    evidence still run there. Anyone can re-grade the network half from the published archive; alone it is
+    insufficient_n.
+  exit: >-
+    Met 2026-12-25 (the condition was: real Sysmon, Suricata or Zeek captures pass the same gate, row
+    causal-real-capture -> PASS for the qualified row). Leaves PASS if a later grade of the counted recordings
+    does not pass.
 
 - id: cap-ws9
   area: entity-resolution
@@ -1767,51 +1869,74 @@ claims:
 - id: causal-key-linked
   area: causal-keys
   claim: >-
-    Key-linked causal links only on Sysmon process trees (ProcessGuid) and
-    Suricata/Zeek flows within one sensor, with the sender identified by its
-    own ingest token (ADR-012 S2), synthetic data only; keyed coverage 161 of
-    299 attack alerts (~54%), 143 (~48%) with a key ws8 can link (17 of
-    them an agent key the agent declares, never causal).
+    Key-linked causal links only on Sysmon process trees (ProcessGuid) and Suricata/Zeek flows within one
+    sensor, with the sender identified by its own ingest token (ADR-012 S2), measured on synthetic data and, for
+    Sysmon and Zeek, on own-lab recordings (not independent, made-up attacks, sender token set by the grader);
+    keyed coverage on the synthetic data 161 of 299 attack alerts (~54%), 143 (~48%) with a key ws8 can link (17
+    of them an agent key the agent declares, never causal).
   source: "README wording (PR #215)"
-  status: INSUFFICIENT
-  runs_in: gate
+  status: PASS
+  runs_in: manual
   evidence:
     - path: docs/design/adr/012-causal-evidence-keys.md
     - path: eval/twin/test_causal_gate_wiring.py
       cmd: python eval/twin/test_causal_gate_wiring.py
     - path: docs/status/log/2026-11-26-adr-012-pooled-causal-link-gate-wired-and.md
     - path: docs/status/log/2026-11-30-adr-012-pooled-gate-at-scope-trust-observed.md
+    - path: eval/real/storyline-gate-2026-12-25.json
+    - path: docs/reports/windows-recording-2026-12-25.md
   note: >-
-    On main (PR #213): pooled gate passes at scope 'asserted', seed 7, 61 of 61
-    gradable links (40 process_tree, 21 network_flow), key_shuffle collapses
-    (19 of 20 seeds); coverage 126/297 = 0.424 then, 161/299 = 0.5385 since the
-    twin logon fix and S12 (2026-12-03; linkable 143). ADR-012 section 3 caps an
-    asserted-scope pass at "key-linked (scope asserted by the log record)".
-    The observed-scope measurement that licenses "causal" was taken with
-    FENGARDE_WS1_DIRECT=1 (PR #214; same 61/61, key_forge at event level).
-    S2 (2026-12-02, proposed) retires that flag: B8 measured every Docker
-    Desktop sender arriving as the gateway address, so observed now needs a
-    per-sender ingest token; the twin's observed pass injects one per shipper
-    and re-measures the same gate (see row sender-identity-by-credential).
-    B3 is merged (PR #221, 2026-12-01): the ADR-012 s.3 controls mirror,
-    swap and shift_1h run in both passes (baseline direction 61/61; mirror takes
-    direction to 0/61, swap to 42/57, shift_1h leaves links unchanged), and the
-    multi-hop rule is a tested labelling function (ws8 emits single-hop links
-    only, so no product surface composes multi-hop paths). The controls bite
-    only through the 5 storylines with process_tree links. All passing data is
-    synthetic and builder-authored. The first real capture (RD1 Windows Sandbox,
-    2026-12-10, one machine) went through the same gate: 1 gradable process_tree
-    link, matched against Security-audit truth, verdict insufficient_n (row
-    causal-real-capture).
-    Live check B8 (2026-12-02, live-verification-2026-12-02.md section 5): on
-    Docker Desktop with published ports, "ws1 directly reachable" does not hold.
-    HTTP 8554 stamps siem.sender = the Docker gateway 172.21.0.1 for every outside
-    sender, so WS1_DIRECT=1 makes keys observed while binding them to one shared
-    address; UDP 5514 and TCP 5515 never set siem.sender, so syslog keys stay
-    asserted and a forged UDP source produced no key. Not measured on a Linux
-    Docker host. Keyed coverage per source and rule family: row
-    causal-keyed-coverage (B4).
-  exit: "Real Sysmon, Suricata or Zeek captures pass the same gate (RD1/RD2, row causal-real-capture) -> PASS for this exact wording."
+    2026-12-25: the grader stamped the sender token on these recordings itself, and ws1 was not in the path;
+    without a token the same process links come out as 'asserted', which may not be called causal. Claim
+    sentence changed 2026-12-25 (owner's yes): it said 'synthetic data only; keyed coverage 161 of 297 ...', and
+    'synthetic data only' is no longer true since the recordings of 2026-12-25. Limits: own lab (Windows) and
+    own cloud lab (network), not independent, made-up attacks, sender token set by the grader; no counted real
+    recording backs Suricata links. The exit condition is met. eval/real/storyline_gate.py passes on real
+    recordings of the project's own lab (Windows Sandbox on the owner's PC, and the cloud network recording of
+    2026-12-24; not independent, attacks the project made up): 82 of 82 planned process_tree links (Sysmon) and
+    36 of 36 planned network_flow links (Zeek), Wilson 95 % lower bound of the gate over both 0.9685, 5
+    storylines, key_shuffle precision 0.1136 and recall 0.0847, mirror / swap / shift_1h ok. Direction evidence
+    comes from process_tree only. Keyed coverage per basis, never pooled: process_tree (Windows) 110 of 222
+    alerts carry any key (49.5 %), 102 (45.9 %) a process key (the other 8 are logon keys from 4672, which never
+    link; 4688 alerts carry none); network_flow (Zeek) 222 of 222. A guess by process number alone gets 82 right
+    of 83 drawn on the storylines, and the 82 links are 41 different ones, each run twice. A third attempt,
+    without exit records, is listed beside the gate and not pooled (alone: insufficient_n). key_drop,
+    key_collide and key_forge are not run on the recordings. Report:
+    docs/reports/windows-recording-2026-12-25.md. On main (PR #213): pooled gate passes at scope 'asserted',
+    seed 7, 61 of 61 gradable links (40 process_tree, 21 network_flow), key_shuffle collapses (19 of 20 seeds);
+    coverage 126/297 = 0.424 then, 161/297 = 0.5421 since the twin logon fix and S12 (2026-12-03), 161/299 =
+    0.5385 since pull request 420 (2026-12-25; linkable 143).
+    ADR-012 section 3 caps an asserted-scope pass at "key-linked (scope asserted by the log record)". The
+    observed-scope measurement that licenses "causal" was taken with FENGARDE_WS1_DIRECT=1 (PR #214; same 61/61,
+    key_forge at event level). S2 (2026-12-02, proposed) retires that flag: B8 measured every Docker Desktop
+    sender arriving as the gateway address, so observed now needs a per-sender ingest token; the twin's observed
+    pass injects one per shipper and re-measures the same gate (see row sender-identity-by-credential). B3 is
+    merged (PR #221, 2026-12-01): the ADR-012 s.3 controls mirror, swap and shift_1h run in both passes
+    (baseline direction 61/61; mirror takes direction to 0/61, swap to 42/57, shift_1h leaves links unchanged),
+    and the multi-hop rule is a tested labelling function (ws8 emits single-hop links only, so no product
+    surface composes multi-hop paths). The controls bite only through the 5 storylines with process_tree links.
+    Until 2026-12-25 all passing data was synthetic and builder-authored. The first real capture (RD1 Windows
+    Sandbox, 2026-12-10, one machine) went through the same gate: 1 gradable process_tree link, matched against
+    Security-audit truth, verdict insufficient_n (row causal-real-capture). Live check B8 (2026-12-02,
+    live-verification-2026-12-02.md section 5): on Docker Desktop with published ports, "ws1 directly reachable"
+    does not hold. HTTP 8554 stamps siem.sender = the Docker gateway 172.21.0.1 for every outside sender, so
+    WS1_DIRECT=1 makes keys observed while binding them to one shared address; UDP 5514 and TCP 5515 never set
+    siem.sender, so syslog keys stay asserted and a forged UDP source produced no key. Not measured on a Linux
+    Docker host. Keyed coverage per source and rule family: row causal-keyed-coverage (B4).
+  recorded:
+    date: "2026-12-25"
+    cmd: "python eval/real/storyline_gate.py --capture <Windows attempt 1>=machine-1 --capture <Windows attempt 2>=machine-1 --capture <Windows attempt 3>=machine-1 --network <Zeek folder> --network <Suricata folder> --out eval/real/storyline-gate-2026-12-25.json"
+    output: eval/real/storyline-gate-2026-12-25.json
+  why_manual: >-
+    The row turns on a recorded run over real recordings. The Windows recording holds raw lab records and
+    stays local, so no gate or CI job can read it; only the aggregate is committed. The graders run in the
+    gate on made-up recordings (eval/real/test_storyline_gate.py), and the synthetic checks named in the
+    evidence still run there. Anyone can re-grade the network half from the published archive; alone it is
+    insufficient_n.
+  exit: >-
+    Met 2026-12-25 (the condition was: real Sysmon, Suricata or Zeek captures pass the same gate, row
+    causal-real-capture -> PASS for this exact wording). Leaves PASS if a later grade of the counted recordings
+    does not pass.
 
 - id: sender-identity-by-credential
   area: causal-keys
@@ -1972,9 +2097,11 @@ claims:
   exit: "Stays PASS while the split adds up to the pooled coverage and the gate test passes; a real-capture row is causal-real-capture."
 - id: causal-real-capture
   area: causal-keys
-  claim: "Key-linked causal links hold on a real Sysmon, Suricata or Zeek capture."
+  claim: >-
+    Key-linked causal links hold on one real Sysmon and one real Zeek recording (own lab / own cloud lab, not
+    independent, sender token set by the grader).
   source: "not claimed publicly (guard row)"
-  status: INSUFFICIENT
+  status: PASS
   runs_in: manual
   evidence:
     - path: eval/real/rd1_capture_grade.py
@@ -1983,41 +2110,60 @@ claims:
     - path: eval/real/test_rd1_capture_grade.py
       cmd: python eval/real/test_rd1_capture_grade.py
     - path: docs/design/adr/012-causal-evidence-keys.md
+    - path: eval/real/storyline-gate-2026-12-25.json
+    - path: docs/reports/windows-recording-2026-12-25.md
   note: >-
-    First real capture graded (RD1, Windows Sandbox, 2026-12-10, one machine; the capture stays local, the
-    aggregate result, file hashes and the facts cited here are committed in its "facts" section). The full
-    pipeline ran on Security + Sysmon, with a per-capture sender token stamped by the harness as the twin
-    does (scope observed; ws1 is not in the path). It raised 12 alerts, 4 of them keyed, and ws8 emitted
-    1 process_tree link (net.exe -> net1.exe). Truth comes from the Security 4688 / 4689 audit trail in
-    record order, which reads no ProcessGuid; the test shows it by forging a Sysmon parent GUID (the keyed
-    link then grades wrong). On this capture that audit truth and the Sysmon truth agree on 22 of 22
-    children. The one link matches its truth link in the right direction (1 of 1, Wilson 95 % interval
-    0.21 to 1.0). causal_links.gate verdict insufficient_n: 1 gradable link (needs 40), 1 storyline (needs
-    4), no basis with 15 links (needs 2). The key_shuffle
-    control was not run, because the gate stops at insufficient_n first. Zeek, 2026-12-24: the first real
-    network capture (own cloud lab, not independent, one made-up DNS tunnel) was graded on its own: 36 of 36
-    planned network_flow links, none wrong, key_shuffle collapses, verdict insufficient_n (36 links, 1
-    storyline, 1 basis). That is nearly true by construction: truth and link come from the same sensor
-    record, and the 36 links sit on 18 connections. Suricata on the same packets: the same result, not
-    pooled. Report, files and command: docs/reports/network-recording-2026-12.md. The run recorded below
-    is still the Windows one. Known strict choice: a keyed link to
-    a later Sysmon 3/5/11 event of a process would count as a false link (that event is its own step).
-    The Windows capture does not count for the claim: it was made before 2026-12-23 (owner decision,
-    ADR-012 amendment of 2026-12-23).
+    2026-12-25: the grader stamped the sender token on these recordings itself, and ws1 was not in the path;
+    without a token the same process links come out as 'asserted', which may not be called causal. Claim
+    sentence changed 2026-12-25 (owner's yes): it said 'Key-linked causal links hold on a real Sysmon, Suricata
+    or Zeek capture.', which promised more than one recording each and named Suricata, which no counted real
+    recording backs. Limits: own lab (Windows) and own cloud lab (network), not independent, made-up attacks,
+    sender token set by the grader; no counted real recording backs Suricata links. The exit condition is met.
+    eval/real/storyline_gate.py passes on real recordings of the project's own lab (Windows Sandbox on the
+    owner's PC, and the cloud network recording of 2026-12-24; not independent, attacks the project made up): 82
+    of 82 planned process_tree links (Sysmon) and 36 of 36 planned network_flow links (Zeek), Wilson 95 % lower
+    bound of the gate over both 0.9685, 5 storylines, key_shuffle precision 0.1136 and recall 0.0847, mirror /
+    swap / shift_1h ok. Direction evidence comes from process_tree only. Keyed coverage per basis, never pooled:
+    process_tree (Windows) 110 of 222 alerts carry any key (49.5 %), 102 (45.9 %) a process key (the other 8 are
+    logon keys from 4672, which never link; 4688 alerts carry none); network_flow (Zeek) 222 of 222. A guess by
+    process number alone gets 82 right of 83 drawn on the storylines, and the 82 links are 41 different ones,
+    each run twice. A third attempt, without exit records, is listed beside the gate and not pooled (alone:
+    insufficient_n). key_drop, key_collide and key_forge are not run on the recordings. Report:
+    docs/reports/windows-recording-2026-12-25.md. The first complete Windows recording counts (the second
+    attempt, run-20261225-073552); the incomplete first one and the third are listed and graded on their own (82
+    of 82 each, insufficient_n). History before that: First real capture graded (RD1, Windows Sandbox,
+    2026-12-10, one machine; the capture stays local, the aggregate result, file hashes and the facts cited here
+    are committed in its "facts" section). The full pipeline ran on Security + Sysmon, with a per-capture sender
+    token stamped by the harness as the twin does (scope observed; ws1 is not in the path). It raised 12 alerts,
+    4 of them keyed, and ws8 emitted 1 process_tree link (net.exe -> net1.exe). Truth comes from the Security
+    4688 / 4689 audit trail in record order, which reads no ProcessGuid; the test shows it by forging a Sysmon
+    parent GUID (the keyed link then grades wrong). On this capture that audit truth and the Sysmon truth agree
+    on 22 of 22 children. The one link matches its truth link in the right direction (1 of 1, Wilson 95 %
+    interval 0.21 to 1.0). causal_links.gate verdict insufficient_n: 1 gradable link (needs 40), 1 storyline
+    (needs 4), no basis with 15 links (needs 2). The key_shuffle control was not run, because the gate stops at
+    insufficient_n first. Zeek, 2026-12-24: the first real network capture (own cloud lab, not independent, one
+    made-up DNS tunnel) was graded on its own: 36 of 36 planned network_flow links, none wrong, key_shuffle
+    collapses, verdict insufficient_n (36 links, 1 storyline, 1 basis). That is nearly true by construction:
+    truth and link come from the same sensor record, and the 36 links sit on 18 connections. Suricata on the
+    same packets: the same result, not pooled. Report, files and command:
+    docs/reports/network-recording-2026-12.md. The recorded run of 2026-12-15 was that Windows one. Known strict
+    choice: a keyed link to a later Sysmon 3/5/11 event of a process would count as a false link (that event is
+    its own step). The Windows capture does not count for the claim: it was made before 2026-12-23 (owner
+    decision, ADR-012 amendment of 2026-12-23).
   recorded:
-    date: "2026-12-15"
-    cmd: "python eval/real/rd1_capture_grade.py --capture <capture folder>=machine-1 --out eval/real/rd1-grade-2026-12-10.json"
-    output: eval/real/rd1-grade-2026-12-10.json
+    date: "2026-12-25"
+    cmd: "python eval/real/storyline_gate.py --capture <Windows attempt 1>=machine-1 --capture <Windows attempt 2>=machine-1 --capture <Windows attempt 3>=machine-1 --network <Zeek folder> --network <Suricata folder> --out eval/real/storyline-gate-2026-12-25.json"
+    output: eval/real/storyline-gate-2026-12-25.json
   why_manual: >-
-    This is the last run, and it does not count for the claim: it regrades the capture of 2026-12-10, and
-    captures made before 2026-12-23 do not count (owner decision, ADR-012 amendment of 2026-12-23). The
-    capture holds raw lab records and identifiers, which are never committed, so no gate or CI job can read
-    it; it is graded locally and only the aggregate is committed. The grader itself runs in the gate on a
-    fabricated capture (eval/real/test_rd1_capture_grade.py).
+    The row turns on a recorded run over real recordings. The Windows recording holds raw lab records and
+    stays local, so no gate or CI job can read it; only the aggregate is committed. The graders run in the
+    gate on made-up recordings (eval/real/test_storyline_gate.py), and the synthetic checks named in the
+    evidence still run there. Anyone can re-grade the network half from the published archive; alone it is
+    insufficient_n.
   exit: >-
-    Real captures with at least 40 gradable links over 4 storylines and 2 bases (process_tree from Sysmon
-    on more attack runs, network_flow from a real Suricata or Zeek capture, roadmap RD2) pass the same gate
-    with key_shuffle collapsing -> PASS for the qualified text.
+    Met 2026-12-25 (the condition was: real captures with at least 40 gradable links over 4 storylines and 2
+    bases pass the same gate with key_shuffle collapsing -> PASS for the qualified text). Leaves PASS if a later
+    grade of the counted recordings does not pass.
 
 - id: reconstructed-synthetic
   area: causal-keys
@@ -2068,60 +2214,62 @@ claims:
     - path: eval/real/rd1_capture_grade.py
       cmd: python eval/real/rd1_capture_grade.py --capture <capture folder>=machine-1 --out eval/real/rd1-grade-2026-12-10.json
     - path: eval/real/rd1-grade-2026-12-10.json
+    - path: eval/real/rd1-grade-2026-12-25.json
+    - path: eval/real/rd1-grade-2026-12-25-noexit.json
     - path: eval/real/test_rd1_capture_grade.py
       cmd: python eval/real/test_rd1_capture_grade.py
     - path: docs/design/proposals/2026-12-reconstructed-process-links.md
   note: >-
-    First real capture graded (RD1, Windows Sandbox, 2026-12-10, one machine, 4060 Security 4688 and 4057
-    4689; the capture stays local; the aggregate result, file hashes and every fact cited here are in the
-    committed JSON). The tracker ran on the Security channel only; the test checks through grade() that no
-    Sysmon record reaches it. Truth followed proposal 6.1: each 4688 is paired with a Sysmon 1. The pairing
-    window is |dt| <= 1 s against the 4688's whole-second time, so a Sysmon time in [t - 1 s, t + 2 s)
-    pairs. 3535 pairs are one-to-one, 524 are ambiguous and 1 is unpaired. The ambiguous ones come from a
-    process image restarted on the same PID 1 s later (283 times). The tracker emitted 2 links, both
-    lifetime_tracked and both correct (Wilson 95 % lower bound 0.34). Of 4060 children, 22 are gradable. For
-    3513 the parent started before the capture began reading: 3495 of them are children of the capture
-    script's powershell.exe, which started the 4006 cmd.exe churn processes. Their parent's start is not in
-    the stream, and the tracker correctly gives no link (no bare-PID guess). 525 are not paired. 20 of the
-    22 gradable children fall in the first 60 s (cold-host guard), so recall is 2 of 22. Verdict per grade:
-    insufficient_n (n 2 and 0 < 300, hosts 1 < 2; several sandbox runs on one machine count as one host,
-    proposal 6.4).
-    Tracker change since the first grade: an exit (4689) that arrives before its own start is held 10 s and
-    closes the late start, within 10 s of the host's present only (ADR-012 S13 limit 1). Under the mirror
-    control 3678 exits were held and 3583 applied; the baseline run held 5, applied 0, and did not move.
-    All 12 raw controls of proposal 6.3 now run on the real records with the twin's bars, and a control
-    with nothing to exercise is not ok. Hold: shift_1h, drop_exits, pid_shuffle (2 links -> 0, little
-    power at n 2), drop_parent_starts (recall 0.09 -> 0.05, precision 1.0), state_loss (the one baseline
-    link inside the restart window is suppressed) and cross_host at observed scope (0 cross-stream links;
-    2 at asserted scope, reported). arrival_jitter is reported: no level emits a link with the guard on.
-    mirror FAILS, also re-measured with the cold-host guard off on both sides, a baseline the guard does
-    not suppress (22 links, 22 correct): 3 mirrored links, all wrong, against a bar of 1.1 (5 %,
-    unchanged); with the tracker before held exits it was 9 (measured locally, not in the JSON). Residual
-    mechanism (traced locally): under mirror each exit of a reused PID arrives while the PID's previous
-    holder is still open and closes that one instead of its own process, so the wrong parent ends at the
-    child's own second and the link is graded lifetime_tracked. Cannot be exercised on this capture, so
-    not ok: swap (no swappable pair), pid_compress (no cell with n >= 300), clock_step (no baseline link
-    straddles the step point, so "no link across" held before any step) and ancestor_chain c and d (no
-    chain past 8 hops, no child with two alerted ancestors; a and b hold with the guard off).
-    controls_ok is false. Every control also ran on the guard-off counterfactual (reported, never gated).
+    Second real capture graded (2026-12-25, same PC, so still one host), both kinds. With exit records
+    (run-20261225-073552, eval/real/rd1-grade-2026-12-25.json): 1446 Security 4688, 1397 gradable, 1396 links,
+    all lifetime_tracked, 1396 of 1396 correct, Wilson 95 % lower bound 0.9973. Without exit records
+    (run-20261225-075329, -NoExitAudit, eval/real/rd1-grade-2026-12-25-noexit.json): 1449 Security 4688, 1396
+    gradable, 1397 links, all lifetime_untracked, 1396 of 1397 correct (the one counted wrong is a child without
+    a Sysmon partner record), lower bound 0.996. Verdict insufficient_n for one reason: hosts 1 < 2. controls_ok
+    is false in both for one control, pid_compress (it needs a graded cell); the other proposal 6.3 controls
+    hold. arrival_jitter (reported) holds the precision gate up to 1 s only; at 10 s recall is 0.028 and 0.062.
+    History before that: First real capture graded (RD1, Windows Sandbox, 2026-12-10, one machine, 4060 Security
+    4688 and 4057 4689; the capture stays local; the aggregate result, file hashes and every fact cited here are
+    in the committed JSON). The tracker ran on the Security channel only; the test checks through grade() that
+    no Sysmon record reaches it. Truth followed proposal 6.1: each 4688 is paired with a Sysmon 1. The pairing
+    window is |dt| <= 1 s against the 4688's whole-second time, so a Sysmon time in [t - 1 s, t + 2 s) pairs.
+    3535 pairs are one-to-one, 524 are ambiguous and 1 is unpaired. The ambiguous ones come from a process image
+    restarted on the same PID 1 s later (283 times). The tracker emitted 2 links, both lifetime_tracked and both
+    correct (Wilson 95 % lower bound 0.34). Of 4060 children, 22 are gradable. For 3513 the parent started
+    before the capture began reading: 3495 of them are children of the capture script's powershell.exe, which
+    started the 4006 cmd.exe churn processes. Their parent's start is not in the stream, and the tracker
+    correctly gives no link (no bare-PID guess). 525 are not paired. 20 of the 22 gradable children fall in the
+    first 60 s (cold-host guard), so recall is 2 of 22. Verdict per grade: insufficient_n (n 2 and 0 < 300,
+    hosts 1 < 2; several sandbox runs on one machine count as one host, proposal 6.4). Tracker change since the
+    first grade: an exit (4689) that arrives before its own start is held 10 s and closes the late start, within
+    10 s of the host's present only (ADR-012 S13 limit 1). Under the mirror control 3678 exits were held and
+    3583 applied; the baseline run held 5, applied 0, and did not move. All 12 raw controls of proposal 6.3 now
+    run on the real records with the twin's bars, and a control with nothing to exercise is not ok. Hold:
+    shift_1h, drop_exits, pid_shuffle (2 links -> 0, little power at n 2), drop_parent_starts (recall 0.09 ->
+    0.05, precision 1.0), state_loss (the one baseline link inside the restart window is suppressed) and
+    cross_host at observed scope (0 cross-stream links; 2 at asserted scope, reported). arrival_jitter is
+    reported: no level emits a link with the guard on. mirror FAILS, also re-measured with the cold-host guard
+    off on both sides, a baseline the guard does not suppress (22 links, 22 correct): 3 mirrored links, all
+    wrong, against a bar of 1.1 (5 %, unchanged); with the tracker before held exits it was 9 (measured locally,
+    not in the JSON). Residual mechanism (traced locally): under mirror each exit of a reused PID arrives while
+    the PID's previous holder is still open and closes that one instead of its own process, so the wrong parent
+    ends at the child's own second and the link is graded lifetime_tracked. Cannot be exercised on this capture,
+    so not ok: swap (no swappable pair), pid_compress (no cell with n >= 300), clock_step (no baseline link
+    straddles the step point, so "no link across" held before any step) and ancestor_chain c and d (no chain
+    past 8 hops, no child with two alerted ancestors; a and b hold with the guard off). controls_ok is false.
+    Every control also ran on the guard-off counterfactual (reported, never gated).
   recorded:
-    date: "2026-12-15"
-    cmd: "python eval/real/rd1_capture_grade.py --capture <capture folder>=machine-1 --out eval/real/rd1-grade-2026-12-10.json"
-    output: eval/real/rd1-grade-2026-12-10.json
+    date: "2026-12-25"
+    cmd: "python eval/real/rd1_capture_grade.py --capture <Windows attempt 3>=machine-1 --out eval/real/rd1-grade-2026-12-25-noexit.json"
+    output: eval/real/rd1-grade-2026-12-25-noexit.json
   why_manual: >-
     The capture holds raw lab records and identifiers, which are never committed, so no gate or CI job can
     read it; it is graded locally and only the scrubbed aggregate is committed. The grader itself runs in
     the gate on a fabricated capture (eval/real/test_rd1_capture_grade.py).
   exit: >-
-    Path to yes: (1) kit change: churn children (and nested children) from a parent started after the
-    capture begins reading and after the 60 s cold-host guard, plus a chain deeper than 8 hops, a child
-    with two alerted ancestors, a swappable one-child pair and a parent -> child pair straddling the
-    middle of the capture; (2) a capture from a second machine or OS install (run-lab.ps1 on a lab VM)
-    and a host without 4689 for the lifetime_untracked grade; (3) mirror on that larger baseline with the
-    same 5 % bar and, if the residual stays above it, a tracker decision for a parent whose exit falls on
-    the child's own second (the one-holder-off case), taken only if the twin shows it costs no recall.
-    Then n >= 300 per grade from >= 2 hosts, no host above 60 %, Wilson lower bound >= 0.95 and all 12
-    controls holding -> PASS.
+    Path to yes: a capture from a second machine or OS install (run-lab.ps1 on a lab VM), with exit records and
+    without (-NoExitAudit), on the kit that ran on 2026-12-25. Then n >= 300 per grade from >= 2 hosts, no host
+    above 60 %, Wilson lower bound >= 0.95 and all 12 controls holding -> PASS.
 
 - id: evidence-tamper-evident
   area: evidence

@@ -258,9 +258,12 @@ function ConvertTo-Utc([string]$timeCreated) {   # Fluent Bit prints "2026-12-10
   $s = $timeCreated -replace '([+-]\d\d)(\d\d)$', '$1:$2'
   try { [DateTimeOffset]::ParseExact($s, 'yyyy-MM-dd HH:mm:ss zzz', [Globalization.CultureInfo]::InvariantCulture) } catch { $null }
 }
+# Fluent Bit writes a Sysmon number (ProcessId, SourcePort) without quotes and a Security one ("0xdf8") as a string.
 function Get-Field([string]$line, [string]$name) {
-  $m = [regex]::Match($line, '"' + $name + '"\s*:\s*"((?:[^"\\]|\\.)*)"')
-  if ($m.Success) { $m.Groups[1].Value.Replace('\\', '\') } else { $null }
+  $m = [regex]::Match($line, '"' + $name + '"\s*:\s*(?:"(?<s>(?:[^"\\]|\\.)*)"|(?<n>-?\d+))')
+  if (-not $m.Success) { return $null }
+  if ($m.Groups['n'].Success) { return $m.Groups['n'].Value }
+  $m.Groups['s'].Value.Replace('\\', '\')
 }
 function ConvertFrom-Pid([string]$v) {
   if (-not $v) { return $null }
@@ -293,7 +296,8 @@ function Read-CaptureRecords([string]$recFile, [string]$pw) {
         $img = "$(Get-Field $ln 'NewProcessName')".ToLower()
         if ($img.Contains('\fblab-g-')) { $f.churn.security_4688++ }
         $key = '{0}|{1}' -f (ConvertFrom-Pid (Get-Field $ln 'NewProcessId')), $img
-        $f.starts[$key] = 1 + [int]$f.starts[$key]
+        if (-not $f.starts.ContainsKey($key)) { $f.starts[$key] = New-Object System.Collections.ArrayList }
+        [void]$f.starts[$key].Add((ConvertTo-Utc (Get-Field $ln 'TimeCreated')))
         if (-not $f.workload_start -and "$(Get-Field $ln 'CommandLine')".Contains('fblab-workload.ps1')) { $f.workload_start = ConvertTo-Utc (Get-Field $ln 'TimeCreated') }
       }
       'Security|4689' { if ("$(Get-Field $ln 'ProcessName')".ToLower().Contains('\fblab-g-')) { $f.churn.security_4689++ } }
@@ -313,6 +317,17 @@ function Read-CaptureRecords([string]$recFile, [string]$pw) {
     }
   }
   $f
+}
+
+# True when a Security 4688 has the Sysmon start's process number, program and time. Windows reuses process numbers, so
+# number and program alone can name another start. 4688 prints whole seconds: the same 1 s window as the grader's pairing.
+function Test-SecurityStart($f, $p) {
+  if (-not $p.utc) { return $false }
+  $u = $p.utc.AddTicks(-($p.utc.Ticks % [TimeSpan]::TicksPerSecond))
+  foreach ($t in $f.starts[('{0}|{1}' -f $p.pid, $p.image)]) {
+    if ($t -and [math]::Abs(($t.UtcDateTime - $u).TotalSeconds) -le 1) { return $true }
+  }
+  $false
 }
 
 # The checks on what Read-CaptureRecords found; every failure is a Problem. Returns the findings for environment.json.
@@ -370,7 +385,7 @@ function Get-CaptureFindings($f, $wl) {
         if ($children.ContainsKey($g)) { foreach ($c in $children[$g]) { $queue.Enqueue($c) } }
       }
     }
-    $sec = @($tree | Where-Object { $f.starts.ContainsKey(('{0}|{1}' -f $f.sys1[$_].pid, $f.sys1[$_].image)) }).Count
+    $sec = @($tree | Where-Object { Test-SecurityStart $f $f.sys1[$_] }).Count
     $ok = ($tree.Count -ge $planned -and $sec -ge $planned)
     if ($ok) { $okAttacks[$attack] = $true } else { Problem "storyline $($s.marker): $($tree.Count) Sysmon and $sec Security starts under its root, plan has $planned" }
     [void]$stories.Add([ordered]@{ marker = $s.marker; attack = $attack; planned = $planned; sysmon_tree = $tree.Count; security_starts = $sec; ok = $ok })
@@ -407,7 +422,7 @@ function Get-CaptureFindings($f, $wl) {
     $levels = 0; $sec = 0; $g = $leaf
     while ($g -and $f.sys1.ContainsKey($g) -and -not $f.sys1[$g].cmd.Contains('fblab-workload.ps1') -and $levels -lt 100) {
       $levels++
-      if ($f.starts.ContainsKey(('{0}|{1}' -f $f.sys1[$g].pid, $f.sys1[$g].image))) { $sec++ }
+      if (Test-SecurityStart $f $f.sys1[$g]) { $sec++ }
       $g = $f.sys1[$g].parent
     }
     $ok = ($levels -ge $wantDepth -and $sec -ge $wantDepth)

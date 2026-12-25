@@ -1202,3 +1202,46 @@ Limits:
 
 `logon_session` stays unclaimed: no parser, contract or `links[].basis` changes here, and whether this observation
 satisfies the boot-epoch condition of section 1 is the owner's decision.
+
+**Measured on real recordings 2026-12-25 (no decision changed).** Label: real recording, own lab, not independent
+(Windows Sandbox, owner's PC) and real recording, own cloud lab, not independent (network, 2026-12-24). Report:
+`docs/reports/windows-recording-2026-12-25.md`; aggregate: `eval/real/storyline-gate-2026-12-25.json`.
+The grader stamped the sender token itself and ws1 was not in
+the path; without a token the same process links come out as `asserted`, which section 1 does not allow to be called
+causal. `eval/real/storyline_gate.py` gives `pass`: 118 gradable links (82 `process_tree`, 36 `network_flow`), 5 storylines,
+largest share 0.3051, precision, recall and direction accuracy 118/118 (Wilson 95 % lower bound 0.9685), `key_shuffle`
+precision 0.1136 and recall 0.0847, no order control failed. The first complete Windows capture counts (the second
+attempt); the incomplete first one and the third (planned variant without exit records) are listed, graded on their
+own (`insufficient_n` each) and not pooled.
+
+Keyed coverage per basis and source (section 3), never pooled: `process_tree`, Windows: 110 of 222 alerts carry any key
+(49.5 %), 102 (45.9 %) a process key; the other 8 are logon keys from event 4672, which never link. Security 4688
+alerts carry no key, so every process link runs between Sysmon alerts. `network_flow`, Zeek: 222 of 222. How hard the
+test was: a guess by process number alone gets 82 right of 83 drawn on the storylines, and the 82 links are 41
+different ones, each run twice. Only direct parent-child pairs count.
+
+What it licenses, by section 3's outcome table. The row applied is "Precision gate passes on a basis, controls collapse,
+coverage reported", with the wording "key-linked causal links for <basis> on sources that emit <key> (coverage X %)".
+Both bases meet it, each only where every sender has its own ingest token:
+"key-linked causal links for process_tree on sources that emit ProcessGuid (Sysmon)" (coverage 45.9 % with a process
+key) and "key-linked causal links for network_flow on sources that emit a Zeek uid", within one sensor (coverage
+100 %). The label "real recording, own lab, not independent" goes with both. The rows "n below minimum" and "scope is only `asserted`" do not apply.
+
+What it does not license:
+
+- Section 1 says "`causal` requires scope trust `observed`". `observed` here comes from a per-capture sender token that
+  the grader stamps itself, as in the twin; ws1 is not in the path. No real deployment is shown to issue tokens.
+- No statement about direction on `network_flow`: the basis is symmetric and its order is the time order. Only
+  `process_tree` is evidence for direction.
+- Nothing about `logon_session`, `agent_session` or Suricata as the counted sensor (reported beside: 36 of 36, never
+  pooled), nothing about reconstructed links, no rate for new attacks, not "the first alert caused the second", and not
+  "independent".
+- `key_drop`, `key_collide` and `key_forge` were not run on the recordings.
+- Self-made attacks, one PC, one sandbox image, one network lab, and no attacker who avoids or forges keys.
+
+**Reconstructed links (S13) on the same PC.** With exit records (`eval/real/rd1-grade-2026-12-25.json`): 1396 emitted,
+all correct, 1397 gradable. Without exit records (`eval/real/rd1-grade-2026-12-25-noexit.json`): 1397 emitted, 1396
+correct (the other has no Sysmon partner record), 1396 gradable, Wilson 95 % lower bound 0.996. Verdict
+`insufficient_n` for one reason, one host; `pid_compress` is the one control not met, for lack of a graded cell. S13
+limit 2 reads differently here than on the twin: on both captures the precision gate holds up to 1 s of arrival jitter
+only.
