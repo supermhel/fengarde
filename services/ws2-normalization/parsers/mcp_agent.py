@@ -243,9 +243,9 @@ def _ctes(statement: str) -> list:
     return inner + ([main[1].strip()] if main else [])
 
 
-def _wipes(sql: str, cut: bool = False) -> bool:
+def _wipes(sql: str, cut: bool = False, truncate: bool = True) -> bool:
     return bool(_HAS_SQL.search(sql)) and any(
-        _SQL_DELETE.fullmatch(p) or _SQL_TRUNCATE.fullmatch(p) for s in _statements(sql, cut) for p in _ctes(s))
+        _SQL_DELETE.fullmatch(p) or (truncate and _SQL_TRUNCATE.fullmatch(p)) for s in _statements(sql, cut) for p in _ctes(s))
 
 
 def _quoted(text: str) -> list:
@@ -269,15 +269,17 @@ def _quoted(text: str) -> list:
     return out
 
 
-def _destroys(text: str, words: set, sql_tool: bool, sql_args: bool, cut: bool) -> bool:
+def _destroys(text: str, words: set, sql_tool: bool, query_tool: bool, sql_args: bool, cut: bool) -> bool:
     """Is ``text``, the value of an argument whose name has ``words``, or a statement in it, an unconditional DELETE or a
-    TRUNCATE that something will run as SQL?"""
+    TRUNCATE that something will run as SQL? ``query_tool``: "query" is in the name, but nothing says it is a database."""
     if not _HAS_SQL.search(text):
         return False
     command = bool(words & _COMMAND_KEYS)
     if words & _SQL_KEYS or command or (sql_tool and (not words or words & _QUERY_KEYS)) or (sql_args and words & _REST_KEYS):
         if _wipes(text, cut):
             return True
+    if query_tool and (not words or words & _QUERY_KEYS) and _wipes(text, cut, truncate=False):
+        return True
     client = command and bool(_SQL_CLIENT_RE.search(text))
     if client and "<<" in text and _wipes(text.split("<<", 1)[1].partition("\n")[2], cut):
         return True
@@ -292,7 +294,9 @@ def _destroys(text: str, words: set, sql_tool: bool, sql_args: bool, cut: bool) 
 def _value_flags(leaves: list, tool: str, server) -> tuple:
     """(credential file, destructive SQL) over the argument values, each read by itself and in its decoded forms."""
     names = _words(tool) | _words(server)
-    # "run_query" runs SQL as far as anyone can tell; "query_logs" or "query_issues" searches something else.
+    # "run_query" runs SQL as far as anyone can tell. "query_logs" may search something else and "query_users" may not, so
+    # there a DELETE FROM counts (nobody searches for one) and a bare TRUNCATE, which is ordinary text too, does not.
+    query_tool = "query" in names and "search" not in names
     sql_tool = "search" not in names and (bool(names & _SQL_TOOLS) or ("query" in _words(tool) <= _QUERY_VERBS))
     named = [(_words(key), value, cut) for key, value, cut in leaves if len(value) > 1]
     sql_args = any(words & _COMMAND_KEYS and _SQL_CLIENT_RE.search(value) for words, value, _ in named)
@@ -302,7 +306,7 @@ def _value_flags(leaves: list, tool: str, server) -> tuple:
             credential = credential or bool(
                 _PEM_FILE.search(text) or _KEY_PATH.search(text) or (words & _FILE_KEYS and _KEY_FILE.fullmatch(text))
                 or (words & _COMMAND_KEYS and _KEY_COMMAND.search(text)))
-            destructive = destructive or _destroys(text, words, sql_tool, sql_args, cut)
+            destructive = destructive or _destroys(text, words, sql_tool, query_tool, sql_args, cut)
     return credential, destructive
 
 

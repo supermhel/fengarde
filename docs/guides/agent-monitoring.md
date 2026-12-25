@@ -31,11 +31,12 @@ five heuristic signals, each with its own detection rule:
 Where R1 and R5 look closer, because the same words are ordinary text elsewhere:
 
 - **`DELETE FROM x` without a `WHERE`, and `TRUNCATE x`** count in an argument named like SQL or a command (`sql`,
-  `statement`, `cmd`, `command`, `script`, ...), in `query` or `q` of a database tool, handed to a SQL client or
+  `statement`, `cmd`, `command`, `script`, ...), in `query` of a database tool, handed to a SQL client or
   an `execute()` call, or as a statement closed with `;`. The same words in another argument (`{"q": "delete from users"}`)
   do **not** fire, and neither does `WHERE 1=1`. A `WITH ... DELETE` counts like the `DELETE` alone.
-  Database tools go by name (`postgres`, `db`, `run_query`): "truncate logs" sent to `query_logs` does **not** fire, and
-  neither does a `DELETE FROM users` sent to `query_data`.
+  Database tools go by name (`postgres`, `db`, `run_query`). In any other tool with "query" in its name (`query_data`,
+  `query_users`, `warehouse_query`) a `DELETE FROM users` fires and a bare `TRUNCATE` does **not**, because "truncate logs"
+  sent to `query_logs` is as likely a search. With "search" in the name neither does.
 - **`.key`** counts as a path (`certs/server.key`), in an argument named like a file, or given to a program such as `cat`. A
   bare `server.key` anywhere else does **not** fire, because `issue.key` looks the same. Text that reads like a path
   (`ctrl/alt.key`) does.

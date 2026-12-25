@@ -386,6 +386,16 @@ class TestMcpAgentParser(unittest.TestCase):
                             self.assertEqual(self._flag("destructive_command_indicator", args, tool), want)
         for tool in ("query_logs", "query_issues", "queryLogs", "logs.query"):   # "query" that is no SQL
             self.assertFalse(self._flag("destructive_command_indicator", {"query": "truncate logs"}, tool), tool)
+        for tool in ("query_data", "query_users", "query_table", "query_prod", "warehouse_query", "query_logs", "queryUsers"):
+            for args in ({"query": "DELETE FROM users"}, "DELETE FROM users", {"query": "DELETE FROM users", "limit": 5},
+                         {"query": "WITH gone AS (DELETE FROM users RETURNING *) SELECT 1"}):
+                self.assertTrue(self._flag("destructive_command_indicator", args, tool), (tool, args))
+            for q in ("DELETE FROM users WHERE id = 7", "truncate logs", "delete from the old list what is done"):
+                self.assertFalse(self._flag("destructive_command_indicator", {"query": q}, tool), (tool, q))
+            self.assertTrue(self._flag("destructive_command_indicator", {"query": "TRUNCATE TABLE users"}, tool), tool)
+        self.assertTrue(self._flag("destructive_command_indicator", {"query": "DELETE FROM users"}, "call", server="query-api"))
+        for tool in ("search_query", "query_search"):
+            self.assertFalse(self._flag("destructive_command_indicator", {"query": "DELETE FROM users"}, tool), tool)
         for tool in ("query", "execute_query", "run.query", "query_db"):
             self.assertTrue(self._flag("destructive_command_indicator", {"query": "truncate logs"}, tool), tool)
         for v in ("psql <<EOF\nDELETE FROM users;\nEOF", 'echo "TRUNCATE users" | mysql app', 'mysql -e"DELETE FROM users"'):
