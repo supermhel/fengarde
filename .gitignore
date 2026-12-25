@@ -119,6 +119,9 @@ PRODUCT.md
 # console e2e last-run output (written by every run; never commit)
 tools/console_e2e/out/
 
+# the console with readable code, `make console-readable`; never published
+services/ws7-dashboard/app/dist-readable/
+
 # WP-2.2 real-data labelling lane: live-traffic material is NEVER committed.
 # The code (tools/alert_labeller.py, eval/real/grade.py, tests) is tracked;
 # the DATA (review exports, owner verdicts, scrubbed/publish copies, the
