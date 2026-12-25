@@ -89,9 +89,9 @@ class CloudTrailParser(Parser):
             sector=self.resolve_sector(meta),
         )
 
-        arn_or_account = safe_str(user_identity.get("arn") or user_identity.get("accountId"))
-        if arn_or_account:
-            event["actor"] = {"user": {"name": arn_or_account}}
+        name = self._actor_name(user_identity)
+        if name:
+            event["actor"] = {"user": {"name": name}}
 
         src_ip = valid_ip(rec.get("sourceIPAddress"))
         if src_ip:
@@ -107,6 +107,23 @@ class CloudTrailParser(Parser):
             }
         }
         return event
+
+    @staticmethod
+    def _actor_name(identity: dict) -> str:
+        """``arn`` when the record has one. AWS's record of a failed IAM sign-in has none, only
+        ``accountId`` and ``userName``: build the user's ARN from them, so one user has one name
+        (an IAM path is not in the record). A hidden user name names nobody: AWS replaces it when
+        the typed name is not a user. Otherwise the account id."""
+        arn = safe_str(identity.get("arn"))
+        if arn:
+            return arn
+        account = safe_str(identity.get("accountId"))
+        user = safe_str(identity.get("userName"))
+        if user == "HIDDEN_DUE_TO_SECURITY_REASONS":
+            return ""
+        if account and user and identity.get("type") == "IAMUser":
+            return f"arn:aws:iam::{account}:user/{user}"
+        return account or ""
 
     @staticmethod
     def _time_ms(rec: dict, meta: dict) -> int:

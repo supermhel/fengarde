@@ -519,6 +519,9 @@ $PY services/ws4-detection/test_flow_record_rules.py || { fail=1; FAILED="${FAIL
 $PY services/ws4-detection/test_process_creation_rules.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws4-detection/test_siemens_netdevice_rules.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws4: a failed logon is counted whichever form the parser wrote (every parser, real rules) =="; LAST_HEADER="== ws4 failed-logon sources =="
+$PY services/ws4-detection/test_failed_logon_sources.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws4 v0.3: password-spray + priv-grant fire on REAL parser output =="; LAST_HEADER="== ws4 v0.3: password-spray + priv-grant fire on REAL parser output =="
 $PY services/ws4-detection/test_v03_new_rules.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
