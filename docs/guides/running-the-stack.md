@@ -186,8 +186,12 @@ and name it in **both** selections of the rule (`failed_auth` and `failed_auth_s
     src_endpoint.ip: {not_in: known_egress}
 ```
 
-The rule then sees nothing from that address, a real attack included. To switch a rule off for a whole tenant,
-list its id under `disabled_rules` ([tenant files](../../contracts/tenants/README.md)).
+The rule then sees nothing from that address, a real attack included. For the retrying client, do the same in
+`contracts/rules/common_bruteforce_by_account.yml`: this rule counts the same failures per account and stays quiet
+only while `common_bruteforce` fires, so it would raise a medium alert instead.
+
+To switch a rule off for a whole tenant, list its id under `disabled_rules`
+([tenant files](../../contracts/tenants/README.md)). With `common_bruteforce` off, the per-account rule is off too.
 
 ## The console
 
