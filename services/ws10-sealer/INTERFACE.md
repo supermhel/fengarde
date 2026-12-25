@@ -113,6 +113,27 @@ not prove.
 Run it only for an upgrade that you know about. If a start asks for it at any other time, the records of this store
 were removed: find out why first. A new store needs nothing.
 
+## Going back after batches of raw lines (ADR-013 Amendment 5)
+
+Not possible yet: nothing writes such an entry before step 2 of Amendment 5. From then on, **do not start a WS-10 from
+before Amendment 5 on a store that holds a batch or a collector-key entry.** What it does depends on the last checkpoint:
+
+- **The entry lies after it:** the start is refused (`the stored input of leaf N is not a leaf input`), and nothing changes.
+- **A checkpoint covers it:** it starts, takes documents and sends their receipts. Its full verify in the background
+  then fails with the same sentence, WS-10 stops for every tenant and writes `HALT` into that tenant's directory. The
+  newer WS-10 then refuses the store too (`tenant ... is halted`).
+
+The way out, if that happened:
+
+1. Stop WS-10 and put the newer image back.
+2. Read the reason in `HALT`. Go on only if it is the sentence above: any other reason is a real finding (Operations).
+3. Delete that `HALT` file and start the newer WS-10. It verifies the whole log before it signs anything. Documents that
+   the older one took in between are in the log and stay sealed.
+
+To go back for good, restore the copy from before the upgrade, as in "Going back to the copy" above. Tried on
+2026-12-25 with the service class and real keys on a small store, not with containers: `fd7e75b1` as the older code, the
+entry under a checkpoint and after it, and the start after `HALT` was deleted.
+
 ## What exists
 
 | File | What it does |

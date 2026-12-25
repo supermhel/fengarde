@@ -14,7 +14,9 @@ How the parts hang together:
 - A line's record is `{source_type, raw, meta}`; `meta.raw_ref` holds the
   line's number: `{run, seq, salt}`.
 - `line_hash` covers the whole record. Its input starts with a scheme tag and
-  is a JSON array, so no two records share one.
+  is a JSON array, so no two records read from JSON share one. A record built in
+  Python can hold what JSON cannot tell apart (a tuple and a list, the key 1 and
+  the key "1"): hash what came off the wire or what goes onto it.
 - A batch has one entry of 40 bytes per line: line hash (32) and `id_tag` (8).
   `root_hash` is the RFC 9162 root over the **whole entries**, tag included.
 - The statement is canonical JSON. The collector signs exactly these bytes.
@@ -376,15 +378,21 @@ def build_message(body: bytes, signature: bytes, entries: Sequence[bytes], besid
 
 def check_message(msg: Any, keys: dict[str, CollectorKey], verify: VerifyFn, now_ms: int) -> Batch:
     """Check one `seal.raw` payload; raises BatchRefused, and nothing else for
-    any JSON value. `now_ms` is the checker's own clock.
+    any JSON value. `now_ms` is the time at which WS-10 sealed the statement:
+    WS-10's clock when it takes the message, and for a later check (steps 5 and
+    7) the time of the checkpoint that covers it, **never the clock of whoever
+    checks later**. That would refuse every old statement of a stolen key.
 
     A key marked `ended` is refused for batches closed at or after its end, by
-    the collector's clock: statements that waited out an outage still count. A
-    key marked `stolen since` is refused by the checker's clock, because a thief
-    can write any time into a statement.
+    the collector's clock: statements that waited out an outage still count. So
+    whoever still has the private key can sign later and date it back. `ended`
+    is for a key whose private half was destroyed; in doubt mark it stolen. A
+    key marked `stolen since` is refused by `now_ms`, because a thief can write
+    any time into a statement.
 
-    Not checked here: whether the batch follows on the one before it. That
-    needs the state WS-10 keeps (step 2)."""
+    Not checked here: whether the batch follows on the one before it, and so
+    also whether the same message was checked before: **a replayed message passes**.
+    Both need the state WS-10 keeps (step 2)."""
     try:
         _keys("the message", msg, ("v", "statement", "signature", "lines", "lists"))
         if _int("v", msg["v"]) != 1:

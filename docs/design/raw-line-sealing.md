@@ -330,7 +330,7 @@ WS-10 learn it?
 | **How is it made?** | A one-shot container `ws1-seal-keygen` **(new)** writes the private key once to a volume that only WS-1 mounts |
 | **How does WS-10 learn the public key?** | From a file, never over the bus. `collector-keys.txt` **(new)** has one line per key: public key, tenant, name, and optionally an end or "stolen since". In Compose the one-shot writes the first line. For a collector on another host the operator adds the line that the one-shot prints. The file lies on its own volume, which WS-10 and the check mount read-only. It must not lie next to the tenant list, because WS-3 may write there (`infra/docker-compose.yml:276`). WS-10 reads it again when it changes, as it does with the tenant list (`services/ws10-sealer/INTERFACE.md:111`) |
 | **How does an investigator learn it?** | WS-10 seals every new or changed line of that file as an entry of its own in the tenant's log. Whoever trusts the sealer's key can then follow it to the collector's key, and a key added later in secret shows |
-| **How is it replaced?** | Make the new key, add its line, restart WS-1, set an end on the old line. The first statement with the new key names the last one with the old key. Old lines stay in the file for good, so old statements stay provable, as with the sealer's retired keys (`services/ws10-sealer/main.py:136`) |
+| **How is it replaced?** | Make the new key, add its line, restart WS-1, set an end on the old line. The first statement with the new key names the last one with the old key. Old lines stay in the file for good, so old statements stay provable, as with the sealer's retired keys (`services/ws10-sealer/main.py:136`). **The end is judged by the collector's own clock,** so that statements that waited out an outage still count. Whoever still has the old private key can therefore sign later and date it back, and it is accepted. So destroy the old private key; in doubt mark the line "stolen since" instead |
 | **What if the key is lost?** | Nothing old is lost: checking needs only the public key. WS-1 keeps collecting and numbering, but cannot sign, so everything until the new key is in place is "not proven", and WS-10 raises an alarm after 5 minutes without a statement. Then replace it as above |
 | **What if it is stolen?** | Mark the line "stolen since" with a time. WS-10 refuses the key from then on. Statements that WS-10 sealed before that time stay provable, by WS-10's clock; later ones count as "not proven" |
 | **What if a statement comes with an unknown key?** | WS-10 does not seal it, raises an alarm and puts it in an error pile, which holds only hashes. If the operator had only forgotten the line, the pile can be put back once it is added. I tried this in the model: clean afterwards |
@@ -436,11 +436,23 @@ Whoever has the plain hash can test guesses, about 650,000 a second on one core 
 
 - **Option A** keeps `raw_sha256` without a salt in the sealer's `inputs.log`, which is never pruned. After the event is
   deleted at 90 days, a guess can still be confirmed, for as long as the log exists.
-- **Option B** keeps only the salted hash. The salt lives on the event and is deleted with it. After that nobody can
-  test a guess against the list. What document ids reveal is a separate, open question (ADR-013:1003, :1033). This
+- **Option B** keeps the salted hash and an 8-byte tag. The salt lives on the event and is deleted with it. After that
+  nobody can test a guess against the **line hash**. The **tag has no salt**: whoever can guess the event's id can
+  confirm the guess. For a random id, which is the normal case, that means nothing. An id is derived from the line only
+  when an HTTP sender sends a resend key (`X-Fengarde-Idempotency-Key`); whoever knows or guesses that key and the line
+  can compute the id and confirm the line. The document's own entry in the sealer's log holds the same id in the clear,
+  today and without this design, so the tag gives away nothing that is not there already (ADR-013:1003, :1033). This
   matters most for a copy in a locked bucket, which cannot be erased early.
+- **Could the tag get a salt?** Yes, for no extra byte, but it would keep no promise: the id next to it in the
+  document's entry can still be tested. And it would cost the answer "stored and sealed, content deleted since", because
+  without the salt nobody finds the document's entry for a deleted line. **What would keep the promise** is an id that
+  cannot be guessed: WS-1 derives it with a secret key (HMAC instead of a plain hash). Then neither the tag nor the
+  document's entry can be tested without that key. Cost: about 0.7 µs more per line that has a resend key
+  **[measured]**, nothing per line otherwise; one more secret that every WS-1 behind one address must share and keep
+  over restarts; and at the change, a batch sent before it and sent again after it is stored twice. Not decided and not
+  built; it is a change to WS-1 of its own and helps without this design too.
 - Whether a salted hash without its salt still counts as personal data is a question for a lawyer. The technical
-  statement is only: it can no longer be tested.
+  statement is only: the line hash can no longer be tested, and the tag only as far as the id can be guessed.
 
 | Where | Holds | Must go when | Changed by this design? |
 |---|---|---|---|
@@ -625,8 +637,8 @@ with the event, and never sent to the AI model.
 
 - *400 days, like the other sealing records:* the store stops growing with them (about 0.35 GB a day at 100 events/s).
   After that, nobody can show for an old day that no line was missing; single events in a sealed package stay provable.
-- *For ever:* that proof never ends, but the store only grows. Without the salt the lists tell nobody anything about a
-  line.
+- *For ever:* that proof never ends, but the store only grows. Without the salt the line
+  hashes tell nobody anything about a line; the tags still confirm a guessed event id (section 5).
 - **My recommendation:** 400 days, and the signed statements stay.
 
 **7. How long may lines lie in the error piles?** **Decided on 2026-12-25: 90 days.**

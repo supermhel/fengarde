@@ -60,6 +60,7 @@ start the signed tail record says what they were (ADR-013 Amendment 3).
 """
 from __future__ import annotations
 
+import json
 import mmap
 import os
 from pathlib import Path
@@ -95,9 +96,15 @@ def valid_local(local) -> bool:
             and all(isinstance(v, int) and not isinstance(v, bool) for v in local.values()) and local.get("tail", 1) == 1)
 
 
+def foreign_batch_or_key(tenant_id: str, leaf_input: bytes) -> bool:
+    """Whether a (canonical) leaf input is a batch or collector-key leaf that names another tenant."""
+    v = json.loads(leaf_input)
+    return v[0] in (sealing.BATCH_LEAF_SCHEME, sealing.KEY_LEAF_SCHEME) and v[1] != tenant_id
+
+
 def storable(tenant_id: str, leaf_input) -> bool:
-    """Whether `leaf_input` is stored as an input (a document leaf of this
-    tenant, or a raw leaf); anything else is stored as a gap."""
+    """Whether `leaf_input` is stored as an input (a document, batch or
+    collector-key leaf of this tenant, or a raw leaf); anything else is stored as a gap."""
     if (not isinstance(leaf_input, bytes) or not leaf_input or len(leaf_input) > _MAX_STORED_INPUT
             or b"\n" in leaf_input or leaf_input == NO_INPUT):
         return False
@@ -105,7 +112,7 @@ def storable(tenant_id: str, leaf_input) -> bool:
         doc = st.doc_of_input(leaf_input)
     except (ValueError, UnicodeDecodeError, TypeError):
         return False
-    return doc is None or doc[0] == tenant_id
+    return not foreign_batch_or_key(tenant_id, leaf_input) if doc is None else doc[0] == tenant_id
 
 
 class MapDelta(NamedTuple):
@@ -316,6 +323,8 @@ class DocIndex:
         if doc is None:
             if catchup:
                 raise IndexCorrupt(f"{st.CATCHUP}: leaf {index} is not a document leaf")
+            if foreign_batch_or_key(self.tenant_id, leaf_input):
+                raise IndexCorrupt(f"the stored input of leaf {index} names another tenant")
             return None
         if doc[0] != self.tenant_id:
             raise IndexCorrupt(f"the stored input of leaf {index} names another tenant")

@@ -8,6 +8,7 @@ Covers:
   signature of a pinned statement;
 - a batch leaf and a key leaf are stored as inputs, not as a gap: `map_from`
   stays, the map keeps documents only, the log reopens, their proofs verify;
+- a batch or key leaf of another tenant is neither stored nor accepted when read;
 - an existing log is unchanged: the same leaves give the same files, byte for
   byte, as the code before this step, and such a store opens.
 """
@@ -30,6 +31,7 @@ from shared import sealing  # noqa: E402
 
 import ed25519_signer as ed  # noqa: E402
 import log_store  # noqa: E402
+import seal_index  # noqa: E402
 import sealer as sl  # noqa: E402
 from fault_disk import temp_store  # noqa: E402
 
@@ -131,6 +133,20 @@ def main() -> None:
             proof = reader.inclusion_proof(i, 5)
             check(sealing.verify_inclusion(i, 5, sealing.leaf_hash(leaf), proof, bytes.fromhex(cp["root_hash"])),
                   f"leaf {i} is proven by the checkpoint")
+
+    print("one tenant's log takes no other tenant's batch or key")
+    for name, leaf in (("batch", b1.leaf_input()), ("key", listed[KID].leaf_input())):
+        check(seal_index.storable("default", leaf), f"a {name} leaf of this tenant is stored")
+        check(not seal_index.storable("acme", leaf), f"a {name} leaf of another tenant is not")
+        for tenant, refused in (("default", False), ("acme", True)):
+            idx = seal_index.DocIndex.__new__(seal_index.DocIndex)
+            idx.tenant_id = tenant
+            try:
+                idx._check_input([sealing.leaf_hash(leaf)].__getitem__, 0, leaf, catchup=False)
+                rejected = False
+            except seal_index.IndexCorrupt:
+                rejected = True
+            check(rejected == refused, f"a stored {name} leaf read in the log of {tenant}: refused={rejected}")
 
     print("an existing log is unchanged")
     with temp_store() as td:

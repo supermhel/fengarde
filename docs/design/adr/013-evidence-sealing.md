@@ -2299,7 +2299,10 @@ bytes always travels beside the statement, which then holds its length and hash.
    kept record holds one was not tested; step 3 has to.
 3. **An ended key and a stolen key use different clocks.** An ended key is refused for batches closed at or after its
    end by the collector's clock, so that statements which waited out an outage still count. A stolen key is refused by
-   WS-10's clock, because a thief can write any time into a statement.
+   the time at which WS-10 sealed the statement, because a thief can write any time into it. A later check uses that
+   sealing time too, never its own clock. **The limit of an ended key:** whoever still has its private key can sign
+   later, date the statement back, and it is accepted. So the old private key has to be destroyed; if there is any
+   doubt, mark the key stolen instead of ended.
 4. **`not_sealed` names the lines as well as the batches** it gives up, so that the check can list them.
 5. **`closed_ms` may lie before `opened_ms`.** A clock can be set back, and the statement says what the clock said.
 
@@ -2309,6 +2312,8 @@ line (an HTTP resend key that can be guessed; syslog has a switch for it that th
 gives the id. The sealer's
 log holds the id itself anyway, in the document's entry, so this adds nothing new to learn, but **it is not true that
 nobody can test a guess once the salt is gone.** This belongs to the open question about document ids (Amendment 2).
+A salt on the tag would not change it; an id that WS-1 derives with a secret key would (raw-line-sealing.md, section 5;
+not decided).
 
 ### Steps, each its own PR
 
@@ -2327,8 +2332,13 @@ nobody can test a guess once the salt is gone.** This belongs to the open questi
 
 Tests and sizes are in the design. Readers come first: WS-10 stores an input it does not know as a gap, which would
 move the signed `map_from` up for good. Step 1 therefore has to be in the images before anything writes such a leaf,
-and **going back to an older WS-10 after step 2 has written one is not safe**: the older code does not know the leaf
-and refuses the store. Step 2 has to say so in its upgrade notes.
+and **going back to an older WS-10 after step 2 has written one is not safe**. Tried on 2026-12-25 with the code of
+`fd7e75b1` and a batch leaf under a checkpoint: the older WS-10 **starts**, takes documents and sends their receipts.
+Only its full verify in the background fails; it stops the service and writes a `HALT` file, and from then on the newer
+WS-10 refuses the store too, until somebody deletes `HALT`. (With the leaf after the last checkpoint it refuses to start,
+and changes nothing.) The warning and the way out are in
+`services/ws10-sealer/INTERFACE.md`, "Going back after batches of raw lines". Step 2 has to put them into its upgrade
+notes.
 
 ### Owner answers (2026-12-25)
 

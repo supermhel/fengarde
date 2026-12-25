@@ -143,6 +143,10 @@ def main():
     bl = (b'["fengarde.seal.raw-batch-leaf.v1","default","' + KID.encode() + b'","00112233445566aa",1,"'
           + hashlib.sha256(body1).hexdigest().encode() + b'"]')
     check(batch1.leaf_input() == bl, "batch leaf input = hand-written bytes")
+    body7, _ = statement([], batch=7, prev="0" * 64, first_seq=77)
+    batch7 = rs.check_message(rs.build_message(body7, sign(body7), [], {}), KEYS, verify, NOW)
+    check(batch7.leaf_input() == b'["fengarde.seal.raw-batch-leaf.v1","default","' + KID.encode() + b'","00112233445566aa",7,"'
+          + hashlib.sha256(body7).hexdigest().encode() + b'"]', "the leaf of batch 7 says 7")
     kl = b'["fengarde.seal.collector-key.v1","default","' + PUB.hex().encode() + b'","edge-1",null,null]'
     check(KEYS[KID].leaf_input() == kl, "key leaf input = hand-written bytes")
 
@@ -171,7 +175,7 @@ def main():
 
     # --- 3. one line: every change fails ----------------------------------------------------
     print("one line")
-    base = record(2, raw={"a": 1, "b": ["x", None]}, source="s1")
+    base = record(2, raw={"a": 1, "b": ["x", None]}, source="s1", gone=None)
     b2 = rs.check_message(message([record(1), base, record(3)]), KEYS, verify, NOW)
     check(rs.check_line(b2, base, "id-2") is None, "an unchanged line passes")
     check(rs.check_line(b2, json.loads(json.dumps(base)), "id-2") is None, "also after the bus")
@@ -194,7 +198,7 @@ def main():
             (("raw", "a"), True, "record"), (("raw",), '{"a":1,"b":["x",null]}', "record"), (("raw",), KeyError, "record"),
             (("source_type",), "cisco_asa", "record"), (("source_type",), None, "record"),
             (("meta", "received_at"), 1766700001, "record"), (("meta", "source"), KeyError, "record"),
-            (("meta", "new"), 1, "record"), (("meta", "ingest_id"), "id-3", "record"), (("extra",), 1, "record"),
+            (("meta", "new"), 1, "record"), (("meta", "new"), None, "record"), (("meta", "gone"), KeyError, "record"), (("meta", "ingest_id"), "id-3", "record"), (("extra",), 1, "record"),
             (("meta", "raw_ref", "salt"), "0e" * 16, "record"), (("meta", "raw_ref", "seq"), 3, "record"),
             (("meta", "raw_ref", "seq"), 4, "number"), (("meta", "raw_ref", "seq"), 0, "number"),
             (("meta", "raw_ref", "seq"), True, "number"), (("meta", "raw_ref", "run"), "f" * 16, "number"),
@@ -277,6 +281,11 @@ def main():
     swapped = b"".join([bytes(entries[1]), bytes(entries[0])] + [bytes(e) for e in entries[2:]])
     check(reason({**m, "lines": base64.b64encode(swapped).decode()}) == "lines_do_not_match", "two entries swapped")
     check(reason(resign(m, count=4)) == "lines_do_not_match", "a signed count that does not fit")
+    idle = message([], batch=2, prev="0" * 64, first_seq=6)
+    check(reason(idle) is None and reason(resign(idle, root_hash="0" * 64)) == "lines_do_not_match"
+          and reason(resign(idle, root_hash=rs.batch_tree([e1]).root().hex())) == "lines_do_not_match",
+          "an empty batch has the empty root and no other")
+    check(reason(m) is None, "the same message again passes: replay is step 2's to catch, not this check's")
     check(reason({**m, "lists": {"held": []}}) == "list_does_not_match", "a list that the statement does not name")
 
     long = [{"run": RUN, "lines": [[i, i] for i in range(1, 2000, 2)]}]
@@ -329,6 +338,8 @@ def main():
     check(reason(m, {KID: k0._replace(tenant_id="acme")}) == "wrong_tenant", "a key of another tenant")
     check(reason(m, {KID: k0._replace(ended_ms=closed)}) == "key_ended", "closed at the key's end")
     check(reason(m, {KID: k0._replace(ended_ms=closed + 1)}, now=closed + 10**9) is None, "closed before it, arrived late")
+    check(reason(resign(m, closed_ms=closed - 1), {KID: k0._replace(ended_ms=closed)}, now=closed + 10**9) is None,
+          "the known limit of an ended key: signed later and dated back, it passes")
     check(reason(m, {KID: k0._replace(stolen_since_ms=NOW)}) == "key_stolen", "stolen, by the checker's clock")
     check(reason(m, {KID: k0._replace(stolen_since_ms=NOW + 1)}) is None, "before the theft")
     check(reason(resign(m, closed_ms=1), {KID: k0._replace(stolen_since_ms=NOW)}) == "key_stolen", "an old time does not help a thief")
