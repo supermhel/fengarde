@@ -2686,7 +2686,7 @@ claims:
   claim: "Each committed shipping sample reaches the parser its recipe names, through the real WS-2 path, and becomes a valid OCSF event; the unmapped Windows Application record becomes none, as the table says."
   source: docs/guides/shipping/README.md
   anchor: "Source / shipper | Recipe | Ingest path | Parser (source_type in the registry) | Sample checked | Sample provenance"
-  table_rows: 33
+  table_rows: 36
   quote: "Each recipe names the parser that handles the data"
   status: PASS
   runs_in: gate
@@ -2694,7 +2694,7 @@ claims:
     - path: tools/test_shipping_recipes.py
       cmd: python tools/test_shipping_recipes.py
     - path: docs/reports/claim-tables-2026-12-24.md
-  note: "The row is about the committed samples, and only 16 of the 33 are captures (row shipping-sample-provenance). Since 2026-12-24 the test compares this table's Parser cells too: the first name in each cell with the parser the sample reaches. Before, a wrong cell planted there stayed green."
+  note: "The row is about the committed samples, and only 19 of the 36 are captures (row shipping-sample-provenance). Since 2026-12-24 the test compares this table's Parser cells too: the first name in each cell with the parser the sample reaches. Before, a wrong cell planted there stayed green."
   exit: "The test fails, or a sample is added without a case in it."
 
 - id: shipping-sample-provenance
@@ -2710,7 +2710,7 @@ claims:
     - path: tools/test_shipping_recipes.py
       cmd: python tools/test_shipping_recipes.py
     - path: docs/guides/shipping/README.md
-  note: "The test holds the recipe table, the class table and the link texts to one class list; since 2026-12-24 that includes this class table, row by row (an illustrative sample put into the captured row stayed green before). It cannot show that a sample called captured was captured; for the 16 captures that rests on the record in the same page (software, version, date) and, for the eleven Windows ones of 2026-12-25, on the workflow that made them."
+  note: "The test holds the recipe table, the class table and the link texts to one class list; since 2026-12-24 that includes this class table, row by row (an illustrative sample put into the captured row stayed green before). It cannot show that a sample called captured was captured; for the 19 captures that rests on the record in the same page (software, version, date) and, for the 14 Windows ones of 2026-12-25, on the workflow that made them."
   exit: "The test fails, or a sample called captured turns out not to be one."
 
 - id: shipping-outage-delivery
@@ -2811,9 +2811,10 @@ claims:
     - path: docs/guides/shipping/windows.md
     - path: docs/guides/shipping/verification/windows-runner-2026-12-25-aggregate.csv
     - path: docs/guides/shipping/verification/windows-runner-sysmon-2026-12-25-aggregate.csv
+    - path: docs/guides/shipping/verification/windows-runner-utc-2026-12-25-aggregate.csv
     - path: tools/windows_samples/receive.py
     - path: .github/workflows/windows-samples.yml
-  note: "INSUFFICIENT until 2026-12-25, for want of a Sysmon capture. Both ways of the exit rule are met now. Captured on a GitHub-hosted Windows Server 2025 runner with Fluent Bit 4.2.8 and the committed config, scrubbed and passing the test: Security 4624, 4625, 4688, System 7045, and Sysmon 1, 3, 5, 11. The counts of both runs (channel, EventID, parser, event or none) are committed with the workflow and script that made them; the test compares every line with the parser and the EventID map of today's code, and with this table. Limits: Sysmon was the optional feature that Windows Server 2025 brings, not the Sysinternals download; Application was read with a copy of the config that names it; 104, 4768 and 4771 did not occur in the runs, for them only the parser maps are checked."
+  note: "INSUFFICIENT until 2026-12-25, for want of a Sysmon capture. Both ways of the exit rule are met now. Captured on a GitHub-hosted Windows Server 2025 runner with Fluent Bit 4.2.8 and the committed config, scrubbed and passing the test: Security 4624, 4625, 4688, System 7045, and Sysmon 1, 3, 5, 11. The counts of three runs, the last with the recipe that sends the time in UTC, (channel, EventID, parser, event or none) are committed with the workflow and script that made them; the test compares every line with the parser and the EventID map of today's code, and with this table. Limits: Sysmon was the optional feature that Windows Server 2025 brings, not the Sysinternals download; Application was read with a copy of the config that names it; 104, 4768 and 4771 did not occur in the runs, for them only the parser maps are checked."
   exit: "The test fails, or a record from one of these channels reaches another parser, or becomes an event or none, against what the table says."
 
 - id: shipping-windows-dst
@@ -2831,8 +2832,29 @@ claims:
     - path: docs/status/log/2026-12-22-lab-dst-logonguid.md
     - path: docs/guides/shipping/verification/windows-dst-2026-12-25.csv
     - path: .github/workflows/windows-samples.yml
-  note: "Decided by the set its exit rule asked for: eight time stamps (printed time, true UTC, EventRecordID) that Fluent Bit 4.2.8 printed for four events on a runner in Europe/Berlin on 2026-12-25, replayed in the gate. The sentence does not hold for one hour a year: with the setting, a record from the second pass of the repeated autumn hour is dated an hour early, read live or afterwards. Unset, the records from before the change are an hour late only when read afterwards; read live they are exact. What holds: with the setting, the other three events are exact, live and afterwards. The guide says all this next to the table. The clock was set by hand, not a switch the machine passed by itself; Application channel only. The table's 436 records were measured by hand on one host on 2026-12-22, had none in the repeated hour and are private, so those counts cannot be checked. INSUFFICIENT until 2026-12-25."
-  exit: "With the setting, every record of the committed set is dated exactly. For records read live the printed offset tells the two passes of the repeated hour apart, and the adapter could use it; for records read afterwards both passes print the same text. Or the claim leaves that hour out, by the owner's decision."
+  note: "Decided by the set its exit rule asked for: eight time stamps (printed time, true UTC, EventRecordID) that Fluent Bit 4.2.8 printed for four events on a runner in Europe/Berlin on 2026-12-25, replayed in the gate. The sentence does not hold for one hour a year: with the setting, a record from the second pass of the repeated autumn hour is dated an hour early, read live or afterwards. Unset, the records from before the change are an hour late only when read afterwards; read live they are exact. What holds: with the setting, the other three events are exact, live and afterwards. The guide says all this next to the table. The clock was set by hand, not a switch the machine passed by itself; Application channel only. The table's 436 records were measured by hand on one host on 2026-12-22, had none in the repeated hour and are private, so those counts cannot be checked. INSUFFICIENT until 2026-12-25. This row is about a config without Render_Event_As_XML, as the recipe was until that day, and its table; what the recipe does now is row shipping-windows-utc-time."
+  exit: "Retired by the owner, with its table, once nobody ships with the older config: Fluent Bit prints the same text for both passes of the repeated hour when it reads afterwards, so for that config the sentence cannot become true."
+
+- id: shipping-windows-utc-time
+  area: parsers
+  claim: "With the shipped recipe, Fluent Bit records from both sides of a clock change are dated exactly, read live or afterwards, with FENGARDE_WINEVTLOG_TZ set or unset."
+  source: docs/guides/shipping/windows.md
+  anchor: "Recipe | Read | FENGARDE_WINEVTLOG_TZ unset | FENGARDE_WINEVTLOG_TZ = Europe/Berlin"
+  table_rows: 4
+  quote: "| as below | afterwards | 221 exact | 221 exact |"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/ws2-normalization/test_adapters.py
+      cmd: python services/ws2-normalization/test_adapters.py
+    - path: tools/test_shipping_recipes.py
+      cmd: python tools/test_shipping_recipes.py
+    - path: docs/guides/shipping/configs/windows_utc.lua
+    - path: docs/guides/shipping/verification/windows-utc-clock-counts-2026-12-25.csv
+    - path: docs/guides/shipping/verification/windows-utc-clock-stamps-2026-12-25.csv
+    - path: .github/workflows/windows-samples.yml
+  note: "Run 51746301630 on a GitHub-hosted Windows Server 2025 runner in Europe/Berlin, 2026-12-25: all 221 records of Security, System, Sysmon and Application around the switch of 2026-10-25 01:00Z, by Fluent Bit 4.2.8 and 5.1.3, against the time Windows returns for each. The gate cannot run Fluent Bit: it replays the stamps of the four marked events, holds the table to the committed counts and fails when the recipe or its Lua filter is no longer the text that ran. The clock was set by hand, only the autumn switch, one zone. The row does not say what a config without Render_Event_As_XML does (row shipping-windows-dst: FAIL)."
+  exit: "The test fails, or a record shipped with the recipe is dated differently from what Windows holds."
 
 - id: perf-measured-capacity
   area: performance

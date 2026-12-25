@@ -36,10 +36,14 @@ default mode Fluent Bit renders the event text under ``Message`` and the event
 data only as ``StringInserts``, which this adapter does not attempt to
 reverse-engineer (honest scope, see docs/guides/input-adapters.md).
 
-Known limit (DST): Fluent Bit prints ``TimeCreated`` with the host's CURRENT UTC offset, not the offset in force when the
-event happened. The Windows 11 capture below reads ``2026-08-11 21:21:44 +0100`` while the host's own event log says
-``2026-08-11T21:21:44+02:00`` (W. Europe Standard Time, DST): the wall clock is right, the offset is not, so by default an
-event from the other side of a DST switch is dated one hour off (the capture lands at 20:21:44Z instead of 19:21:44Z).
+The shipped recipe sends ``TimeCreated`` in UTC since 2026-12-25 (``2026-10-25T01:30:00.016Z``, taken from the event's XML by
+``windows_utc.lua``). That form is left as it is, for the parser's own ISO reader, whatever ``FENGARDE_WINEVTLOG_TZ`` says.
+
+Known limit (DST), for a config without that filter: Fluent Bit prints ``TimeCreated`` with the host's CURRENT UTC offset,
+not the offset in force when the event happened. The Windows 11 capture below reads ``2026-08-11 21:21:44 +0100`` while the
+host's own event log says ``2026-08-11T21:21:44+02:00`` (W. Europe Standard Time, DST): the wall clock is right, the offset
+is not, so by default an event from the other side of a DST switch is dated one hour off (the capture lands at 20:21:44Z
+instead of 19:21:44Z).
 Opt-in fix: set ``FENGARDE_WINEVTLOG_TZ`` to the host's IANA zone; the printed offset is then ignored and the wall clock is
 resolved in that zone with correct DST (an ambiguous fall-back hour resolves to its first occurrence). Where DST accuracy
 matters, prefer Winlogbeat, which emits UTC.

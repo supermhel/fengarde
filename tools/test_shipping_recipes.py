@@ -20,6 +20,7 @@ Run: python tools/test_shipping_recipes.py
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import re
 import sys
@@ -65,6 +66,9 @@ CASES = [
                                ("4688", "windows_eventlog", 1002))],
     *[(f"windows-sysmon-{eid}.fluentbit-capture.json", "windows.md", "windows_eventlog", "fluentbit-winevtlog", "sysmon", cls, None)
       for eid, cls in ((1, 1002), (3, 4001), (5, 1002), (11, 1001))],
+    *[(f"{name}.fluentbit-utc-capture.json", "windows.md", "windows_eventlog", "fluentbit-winevtlog", parser, cls, None)
+      for name, parser, cls in (("windows-4688", "windows_eventlog", 1002), ("windows-4625", "active_directory", 3002),
+                                ("windows-sysmon-1", "sysmon", 1002))],
     ("windows-7045.fluentbit-capture.json", "windows.md", "windows_eventlog",
      "fluentbit-winevtlog", "windows_eventlog", 1002, None),
     ("linux-sshd.fluentbit-journald.json", "linux-auth.md", "generic_syslog",
@@ -141,6 +145,9 @@ PROVENANCE = {
     "windows-sysmon-3.fluentbit-capture.json": "captured",
     "windows-sysmon-5.fluentbit-capture.json": "captured",
     "windows-sysmon-11.fluentbit-capture.json": "captured",
+    "windows-4688.fluentbit-utc-capture.json": "captured",
+    "windows-4625.fluentbit-utc-capture.json": "captured",
+    "windows-sysmon-1.fluentbit-utc-capture.json": "captured",
     "windows-4624.winlogbeat-capture.json": "captured",
     "windows-4625.winlogbeat-capture.json": "captured",
     "windows-4688.winlogbeat-capture.json": "captured",
@@ -250,7 +257,8 @@ def check_adapter_table(page: str, want: dict[str, set[str]]) -> list[str]:
                    for label, names in want.items() if names - cells.get(label, set())]
 
 
-RUNS = ("windows-runner-2026-12-25-aggregate.csv", "windows-runner-sysmon-2026-12-25-aggregate.csv")
+RUNS = ("windows-runner-2026-12-25-aggregate.csv", "windows-runner-sysmon-2026-12-25-aggregate.csv",
+        "windows-runner-utc-2026-12-25-aggregate.csv")
 CHANNEL_PROVIDER = {"Security": "Microsoft-Windows-Security-Auditing", "System": "Service Control Manager",
                     "Application": "Some-Application", "Microsoft-Windows-Sysmon/Operational": "Microsoft-Windows-Sysmon"}
 
@@ -293,6 +301,47 @@ def check_windows_channels(page: str, rows: list[dict[str, str]]) -> list[str]:
                 errs.append(f"windows.md, {channel}: the cell does not name EventID {eid}")
             if not any(int(eid) in maps[p] for p in maps if f"`{p}`" in cells.get(channel, "")):
                 errs.append(f"windows.md, {channel}: EventID {eid} is not mapped by a parser the cell names")
+    return errs
+
+
+#: What ran on the Windows runner on 2026-12-25 (run 51746301630), without comments and blank lines. The gate cannot run Fluent Bit:
+#: after a change here, let .github/workflows/windows-samples.yml run again and commit its results before changing these.
+RAN_ON_WINDOWS = {"fluent-bit-windows.conf": "8b3a9a2a193403ec18f4f9c9dde120e17c0347d572315e1944713a14717cb196",
+                  "windows_utc.lua": "74b3e23a8b0c3f603f37f4e4810cf34bf24b356fa071679b859f137c8670ece0"}
+UTC_COUNTS = "windows-utc-clock-counts-2026-12-25.csv"
+
+
+def check_windows_utc(conf: str, lua: str, counts: list[dict[str, str]], page: str) -> list[str]:
+    """Errors: the recipe takes the time from the event's XML, is the one that ran, and the page's table says what was counted."""
+    errs = []
+    inputs = [body for name, body in _sections(conf) if name.upper() == "INPUT"]
+    filters = [body for name, body in _sections(conf) if name.upper() == "FILTER"]
+    if not all(re.search(r"(?mi)^\s*Render_Event_As_XML\s+true\s*$", b) for b in inputs):
+        errs.append("fluent-bit-windows.conf: no Render_Event_As_XML, the time comes as local time with today's offset")
+    if not (filters and re.search(r"(?m)^\s*script\s+windows_utc\.lua\s*$", filters[0]) and "to_utc" in filters[0]):
+        errs.append("fluent-bit-windows.conf: windows_utc.lua is not the first filter, later ones and ws2 need its fields")
+    for name, text in (("fluent-bit-windows.conf", conf), ("windows_utc.lua", lua)):
+        code = "\n".join(ln.rstrip() for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith(("#", "--")))
+        if hashlib.sha256(code.encode("utf-8")).hexdigest() != RAN_ON_WINDOWS[name]:
+            errs.append(f"{name}: not the text that ran on Windows")
+    total: dict[tuple[str, ...], int] = {}
+    for r in counts:
+        k = (r["fluent_bit"], r["recipe"], r["read"], r["zone_setting"], r["result"])
+        total[k] = total.get(k, 0) + int(r["count"])
+    table = next((t for t in md_tables.tables(page) if t.header[:2] == ["Recipe", "Read"]), None)
+    cells = {(r[0], r[1]): r[2:] for r in table.rows} if table else {}
+    words = {"exact": "exact", "off by 3600 s": "an hour late", "off by -3600 s": "an hour early"}
+    for recipe, label in (("utc", "as below"), ("local", "before 2026-12-25")):
+        for read, how in (("live", "live"), ("after", "afterwards")):
+            for col, zone in enumerate(("unset", "Europe/Berlin")):
+                for version in "45":
+                    seen = {k[4]: n for k, n in total.items() if k[:4] == (version, recipe, read, zone)}
+                    said = ", ".join(f"{seen[k]} {words.get(k, k)}" for k in sorted(seen))
+                    if cells.get((label, how), ["", ""])[col] != said:
+                        errs.append(f"windows.md, {label}, {how}, zone {zone}: counted for Fluent Bit {version}: {said}")
+                    everyone = sum(seen.values()) == total[("truth", "-", "-", "-", "records")]
+                    if not everyone or (recipe == "utc" and set(seen) != {"exact"}):
+                        errs.append(f"{UTC_COUNTS}: Fluent Bit {version}, {recipe}, {read}, zone {zone}: {seen}")
     return errs
 
 
@@ -608,6 +657,19 @@ def main() -> int:
           and check_windows_channels(win_page.replace("| `sysmon` (adapter", "| `windows_eventlog` (adapter"), counted)
           and check_windows_channels(win_page, [dict(counted[0], result="event")] + counted[1:]),
           "self-test: a wrong channel table or count not detected")
+    # The time in UTC: the recipe is the one that ran on Windows, and its table says what was counted there
+    conf_, lua_ = ((HERE / "configs" / n).read_text(encoding="utf-8") for n in RAN_ON_WINDOWS)
+    clock = list(csv.DictReader((HERE / "verification" / UTC_COUNTS).read_text(encoding="utf-8").splitlines()))
+    for e in check_windows_utc(conf_, lua_, clock, win_page):
+        check(False, e)
+    broken = [(conf_.replace("Render_Event_As_XML  true", "Render_Event_As_XML  false"), lua_, clock, win_page),
+              (conf_.replace("windows_utc.lua\n    call", "other.lua\n    call"), lua_, clock, win_page),
+              (conf_, lua_.replace('"Z"', '""'), clock, win_page),
+              (conf_, lua_, clock, win_page.replace("| 221 exact |", "| 220 exact |")),
+              (conf_, lua_, [dict(r, result="off by 1 ms") if r["recipe"] == "utc" else r for r in clock], win_page)]
+    for n, args in enumerate(broken):
+        check(args != (conf_, lua_, clock, win_page) and bool(check_windows_utc(*args)),
+              f"self-test: broken UTC recipe {n} not detected")
     # The adapter table names every parser a labelled sample reaches; a cell that forgets one is reported.
     page, reached = (ROOT / "docs" / "guides" / "input-adapters.md").read_text(encoding="utf-8"), {}
     for c in CASES:
