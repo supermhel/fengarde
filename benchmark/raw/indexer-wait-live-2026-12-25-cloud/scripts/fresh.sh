@@ -18,7 +18,7 @@ for r in $(seq 1 "$RUNS"); do
     python3 tools/console_tour_traffic.py; python3 "$IW/iw.py" send "$SERIES-r$r" 3
     sleep 25; python3 "$IW/iw.py" snap "$SERIES-r$r-early"
     sleep 65; python3 "$IW/iw.py" count "$SERIES-r$r" 3; python3 "$IW/iw.py" snap "$SERIES-r$r-late"
-    kill $EV; docker logs "$(docker ps -a --format '{{.Names}}' | grep provision | head -1)" > "$OUT/run$r.provision.log" 2>&1
+    kill $EV; docker logs "$(docker ps -a --format '{{.Names}}' | grep provision | head -1)" > "$OUT/run$r.provision.txt" 2>&1
     docker logs infra-ws3-indexer-1 2>&1 | grep -E '"level": ?"(error|warn|warning)"|Traceback' | sort | uniq -c > "$OUT/run$r.ws3-warnings.txt"
   } > "$OUT/run$r.txt" 2>&1
   echo "$SERIES run $r done"; grep -h SUMMARY "$OUT/run$r.txt"

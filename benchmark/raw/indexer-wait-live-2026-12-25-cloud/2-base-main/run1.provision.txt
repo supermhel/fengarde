@@ -1,0 +1,35 @@
+Waiting for OpenSearch at http://opensearch:9200 ...
+Installing ISM retention policies ...
+ - policy events-common-90d installed
+ - policy events-90d installed
+ - policy events-400d-pci installed
+ - policy alerts-365d installed
+ - policy reports-365d installed
+ - policy incidents-365d installed
+ - policy incident-graphs-365d installed
+ - policy entities-365d installed
+ - policy seal-400d installed
+Installing index templates ...
+ - template events-common
+   ok
+ - template events-bank
+   ok
+ - template events-dc
+   ok
+ - template assets
+   ok
+ - template alerts
+   ok
+ - template reports
+   ok
+ - template incidents
+   ok
+ - template entities
+   ok
+ - template incident-graphs
+   ok
+ - template seal-checkpoints
+   ok
+ - template seal-receipts
+   ok
+Provisioning complete.

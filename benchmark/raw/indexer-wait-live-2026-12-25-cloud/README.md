@@ -6,7 +6,7 @@ The numbers behind `docs/reports/indexer-wait-live-2026-12-25.md`. Shared cloud 
 
 | Path | What it holds |
 |---|---|
-| `1-base-fix/`, `2-base-main/` | 5 and 2 starts on empty volumes. `runN.txt`: the measurement, once early and once after the first checkpoint; `.events.txt`: Docker's own start and end events; `.provision.log`; `.ws3-warnings.txt` |
+| `1-base-fix/`, `2-base-main/` | 5 and 2 starts on empty volumes. `runN.txt`: the measurement, once early and once after the first checkpoint; `.events.txt`: Docker's own start and end events; `.provision.txt`; `.ws3-warnings.txt` |
 | `3-ha-fix/`, `3-ha-main/` | 2 and 2 starts of the HA profile |
 | `3-ha-fix-attempt1/` | the first two HA starts. The measuring tool asked for OpenSearch on a host port that this profile does not publish, so "data indices: 0" and "stored=0" there mean "not read". `run2-reread.txt` is run 2 read again with the right address |
 | `4-setup-fails/` | `a` no answer within 20 s, `b` a refusal that stays, `c` a refusal that ends by itself, `d` OpenSearch never healthy; a picture of the console during `a` |
