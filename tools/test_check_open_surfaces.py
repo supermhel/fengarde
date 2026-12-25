@@ -500,6 +500,12 @@ def test_mutations() -> None:
         "admin MFA not enforced": (lambda c: env_of(c, "ws3-indexer").pop("FENGARDE_REQUIRE_ADMIN_MFA"), "console-mfa"),
         "ingest dev loopback": (lambda c: env_of(c, "ws1-collectors").update(
             {"FENGARDE_INGEST_TOKEN": "", "FENGARDE_INGEST_DEV_LOOPBACK": "1"}), "http-ingest-auth"),
+        # the hardened profile is prod, where ws1 exits on any value of the switch, with a token too
+        "ingest dev switch next to the token": (lambda c: env_of(c, "ws1-collectors").update(
+            {"FENGARDE_INGEST_DEV_LOOPBACK": "0"}), "http-ingest-auth"),
+        "ingest dev loopback outside prod": (lambda c: env_of(c, "ws1-collectors").update(
+            {"FENGARDE_INGEST_TOKEN": "", "FENGARDE_INGEST_DEV_LOOPBACK": "1", "FENGARDE_PROFILE": "dev"}),
+            "http-ingest-auth"),
         "unknown service on loopback": (lambda c: c["services"].__setitem__(
             "mystery", {"ports": ["127.0.0.1:9999:9999"]}), "port mystery 127.0.0.1:9999/tcp"),
         # S3b d: OpenSearch TLS

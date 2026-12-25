@@ -48,7 +48,8 @@ types the record's text line becomes ``raw``:
 
 Auth: a bearer token from ``FENGARDE_INGEST_TOKEN`` is REQUIRED; the listener
 refuses to start without it unless an explicit loopback-only dev switch
-(``FENGARDE_INGEST_DEV_LOOPBACK``) is set.  TLS is the reverse proxy's job
+(``FENGARDE_INGEST_DEV_LOOPBACK``) is set, with which ws1 does not start at all
+under ``FENGARDE_PROFILE=prod`` (``main.py``).  TLS is the reverse proxy's job
 (docs/guides/deployment.md, Caddy section), not this listener's.
 
 Sender identity (ADR-012 amendment S2): the shared ``FENGARDE_INGEST_TOKEN`` says

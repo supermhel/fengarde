@@ -702,7 +702,11 @@ def evaluate(cfg: dict) -> list[Finding]:
     # 5b. HTTP ingest (WP-1.1): bearer token, or the listener stays off
     if "ws1-collectors" in svcs:
         ws1 = _env(cfg, "ws1-collectors")
-        if ws1.get("FENGARDE_INGEST_TOKEN"):
+        if ws1.get("FENGARDE_INGEST_DEV_LOOPBACK") and ws1.get("FENGARDE_PROFILE", "").strip().lower() == "prod":
+            # Not a way in (the prod gate refuses any value, a token next to it or not): --strict stops it here first.
+            add("OPEN", "http-ingest-auth", "2", "FENGARDE_INGEST_DEV_LOOPBACK is set under FENGARDE_PROFILE=prod: "
+                "ws1 WILL EXIT at start (status 1); remove it")
+        elif ws1.get("FENGARDE_INGEST_TOKEN"):
             add("CLOSED", "http-ingest-auth", "2", "HTTP ingest requires the bearer token")
         elif ws1.get("FENGARDE_INGEST_DEV_LOOPBACK", "").strip().lower() in ("1", "true", "yes"):
             add("OPEN", "http-ingest-auth", "2", "FENGARDE_INGEST_DEV_LOOPBACK: HTTP ingest takes posts without a token")
