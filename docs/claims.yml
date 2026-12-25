@@ -1004,6 +1004,35 @@ claims:
     - path: services/ws3-indexer/test_fix_audit.py
   exit: "An auth test fails."
 
+- id: redis-user-per-service
+  area: hardened-access
+  claim: "With a Redis password set, every service logs in to Redis as its own user with its own password, and that user may touch only the streams, key prefixes and commands the service needs."
+  source: docs/guides/redis-users.md
+  quote: "that user may touch only the streams, key prefixes and commands the service needs"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/redis_rights.py
+      cmd: python tools/redis_rights.py --table
+    - path: tools/test_redis_rights.py
+      cmd: python tools/test_redis_rights.py
+    - path: tools/test_redis_rights_live.py
+      cmd: "python tools/test_redis_rights_live.py --matrix  # needs a redis-server, skips without one"
+    - path: tools/test_prodcheck.py
+      cmd: python tools/test_prodcheck.py
+    - path: tools/test_check_open_surfaces.py
+      cmd: python tools/test_check_open_surfaces.py
+    - path: tools/test_redis_node_entrypoint.py
+      cmd: python tools/test_redis_node_entrypoint.py
+    - path: docs/reports/redis-users-live-2026-12-25.md
+  note: >-
+    The gate compares the rights table with the code in both directions (topics, consumer groups, Redis commands) and checks
+    that the generated ACL files, the compose files and the guide match it. That Redis really refuses what the table does
+    not grant is shown on a real server: locally, and on the Compose stack in the recorded run of 2026-12-25; the gate
+    skips that part on a machine without redis-server. Not claimed: consumer groups are not separated, a service can fill
+    or empty the streams it may write to, and ws3-indexer may trim every stream it cleans up (the guide's last section).
+  exit: "A service gets a topic, group or command without a right, or logs in with a password another user has."
+
 - id: cap-sessions
   area: hardened-access
   claim: "Redis-backed sessions, every row HMAC-signed."

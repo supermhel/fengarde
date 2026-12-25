@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import io
 import os
 import shutil
 import socket
@@ -137,15 +138,21 @@ def server(env: dict[str, str], data: Path | None = None) -> Iterator[int]:
             proc.wait(10)
 
 
+NO_LOGIN = ("WRONGPASS", "NOAUTH")
 Send = Callable[[str, tuple[str, ...]], str]        # (user, command) -> "" or the error Redis answered
 
 
-def try_everything(send: Send, version: tuple[int, int], dry_run: Callable[[str, tuple[str, ...]], str] | None) -> dict:
-    """Try each command on each key with each user. Returns {user: {pattern: commands Redis let through}}."""
+def try_everything(send: Send, dry_run: Send | None = None, ha: bool = True) -> dict[str, dict[str, set[str]]]:
+    """Try each command on each key with each user (the two HA users only with ``ha``).
+    Returns {user: {pattern: the commands Redis let through}}."""
     patterns = sorted({p for s in rr.SERVICES for p in s.patterns()})
     let_through: dict[str, dict[str, set[str]]] = {}
     tried = refused = 0
-    for user in [s.user for s in rr.SERVICES] + [rr.HEALTH[0], *HA_USERS]:
+    users = [s.user for s in rr.SERVICES] + [rr.HEALTH[0], *(HA_USERS if ha else ())]
+    for user in users:
+        if send(user, ("PING",)).startswith(NO_LOGIN):
+            check(False, f"{user} cannot log in")
+            continue
         service = next((s for s in rr.SERVICES if s.user == user), None)
         rights = service.patterns() if service else {}
         for pattern in [*patterns, "some.other.stream", "ws4:other"]:
@@ -173,9 +180,9 @@ def try_everything(send: Send, version: tuple[int, int], dry_run: Callable[[str,
             error = send(user, words)
             tried, refused = tried + 1, refused + error.startswith("NOPERM")
             check(error.startswith("NOPERM"), f"{user}: {' '.join(args[:2])} is let through ({error[:60]})")
-    for user in ("default", "nobody"):
-        check(send(user, ("PING",)).startswith(("WRONGPASS", "NOAUTH")), f"{user} can log in")
-    print(f"tried {tried} commands as {len(rr.SERVICES) + 3} users: {refused} refused, {tried - refused} let through"
+    for user in ("default", "nobody", *(() if ha else HA_USERS)):
+        check(send(user, ("PING",)).startswith(NO_LOGIN), f"{user} can log in")
+    print(f"tried {tried} commands as {len(users)} users: {refused} refused, {tried - refused} let through"
           + (" (those asked for with ACL DRYRUN)" if dry_run else ""))
     return let_through
 
@@ -367,7 +374,7 @@ def local(matrix: bool) -> int:
             except redis.exceptions.RedisError as exc:
                 return str(exc) or "error"
 
-        got = try_everything(send, (7, 0), None)
+        got = try_everything(send)
         if matrix:
             print_matrix(got)
     with server(env) as port:
@@ -388,6 +395,9 @@ while IFS= read -r line; do
   eval "export REDISCLI_AUTH=\${$name:-wrong}"
   printf '%s\n' "$(redis-cli --no-auth-warning --user "$user" -p ${PROBE_PORT:-6379} "$@" 2>&1 </dev/null | head -1)"
 done'''
+    inspect = subprocess.run(["docker", "inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}", container],
+                             capture_output=True, text=True, check=True).stdout
+    ha = any(line.partition("=")[0] == rr.REPLICA[1] and line.partition("=")[2] for line in inspect.splitlines())
     secret = dict(rr.USERS)
     plan: list[str] = []
 
@@ -408,8 +418,8 @@ done'''
                 "WRONGPASS" if "WRONGPASS" in answer or "AUTH failed" in answer else answer)
 
         FAILS.clear()
-        with contextlib.redirect_stdout(sys.stdout if phase == "check" else open(os.devnull, "w")):
-            got = try_everything(lambda u, w: ask(line(u, w)), (7, 0), lambda u, w: ask(dry(u, w)))
+        with contextlib.redirect_stdout(sys.stdout if phase == "check" else io.StringIO()):
+            got = try_everything(lambda u, w: ask(line(u, w)), lambda u, w: ask(dry(u, w)), ha)
         if phase == "plan":
             r = subprocess.run(["docker", "exec", "-i", container, "sh", "-c", script], input="\n".join(plan) + "\n",
                                capture_output=True, text=True)
@@ -418,16 +428,16 @@ done'''
             answers = dict(zip(plan, replies))
     if matrix:
         print_matrix(got)
-    return report()
+    return report("")
 
 
-def report() -> int:
+def report(also: str = "; the services' own code works with their users, also after a restart") -> int:
     if FAILS:
         print(f"[FAIL] redis rights live: {len(FAILS)} problem(s)")
         for f in FAILS[:40]:
             print("  -", f)
         return 1
-    print("[OK] redis rights live: refused exactly what the table does not grant; the services' own code works with their users")
+    print(f"[OK] redis rights live: refused exactly what the table does not grant{also}")
     return 0
 
 
