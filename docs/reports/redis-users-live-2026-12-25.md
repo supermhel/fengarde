@@ -28,7 +28,7 @@ missing right.
 
 ## Who can reach what
 
-Measured on the running base stack with `python tools/test_redis_rights_live.py --compose siem-bus --matrix`; the HA master
+Measured on the running stacks (last in the second round below, with `incident.members`) with `python tools/test_redis_rights_live.py --compose siem-bus --matrix`; the HA master
 gave the same table. The forbidden commands were really sent. The allowed ones were asked for with `ACL DRYRUN`, so that the
 check leaves no messages behind. W writes, R reads with a group, T trims, l looks at the length or the newest entry,
 `.` refused.
@@ -47,6 +47,8 @@ check leaves no messages behind. W writes, R reads with a group, T trims, l look
 | `entity.updates.deadletter` | . | . | Wl | . | . | . | . | Wl | . | . | . |
 | `incident.graph` | . | . | RTl | . | . | . | W | . | . | . | . |
 | `incident.graph.deadletter` | . | . | Wl | . | . | . | . | . | . | . | . |
+| `incident.members` | . | . | RTl | . | . | . | W | . | . | . | . |
+| `incident.members.deadletter` | . | . | Wl | . | . | . | . | . | . | . | . |
 | `incidents` | . | . | RTl | . | . | . | W | . | . | . | . |
 | `incidents.deadletter` | . | . | Wl | . | . | . | . | . | . | . | . |
 | `normalized.events` | . | Wl | RTl | R | . | . | . | . | . | . | . |
@@ -97,6 +99,27 @@ families of keys. `tools/test_redis_rights_live.py` repeats this check.
   Sentinels work with the new users.
 - Way back: the commands of the guide, then the old version. It found one master, and the 100 events that waited were indexed.
   Then forward again with the same passwords.
+
+## Second round, the same day
+
+After a review the services lost the right to send Redis a Lua script; Redis gets the known ones from its own container.
+Everything was run again in the same VM: old version `main` (`fd7e75b1`, for the last hardened run `aa772bfb`), new version
+`bda2104e` (base, homelab) and `b77053ad` (HA and the last hardened run; they differ in the session store and tests).
+
+| Part | Result |
+|---|---|
+| Update base, hardened, HA | 900, 400 and 400 waiting events indexed, none lost; refused without the password step |
+| Scripts removed from Redis by hand (`SCRIPT FLUSH`), all four profiles | all 7 back within 8 s without anybody's help |
+| Redis restarted (hardened), three HA nodes restarted at once | all 7 scripts there after 4 s and 3 s; 100 new events each indexed |
+| `make ha-verify` | every right on the HA node, then two masters killed: promotion in 6.30 s and 6.31 s, 21 of 21 acknowledged writes kept |
+| "A stream takes no new entries" (guide), all four profiles | 200 or 300 events waited, nothing went to the dead letters for it; after the repair command all were indexed |
+| "Change the passwords" (guide), base, homelab, HA | 15 of 15 changed, the old ones refused, 200 events that waited meanwhile indexed; hardened by `rotate_hardened.py` |
+| Sessions in Redis in the HA profile | login works; the session is still valid after the master was killed |
+| Way back to the old version, and forward again (HA) | data kept, 100 waiting events indexed |
+| Every command as every user | base, homelab, hardened: 16,968 commands as 12 users, 16,630 refused; HA: 19,791 as 14 users, 19,450 refused. Exactly what the table says |
+
+**A fault found here and corrected.** The first repair command worked on Redis 7.0 and not on the 7.4 of the image. It now
+rebuilds the stream beside the old one and puts it in place in one step.
 
 ## Not shown
 
