@@ -232,8 +232,9 @@ OpenSearch may refuse a template or a policy, for example because its disk is fu
 
 - **What you see:** `up -d` ends with exit 1 and `service "provision" didn't complete successfully`.
   `ws3-indexer` is `Created`, not running (the old container is already gone); the other services run.
-  The console page opens, but the alert list is empty and the other views report errors, because the
-  console's API runs in `ws3-indexer`. **An empty list does not mean that the alerts are lost.**
+  The console shows no data, because its API runs in `ws3-indexer`: opened or reloaded, the page shows the
+  sign-in form with "Sign-in service not reachable"; a page that was already open shows an empty alert list
+  and errors in the other views. **An empty list does not mean that the alerts are lost.**
 - **What still works:** collecting and detecting. New events and alerts are not stored, they wait in
   Redis, so act soon: at a memory limit (homelab: 768 MB) Redis refuses writes.
 - **What to do:** read the reason, remove it, and run the same `up -d` again. Free disk space if
@@ -242,6 +243,9 @@ OpenSearch may refuse a template or a policy, for example because its disk is fu
   ```sh
   docker compose -f infra/docker-compose.yml -f <overlays...> logs provision    # "provision: FAILED: <reason>"
   ```
+
+  If `logs provision` is empty and `up -d` names `siem-store`, OpenSearch itself did not start: see "If
+  OpenSearch itself does not start" in [ops-lifecycle.md](ops-lifecycle.md).
 
   If you cannot remove the cause, go back to the old release ("Documented rollback").
 
