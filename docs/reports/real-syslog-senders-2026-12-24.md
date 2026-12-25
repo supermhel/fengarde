@@ -77,9 +77,10 @@ One command repeats it: `python tools/real_sender_check.py` (Docker needed, abou
   default listener expects lines. Every line arrives and none is read.
 - `*-docker`: each line of a message is a container log record of its own, and `sshd -e` in a container writes no `sshd[pid]:` in front.
   This was a documented limit before.
-- The burst numbers under ws1's defaults vary from run to run. Fluent Bit was repeated most: from the journal 900, 3,000, 3,000,
-  3,000, 3,024, 3,100, 5,000 and 5,000 in eight runs; the same over TLS 2,962 to 3,064 in eight; the Docker recipe 0 in ten of twelve
-  runs, 1,300 and 1,400 in the other two. With the limits of the guide it was 5,000 in every run, also with
+- The burst numbers under ws1's defaults vary from run to run. Fluent Bit was repeated most: from the journal 900, 2,970, 3,000,
+  3,000, 3,000, 3,024, 3,100, 5,000 and 5,000 in nine runs; the same over TLS 2,962 to 3,064 in nine; the Docker recipe 0 in eleven
+  of thirteen runs, 1,300 and 1,400 in the other two. The full run after the review took 3,888 lines from rsyslog and 3,039 from
+  syslog-ng over TLS (table: 3,508 and 3,906). With the limits of the guide it was 5,000 in every run, also with
   `INGEST_HTTP_MAX_CONCURRENT=4`, which the runs of the table did not have yet (three runs).
 - The two relays lost part of the burst even with the spool, a different part in every run (4,899 and 4,973 for rsyslog, 4,300 and 2,287
   for syslog-ng). ws1 shed nothing there, so the lines were lost on the UDP way to the relay or inside it. Not looked into further.

@@ -297,8 +297,8 @@ Measured on 2026-12-24 with 5,000 lines written within 3 s:
 
 | Shipper | ws1's default limits | ws1's limits changed as below |
 |---|---|---|
-| Fluent Bit `systemd` input, recipe in [linux-auth.md](shipping/linux-auth.md) | 900 to 3,100 arrived in six of eight runs, all 5,000 in two; the missing ones were in a request that got `413` again and again | 5,000 arrived once, in 4 s |
-| Fluent Bit `tail` input, recipe in [docker.md](shipping/docker.md) | 0 in ten of twelve runs, 1,300 and 1,400 in the other two | 5,000 arrived once, in 4 s |
+| Fluent Bit `systemd` input, recipe in [linux-auth.md](shipping/linux-auth.md) | 900 to 3,100 arrived in seven of nine runs, all 5,000 in two; the missing ones were in a request that got `413` again and again | 5,000 arrived once, in 4 s |
+| Fluent Bit `tail` input, recipe in [docker.md](shipping/docker.md) | 0 in eleven of thirteen runs, 1,300 and 1,400 in the other two | 5,000 arrived once, in 4 s |
 | Vector `http` sink with `batch.max_events = 1000`, `request.rate_limit_num = 1`, `request.rate_limit_duration_secs = 1` ([tls-senders.md](shipping/tls-senders.md)) | 5,000 arrived once, in 5 s | not needed |
 
 Fluent Bit 5.2.2 has no setting we found that keeps a request under a given size; it filled requests with 4,000 records. **Raise

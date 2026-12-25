@@ -165,8 +165,9 @@ request limits first; they hold for port 8555 too ([Request limits](../ingest-ht
   spaces.
 - **rsyslog cut the 10,003-character message at 8 KB.** Put `global(maxMessageSize="64k")` at the top of `/etc/rsyslog.conf`, before the
   first `module(...)`. The other three sent it whole.
-- **A burst needs a spool or raised limits.** Of 5,000 lines at once ws1 took 3,508 from rsyslog and 3,906 from syslog-ng and refused the rest;
-  with `SYSLOG_SPOOL_PATH` set all arrived. For Fluent Bit see the request limits above.
+- **A burst needs a spool or raised limits.** Of 5,000 lines at once ws1 took 3,508 and 3,888 from rsyslog and 3,906 and
+  3,039 from syslog-ng in two runs and refused the rest; with `SYSLOG_SPOOL_PATH` set all arrived. For Fluent Bit see the request
+  limits above.
 - ws1 closes a connection after 30 quiet seconds. rsyslog and the two HTTP senders reconnect at once; syslog-ng waits
   `time-reopen` seconds (60 by default, 5 here), so its first message after a quiet time can come some seconds late. No message
   was lost.

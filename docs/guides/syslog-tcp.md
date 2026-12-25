@@ -59,7 +59,7 @@ an idle timeout `SYSLOG_TCP_IDLE_TIMEOUT_S` (30 s).
 | more than `SYSLOG_TCP_MAX_CONN_PER_PEER` (16) connections from one address | the extra one is refused, `tcp_syslog_conn_refused_peer` |
 | connection closes with an unterminated last line (newline mode) | the line is dispatched; in octet mode an unfinished frame is counted in `tcp_syslog_truncated_frames` |
 | connection silent past the idle timeout | closed, `tcp_syslog_idle_closed`; the sender reconnects for its next message (syslog-ng after `time-reopen` seconds, 60 by default) |
-| rate limit (default 2000/s for all syslog senders together; `SYSLOG_MAX_EVENTS_PER_SEC`, or `SYSLOG_TCP_MAX_EVENTS_PER_SEC` when TCP runs alone) | frames shed + counted like UDP (connection stays up). With `SYSLOG_SPOOL_PATH` they go to the spool and arrive a little later: 5,000 lines at once from each of four senders all arrived within 12 s. Without a spool each of the four lost 2,800 to 4,600 of them, and a sender that had the whole budget to itself 1,100 to 1,800 |
+| rate limit (default 2000/s for all syslog senders together; `SYSLOG_MAX_EVENTS_PER_SEC`, or `SYSLOG_TCP_MAX_EVENTS_PER_SEC` when TCP runs alone) | frames shed + counted like UDP (connection stays up). With `SYSLOG_SPOOL_PATH` they go to the spool and arrive a little later: 5,000 lines at once from each of four senders all arrived within 12 s. Without a spool each of the four lost 2,800 to 4,600 of them, and a sender that had the whole budget to itself 1,100 to 2,000 (two runs) |
 | bus down | `SYSLOG_TCP_SPOOL_PATH` accepts to the bounded spool; without it, dropped+counted |
 
 ## rsyslog (newline, the listener default)

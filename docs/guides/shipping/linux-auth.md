@@ -36,7 +36,7 @@ Consequences: the first start with `Read_From_Tail Off` (history), a restart wit
 detections and any forensic timeline. The parser's time policy is deliberately unchanged. To keep history out of the timeline, start with `Read_From_Tail On` (unverified, see above) and accept that earlier entries are not shipped.
 
 **Bursts, backfill and the ingest limits.** Change ws1's request limits before you connect Fluent Bit: [Request limits](../ingest-http.md#request-limits). Without that, a request over 1 MiB (counted as `body_over_cap`) or over 2,000 records is refused, and
-Fluent Bit sends the same one again and again. Measured 2026-12-24 with Fluent Bit 5.2.2 and 5,000 journal entries written within 3 s: with ws1's defaults between 900 and 3,100 arrived in six of eight runs, all 5,000 in two. The settings this recipe had before (`Flush 5`, no
+Fluent Bit sends the same one again and again. Measured 2026-12-24 with Fluent Bit 5.2.2 and 5,000 journal entries written within 3 s: with ws1's defaults between 900 and 3,100 arrived in seven of nine runs, all 5,000 in two. The settings this recipe had before (`Flush 5`, no
 `Max_Entries`) gave 900 in one run. With the limits of that page all 5,000 arrived once in every run. `Max_Entries 500` with `Flush 1` keeps requests smaller (5,000 entries written at once went out as ten requests of 500), but it is no upper bound.
 
 ```ini fluent-bit-journald.conf
