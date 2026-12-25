@@ -113,6 +113,13 @@ Vendor docs: <https://vector.dev/docs/reference/configuration/sources/docker_log
 .stream, .timestamp, .message exist; stderr produced `<11>`, stdout `<14>`; frames reached the FENGARDE TCP listener LF-terminated; both lines normalized to class 1002 / `generic_syslog`
 (the same `sshd[pid]:` prefix caveat applies). VRL warned `can't abort infallible function` for `join!`, so the config uses `join(...)`. The test copy added `include_containers` to avoid shipping other containers' logs.
 
+**This source loses lines without any outage when a container writes to stdout and stderr at nearly the same moment.** Measured 2026-12-25
+(Vector 0.64.0, Docker 29.10.2, this config, 200 pairs of lines, one to stdout and one to stderr): 1, 9, 8, 11, 3 and 16 of 400 lines never
+arrived in six runs, though all 400 were in `docker logs`. With both lines of a pair on stdout: 0 of 400 in six runs. A separate review the same
+day lost 27 and 25 of 400 in two runs with two streams and none with one; its raw output is not kept here. Why is not known. When a container
+stopped, its last line arrived twice. If you need every line, let the container write to one stream (`2>&1`); whether the Fluent Bit recipe above
+loses lines here was not measured. Raw output: [`docker-streams.json`](../../reports/shipping-proof/docker-streams.json), repeat with `python tools/shipping_proof.py docker-streams`.
+
 ```toml vector-docker.toml
 # Vector docker_logs -> FENGARDE TCP syslog 5515. Linted and run live on Linux containers 2026-11-05 (README Verification log).
 # Verified on Vector 0.61.0: .container_name, .stream, .timestamp and .message exist on docker_logs events. Needs the Docker socket mounted.

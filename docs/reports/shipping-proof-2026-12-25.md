@@ -48,6 +48,14 @@ rewritten on the same day by the driver's own writer, without a new run; all rec
 - **A real sshd in a container** that logs to stderr (`sshd -D -e`) writes no `sshd[pid]:` prefix, so its logins stay
   `generic_syslog`. `docker.md` said so for a "bare" line; there is now a captured record of it.
 
+## Two output streams of a container
+
+`python tools/shipping_proof.py docker-streams` (4 minutes), added after a review had lost 27 and 25 of 400 lines in two runs without
+any outage. Vector's Docker source with the committed config; a container writes 200 pairs of lines, with or without 0.02 s
+between the pairs. All 400 lines were in `docker logs` in every run. Lost with one line of each pair on stderr: 1, 8 and 3
+without the pause, 9, 11 and 16 with it. Lost with both lines on stdout: 0 in all six runs. The last line of a container came
+twice. The cause was not looked for. Output: [`docker-streams.json`](shipping-proof/docker-streams.json).
+
 ## Limits
 
 One host, one run per file. At most 66 records per case, so nothing about full buffers. Up to 32 shippers ran at the same time.

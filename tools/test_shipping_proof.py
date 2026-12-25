@@ -98,7 +98,7 @@ def stale(run: dict) -> list[str]:
 
 
 def test_runs_belong_to_the_committed_configs() -> None:
-    for name in ("recipes", "relay", *sp.RUNS):
+    for name in ("recipes", "relay", "docker-streams", *sp.RUNS):
         run = load(name)
         old = stale(run)
         check(not old, f"{name}.json: settings changed since the run, repeat `{run['command']}`: {old}")
@@ -223,9 +223,22 @@ def test_summaries_follow_from_the_times() -> None:
 
 
 def test_files_have_the_form_of_the_driver() -> None:
-    for name in ("recipes", "relay", *sp.RUNS):
+    for name in ("recipes", "relay", "docker-streams", *sp.RUNS):
         text = (sp.OUT / f"{name}.json").read_text(encoding="utf-8")
         check(text == sp.dump(json.loads(text)), f"{name}.json: not written by the driver")
+
+
+def test_docker_streams() -> None:
+    """docker.md states what Vector's Docker source lost of 400 lines, with one and with two output streams of a container."""
+    results = load("docker-streams")["results"]
+    lost = {n: [len(r["missing"]) for r in results if r["streams"] == n] for n in (1, 2)}
+    check(all(r["in_docker_logs"] == 400 == r["arrived"] + len(r["missing"]) for r in results), "docker-streams.json: counts")
+    page = " ".join((ROOT / "docs/guides/shipping/docker.md").read_text(encoding="utf-8").split())
+    two = lost[2]
+    check(f"{', '.join(map(str, two[:-1]))} and {two[-1]} of 400 lines never arrived in six runs" in page and len(two) == 6,
+          f"docker.md: two streams lost {two}")
+    check(lost[1] == [0] * 6 and "both lines of a pair on stdout: 0 of 400 in six runs" in page, f"docker.md: one stream lost {lost[1]}")
+    check(f"{min(two)} to {max(two)} of 400 in six runs" in README.read_text(encoding="utf-8"), f"README: two streams lost {two}")
 
 
 def test_pages_state_the_counts() -> None:
