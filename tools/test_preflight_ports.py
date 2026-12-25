@@ -50,6 +50,16 @@ Aktive Verbindungen
   TCP    127.0.0.1:50000        127.0.0.1:6379         HERGESTELLT
   UDP    0.0.0.0:5514           *:*                                    X
 """.replace("\n", "\r\n").encode("ascii").replace(b"X", b"\x99")
+# Chinese Windows: the "Proto" header is translated too, and the bytes are GBK
+CHINESE = """
+活动连接
+
+  协议  本地地址               外部地址               状态
+  TCP    0.0.0.0:9200           0.0.0.0:0              侦听
+  TCP    [::]:135               [::]:0                 侦听
+  TCP    127.0.0.1:50000        127.0.0.1:6379         已建立
+  UDP    0.0.0.0:5514           *:*                    侦听
+""".replace("\n", "\r\n").encode("gbk")
 LINUX = b"""Active Internet connections (servers and established)
 Proto Recv-Q Send-Q Local Address           Foreign Address         State
 tcp        0      0 0.0.0.0:9200            0.0.0.0:*               LISTEN
@@ -140,6 +150,7 @@ def busy(label, tools, max_calls):
 
 
 for label, data in (("netstat/Windows", WINDOWS), ("netstat/German Windows", GERMAN),
+                    ("netstat/Chinese Windows", CHINESE),
                     ("netstat/Linux", LINUX), ("netstat/macOS", MACOS)):
     busy(label, {"netstat": (data, data, 0)}, 1)
 busy("ss", {"ss": (SS_TCP, SS_UDP, 0)}, 2)
@@ -147,6 +158,10 @@ busy("lsof", {"lsof": (LSOF_TCP, LSOF_UDP, 0)}, 2)
 
 rc, out, _ = run({"netstat": (NEIGHBOURS, NEIGHBOURS, 0)})
 check("19200, 92001, 15514 and 55141 are not 9200 or 5514", rc == 0 and "already in use" not in out, out)
+
+header = LINUX[:LINUX.index(b"tcp ")]
+rc, out, _ = run({"netstat": (header, header, 0)})
+check("netstat with an empty list (header only) passes", rc == 0 and "could not be checked" not in out, out)
 
 rc, out, _ = run({"lsof": (b"", b"", 1)})
 check("lsof with nothing listening passes", rc == 0 and "could not be checked" not in out, out)
