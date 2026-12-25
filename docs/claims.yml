@@ -745,7 +745,7 @@ claims:
 
 - id: cap-ws8
   area: correlation
-  claim: "WS-8 promotes an incident once an entity shows two or more distinct MITRE tactics; deterministic incident_id."
+  claim: "WS-8 promotes an incident once an entity shows two or more distinct MITRE tactics; each incident has an id of its own that it keeps."
   source: docs/guides/capabilities.md
   anchor: "Cross-alert correlation (WS-8)"
   quote: "| **Cross-alert correlation** (WS-8) | ✅ Works |"
@@ -754,7 +754,9 @@ claims:
   evidence:
     - path: services/ws8-correlation/test_contract.py
       cmd: python services/ws8-correlation/test_contract.py
-  exit: "WS-8 contract test fails."
+    - path: services/ws8-correlation/test_incident_id.py
+      cmd: python services/ws8-correlation/test_incident_id.py
+  exit: "WS-8 contract test or the incident id test fails."
 
 - id: cap-causal-graph
   area: causal-keys
