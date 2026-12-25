@@ -73,7 +73,7 @@ exercised against a live cluster by `make test-live`
 the RBAC DB, the WS-6 inventory/keystore SQLite, the WS-3 audit log, WS-1
 spool files, plugin rule dirs and `contracts/`. SQLite files use the
 `.backup()` API (safe against a live DB). See `docs/guides/upgrade.md` for the full
-runbook, the Docker-volume extraction step (untested) and the explicit
+runbook, the Docker-volume extraction step (run by hand on Windows 2026-11-19 and on Linux 2026-12-24) and the explicit
 out-of-scope list (OpenSearch, Redis, GeoIP map).
 
 ```sh

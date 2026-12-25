@@ -1,0 +1,13 @@
+
+### 08:10:47Z write data before the upgrade
+login admin 200
+create user (201, {'username': 'viewer-before', 'role': 'read_only', 'tenant_id': 'default', 'created_at': 1798099847, 'last_login_at': None, 'mfa_active': False, 'disabled': False})
+asset aa:bb:cc:00:00:01 exit 0 
+burst 203.0.113.31: alerts in OpenSearch 1 after 1.6 s
+
+### 08:10:52Z read
+login admin 200 | logins: {'before': 200, 'after': 401, 'rolled': 401, 'restored': 401}
+assets 200 [('AA:BB:CC:00:11:01', 'core-switch-01', '10.0.0.1'), ('AA:BB:CC:00:11:02', 'edge-router-02', '10.0.0.2'), ('aa:bb:cc:00:00:01', 'host-before', '10.0.0.31')]
+console alerts 200 ['198.51.100.23', '203.0.113.31']
+events in OpenSearch per phase {'before': 12, 'after': 0, 'rolled': 0, 'restored': 0}
+health {'ws1': 200, 'ws2': 200, 'ws3': 200, 'ws4': 200, 'ws5': 200, 'ws8': 200}

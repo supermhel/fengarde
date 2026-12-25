@@ -1,0 +1,14 @@
+run 5 full t0=2026-12-24T08:00:45.177Z
+up_exit=0 up_s=18127ms
+demo_alert_in_opensearch=19842ms
+{"text":"198.51.100.23","page_up_s":13.5,"reloads_needed":5,"usable_s":19.2,"visible_s":null,"ranges":{"1h":false,"7d":false,"30d":false},"banner":"NO ACTIVE ALARMS\n0 alarms · checked now"}
+events_indexed="count":16
+ws3_trimmed_before_reading=3 ws8_got_demo_alert=1
+indices_without_ism_policy=entities-2026.12.24,reports-2026.12.24
+started opensearch 2026-12-24T08:00:47.066491136Z finished 0001-01-01T00:00:00Z
+started provision 2026-12-24T08:01:02.913472349Z finished 2026-12-24T08:01:05.397935465Z
+started ws3-indexer 2026-12-24T08:01:02.747047225Z finished 0001-01-01T00:00:00Z
+started devkit-feeder 2026-12-24T08:00:53.590467078Z finished 2026-12-24T08:00:54.229541791Z
+{"sent_utc":"2026-12-24T08:02:05.251Z","ip":"203.0.113.50","opensearch_s":1.33,"console_s":9.22}
+{"sent_utc":"2026-12-24T08:02:19.303Z","ip":"203.0.113.51","opensearch_s":0.28,"console_s":5.18}
+{"sent_utc":"2026-12-24T08:02:24.995Z","ip":"203.0.113.52","opensearch_s":1.6,"console_s":9.51}
