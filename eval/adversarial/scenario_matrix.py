@@ -291,6 +291,8 @@ def run_scenario(sdef, seed: int = 7) -> dict:
             "tpr": base.get("tpr"),
             "chain_fidelity": base.get("chain_fidelity"),
             "false_correlation_rate": base.get("false_correlation_rate"),
+            "forbidden_joins": base.get("forbidden_joins"),
+            "forbidden_denominator": base.get("forbidden_denominator"),
             "directional_discrimination": base.get("directional_discrimination"),
             "alert_order_ok": base.get("alert_order_ok"),
             "incident_count": base.get("incident_count"),

@@ -26,6 +26,7 @@ The harness never pulls a model.
 A second set, [`unseen/`](unseen/README.md), holds 112 cases that no prompt was tuned against. `run_eval.py`
 takes it with `--set unseen`; the default stays the 54 cases above. It may be scored **once per model**, and no
 model has run on it yet.
+That unseen set is separate from the labelled cases built by `build_labelled_set.py`: a change to those cases does not rebuild it.
 
 ## The bar (WP-4.6: "seam, not a feature" until cleared)
 

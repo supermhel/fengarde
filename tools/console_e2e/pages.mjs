@@ -7,7 +7,7 @@
 import { launch, sleep } from "./lib.mjs";
 
 const URL = (process.env.FENGARDE_PAGES_URL || "http://127.0.0.1:8737/").replace(/\/?$/, "/");
-const shotDir = process.argv[2] || "";
+const shotDir = process.argv.slice(2).find((a) => !a.startsWith("--")) || "";
 const PAGES = ["", "evaluators/", "mittelstand/", "mssp/", "claims/", "reproduce/", "demo/", "rules/", "attack/"];
 const H1_DE = { "": "Nachweis-Pipeline", "evaluators/": "In einer Minute", "mittelstand/": "IT und OT", "mssp/": "Ein Stack", "claims/": "Jede Aussage", "reproduce/": "Selbst nachprüfen", "demo/": "Zusehen", "rules/": "Regeln, alle aufgelistet", "attack/": "ATT&CK-Abdeckung" };
 const TRAIN = /\b(on time|cancelled|departures?|replacement service|on request|pünktlich|fällt aus|Abfahrt|Gleis|Ersatzverkehr)\b/i;
@@ -35,6 +35,47 @@ async function playVideo(page, sel) {
     return { src: el.querySelector("source").getAttribute("src"), ready: el.readyState, dur: Math.round(el.duration), w: el.videoWidth, played, captions, tracks };
   }, sel);
 }
+
+// ---------------- no page is wider than the screen ----------------
+// Every page at phone, tablet and desktop width, both languages, light and dark, with every <details> open. The body
+// hides what sticks out, so a too wide page is cut off, not scrollable: look for the elements themselves too.
+// `node pages.mjs --widths` runs only this part (seconds).
+const WIDTHS = [320, 360, 390, 768, 1440];
+const tooWide = () => {
+  const name = (e) => `${e.tagName.toLowerCase()}${e.className && e.className.baseVal === undefined ? "." + e.className : ""} "${e.textContent.trim().slice(0, 40)}"`;
+  const boxed = (e) => { for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) if (getComputedStyle(a).overflowX !== "visible") return true; return false; };
+  document.querySelectorAll("details").forEach((d) => { d.open = true; });
+  const out = [...document.querySelectorAll("body *")].filter((e) => { const r = e.getBoundingClientRect(); const text = getComputedStyle(e).overflowX === "visible" ? r.left + e.scrollWidth : 0; return r.width && Math.max(r.right, text) > innerWidth + 1 && !boxed(e); }).map(name);
+  // a status badge must stay inside its card
+  const badges = [...document.querySelectorAll(".tally-legend .badge")].filter((e) => e.getBoundingClientRect().right > e.closest("a").getBoundingClientRect().right).map(name);
+  return { page: document.documentElement.scrollWidth, out: [...out, ...badges].slice(-3) };
+};
+await Promise.all(WIDTHS.map(async (w) => {
+  for (const scheme of ["light", "dark"]) {
+    const ctx = await b.newContext({ viewport: { width: w, height: 844 }, locale: "en-GB", colorScheme: scheme });
+    const page = await ctx.newPage();
+    for (const p of PAGES) {
+      await page.goto(URL + p, { waitUntil: "load" });
+      for (const lang of ["en", "de"]) {
+        await page.click(`[data-lang="${lang}"]`); await sleep(100);
+        const r = await page.evaluate(tooWide);
+        ok(`${w}px/${scheme}/${lang} /${p}: the page is not wider than the screen`, r.page <= w && r.out.length === 0, JSON.stringify(r));
+      }
+    }
+    // the area table on /claims is wider than a phone: it scrolls inside its box, by keyboard too
+    await page.goto(URL + "claims/", { waitUntil: "load" });
+    const box = page.locator(".area-tally-wrap");
+    if (await box.evaluate((n) => n.scrollWidth > n.clientWidth)) {
+      await page.locator("#areas a").last().focus(); await page.keyboard.press("Tab");
+      const focused = await box.evaluate((n) => document.activeElement === n);
+      for (let i = 0; i < 40; i++) await page.keyboard.press("ArrowRight");
+      await sleep(400);
+      ok(`${w}px/${scheme} /claims: Tab reaches the area table, the arrow keys scroll it to its end`, focused && await box.evaluate((n) => n.scrollLeft + n.clientWidth >= n.scrollWidth - 1));
+    } else ok(`${w}px/${scheme} /claims: the area table fits (only wide screens)`, w >= 768);
+    await ctx.close();
+  }
+}));
+if (process.argv.includes("--widths")) await finish();
 
 for (const [name, w, h] of [["desktop", 1440, 900], ["mobile", 390, 844]]) {
   for (const scheme of ["light", "dark"]) {
@@ -196,7 +237,11 @@ for (const [name, w, h] of [["desktop", 1440, 900], ["mobile", 390, 844]]) {
     await ctx.close();
   }
 }
-await b.close();
-const bad = res.filter((r) => !r).length;
-console.log(`${res.length - bad}/${res.length} passed`);
-process.exit(bad ? 1 : 0);
+await finish();
+
+async function finish() {
+  await b.close();
+  const bad = res.filter((r) => !r).length;
+  console.log(`${res.length - bad}/${res.length} passed`);
+  process.exit(bad ? 1 : 0);
+}

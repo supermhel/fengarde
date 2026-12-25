@@ -2,9 +2,9 @@
 
 The one-time step for a sealing log from before the signed tail (ADR-013 Amendment 3, PR #363), run on a real Compose
 stack for the first time: "Upgrading a store from before the signed tail" in `services/ws10-sealer/INTERFACE.md`. Two
-full runs, the second from an empty engine, and a third one after an outside review of the corrected guide, for the
-copy, the way back and the homelab profile (section 6). A fourth one was for the volume loops of
-`docs/guides/homelab.md` (section 7). All times UTC. Outputs are copied from the transcripts and
+full runs, the second from an empty engine, and a third one after the corrected guide was checked by a separate AI
+session that did not write it, for the copy, the way back and the homelab profile (section 6). A fourth one was for the
+volume loops of `docs/guides/homelab.md` (section 7). All times UTC. Outputs are copied from the transcripts and
 shortened to the decisive lines. Product code was not changed.
 
 ## Verdict
