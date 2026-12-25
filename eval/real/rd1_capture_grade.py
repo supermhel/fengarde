@@ -1206,6 +1206,12 @@ def _event_image(r: Optional[dict]) -> str:
     return _img(r, "Image") if r["rec"].get("Channel") == SYSMON else _img(r)
 
 
+def _link_fact(index: dict, lk: dict) -> dict:
+    return {"from_image": _event_image(index.get(_key_of_event(lk.get("from_event_id")))),
+            "to_image": _event_image(index.get(_key_of_event(lk.get("to_event_id")))),
+            "basis": lk.get("basis"), "order": lk.get("order"), "trust": lk.get("trust")}
+
+
 def facts(records: list, pairing: dict, truth: dict, base: dict, links_c: list) -> dict:
     """Non-private aggregates that the claim rows cite, so a reader can check them without the capture (review F5):
     image basenames only (no path, account, host or id)."""
@@ -1241,10 +1247,9 @@ def facts(records: list, pairing: dict, truth: dict, base: dict, links_c: list) 
                          "same_parent": sum(1 for k in both if truth[k][0] == audit[k])},
         "reconstructed_links": [{"child_image": _img(index.get(k)), "parent_image": _img(index.get(p)), "grade": g}
                                 for k, (p, g) in sorted(base["pred"].items())],
-        "causal_links": [{"from_image": _event_image(index.get(_key_of_event(lk.get("from_event_id")))),
-                          "to_image": _event_image(index.get(_key_of_event(lk.get("to_event_id")))),
-                          "basis": lk.get("basis"), "order": lk.get("order"), "trust": lk.get("trust")}
-                         for lk in links_c],
+        "causal_links": [_link_fact(index, lk) for lk in cl.graded_links(links_c)],
+        # the same program raised both alerts: says no cause, so it is listed apart and never called causal
+        "same_process_links": [_link_fact(index, lk) for lk in links_c if lk.get("basis") in cl.SAME_PROGRAM_BASES],
     }
 
 
@@ -1276,7 +1281,7 @@ def grade(captures: list, *, with_controls: bool = True, guard_off_controls: boo
     audit = audit_truth(records)
     story = cl.grade_storyline("rd1-capture", links_c, causal_truth_links(items, audit), items)
     c_gate = cl.gate([story])
-    keyed_bases = Counter(lk.get("basis") for lk in links_c)
+    keyed_bases = Counter(lk.get("basis") for lk in cl.graded_links(links_c))
     observed = facts(records, pairing, truth, base, links_c)
 
     return {
@@ -1306,6 +1311,7 @@ def grade(captures: list, *, with_controls: bool = True, guard_off_controls: boo
             "alerts": len(full["alerts"]),
             "alerts_keyed": sum(1 for a in full["alerts"] if a.get("causal_keys")),
             "links_by_basis": dict(sorted((str(k), v) for k, v in keyed_bases.items())),
+            "same_process_links": len(links_c) - len(cl.graded_links(links_c)),
             "incidents": len(graphs_c),
             "graded": {k: v for k, v in story.items() if k != "non_gradable"},
             "non_gradable_by_reason": dict(sorted(Counter(x["reason"] for x in story["non_gradable"]).items())),
@@ -1321,7 +1327,8 @@ def summary(res: dict) -> str:
     cells = "; ".join(f"{k}: {v['verdict']} n={v['n']} hosts={v['hosts']}" for k, v in sorted(rg.items()))
     t = res["reconstructed"]["tracker"]
     return (f"reconstructed: {cells}; emitted {t['emitted']} of {t['children']} children, gradable {t['gradable']} | "
-            f"causal: {cg['verdict']} ({'; '.join(cg['reasons']) or 'ok'}), links {res['causal']['links_by_basis']}")
+            f"causal: {cg['verdict']} ({'; '.join(cg['reasons']) or 'ok'}), links {res['causal']['links_by_basis']} | "
+            f"same_process links (same program, not graded): {res['causal']['same_process_links']}")
 
 
 def _parse_capture_arg(s: str) -> tuple:

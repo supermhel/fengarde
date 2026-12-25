@@ -585,6 +585,15 @@ def test_declared() -> None:
     _check("(e) the declared predicate is restored", "agent_session" not in probe()["claimable_bases"])
 
 
+def test_combine_sums_every_excluded_count():
+    one = cl.grade_storyline("a", [], [], [])
+    rows = [{**one, "declared_excluded": 1, "reconstructed_excluded": 2, "same_process_excluded": 3},
+            {**one, "declared_excluded": 10, "reconstructed_excluded": 20, "same_process_excluded": 30}]
+    pooled = cl.combine(rows)
+    got = tuple(pooled[k] for k in ("declared_excluded", "reconstructed_excluded", "same_process_excluded"))
+    assert got == (11, 22, 33), got
+
+
 def test_same_program() -> None:
     """``same_process`` links (ADR-012 amendment 2026-12-25) are listed and are in no graded figure."""
     items, truth, emitted = chain("A", 3, "process_tree")

@@ -218,6 +218,9 @@ def test_same_process_chain_tree_and_path_labels():
             "trust": "observed"}
     check(causal_path_label({"links": g["links"] + [flow]}, ["ev-s1", "ev-s2"])["label"] == "causal",
           "a hop with a causal key link of its own does not depend on same_process")
+    unknown = {**flow, "basis": "some_new_basis"}
+    check(causal_path_label({"links": [unknown]}, ["ev-s1", "ev-s2"])["label"] == "entity-linked",
+          "a link type the code does not know is never causal, and no key hop")
 
 
 def test_same_process_no_self_link_cross_incident_and_cap():

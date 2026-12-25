@@ -363,6 +363,8 @@ def combine(results: list) -> dict:
         "unmapped": sum(r["unmapped"] for r in results),
         "intra_step": sum(r["intra_step"] for r in results),
         "declared_excluded": sum(r.get("declared_excluded", 0) for r in results),
+        "reconstructed_excluded": sum(r.get("reconstructed_excluded", 0) for r in results),
+        "same_process_excluded": sum(r.get("same_process_excluded", 0) for r in results),
         "matched": sum(r["matched"] for r in results),
         "precision": tot("precision"),
         "recall": tot("recall"),

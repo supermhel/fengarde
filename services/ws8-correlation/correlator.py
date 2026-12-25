@@ -467,6 +467,9 @@ def _sort_links(cands: list) -> list:
 CAUSAL_PATH_MAX_HOPS = 8
 _SYMMETRIC_BASES = frozenset({"network_flow", "agent_session", SAME_PROCESS_BASIS})
 _REVERSED_ORDER = {"forward": "conflict", "conflict": "forward"}
+#: Allow lists, not deny lists: a new link type is neither causal nor a key hop until it is added here.
+_CAUSAL_BASES = frozenset({"process_tree", "network_flow"})
+_KNOWN_BASES = _CAUSAL_BASES | {"agent_session", RECONSTRUCTED_BASIS, SAME_PROCESS_BASIS}
 
 
 def _hop_order_ok(basis, order) -> bool:
@@ -487,7 +490,7 @@ def _hop_trust_ok(basis, trust) -> bool:
     ``asserted``, and ``declared`` on any basis, are never causal. A
     ``process_reconstructed`` hop is never causal at ANY trust (S13: terminal
     tier), nor is a ``same_process`` hop (it says no cause)."""
-    return trust == "observed" and basis not in ("agent_session", RECONSTRUCTED_BASIS, SAME_PROCESS_BASIS)
+    return trust == "observed" and basis in _CAUSAL_BASES
 
 
 def _hop_link(links, a: str, b: str):
@@ -505,6 +508,8 @@ def _hop_link(links, a: str, b: str):
     for i, lk in enumerate(links):
         f, t = str(lk.get("from_event_id")), str(lk.get("to_event_id"))
         basis, order = lk.get("basis"), lk.get("order")
+        if basis not in _KNOWN_BASES:
+            continue  # a link type this code does not know carries no hop (the path is then entity-linked)
         if f == a and t == b:
             o = order
         elif f == b and t == a and basis in _SYMMETRIC_BASES:

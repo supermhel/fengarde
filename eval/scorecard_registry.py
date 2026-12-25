@@ -693,6 +693,7 @@ def _cl(d: dict, field: str, observed: bool = False) -> Any:
         t = pooled["trust"]
         out = {f"keys_{k}": v for k, v in t["keys"].items()}
         out.update({f"links_{k}": v for k, v in t["links"].items()})
+        out["ungraded_same_process"] = t["ungraded_same_process_links"]
         out["scope_verified"] = t["scope_verified"]
         return out
     if field == "negatives":
@@ -1443,7 +1444,7 @@ METRICS: tuple[MetricSpec, ...] = (
         extract=lambda d, s: _cl(d, "trust", observed=True),
         control_key="scope_negatives",
         blind_spot=(
-            "Counts read off the alerts' causal_keys.scope_trust and the links ws8 emitted (link trust = the weaker endpoint; the link count includes same_process links, which are not graded). scope_verified is true only when EVERY graded key and link carries exactly this scope."),
+            "Counts read off the alerts' causal_keys.scope_trust and the links ws8 emitted (link trust = the weaker endpoint; the link count includes the same_process links shown apart as ungraded_same_process). scope_verified is true only when EVERY graded key and link carries exactly this scope."),
     ),
     MetricSpec(
         key="causal_observed_key_forge",

@@ -406,6 +406,27 @@ def test_causal_half(tmp: Path):
           f"NEGATIVE: a forged ProcessGuid link is graded wrong by the audit truth ({forged['graded']['precision']})")
 
 
+def test_same_process_apart(tmp: Path):
+    """A same_process link says no cause: it is never listed or counted with the causal links."""
+    cap = _load(build(tmp / "same"))
+    real = g.rl.correlate
+
+    def with_same(alerts):
+        links, graphs = real(alerts)
+        return links + [{**lk, "basis": "same_process"} for lk in links if lk.get("basis") == "process_tree"], graphs
+
+    g.rl.correlate = with_same
+    try:
+        res = g.grade([cap], with_controls=False)
+    finally:
+        g.rl.correlate = real
+    c, f = res["causal"], res["facts"]
+    check(c["same_process_links"] == 1 and "same_process" not in c["links_by_basis"], f"counted apart: {c['links_by_basis']}")
+    check([x["basis"] for x in f["same_process_links"]] == ["same_process"]
+          and all(x["basis"] != "same_process" for x in f["causal_links"]), "listed apart from facts.causal_links")
+    check("same_process links (same program, not graded): 1" in g.summary(res), g.summary(res))
+
+
 def test_machines_fail_closed(tmp: Path):
     folder = build(tmp / "m")
     p, m = g._parse_capture_arg(str(folder))
@@ -468,6 +489,7 @@ if __name__ == "__main__":
         test_format_and_integrity(tmp)
         test_truth_and_reconstructed(tmp)
         test_causal_half(tmp)
+        test_same_process_apart(tmp)
         test_machines_fail_closed(tmp)
         test_privacy(tmp)
     test_committed_result()
