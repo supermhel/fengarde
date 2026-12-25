@@ -34,9 +34,8 @@ Where R1 and R5 look closer, because the same words are ordinary text elsewhere:
   `statement`, `cmd`, `command`, `script`, ...), in `query` of a database tool, handed to a SQL client or
   an `execute()` call, or as a statement closed with `;`. The same words in another argument (`{"q": "delete from users"}`)
   do **not** fire, and neither does `WHERE 1=1`. A `WITH ... DELETE` counts like the `DELETE` alone.
-  Database tools go by name (`postgres`, `db`, `run_query`). In any other tool with "query" in its name (`query_data`,
-  `query_users`, `warehouse_query`) a `DELETE FROM users` fires and a bare `TRUNCATE` does **not**, because "truncate logs"
-  sent to `query_logs` is as likely a search. With "search" in the name neither does.
+  Database tools go by name (`postgres`, `db`, `run_query`). Another tool with "query" in its name (`query_data`,
+  `query_logs`) fires on `DELETE FROM users` but **not** on a bare `TRUNCATE users`.
 - **`.key`** counts as a path (`certs/server.key`), in an argument named like a file, or given to a program such as `cat`. A
   bare `server.key` anywhere else does **not** fire, because `issue.key` looks the same. Text that reads like a path
   (`ctrl/alt.key`) does.

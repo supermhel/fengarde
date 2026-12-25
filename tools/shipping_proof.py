@@ -5,6 +5,7 @@
     python tools/shipping_proof.py outage-refused   # ws1 stopped for 60 s (connection refused), about 6 minutes
     python tools/shipping_proof.py outage-dropped   # the same with every packet dropped (iptables, needs root), 6 minutes
     python tools/shipping_proof.py relay            # bind addresses and host name through the UDP relays, 1 minute
+    python tools/shipping_proof.py docker-streams   # Vector's Docker source, one or two output streams, no outage, 5 minutes
     python tools/shipping_proof.py tables           # the count tables of the report, from the committed output
     options: --out DIR (default docs/reports/shipping-proof), --only A,B (cases that start with A or B),
              --idle-timeout S (ws1's SYSLOG_TCP_IDLE_TIMEOUT_S), --image vector=REF (another image), --label NAME (file name)
@@ -739,6 +740,38 @@ def relay(lab: Lab, ws1: Ws1, only: str) -> list[dict]:
 
 # ---------------------------------------------------------------------------------------------------- tables
 
+# ---------------------------------------------------------------------------------------------------- docker-streams
+
+
+def docker_streams(lab: Lab, ws1: Ws1, only: str) -> list[dict]:
+    """No outage: a container writes 200 pairs of lines. Both lines of a pair to stdout, or one to stdout and one to stderr."""
+    box = start_shipper(lab, ws1, "vector-docker", "vector", committed("vector-docker.toml"),
+                        "-v", "/var/run/docker.sock:/var/run/docker.sock")
+    time.sleep(6)
+    out = []
+    for i, (run_no, pause, err) in enumerate((r, p, e) for r in (1, 2, 3) for p in ("0", "0.02") for e in ("", " >&2")):
+        ident = f"q{i:02}"
+        name = lab.start(ident, "alpine", "sh", ["-c", f'i=100; while [ $i -lt 300 ]; do echo "{ident}a$i."; echo "{ident}b$i."{err}; '
+                                                 f'i=$((i+1)); sleep {pause}; done; sleep 5'])
+        arrived: Counter = Counter()
+        quiet = 0
+        while quiet < 3:  # 3 looks, 3 s apart, without a new line, after all 400 are in Docker's own log
+            time.sleep(3)
+            now = Counter(m for _, p in list(ws1.seen) for m in re.findall(rf"{ident}[ab]\d{{3}}(?=\.)", text_of(p["raw"])))
+            kept = set(re.findall(rf"{ident}[ab]\d{{3}}(?=\.)", run("docker", "logs", name)))
+            quiet = quiet + 1 if now == arrived and len(kept) == 400 else 0
+            arrived = now
+        missing = sorted(kept - set(arrived))
+        out.append({"case": f"{'two streams' if err else 'one stream'}, pause {pause} s, run {run_no}", "image": IMAGES["vector"],
+                    "config": "vector-docker.toml", "settings_sha256": settings_hash("vector-docker.toml"),
+                    "support_sha256": support_hashes("vector-docker.toml"), "streams": 2 if err else 1, "in_docker_logs": len(kept),
+                    "arrived": len(arrived), "missing": missing, "twice": sorted(m for m, n in arrived.items() if n > 1),
+                    "shipper_log": []})
+        print(f"{out[-1]['case']:32} {len(arrived)} of {len(kept)}", flush=True)
+    out[-1]["shipper_log"] = shipper_log(box)
+    return out
+
+
 RUNS = ("outage-refused", "outage-refused-vector-0.61.0", "outage-dropped", "outage-dropped-idle-600")
 
 
@@ -783,7 +816,7 @@ def dump(run_: dict) -> str:
 # ---------------------------------------------------------------------------------------------------- main
 
 MODES: dict[str, Callable[[Lab, Ws1, str], list[dict]]] = {
-    "recipes": recipes, "relay": relay,
+    "recipes": recipes, "relay": relay, "docker-streams": docker_streams,
     "outage-refused": lambda lab, ws1, only: outage(lab, ws1, only, False),
     "outage-dropped": lambda lab, ws1, only: outage(lab, ws1, only, True)}
 
