@@ -1324,7 +1324,16 @@ short; anonymous memory it cannot, as there is no swap. The anonymous part is th
 | 222 leaves/s (about 100 events/s) | **killed by the kernel** between 200,000 and 300,000 leaves, 15 to 23 minutes of simulated time |
 | 980 leaves/s (about 500 events/s) | **killed by the kernel** between 200,000 and 300,000 leaves, 3 to 5 minutes of simulated time |
 
-The live service grew more slowly than this test, so these times are not its times.
+**The live stack with the same limit** on `ws10-sealer` only (code of `dfacdb69` plus texts, WS-2 x1, WS-4 x3; other work ran on the machine, so these
+are not speed measurements):
+
+* **300 events/s for 25 minutes: not killed, but close.** Anonymous memory rose from 27 to 242 MB of the 256, with one stretch of about 6
+  minutes without growth, and was still rising when the load ended. No restart.
+* **100 events/s, planned for 60 minutes: cut off** after about 51 minutes, when the cloud machine was restarted. Until then
+  anonymous memory had risen from 27 to 174 MB, without a kill.
+
+So one tenant can nearly fill the limit within 25 minutes at 300 events/s, more slowly than in the test above. That the kernel kills the
+live service, and what happens to its log and its backlog then, was not seen.
 
 **Does it level off?** Not at a steady value: it is a saw-tooth. It falls back when a full pass runs, so it is not a leak that
 grows for ever, but no setting or design limit caps the peak: 1.4 GB after a

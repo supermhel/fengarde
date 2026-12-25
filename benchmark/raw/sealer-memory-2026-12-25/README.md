@@ -11,6 +11,8 @@ and reading: `benchmark/loadtest.md` section 11h. Values are MiB from `/proc/sel
 | `py312-collect.txt`, `py313-collect.txt` | `600000 --collect`; `800000 --collect` |
 | `py312-20-leaves-per-s.txt` | `600000 --rate 20` |
 | `limit-256m-<rate>-leaves-per-s.txt` | `1000000 --rate <rate> --split` in the `ws10-sealer` image built from `dfacdb69`, `docker run --memory 256m --memory-swap 256m`; exit 137 = killed by the kernel |
+| `live-300-limit256m.*` | not `mem.py`: the live stack with a 256 MB limit on the sealer, `live-limit.sh`, 300 events/s for 25 minutes |
+| `live-100-limit256m-cut-off.ws10-memory.tsv` | the same script with `--soak-rate 100 --soak-min 60`; cut off by a restart of the machine after about 51 minutes |
 | `what.txt` | `20000 --what`: what only the garbage collector can free after one checkpoint |
 
 Up to four of these ran at the same time, so the seconds are not a speed measurement. The `peak` line (KiB) is the process maximum
