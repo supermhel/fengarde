@@ -251,7 +251,13 @@ def get_actor(p: dict) -> Optional[str]:
         if st == "k8s_audit":
             return (raw.get("user") or {}).get("username")
         if st == "cloudtrail":
-            return (raw.get("userIdentity") or {}).get("arn")
+            ident = raw.get("userIdentity") or {}
+            if ident.get("arn"):
+                return ident["arn"]
+            # a failed sign-in has no arn: the parser builds it from accountId and userName
+            if ident.get("type") == "IAMUser" and ident.get("accountId") and ident.get("userName"):
+                return f"arn:aws:iam::{ident['accountId']}:user/{ident['userName']}"
+            return None
         key = _first_key(raw, _DICT_ACTOR_KEYS.get(st, ()))
         return raw.get(key) if key else None
     return None

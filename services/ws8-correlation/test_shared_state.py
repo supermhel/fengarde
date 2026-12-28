@@ -128,9 +128,16 @@ class FakeRedis:
     def eval(self, script, numkeys, *args):
         assert script == track_state._RECORD_LUA, "unexpected script"
         side, meta, tac, cid = args[:4]
-        member, payload, tactic, t, ttl = args[4:9]
+        member, payload, tactic, t, ttl, now = args[4:10]
+        added = member not in self.d.get(side, {})
         self.hset(side, member, payload)
         fs = self.hget(meta, "first_seen")
+        if added and len(self.d[side]) == 1:
+            if fs is None:
+                self.hset(meta, "recorded", str(int(now)))
+            else:
+                self.hdel(meta, "recorded")
+        self.hset(meta, "rev", str(int(self.hget(meta, "rev") or 0) + 1))
         if fs is None or int(t) < int(fs):
             self.hset(meta, "first_seen", str(int(t)))
         if tactic != "":

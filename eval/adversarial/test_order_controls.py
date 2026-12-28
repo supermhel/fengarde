@@ -94,8 +94,8 @@ LEGACY_EXPECT = {
                    "directional_discrimination": 0.0, "incident_count": 3},
     "insider_exfil": {"tpr": 1.0, "chain_fidelity": 0.4, "false_correlation_rate": 1.0,
                       "directional_discrimination": 0.2, "incident_count": 2},
-    "cloud_iam_abuse": {"tpr": 1.0, "chain_fidelity": None, "false_correlation_rate": 0.0,
-                        "directional_discrimination": None, "incident_count": 0},
+    "cloud_iam_abuse": {"tpr": 1.0, "chain_fidelity": 0.8333, "false_correlation_rate": 1.0,
+                        "directional_discrimination": 0.0, "incident_count": 1},
     "supply_chain_ci": {"tpr": 1.0, "chain_fidelity": 0.6667, "false_correlation_rate": 1.0,
                         "directional_discrimination": 0.0, "incident_count": 2},
 
@@ -140,9 +140,12 @@ LEGACY_EXPECT = {
                              "directional_discrimination": 0.0, "incident_count": 3},
 }
 
-#: ONE alert-raising step (cloud_iam_abuse): no alert order exists to grade, so the order checks
-#: assert None on BOTH runs; order_concordance (event clocks) still goes 1.0 -> 0.0.
-_SINGLE_ALERT = frozenset({"cloud_iam_abuse"})
+#: Storylines with ONE alert-raising step: no alert order exists to grade, so the order checks would assert
+#: None on BOTH runs. None today.
+_SINGLE_ALERT: frozenset = frozenset()
+#: The swap control exchanges two steps of which at most one raises an alert, so the ALERT order cannot change
+#: (cloud_iam_abuse: account_discovery has no rule). The event-clock concordance must still drop.
+_SWAP_KEEPS_ALERT_ORDER = frozenset({"cloud_iam_abuse"})
 #: FINDING (2026-10-14, ransomware): a distinct-count burst alert carries the ACTOR of the event that
 #: crosses the threshold. Mirrored, a different sprayed account crosses it, so the account track no
 #: longer spans the chain and incident_membership_ok flips -- an explained order sensitivity of WHICH
@@ -296,7 +299,8 @@ def test_graded_swap(tables: dict) -> None:
         _check(f"(d) {sdef.name}: swapping {pair[0]}/{pair[1]} gives a GRADED concordance strictly between "
                "0 and 1, equal to an independent reference",
                0.0 < got < 1.0 and got == ref
-               and ctl["rows"]["swap"]["alert_order_ok"] is (None if sdef.name in _SINGLE_ALERT else False),
+               and ctl["rows"]["swap"]["alert_order_ok"] is (None if sdef.name in _SINGLE_ALERT
+                                                        else sdef.name in _SWAP_KEEPS_ALERT_ORDER),
                f"module={got} reference={ref} ({ok_pairs}/{len(graded)})")
 
 

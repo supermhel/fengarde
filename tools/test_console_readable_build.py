@@ -102,14 +102,14 @@ with tempfile.TemporaryDirectory() as td:
                    for s, text in zip(m["sources"], m["sourcesContent"], strict=True)}
         check(sources.get("src/App.tsx") == (APP / "src/App.tsx").read_text(encoding="utf-8"),
               "the maps carry the source text, App.tsx word for word")
-        script = next((p for p in (readable / "assets").glob("*.js") if "function App(" in p.read_text(encoding="utf-8")))
-        line = script.read_text(encoding="utf-8").split("function App(")[0].count("\n")
+        built = next((p for p in (readable / "assets").glob("*.js") if "function App(" in p.read_text(encoding="utf-8")))
+        line = built.read_text(encoding="utf-8").split("function App(")[0].count("\n")
         origin = run("node", "-e", "const {SourceMap}=require('module');const fs=require('fs');"
                      "const e=new SourceMap(JSON.parse(fs.readFileSync(process.argv[1],'utf8'))).findEntry(+process.argv[2],0);"
-                     "console.log(e.originalSource+':'+(e.originalLine+1))", str(script) + ".map", str(line)).strip()
+                     "console.log(e.originalSource+':'+(e.originalLine+1))", str(built) + ".map", str(line)).strip()
         where = origin.rpartition(":")
-        text = (APP / "src/App.tsx").read_text(encoding="utf-8").splitlines()
-        check(where[0].endswith("src/App.tsx") and "function App(" in text[int(where[2]) - 1],
+        app_lines = (APP / "src/App.tsx").read_text(encoding="utf-8").splitlines()
+        check(where[0].endswith("src/App.tsx") and "function App(" in app_lines[int(where[2]) - 1],
               f"a line of the built script leads to its line in the source ({origin})")
         check(len(ccb.source_maps(readable)) >= 2 * len(maps), "the readable build would be refused as a published one")
 

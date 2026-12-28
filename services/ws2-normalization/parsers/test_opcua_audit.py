@@ -60,6 +60,27 @@ class TestOpcUaAuditParser(unittest.TestCase):
                                     "clientUserId": "unknown", "status": False}))
         self.assertEqual(event["class_uid"], 3002)
         self.assertEqual(event["status"], "Failure")
+        self.assertEqual(event["activity_id"], 99)  # not a logon
+        self.assertEqual(validate(event), [])
+
+    def test_refused_create_session_is_not_a_logon(self):
+        """No user is known at CreateSession, so its failure is no failed logon; ActivateSession's is."""
+        rec = {"eventType": "AuditCreateSessionEventType", "clientUserId": "System/CreateSession", "status": False}
+        event = PARSER.parse(_raw(rec))
+        self.assertEqual((event["activity_id"], event["status"], event["severity_id"]), (99, "Failure", 4))
+        self.assertEqual(validate(event), [])
+        event = PARSER.parse(_raw({**rec, "eventType": "AuditActivateSessionEventType", "clientUserId": "bob"}))
+        self.assertEqual((event["activity_id"], event["status"]), (1, "Failure"))
+
+    def test_numeric_status_is_an_opcua_status_code(self):
+        """0 is Good, 0x80...... is Bad (0x80210000: Bad_IdentityTokenRejected), also as a signed number."""
+        for status, want in ((0, "Success"), (0x80210000, "Failure"), (0x80210000 - 2**32, "Failure"),
+                             (False, "Failure"), (True, "Success"), (401, "Failure")):
+            for kind in ("AuditActivateSessionEventType", "AuditWriteUpdateEventType"):
+                event = PARSER.parse(_raw({"eventType": kind, "clientUserId": "bob", "status": status}))
+                self.assertEqual(event["status"], want, (kind, status))
+        event = PARSER.parse(_raw({"eventType": "AuditActivateSessionEventType", "success": 0}))
+        self.assertEqual(event["status"], "Failure")  # a flag, not a status code
 
     def test_write_event_is_api_activity_update(self):
         event = PARSER.parse(_raw({

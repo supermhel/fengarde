@@ -36,6 +36,7 @@ LIVE_ONLY_ORPHANS = {
     "services/ws3-indexer/storage/test_opensearch_shared_store_concurrent_live.py",  # make test-live
     "services/ws3-indexer/test_mfa_live_e2e.py",                             # CI ws3-mfa live job
     "services/ws4-detection/test_window_sentinel_failover_live.py",          # tools/sentinel_failover_live.py (CI ha-live)
+    "services/ws8-correlation/test_track_state_redis_live.py",               # CI redis-integration and redis-legacy
     "services/ws4-detection/test_window_redis_live.py",                      # CI redis-integration (Q11 Lua fallback)
     "services/ws4-detection/test_window_lua_live.py",                        # CI redis-integration (EVALSHA vs pipeline parity)
     "tools/backpressure_load_test.py",                                       # live UDP flood; self-skips without a stack (R4 #120)
