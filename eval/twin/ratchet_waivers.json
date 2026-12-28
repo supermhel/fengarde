@@ -1,4 +1,68 @@
 {
   "schema": "fengarde-ratchet-waivers-v1",
-  "waivers": []
+  "waivers": [
+    {
+      "id": "aws-logging-1",
+      "scope": "causal/coverage/value",
+      "floor": 0.5367,
+      "opened": "2026-12-28",
+      "expires": "2027-02-11",
+      "reason": "CloudTrail records carry no process, flow or session key, and the closing DeleteTrail of cloud_iam_abuse now raises an alert (cloud_logging_turned_off). One more alert without a key, 299 -> 300; the keyed ones are unchanged at 161 (0.5385 -> 0.5367).",
+      "evidence": "eval/twin/oracle_cloud_iam_abuse.yaml"
+    },
+    {
+      "id": "aws-logging-2",
+      "scope": "causal/coverage/linkable_value",
+      "floor": 0.4767,
+      "opened": "2026-12-28",
+      "expires": "2027-02-11",
+      "reason": "CloudTrail records carry no process, flow or session key, and the closing DeleteTrail of cloud_iam_abuse now raises an alert (cloud_logging_turned_off). One more alert without a key, 299 -> 300; the keyed ones are unchanged at 143 (0.4783 -> 0.4767).",
+      "evidence": "eval/twin/oracle_cloud_iam_abuse.yaml"
+    },
+    {
+      "id": "aws-logging-3",
+      "scope": "causal/coverage/unkeyed/source_emits_no_key",
+      "floor": 98,
+      "opened": "2026-12-28",
+      "expires": "2027-02-11",
+      "reason": "CloudTrail records carry no process, flow or session key, and the closing DeleteTrail of cloud_iam_abuse now raises an alert (cloud_logging_turned_off). One more alert without a key, 299 -> 300; the keyed ones are unchanged. This count is that alert (97 -> 98).",
+      "evidence": "eval/twin/oracle_cloud_iam_abuse.yaml"
+    },
+    {
+      "id": "aws-logging-4",
+      "scope": "scn/cloud_iam_abuse/mut/loss/drop_log_tampering/detection_retained",
+      "floor": false,
+      "opened": "2026-12-28",
+      "expires": "2027-02-11",
+      "reason": "The variant removes the DeleteTrail record from the input. Until 2026-12-25 no rule read that record, so nothing could be lost; now the one alert it raises is missing, as it must be. The other alerts stay.",
+      "evidence": "eval/twin/oracle_cloud_iam_abuse.yaml"
+    },
+    {
+      "id": "aws-logging-5",
+      "scope": "scn/cloud_iam_abuse/mut/loss/drop_log_tampering/expected_rule_lost_steps",
+      "floor": 1,
+      "opened": "2026-12-28",
+      "expires": "2027-02-11",
+      "reason": "The variant removes the DeleteTrail record from the input. Until 2026-12-25 no rule read that record, so nothing could be lost; now the one alert it raises is missing, as it must be. The other alerts stay: 1 step loses its expected rule.",
+      "evidence": "eval/twin/oracle_cloud_iam_abuse.yaml"
+    },
+    {
+      "id": "aws-logging-6",
+      "scope": "scn/cloud_iam_abuse/mut/loss/drop_log_tampering/steps_lost",
+      "floor": 1,
+      "opened": "2026-12-28",
+      "expires": "2027-02-11",
+      "reason": "The variant removes the DeleteTrail record from the input. Until 2026-12-25 no rule read that record, so nothing could be lost; now the one alert it raises is missing, as it must be. The other alerts stay: 1 step, log_tampering itself.",
+      "evidence": "eval/twin/oracle_cloud_iam_abuse.yaml"
+    },
+    {
+      "id": "aws-logging-7",
+      "scope": "scn/cloud_iam_abuse/mut/loss/drop_log_tampering/tactic_lost",
+      "floor": 1,
+      "opened": "2026-12-28",
+      "expires": "2027-02-11",
+      "reason": "The variant removes the DeleteTrail record from the input. Until 2026-12-25 no rule read that record, so nothing could be lost; now the one alert it raises is missing, as it must be. The other alerts stay: its tactic (TA0005) is seen in no other step.",
+      "evidence": "eval/twin/oracle_cloud_iam_abuse.yaml"
+    }
+  ]
 }

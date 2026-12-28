@@ -17,3 +17,11 @@
   `n8n.audit.*` form of its log streaming.
   Proven by `services/ws4-detection/test_failed_logon_sources.py` and
   `services/ws4-detection/test_cloud_controls_turned_off.py`.
+- Evaluation on the synthetic storylines: the deleted trail that ends the AWS storyline now raises an alert (it was a listed
+  gap), and its answer key `eval/twin/oracle_cloud_iam_abuse.yaml` expects it. The storyline gives two incidents instead of one:
+  the second is the attacker's address. Mutation robustness goes from 390 to 391 of 494 variants. Seven recorded levels
+  are missed and carry a dated waiver in `eval/twin/ratchet_waivers.json`; none was lowered. Three are keyed coverage: the new
+  alert has no process or session key (161 of 300 instead of 299). Four are the variant that removes the DeleteTrail record:
+  there is now an alert to lose. The triage evaluation does not cover the four new rules, and three of them have no
+  storyline yet (dated entries in `eval/adversarial/technique_waivers.yaml`).
+- `docs/claims.yml`: the throughput row is INSUFFICIENT until it is measured with 64 rules.

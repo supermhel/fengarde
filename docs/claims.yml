@@ -2880,7 +2880,7 @@ claims:
     cmd: "python tools/fengarde_loadtest_live.py --rates 300 400 500 600 --step-s 40 --drain-timeout-s 1500 --out benchmark/raw/live-ramp-lua-cap-ws4x3-2026-10-29"
     output: benchmark/raw/live-ramp-lua-cap-ws4x3-2026-10-29.json
   why_manual: "Same as perf-live: the numbers belong to one laptop with the full Docker stack under load. Same path: a CI job on a reserved, idle reference host."
-  note: "The three rows match benchmark/loadtest.md sections 5c, 4d and 5b, which name their raw files. The host was contended, and the table says 'current engine' for runs made on the 46-rule build; the shipped set is now 60 rules, and section 9 found a slowdown at 58 and its fix without a new capacity figure. The recorded run is the last table row; its command is put together from the parameters in the raw file."
+  note: "The three rows match benchmark/loadtest.md sections 5c, 4d and 5b, which name their raw files. The host was contended, and the table says 'current engine' for runs made on the 46-rule build; the shipped set is now the 60-rule set, and section 9 found a slowdown at 58 and its fix without a new capacity figure. The recorded run is the last table row; its command is put together from the parameters in the raw file."
   exit: "Re-measured on an idle host with the current rule set, together with perf-live."
 
 - id: sealer-verify-time
@@ -2960,10 +2960,10 @@ claims:
 
 - id: ops-ism-policies
   area: pipeline-core
-  claim: "The shipped policies delete events after 90 days (banking 400), alerts, incidents, reports, entities and incident graphs after 365, and sealing records after 400."
+  claim: "The shipped policies delete events after 90 days (banking 400), alerts, incidents, moved-alert records, reports, entities and incident graphs after 365, and sealing records after 400."
   source: docs/guides/sizing.md
   anchor: "Index pattern | Policy file | Lifecycle"
-  table_rows: 9
+  table_rows: 10
   quote: "All policies are **age-based**"
   status: PASS
   runs_in: gate
@@ -2972,7 +2972,7 @@ claims:
       cmd: python tools/test_ism_coverage.py
     - path: contracts/opensearch-mappings
     - path: docs/reports/live-checks-2026-12-08.md
-  note: "The test pins the delete age of all nine policies and that provision.sh installs them. Since 2026-12-24 it also compares every row of this table with the policy file it names: the index patterns, the warm step (7 and 30 days, force_merge, read_only) and the delete age. Patterns swapped between two policy files stayed green before. The receipts-per-document figures in the last table row are arithmetic and an estimate, not part of this claim. Deleting by age: see ops-bucket-age."
+  note: "The test pins the delete age of all ten policies and that provision.sh installs them. Since 2026-12-24 it also compares every row of this table with the policy file it names: the index patterns, the warm step (7 and 30 days, force_merge, read_only) and the delete age. Patterns swapped between two policy files stayed green before. The receipts-per-document figures in the last table row are arithmetic and an estimate, not part of this claim. Deleting by age: see ops-bucket-age."
   exit: "The test fails, or a policy file and the table disagree."
 
 - id: homelab-retention
@@ -3125,6 +3125,38 @@ claims:
   why_manual: "Same as try-make-demo: the claim is about a person's first run on their own machine. Same path: a timed fresh-clone run per release."
   note: "The table repeats the claim of row try-make-demo, which is FAIL by the owner's decision (78 to 188 seconds in earlier runs; 45 to 54 on a quiet host with images built on 2026-12-11; it stays FAIL until the console itself, a cold build and a fresh clone are measured). The other four rows are covered by rows try-one-minute, try-make-e2e and try-project-page, all PASS; make test has no row of its own."
   exit: "try-make-demo changes status, or the table states the measured time."
+
+- id: labelling-word-answers
+  area: detection
+  claim: "What the three answers to an unknown word do when labelled alerts are published: keep it, replace it everywhere, stop."
+  source: docs/guides/labelling.md
+  anchor: "Answer | Effect"
+  table_rows: 3
+  quote: "shows one word after the other, with the text around it, and takes one answer for each"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/test_label_words.py
+      cmd: python tools/test_label_words.py
+    - path: tools/label_words.py
+  note: "The test gives each of the three answers on made-up alerts and reads what is published. It says nothing about whether a person answers rightly."
+  exit: "An answer is added, removed or does something else, or the test fails."
+
+- id: labelling-not-listed
+  area: detection
+  claim: "Which values the publish step lets pass without asking, and at which place in the record."
+  source: docs/guides/labelling.md
+  anchor: "Not listed | Where"
+  table_rows: 7
+  quote: "A private value that has such a form, at such a place, is not listed either."
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/test_label_words.py
+      cmd: python tools/test_label_words.py
+    - path: tools/label_words.py
+  note: "The test has values that pass and near misses that must be listed (port 65536, process id 4194305, a card number under an id field). It uses made-up records; the page itself names private values that still pass."
+  exit: "A form or place in the table changes, or the test fails."
 
 - id: failed-logon-harmless-alerts
   area: detection

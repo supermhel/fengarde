@@ -95,6 +95,10 @@ POST_SNAPSHOT_RULES = (
     "976d13c4-7cb5-4b94-be44-1e623af130b9",  # win_scheduled_task_created
     "0de0758f-a62c-405b-adcf-fb1d602cd321",  # win_certutil_download
     "f909babc-7b4d-46f3-a2eb-b0ea711fa8c9",  # win_local_account_created
+    "3f1b9eb8-3aaf-4100-97d4-95393357af1f",  # cloud_logging_turned_off (2026-12-25)
+    "a7e5dce8-2c89-4876-bf39-53b57ce37767",  # cloud_logging_turn_off_refused
+    "8af0b030-8410-4ec5-907b-c6a945866680",  # cloud_key_turned_off
+    "6af0d648-cb75-4583-ba32-330617710e46",  # cloud_key_turn_off_refused
 )
 # Steps a shipped rule began to catch AFTER the measured snapshot, as (case group, step). 2026-12-23: the failed-logon
 # rules now count CloudTrail console failures, so this step raises credential stuffing. A new case would change the set

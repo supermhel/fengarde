@@ -116,7 +116,7 @@ def real_repo_passes():
     code, out = run(check_counts.main, ROOT)
     assert code == 0, out
     # the site generates its counts (roadmap P1), so no site exception is registered any more
-    assert "KNOWN" not in out and "site    rules      60 == 60" in out, out
+    assert "KNOWN" not in out and "site    rules      64 == 64" in out, out
 
 
 @case
@@ -130,7 +130,7 @@ def copied_tree_passes():
 @case
 def readme_rule_count_mismatch_fails():
     t = make_tree()
-    edit(t, "docs/guides/capabilities.md", "**Detection rules (60)**", "**Detection rules (59)**")
+    edit(t, "docs/guides/capabilities.md", "**Detection rules (64)**", "**Detection rules (59)**")
     code, out = run(check_counts.main, t)
     assert code == 1 and "Detection rules (N)' says 59" in out, out
 
@@ -196,7 +196,7 @@ def site_page_typed_wrong_number_fails():
     t = make_tree()
     edit(t, "docs/mssp/index.html", "</main>", "<p>Ships 50 rules.</p></main>")
     code, out = run(check_counts.main, t)
-    assert code == 1 and "site: rules mentions [50, 60], expected 60" in out, out
+    assert code == 1 and "site: rules mentions [50, 64], expected 64" in out, out
 
 
 @case
@@ -204,7 +204,7 @@ def site_german_typed_wrong_number_fails():
     t = make_tree()
     edit(t, "docs/rules/index.html", "</main>", "<p>57 Regeln</p></main>")
     code, out = run(check_counts.main, t)
-    assert code == 1 and "site: rules mentions [57, 60]" in out, out
+    assert code == 1 and "site: rules mentions [57, 64]" in out, out
 
 
 @case
@@ -213,7 +213,7 @@ def site_strings_typed_number_fails():
     t = make_tree()
     edit(t, "docs/site/strings.json", "{rules} Regeln, alle aufgelistet.", "57 Regeln, alle aufgelistet.")
     code, out = run(check_counts.main, t)
-    assert code == 1 and "site: rules mentions [57, 60]" in out, out
+    assert code == 1 and "site: rules mentions [57, 64]" in out, out
 
 
 @case
@@ -230,7 +230,7 @@ def stale_site_exception_fails():
     t = make_tree()
     edit_register(t, plant_exception)
     code, out = run(check_counts.main, t)
-    assert code == 1 and "rules now matches the repo (60); remove the stale count_exception" in out, out
+    assert code == 1 and "rules now matches the repo (64); remove the stale count_exception" in out, out
 
 
 @case
@@ -239,15 +239,15 @@ def site_exception_pins_the_registered_number():
     edit_register(t, plant_exception)
     edit(t, "docs/mssp/index.html", "</main>", "<p>Ships 50 rules.</p></main>")
     code, out = run(check_counts.main, t)
-    assert code == 1 and "expected 60 or the registered exception 46" in out, out
+    assert code == 1 and "expected 64 or the registered exception 46" in out, out
 
 
 @case
 def readme_try_it_row_must_match_site():
     t = make_tree()
-    edit(t, "README.md", "all 60 rules the repo ships today", "all 59 rules the repo ships today")
+    edit(t, "README.md", "all 64 rules the repo ships today", "all 59 rules the repo ships today")
     code, out = run(check_counts.main, t)
-    assert code == 1 and "Try-it page row says 59 for page:rules, what the site shows has 60" in out, out
+    assert code == 1 and "Try-it page row says 59 for page:rules, what the site shows has 64" in out, out
 
 
 @case
@@ -306,9 +306,10 @@ def measured_claim_without_a_rule_count_fails():
 def new_rule_makes_a_measured_pass_row_fail_with_the_way_out():
     t = make_tree()
     _add_rule(t)
+    edit_register(t, lambda rows: _measured(rows).update(status="PASS"))
     code, out = run(check_counts.main, t)
     line = next((x for x in out.splitlines() if MEASURED in x), "")
-    assert code == 1 and "PASS with a run on 60 rules, the repo has 61. Either run `python tools/" in line, out
+    assert code == 1 and "PASS with a run on 60 rules, the repo has 65. Either run `python tools/" in line, out
     assert "docs/guides/sizing.md" in line and "or set the row to INSUFFICIENT and leave its 60 as it is" in line, out
 
 
@@ -321,7 +322,7 @@ def measured_row_that_is_not_pass_keeps_its_own_count():
     assert "perf-zero-infra" not in out, out
     # its entry on the claims page is not swept against the repo; the entries around it still are
     text = check_counts.site_text(t / "docs/claims/index.html")
-    assert "4-vCPU cloud machine, idle inside the guest" not in text and "60 detection rules" in text
+    assert "4-vCPU cloud machine, idle inside the guest" not in text and "64 detection rules" in text
 
 
 @case
@@ -433,7 +434,7 @@ def swept_doc_count_mismatch_fails():
 def swept_doc_count_reworded_fails():
     # a count on a swept page reworded to words must not switch the sweep off silently
     t = make_tree()
-    edit(t, "docs/design/architecture.md", "(60 rules)", "(sixty rules)")
+    edit(t, "docs/design/architecture.md", "(64 rules)", "(sixty rules)")
     code, out = run(check_counts.main, t)
     assert code == 1 and "docs/design/architecture.md: no '<n> rules' mention left" in out, out
 
