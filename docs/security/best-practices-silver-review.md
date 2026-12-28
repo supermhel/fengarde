@@ -1,7 +1,7 @@
 # OpenSSF Best Practices, level Silver: review against the repository (2026-12-24)
 
-A dated self-review of repository commit `d44b1581`, corrected after an outside review and read again against
-`main` at `d391b03b`. Dated figures keep the commit they were read at. It is not refreshed automatically, it is not an
+A dated self-review of repository commit `d44b1581`, checked by a separate AI session that did not write it, then
+corrected and read again against `main` at `d391b03b`. Dated figures keep the commit they were read at. It is not refreshed automatically, it is not an
 assessment by OpenSSF or anyone outside the project, and **no form was submitted**. The project holds the
 level **passing** only.
 

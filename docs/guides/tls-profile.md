@@ -13,13 +13,12 @@ TLS (RFC 5425, port 6514) is a separate opt-in for the hardened profile
 > **Warning: loopback by default; do not expose the console on a LAN without authentication.**
 > Caddy publishes `127.0.0.1:443` (like the base file's console at
 > `127.0.0.1:8080`). Set `FENGARDE_TLS_BIND=<address>` (for example `0.0.0.0`)
-> only on a network you trust: the console has no login by default, and
-> `/api/config.js` returns the API key to any request that sends
-> `Sec-Fetch-Site: same-origin`, which any non-browser client can do. TLS gives
-> confidentiality in transit, not access control. Console authentication is
-> separate owner-decided work (WP-6.1); until it lands, put an authenticating
-> proxy or a firewall in front before binding beyond loopback. The HTTP ingest
-> endpoint on the same port still requires its bearer token.
+> only on a network you trust: the console has no login by default, so whoever
+> reaches it can read the alerts and change their state. TLS gives
+> confidentiality in transit, not access control. For a LAN use the hardened
+> profile (`make up-hardened`, [hardened-profile.md](hardened-profile.md)): it
+> has the same TLS edge and requires a login. The HTTP ingest endpoint on the
+> same port still requires its bearer token.
 
 Local-CA default: the Caddyfile uses `tls internal`, so Caddy issues
 certs from its own internal CA. No public DNS, no ACME, no cert files to
@@ -60,8 +59,21 @@ Back to the plaintext default:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.tls.yml --profile tls down
-docker compose -f docker-compose.yml up -d --remove-orphans
+docker compose -f docker-compose.yml up -d
 ```
+
+The first command removes Caddy, because it names both files and the profile. If you skipped it, run both commands now,
+in this order; that repairs both of the following cases. Caddy keeps running and keeps port 443, also after a restart of
+Docker, and what happens to the rest depends on the version of Compose (tried on 2026-12-25):
+
+- **2.40.3, 5.0.0, 5.1.0 and 5.8.1:** the second command fails with "network infra_default has active endpoints", because
+  Caddy still uses the network. By then every other container is stopped, so **log intake and console are down**. Running
+  the second command again fails as well.
+- **2.24.7 and 2.29.7:** the second command works, with a warning about "orphan containers (infra-caddy-1)". The plaintext
+  ports are open again, and Caddy still holds port 443 next to them.
+
+**Do not use `--remove-orphans`, which that warning suggests:** the Compose project is called `infra` after the folder,
+and the option also deletes the containers of any other Compose project on the machine whose folder is called `infra`.
 
 ## What "only over TLS" means (and how it's enforced)
 

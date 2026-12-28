@@ -129,6 +129,13 @@ Neither workflow is a required check: a red run is a finding under the policy ab
 `tools/test_nightly_checks.py` (in the gate) checks that all three can go red. The ratchet's `trend-diff`
 subcommand still exits 0 on a difference; no workflow calls it now.
 
+## Monthly check
+
+- **Age of the CI tool locks** (`tool-lock-age.yml`, `tools/check_lock_markers.py --age`): red when the last
+  `--upgrade` of `.github/ci-requirements/` is more than 30 days old, with the command to run. Not a required check.
+  `tools/test_check_lock_markers.py` (in the gate) shows with fixed dates that day 30 passes and day 31 fails. It
+  trusts the date in `uv-markers.lst`; a date edited by hand goes unnoticed. The job itself has not run on GitHub yet.
+
 ## Found, not yet fixed
 
 The canary runs found more weak spots. They are follow-ups outside this audit's fixes:
