@@ -18,8 +18,9 @@ Python's garbage collector. With the homelab profile's 256 MiB limit a test at a
 leaves of 15 to 23 minutes; the live service was not killed in 25 minutes at 300 events/s, but had filled 242 MB
 (`benchmark/loadtest.md` section 11h).
 
-The runs of 100, 150, 300 to 600 and 500 events/s were repeated on `a27545ff`, which has the member records of incidents. 100 and 150 held
-again; the two runs at 500 stored 370 and 484 a second and fell behind. In the slower one the sealer's memory was seen to fall back,
-from 320 MB (538 during a checkpoint) to 139. `tools/test_measured_figures.py` now recomputes the tables behind these rows from the raw files.
+The runs of 100, 150, 300 to 600 and 500 events/s were repeated on `a27545ff`, which has the member records of
+incidents. 100 and 150 held again; the two runs at 500 stored 370 and 484 a second and fell behind. In the slower one
+the sealer's memory was seen to fall back, from 320 MB (538 during a checkpoint) to 139.
+`tools/test_measured_figures.py` now recomputes the tables behind these rows from the raw files.
 
 Not measured: server hardware, runs longer than 12 minutes, the 1 and 5 events/s rows over their full time.
