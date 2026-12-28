@@ -39,7 +39,8 @@ written it found one older call, WS-3 to WS-6 `POST /assets/upsert` (an admin ad
 ## Consequences
 
 - While WS-3 is down, nobody reads the inventory with a login. API keys still work, and so do the bus consumer and `/health`.
-- One more request to WS-3 per inventory request with a login (the cost is measured in `tools/test_shared_login.py`).
+- One more request to WS-3 per inventory request with a login (in the Compose stack on 4 CPUs,
+  2026-12-28: median 1.6 ms with a login, 0.8 ms with a key; `tools/test_shared_login.py` prints both).
 - `GET /auth/me` now has a second reader: its fields `username`, `role`, `tenant_id`, `csrf_token` and
   `mfa_setup_required`, and the 404 `no such path` without RBAC, are a contract (`contracts/triage-api.yaml`).
 - The cookie travels between two containers in plain HTTP on the Compose network, as it already does from nginx to WS-3.

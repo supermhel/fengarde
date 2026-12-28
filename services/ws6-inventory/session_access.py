@@ -22,7 +22,7 @@ import threading
 import time
 from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
-from typing import NamedTuple, Optional
+from typing import Any, NamedTuple, Optional
 from urllib.parse import urlsplit
 
 _SERVICES_DIR = Path(__file__).resolve().parent.parent
@@ -146,7 +146,7 @@ def _session(answer) -> Session:
     """The answer of /auth/me, complete and of the right types, or ValueError."""
     if not isinstance(answer, dict):
         raise ValueError("not an object")
-    values = {name: answer.get(name) for name in Session._fields}
+    values: dict[str, Any] = {name: answer.get(name) for name in Session._fields}
     for name in ("username", "role", "tenant_id", "csrf_token"):
         if not isinstance(values[name], str) or not values[name]:
             raise ValueError(f"no {name}")
@@ -155,7 +155,7 @@ def _session(answer) -> Session:
         raise ValueError("unknown role or malformed tenant")
     if not isinstance(values["mfa_setup_required"], bool):
         raise ValueError("no mfa_setup_required")
-    return Session(**values)
+    return Session(values["username"], values["role"], values["tenant_id"], values["csrf_token"], values["mfa_setup_required"])
 
 
 def login_service_or_die(service: str) -> Optional[LoginService]:
