@@ -2880,7 +2880,7 @@ claims:
     cmd: "python tools/fengarde_loadtest_live.py --rates 300 400 500 600 --step-s 40 --drain-timeout-s 1500 --out benchmark/raw/live-ramp-lua-cap-ws4x3-2026-10-29"
     output: benchmark/raw/live-ramp-lua-cap-ws4x3-2026-10-29.json
   why_manual: "Same as perf-live: the numbers belong to one laptop with the full Docker stack under load. Same path: a CI job on a reserved, idle reference host."
-  note: "The three rows match benchmark/loadtest.md sections 5c, 4d and 5b, which name their raw files. The host was contended, and the table says 'current engine' for runs made on the 46-rule build; the shipped set is now the 60-rule set, and section 9 found a slowdown at 58 and its fix without a new capacity figure. The recorded run is the last table row; its command is put together from the parameters in the raw file."
+  note: "The three rows match benchmark/loadtest.md sections 5c, 4d and 5b, which name their raw files. The host was contended, and the table says 'current engine' for runs made on the 46-rule build; the shipped set has grown to 64 rules since, and section 9 found a slowdown at 58 and its fix without a new capacity figure. The recorded run is the last table row; its command is put together from the parameters in the raw file."
   exit: "Re-measured on an idle host with the current rule set, together with perf-live."
 
 - id: sealer-verify-time

@@ -140,7 +140,7 @@ def extra_rule_file_fails():
     t = make_tree()
     shutil.copyfile(t / "contracts/rules/common_bruteforce.yml", t / "contracts/rules/zz_planted.yml")
     code, out = run(check_counts.main, t)
-    assert code == 1 and "the repo has 61" in out, out
+    assert code == 1 and "the repo has 65" in out, out
 
 
 @case
