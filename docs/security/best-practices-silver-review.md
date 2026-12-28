@@ -1,9 +1,10 @@
 # OpenSSF Best Practices, level Silver: review against the repository (2026-12-24)
 
 A dated self-review of repository commit `d44b1581`, checked by a separate AI session that did not write it, then
-corrected and read again against `main` at `d391b03b`. Dated figures keep the commit they were read at. It is not refreshed automatically, it is not an
-assessment by OpenSSF or anyone outside the project, and **no form was submitted**. The project holds the
-level **passing** only.
+corrected and read again against `main` at `d391b03b`. Read again later: on 2026-12-25 the rows that name
+that date and the two written answers below, on 2026-12-28 `assurance_case` and the list of SHA-1 uses, against `main` at
+`13ac563f`. Dated figures keep the commit they were read at. It is not refreshed automatically, it is not an assessment by OpenSSF or anyone outside the project, and
+**no form was submitted**. The project holds the level **passing** only.
 
 **Result:** of 55 criteria, **33 are met, 16 not met, 1 needs the owner and 5 do not apply**.
 Silver is not reached. Among the open ones, 10 are MUST, 6 SHOULD and 1 SUGGESTED.
@@ -91,7 +92,7 @@ below. They change evidence and next steps, not the status of any criterion.
 | `version_tags_signed` | SUGGESTED | Not met, planned for the next release | The tags v0.1.0 to v0.13.0 are annotated and carry no signature. The owner said on 2026-12-25 that they will sign the next release tag with their own key. | Owner: follow [signing-a-release.md](../guides/signing-a-release.md) at the next release. Then read this row again. |
 | `input_validation` | MUST | Not met | Single inputs are checked (rule validation, OCSF schema, triage status values, size caps). `docs/security/external-interfaces.md` lists the interfaces and their authentication, not the allowlist each input is checked against. | Add that check and its test for every untrusted input to the interface index; close the gaps it shows. |
 | `hardening` | SHOULD | Met | Console security headers (`services/ws7-dashboard/templates/default.conf.template`); hardened profile; ten of the eleven service images run as `USER app`. The console image (`services/ws7-dashboard/Dockerfile`, nginx) sets no `USER`. | - |
-| `assurance_case` | MUST | Not met | `docs/security/threat-assessment.md` has assets, attackers and risks, `docs/security/actors-and-actions.md` the trust zones. Nothing argues that secure design principles were applied and common implementation weaknesses countered. | Add those two arguments, in `docs/security/assurance-case.md` linking the existing documents. |
+| `assurance_case` | MUST | Not met | `docs/security/threat-assessment.md` has assets, attackers and risks, `docs/security/actors-and-actions.md` the trust zones. The [table of design principles](#the-design-principles-one-by-one) below says which secure design principles are applied and where they end. Missing is the argument that common implementation weaknesses (such as the CWE or OWASP lists) are countered. | Write that argument, and join it with the documents named here in `docs/security/assurance-case.md`. |
 | `static_analysis_common_vulnerabilities` | MUST | Met | CodeQL with `security-extended` for Python (`codeql.yml`). It does not analyse the console's TypeScript. | - |
 | `dynamic_analysis_unsafe` | MUST | N/A | No memory-unsafe language in the project's code. | - |
 
@@ -128,13 +129,20 @@ Where each statement comes from, checked on 2026-12-25:
   `LoginRateLimiter` (5 in 300 s). `services/ws3-indexer/test_fix_mfa.py` tests all three:
   `test_totp_clock_skew_window`, `test_totp_replay_is_rejected`, `test_login_wrong_totp_codes_lock_out_like_wrong_passwords`.
 - **Other uses:** a search of the repository's own code (Python, JavaScript, TypeScript, shell and configuration files)
-  for SHA-1 and for Python's `uuid5`, which is built on SHA-1, found these. All of them make identifiers, except the last.
+  for SHA-1 and for Python's `uuid5`, which is built on SHA-1, found these. All of them make
+  identifiers or checksums, except the last.
   - `services/ws4-detection/engine.py`: the first 16 hexadecimal digits of the SHA-1 of an event's content stand in for a
     missing `ingest_id`. For an alert raised by a single event they become part of the alert's identifier, so that a
     repeated delivery gives the same alert.
   - `services/ws6-inventory/bus_consumer.py`: `uuid5` makes the `ingest_id` of a new-device notification, so that the same
     observation always gets the same one.
   - `tools/import_sigma_rules.py`: `uuid5` makes the identifier of an imported Sigma rule from its title.
+  - `tools/check_console_build.py`: `git hash-object` gives the identifiers by which it compares the files of the console
+    build. Git makes them with SHA-1.
+  - `services/ws1-collectors/tls_testcerts.py` and `services/ws3-indexer/test_opensearch_tls.py`: the key identifier in
+    certificates made for tests, which is by custom the SHA-1 of the public key. The certificates in `tls_testcerts.py`
+    are signed with SHA-256. Certificates that a ready-made program makes in an installation (Java's `keytool` for
+    OpenSearch, Caddy) usually carry such an identifier too; that was not checked.
   - `eval/twin/sysmon_tree.py`: process identifiers in simulated test data.
   - `tools/console_e2e/mfa.mjs`: a browser test computes the same one-time code as above.
 
@@ -181,7 +189,7 @@ To copy into the form. No form was submitted.
 |---|---|---|
 | Economy of mechanism (keep it simple) | Services are coupled only through the message bus (`contracts/bus-topics.md`); one parser module per log source; password hashing, one-time codes and certificate checks use the Python standard library. | Ten services and two profiles are not a small system. |
 | Fail-safe defaults | An unclear rule condition does not match and does not crash the engine ([ADR-005](../design/adr/005-fail-closed-rule-evaluation.md)); the HTTP intake refuses to start without a token; webhooks, a language model and a report service are off until configured; the hardened profile refuses missing secrets. | **The demo profile has no login, no Redis password and no OpenSearch users.** This is the exception explained above. |
-| Complete mediation (check every access) | With login on, each WS-3 route that returns tenant data checks the session and its tenant (`services/ws3-indexer/test_rbac_api.py`, `test_dashboard_scope.py`); writes need a CSRF token. | The inventory view asks only for a valid session, not for the user's tenant. The shared API key (`FENGARDE_API_KEY`), when it is set, needs no session: it reads the console feeds of every tenant and passes the admin check of the operations pages ([SECURITY.md](../../SECURITY.md#dashboard-session-gate-wp-61-replaces-gap-hunt-r4-52)). Redis has one password and no rights per topic. Syslog has no sender check. |
+| Complete mediation (check every access) | With login on, each WS-3 route that returns tenant data checks the session and its tenant (`services/ws3-indexer/test_rbac_api.py`, `test_dashboard_scope.py`); writes need a CSRF token. | The inventory view asks only for a valid session, not for the user's tenant. The shared API key (`FENGARDE_API_KEY`), when it is set, needs no session: it reads the console feeds of every tenant and passes the admin check of the operations pages ([SECURITY.md](../../SECURITY.md#dashboard-session-gate-wp-61-replaces-gap-hunt-r4-52)). Redis has one password and no rights per topic. Plain syslog (UDP, TCP) has no sender check; syslog over TLS with a client certificate is opt-in ([hardened profile](../guides/hardened-profile.md#sender-identity-by-client-certificate-adr-012-s2-m)). |
 | Open design | The code, the threat assessment and the known limits are public; protection rests on keys and passwords, not on a hidden method. | - |
 | Separation of privilege (more than one condition) | Hardened: administrators need a password and a one-time code. The sealing key is only in WS-10, which has no OpenSearch account. | The code is optional for other roles. One person maintains, merges and releases. |
 | Least privilege | Workflow tokens are read-only unless a job names more; ten of the eleven service images run as `USER app`; roles `read_only`, `analyst`, `admin`; hardened: WS-3 has its own OpenSearch user, limited to its indices. | The console image sets no `USER`. Every service on the bus holds the same Redis password. |
