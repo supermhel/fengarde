@@ -292,7 +292,8 @@ ws10-sealer`) and do the same check before starting it again.
   19 MiB per active tenant at the default.
 - **Proof:** `test_tile_store.py` measures it with `tracemalloc`. An open log holds the same few KiB at 40,000
   and 160,000 leaves; for bare hashes, reopening peaks at the 1 MiB
-  read buffer either way.
+  read buffer either way. The records of a finished checkpoint are freed at once, not at the next full pass of Python's
+  garbage collector, and the full check at a start needs the memory of its largest checkpoint, not of all of them.
 - **Disk:** 64 bytes per leaf in `leaves.bin` and `nodes.bin`, plus about 600 bytes per checkpoint, 8,192 bytes per log for `tail.sig`, plus the
   per-document index (`inputs.log`, `map.bin`, below), which is most of it: 544 bytes per leaf in all at 100,000
   leaves with two leaves per document and 1,200 per checkpoint, 894 with every leaf a new document and 1,000 per
@@ -319,8 +320,8 @@ ws10-sealer`) and do the same check before starting it again.
   checkpoint is signed (the leaves are fsynced and receipted). A restart starts the verify over. The figures of 3.5
   to 5.3 s per million given here before were measured on bare hashes (`--bench`), without the map. The verify also needs
   working memory for the map: with 10,000 document leaves per checkpoint, `tracemalloc` peaked at 17 to 20 MiB at
-  20,000 leaves and 21 to 33 MiB at 40,000 (bare hashes: 1 MiB). The spread depends on when Python's cyclic garbage
-  collector frees earlier checkpoints' records; not measured beyond 40,000.
+  20,000 leaves and 21 to 33 MiB at 40,000 (bare hashes: 1 MiB). That was measured while the records of
+  earlier checkpoints stayed until Python's garbage collector ran; they are freed at once now, not measured again this way.
 - **The periodic re-check** takes as long again, plus its pauses, while signing goes on. One thread verifies one
   log at a time, and a log is due `SEAL_REVERIFY_S` after its last full verify **finished**, so a run longer than
   that neither overlaps nor queues nor is skipped: the re-checks just come less often, and every other log's waits
