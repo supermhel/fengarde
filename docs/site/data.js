@@ -11,7 +11,7 @@ window.FG = {
   "at_total": 33,
   "at_untagged": 3,
   "at_waived": 1,
-  "claims": 116,
+  "claims": 118,
   "experimental": 7,
   "fail": 5,
   "insufficient": 18,
@@ -19,7 +19,7 @@ window.FG = {
   "not_tested": 3,
   "ot_rules": 10,
   "parsers": 23,
-  "pass": 90,
+  "pass": 92,
   "rules": 60,
   "stable": 53,
   "views": 11

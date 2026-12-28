@@ -3012,6 +3012,38 @@ claims:
   note: "The test renders the base file, wants every port but 5514/udp on loopback, and compares ports, services and the opt-in profile with the table both ways. INSUFFICIENT until 2026-12-24: the console's 8080, TCP syslog 5515 and HTTP ingest 8554 could be opened without a red test (docs/reports/claim-tables-2026-12-24.md, section 3), and 8554 was missing from the table. The visit counter's cookie statement in this table is row visit-counter-cookies now."
   exit: "A port is published, moved or opened without the table."
 
+- id: labelling-unknown-words
+  area: accuracy-corpora
+  claim: "When the owner's labels are published, a word that is neither public nor a pseudonym goes through unlisted only in seven kinds of form, each at its place."
+  source: docs/guides/labelling.md
+  anchor: "Not listed | Where"
+  table_rows: 7
+  quote: "Not listed, because the form and the place say what it is:"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/test_label_words.py
+      cmd: python tools/test_label_words.py
+    - path: tools/label_words.py
+  note: "test_what_passes_unread takes examples of each kind that go through and more than 30 near misses that are listed: a number just out of range, the right form at another place, an id that is text written as hex. The fields kind, deck and alerts_digest have no case of their own there. Examples, not a proof over all text. The page itself says which private values have such a form and are not listed, and that neither step proves a file clean."
+  exit: "The test fails, or a word outside these forms and places is published without having been listed."
+
+- id: labelling-word-answers
+  area: accuracy-corpora
+  claim: "publish --review takes one answer for each unknown word: a keeps it, r replaces it everywhere by a pseudonym, both also in later runs, and q stops and keeps the answers so far."
+  source: docs/guides/labelling.md
+  anchor: "Answer | Effect"
+  table_rows: 3
+  quote: "takes one answer for each"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/test_label_words.py
+      cmd: python tools/test_label_words.py
+    - path: tools/label_words.py
+  note: "Tested with a stand-in for the terminal and made-up words: each answer, that no answer takes several words, that the next run asks only for new words, and that replaced words are gone from the published files."
+  exit: "The test fails."
+
 - id: harmless-logon-alerts
   area: detection
   claim: "Two harmless patterns raise a failed-logon alert: a client that retries a wrong password (10 or more failures from one address in 60 s) and 8 or more accounts that fail from one address within 5 minutes."
