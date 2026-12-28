@@ -668,6 +668,8 @@ echo "== PR #153 review: AD 4625 edge cases =="; LAST_HEADER="== AD 4625 edges =
 $PY services/ws2-normalization/parsers/test_ad_4625_edges.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== Windows 4648 explicit-credential logon =="; LAST_HEADER="== Windows 4648 =="
 $PY services/ws2-normalization/parsers/test_windows_4648.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== Cisco ASA: outcome and addresses by message number =="; LAST_HEADER="== ASA message numbers =="
+$PY services/ws2-normalization/parsers/test_asa_message_numbers.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== fuzz findings (2026-10-20): parser bugs found by the repaired atheris harnesses =="; LAST_HEADER="== fuzz findings =="
 $PY services/ws2-normalization/parsers/test_fuzz_findings.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
