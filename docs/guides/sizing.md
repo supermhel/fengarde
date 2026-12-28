@@ -14,16 +14,16 @@ not been measured; assume nothing between the rows.
 
 All four rows are the current stack: 60 rules, evidence sealing on, on a **shared cloud machine** (4 vCPU, idle inside
 the guest, physical host unknown), with OpenSearch without its memory lock (`no-memlock.yml`, so not exactly as shipped). Measured
-on 2026-12-24 and 25 with synthetic events on commits `dfacdb69`, `711db02d`, `d5206c32` and `a53149d1`; loadtest section 11 says
+on 2026-12-24 and 25 with synthetic events on commits `a27545ff`, `dfacdb69`, `d5206c32`, `a53149d1` and `711db02d`; loadtest section 11 says
 which run had which. The older figures of the busy laptop, on a 46-rule build and before evidence sealing, are below the table;
 do not compare the two groups.
 
 | Configuration | Rate (measured) | Evidence |
 |---|---|---|
-| **Current stack**, 3 WS-4 replicas, one WS-2 (cloud machine) | **100 events/s** for 12 min, every backlog back at 0, in all three runs | loadtest §11i, §11g, §11d |
-| **Current stack**, **1 WS-4 replica**, one WS-2 (cloud machine) | **150 events/s** for 12 min, backlog flat (at most 43 messages at a full minute), no loss, in both runs | loadtest §11j |
-| **Current stack**, 3 WS-4 replicas, one WS-2 (cloud machine), **40-second steps, not a soak** | **300 events/s held**, 400 too, in both runs; at 500 and 600 WS-3 fell behind (411 to 457/s stored) | loadtest §11j |
-| **Current stack**, 3 WS-4 replicas, two WS-2 (cloud machine) | **500 events/s not held** for 12 min in any of four runs: WS-3 stored 409 to 467/s and fell behind; no loss. Highest 60-second step held: 400 (one ramp) | loadtest §11g, §11d |
+| **Current stack**, 3 WS-4 replicas, one WS-2 (cloud machine) | **100 events/s** for 12 min, every backlog back at 0, in all four runs | loadtest §11k, §11i, §11g, §11d |
+| **Current stack**, **1 WS-4 replica**, one WS-2 (cloud machine) | **150 events/s** for 12 min, backlog flat (at most 54 messages at a full minute), no loss, in all four runs | loadtest §11k, §11j |
+| **Current stack**, 3 WS-4 replicas, one WS-2 (cloud machine), **40-second steps, not a soak** | **300 events/s held**, 400 too, in all four runs; 500 in the two on `a27545ff`, not in the two on `711db02d`; at 600 WS-3 fell behind in all (387 to 439/s stored) | loadtest §11k, §11j |
+| **Current stack**, 3 WS-4 replicas, two WS-2 (cloud machine) | **500 events/s not held** for 12 min in any of six runs: WS-3 stored 370 to 484/s and fell behind; no loss. Highest 60-second step held: 400 (one ramp) | loadtest §11k, §11g, §11d |
 
 Supporting measured points (the contended laptop, use with the caveats):
 
@@ -54,7 +54,7 @@ laptop, by pipeline part:
 On the shared cloud machine with today's stack WS-3 is the limit, and evidence sealing is why: in the same
 ramp 400 events/s held with the sealer, 600 without the sealer (WS-10) and 800 with sealing off
 (`WS3_SEAL_LEAVES=0`), one run each (§11d). Between 100 and 500 events/s the only 12-minute runs are
-those at 150 with one WS-4 replica (§11j).
+those at 150 with one WS-4 replica (§11j, §11k).
 
 The component limiting the full pipeline moved between runs (WS-2 count, Redis,
 host contention; §6b), so "number of WS-4 replicas" alone does not predict
@@ -159,7 +159,7 @@ python tools/fengarde_loadtest_live.py --rates 25 50 75 100 150 200 --step-s 60 
 
 | Live stack (Redis streams + OpenSearch) | Held for 12 min | Falls behind | Limiting stage |
 |---|---|---|---|
-| **Current stack, 2026-12-24 and 25: 60 rules, evidence sealing on, shared 4-vCPU cloud machine, WS-4 x3** | **100 events/s, every backlog back at 0** (WS-2 x1, three runs) | 500 events/s (WS-2 x2, 12 min, four runs): 409 to 467/s stored; highest 60 s step held: 400 | `ws3-indexer`, because of evidence sealing |
+| **Current stack, 2026-12-24 and 25: 60 rules, evidence sealing on, shared 4-vCPU cloud machine, WS-4 x3** | **100 events/s, every backlog back at 0** (WS-2 x1, four runs) | 500 events/s (WS-2 x2, 12 min, six runs): 370 to 484/s stored; highest 60 s step held: 400 | `ws3-indexer`, because of evidence sealing |
 | Laptop, 2026-10-28 and later, before sealing. Original: ws3 writes one document per HTTP request | 20 events/s | ~25 events/s | `ws3-indexer` (~50 docs/s per OpenSearch single PUT vs ~4,700 via `_bulk`) |
 | + ws3 bulk writes, 1 WS-4 replica | 60 events/s (alert backlog drifted up) | ~100 events/s | WS-4 consume path: Redis window-counter round trips (~78% of its per-event time) |
 | + batched alert writes, **3 WS-4 replicas** | **100 events/s, alert backlog flat** | not found; 200 events/s kept pace, 300-400 inconclusive (neighbour load) | not reached |
@@ -183,11 +183,11 @@ backlog flat. A shared virtual machine, so these are runner numbers, not a serve
 **This is a laptop-scale result, not SIEM-scale.** That holds for the laptop rows and for the cloud
 machine alike: on the order of 100 events/s, not thousands.
 
-- **Current stack, shared 4-vCPU cloud machine** (first row; loadtest sections 11i, 11g and 11d): with 60 rules, evidence
-  sealing on and three WS-4 replicas it held 100 events/s for 12 minutes, in all three runs (`dfacdb69`,
-  which has the services of `main` on 2026-12-25, `d5206c32` and `a53149d1`). The machine was idle inside
+- **Current stack, shared 4-vCPU cloud machine** (first row; loadtest sections 11k, 11i, 11g and 11d): with 60 rules, evidence
+  sealing on and three WS-4 replicas it held 100 events/s for 12 minutes, in all four runs (`a27545ff`,
+  which has the member records of incidents, `dfacdb69`, `d5206c32` and `a53149d1`). The machine was idle inside
   the guest; the physical host is unknown. 500 events/s for 12 minutes, with two WS-2, did not hold there with sealing on:
-  WS-3 stored 409 to 467 events a second in four runs and fell behind; nothing was lost. OpenSearch ran without its memory lock,
+  WS-3 stored 370 to 484 events a second in six runs and fell behind; nothing was lost. OpenSearch ran without its memory lock,
   which that machine does not allow.
 - **Older builds, one laptop shared with other Docker projects**, 512 MB OpenSearch heap (sections 2-7a), before
   sealing: with three WS-4 replicas and one WS-2 it held 100 events/s for 12 minutes with a flat alert backlog
@@ -250,7 +250,7 @@ curl -X POST 'localhost:9200/_plugins/_ism/add/<index>' \
 `<policy>` is the file name without `ism-` and `.json`, for example `reports-365d`.
 
 **Sealing (ADR-013 WP-3).** Three costs, two of them growing with event volume.
-- **Sealer memory: grows under load, then falls back; not flat. This is a known fault, not fixed in this version.** In the 12-minute runs on the cloud machine the process of `ws10-sealer` grew from 46 to 96 MB at 100 events/s and from 46 to 268-346 MB at 500, and was still rising at the end (loadtest section 11g). What is bounded is what it keeps on purpose: about 20 MiB per active tenant for its dedupe window (`SEAL_DEDUPE_WINDOW`) and a few KiB per tenant beside it, however many leaves the log has (`test_tile_store.py` measures that); the tree and checkpoints are on disk. The rest is data of finished checkpoints that Python frees only in a full garbage collection. In a test without Docker it rose to 1.4 GB between checkpoints before that happened, more than once, with a peak of 3.4 GB during a checkpoint, when the per-document index is mapped as well. At about 10 events/s it stayed at 86 MB between checkpoints, with a peak of 460 MB; most of such a peak is mapped file pages, which the kernel can take back. With a limit of 256 MB, as in the homelab profile, that test survived at about 10 events/s and was killed at about 100 (after 15 to 23 minutes of simulated time) and at about 500 (3 to 5 minutes). The live service with that limit was not killed in 25 minutes at 300 events/s, but had filled 242 of the 256 MB (loadtest section 11h). The peak in the running service is not known, so do not set a tight memory limit at high rates. Only tenants on the allow-list get a log (`services/ws10-sealer/INTERFACE.md`).
+- **Sealer memory: grows under load, then falls back; not flat. This is a known fault, not fixed in this version.** In the 12-minute runs on the cloud machine the process of `ws10-sealer` grew from 46 to 96 MB at 100 events/s and from 46 to 268-346 MB at 500, and was still rising at the end (loadtest section 11g and the first run of 11k); in one more run at 500 it fell from 320 MB, or 538 during a checkpoint, to 139. What is bounded is what it keeps on purpose: about 20 MiB per active tenant for its dedupe window (`SEAL_DEDUPE_WINDOW`) and a few KiB per tenant beside it, however many leaves the log has (`test_tile_store.py` measures that); the tree and checkpoints are on disk. The rest is data of finished checkpoints that Python frees only in a full garbage collection. In a test without Docker it rose to 1.4 GB between checkpoints before that happened, more than once, with a peak of 3.4 GB during a checkpoint, when the per-document index is mapped as well. At about 10 events/s it stayed at 86 MB between checkpoints, with a peak of 460 MB; most of such a peak is mapped file pages, which the kernel can take back. With a limit of 256 MB, as in the homelab profile, that test survived at about 10 events/s and was killed at about 100 (after 15 to 23 minutes of simulated time) and at about 500 (3 to 5 minutes). The live service with that limit was not killed in 25 minutes at 300 events/s, but had filled 242 of the 256 MB (loadtest section 11h). The peak in the running service is not known, so do not set a tight memory limit at high rates. Only tenants on the allow-list get a log (`services/ws10-sealer/INTERFACE.md`).
 - **Sealer disk: grows.** With about 2 leaves per event plus one per alert write, a leaf took 544 bytes on the `seal-log` volume at 100,000 leaves (two leaves per document, 1,200 per checkpoint: what the 60 s policy cuts at 10 events/s), and 894 when every leaf was a new document (1,000 per checkpoint). `leaves.bin` and `nodes.bin` are 64 of those bytes; the rest is mostly the per-document index (`map.bin`, `inputs.log`), and `map.bin` grows faster than the log. At 10 events/s that is about 1 GB a day or more, at 100 events/s about 9 to 15 GB a day or more **[estimate]**. Nothing is pruned.
 - **Sealer time to vouch: grows, and it is long.** The sealer takes leaves right after it starts, but signs no checkpoint until a background verify has re-read every leaf and recomputed the per-document map. Measured on one Windows development laptop (CPU seconds, 2026-12-24, `python services/ws10-sealer/test_tile_store.py --bench-docs N`; two runs unless stated):
 

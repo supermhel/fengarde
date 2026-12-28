@@ -1219,7 +1219,7 @@ OpenSearch (1,975 against 1,012 index operations a second in the two 500 events/
 the Redis calls and the receipts was not profiled. Sending those messages in batches, as WS-3's OpenSearch writes
 already are, is the first thing to try.
 
-**Seen, not explained: the sealer's memory.** Its process memory grew from 27 to 77 MB during the 100 events/s hold (159,692
+**Seen, not explained: the sealer's memory.** Its own memory, without mapped files, grew from 27 to 77 MB during the 100 events/s hold (159,692
 leaves) and, after a fresh start, from 27 to 122 MB during the ramp and its drain, still rising at the end (`raw/cloud-2026-12-24/ws10-memory.tsv`). `services/ws10-sealer/INTERFACE.md`
 gives about 19 MiB per tenant for its duplicate check and says memory does not grow with the log. Section 11h has what holds it. (`docker stats`
 shows more, 457 MB at the end of the 500 events/s hold, because it also counts cached files.)
@@ -1262,7 +1262,7 @@ machine, same tool, mix, services and replicas: WS-4 x3, evidence sealing on, `w
 | Run (12 minutes) | Commit | Stored/s | Backlog at the end | Empty after | Sealer memory, start / end |
 |---|---|---|---|---|---|
 | **100 events/s, WS-2 x1** | `d5206c32` | **100.0, held** | 0 | 2 s | 46 / 96 MB |
-| 100 events/s, WS-2 x1 (11d) | `a53149d1` | 100.0, held | 0 | 2 s | 27 / 77 MB |
+| 100 events/s, WS-2 x1 (11d) | `a53149d1` | 100.0, held | 0 | 2 s | 46 / 96 MB |
 | **500 events/s, WS-2 x2** | `d5206c32` | **408.8, not held** | 133,447 | 102 s | 46 / 346 MB |
 | **500 events/s, WS-2 x2, again** | `d5206c32` | **439.1, not held** | 89,158 | 64 s | 46 / 268 MB |
 | 500 events/s, WS-2 x2, control | `a53149d1` | 430.0, not held | 101,794 | 72 s | 46 / 303 MB |
@@ -1286,7 +1286,7 @@ machine, same tool, mix, services and replicas: WS-4 x3, evidence sealing on, `w
 * **What the morning's raw files (11d) lack.** They carry neither the commit nor the rule count. Both are known only from the notes
   taken then: the code of `a53149d1` and its 60 rule files.
 * `main` has moved on since `d5206c32`: among others the shared bus runner, WS-2 parsers and WS-3's evidence package changed.
-  Section 11i repeats the 100 events/s hold on the newer code; 500 events/s was not run on it.
+  Section 11i repeats the 100 events/s hold on the newer code, section 11k both holds.
 
 ### 11h. What holds the sealer's memory
 
@@ -1357,9 +1357,9 @@ end, empty 2 s after the producer stopped. No failed item, no dead letter, no re
 average at most 0.56. During the run steal was 0.4% on average and 4.0% at most; lowest free memory 13,664 MB.
 
 That makes three runs at 100 events/s, on three versions of the code, within one day; all three held. 500 events/s and the ramp were not
-repeated on this code. `main` has since changed WS-2's log parsers (pull request 410); the change costs WS-2 no
+repeated on this code; section 11k has them on the code after it. `main` has since changed WS-2's log parsers (pull request 410); the change costs WS-2 no
 CPU time that would matter at these rates (57 to 100 us per event before, 67 to 130 after, without Docker:
-`raw/cloud-2026-12-25-ws2-cost/`), but the live stack was not run on it.
+`raw/cloud-2026-12-25-ws2-cost/`); section 11k ran the live stack on it.
 
 ### 11j. One WS-4 replica at 150 events/s, and the 300 events/s step (2026-12-25)
 
@@ -1394,8 +1394,75 @@ In all four runs: no failed item, no dead letter, no restart. 60 rules in every 
 11g. **Idle before each run:** 29 samples over the minute before the load, with the stack up: 96 to 97% CPU idle, steal at most 0.04% on
 average, load average at most 0.76. During the runs steal was 0.4 to 0.9% on average and 3.8% at most.
 
-Not known: the speed of the live stack after pull request 410, which changed WS-2's log parsers on `main` after these runs (what that costs WS-2
-per event is in 11i); whether one WS-4 replica holds more than 150 events/s, whether 300 holds for longer than 40 seconds, other days or machines.
+Pull request 410 changed WS-2's log parsers on `main` after these runs; section 11k has the same runs on that code.
+
+Not known: whether one WS-4 replica holds more than 150 events/s, whether 300 holds for longer than 40 seconds, other days or machines.
+
+### 11k. All four rates again, with the member records of incidents (2026-12-25)
+
+The runs of 11g, 11i and 11j once more on commit `a27545ff`: the code of `main` on that day with pull request 416, which makes WS-8 send
+one record per member of an incident (stream `incident.members`) and WS-3 write them, and with this branch's changes to the `mcp_agent`
+parser. Same scripts, rates, durations and kind of machine; 60 rules, evidence sealing on, `ws10-sealer` running, OpenSearch without its
+memory lock, fresh volumes for each run. Script and raw files: `raw/cloud-2026-12-25-a27545ff/`.
+
+**100 and 150 events/s held for 12 minutes, 500 did not.**
+
+| Run (12 minutes) | Commit | Stored/s | Backlog at the end | Empty after | Sealer memory, start / end |
+|---|---|---|---|---|---|
+| **100 events/s, WS-2 x1** | `a27545ff` | **100.0, held** | 0 | 2 s | 46 / 96 MB |
+| **500 events/s, WS-2 x2** | `a27545ff` | **484.2, not held** | 24,561 | 18 s | 46 / 288 MB |
+| **500 events/s, WS-2 x2, again** | `a27545ff` | **369.9, not held** | 189,557 | 118 s | 45 / 171 MB |
+
+The two 500 events/s runs stored 370 and 484 a second: one less and one more than all four before them (409 to 467). 484 is 97% of
+what was offered, more than the 95% that a ramp step needs. A 12-minute hold also needs a backlog that does not grow, as in 11c and 11d, and WS-3's
+did in both: from 2,283 to 27,049 messages over the last five minutes of the faster run, from the first minute on in the slower. Same images, same machine type, no other work of this session: the spread at this rate
+is larger than sections 11d and 11g showed, and what causes it is not known.
+
+**150 events/s, one WS-4 replica:**
+
+| | Run 1 | Run 2 |
+|---|---|---|
+| Events offered and stored | 108,015 | 108,015 |
+| WS-4 / OpenSearch, per second | 150.0 / 150.1 | 150.0 / 150.0 |
+| Messages waiting at the full minutes | 0 to 54 | 0 to 41 |
+| Empty after the producer stopped | 2 s | 2 s |
+| Sealer memory, start / end | 46 / 108 MB | 45 / 107 MB |
+
+**Ramp 300, 400, 500, 600 events/s, 40 s each, three WS-4 replicas, two runs: 300, 400 and 500 held, 600 did not.** In 11j 500 did not
+hold in either of its two runs. These are steps of 40 seconds: over 12 minutes 500 did not hold.
+
+| Offered ev/s | WS-4 read/s, run 1 / 2 | OpenSearch event docs/s, run 1 / 2 | All messages waiting at step end, run 1 / 2 | Held |
+|---|---|---|---|---|
+| 300 | 300 / 300 | 301 / 302 | 55 / 33 | yes |
+| 400 | 400 / 400 | 398 / 402 | 40 / 40 | yes |
+| 500 | 500 / 500 | 502 / 497 | 480 / 122 | yes |
+| 600 | 600 / 600 | 439 / 387 | 13,964 / 16,351 | **no** |
+
+The backlog drained in 14 and 14 s.
+
+In all seven runs: no failed item, no dead letter, no restart. 60 rules in every WS-4 container, 2 of them off by default, counted as in
+11g. **Idle before each run:** 29 samples over the minute before the load, with the stack up: 95 to 96% CPU idle on average, steal at most
+0.07% on average, load average at most 0.86. During the runs steal was 0.3 to 0.7% on average and 2.9% at most; lowest free
+memory 12,760 MB.
+
+* **The sealer's memory fell back once, in the second 500 events/s run:** it rose from 45 to 320 MB, one sample during a checkpoint read 538, and
+  the next, half a minute later, 139. That is the full pass of section 11h, seen in the live stack for the first time.
+* **The new records are few in this mix:** none at 100 events/s and in the ramps, 34 in each run
+  at 150 and 538 in each at 500. The harness's backlog
+  count leaves this stream out; in the `.streams.jsonl` samples (every 2 s) it was never above 1. The cost of many large incidents was
+  not measured.
+* **Interrupted:** after the fourth run the cloud machine stood still and was restarted, with the same CPU model. The ramp that was
+  running was cut off; its files are not kept (`starts.txt` lists its first start) and it was run again from the start, then the last two runs followed.
+* **One raw file names changed files:** during the first 150 events/s run two source files of `ws10-sealer` in the working copy got new
+  comments, and one test file was new. The images had been built from the clean commit before.
+* **During the 100 events/s run** this session searched files a few times on the same machine, at the lowest priority.
+
+`main` has since changed two of WS-2's parsers and the selection of seven failed-logon rules (pull request 420). Without Docker the harness's
+events cost WS-2 and WS-4 the same CPU time before and after, with the same rule matches (`raw/cloud-2026-12-28-rule-cost/`, fastest pass of
+each process: WS-2 60 to 67 us per event before and 61 to 68 after, WS-4 123 to 136 and 122 to 132); the live stack was not run on that change.
+
+Not known: why 500 events/s varies that much; whether one WS-4 replica holds more than 150 events/s, whether 300 to 500 hold for longer than
+40 seconds with one WS-2, runs longer than 12 minutes, other machines.
 
 ## What this does and does not show
 
@@ -1438,8 +1505,9 @@ per event is in 11i); whether one WS-4 replica holds more than 150 events/s, whe
   load generator, 60 rules, evidence sealing on. With the sealer (WS-10), and
   OpenSearch without its memory lock, 100 events/s held for 12 minutes and 500 did not: WS-3 stored 467 a second and
   fell behind. In 60-second steps 400 events/s was the highest held. Repeated the same evening on newer code
-  (11g): 100 held again, 500 stored 409, 430 and 439 a second.
-  Sections 11d and 11g are the evidence behind the claim `perf-live`.
+  (11g): 100 held again, 500 stored 409, 430 and 439 a second. On the code of 2026-12-25 (11i, 11k) 100 held twice more, 150 with
+  one WS-4 replica in four runs (11j, 11k), and 500 stored 370 and 484 a second, not held.
+  Sections 11d, 11g, 11i and 11k are the evidence behind the claim `perf-live`, 11j and 11k behind `perf-measured-capacity`.
 * **Never measured:** server hardware; a reference host known to be idle as a whole
   (those of sections 10 and 11 were idle inside the guest only); a soak above 500
   events/s or longer than 12 minutes; a laptop live run offered more than 800

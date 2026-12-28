@@ -204,7 +204,7 @@ on top. The 50 per second row was measured on a running homelab stack, the other
 | Events per second | 1.7 KB per event | 4 KB per event |
 |---|---|---|
 | 1 | 4.9 days | 2 days |
-| 5 | 23 hours | 9.8 hours |
+| 5 | 23 hours | 9.9 hours |
 | 50 | 2.3 hours | 57 minutes |
 
 After that Redis refuses writes, the services before the indexer wait as well, and ws1 writes new lines to its spools (on in
