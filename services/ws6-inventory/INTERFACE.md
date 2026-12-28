@@ -72,12 +72,12 @@ The same gate, list, variables and order as ws3-indexer and ws4-detection
   full security history (this is the 3rd iteration after two earlier ones
   were found insufficient by independent review).
 
-### Login sessions (roadmap C11, `session_access.py`, on only with `FENGARDE_SESSION_BACKEND=redis`)
-- WS-6 has no login of its own. It reads the session that WS-3 wrote at login from the shared Redis store
-  (`shared/sessions.py`, signed with `FENGARDE_SESSION_SECRET`), so one login counts for both services, and a
-  session that ends in WS-3 (logout, disabled account, new role) is refused here on the next request.
-- A request with `X-Api-Key` is judged by the key alone, as before. Without it, the cookie `fengarde_session` is judged.
-  With sessions on, an empty keystore no longer means open.
+### Login sessions (roadmap C11, ADR-014, `session_access.py`, on with `WS3_AUTH_URL`)
+- WS-6 has no users and no secret for sessions. It sends the cookie `fengarde_session` to WS-3 `GET /auth/me` and takes
+  role, customer and CSRF token from the answer, on every request, with no cache: a logout, a disabled account or a new
+  role counts on the next request. This is an exception to bus-only coupling (`tools/test_bus_only_coupling.py`).
+- A request with `X-Api-Key` is judged by the key alone, as before. An empty keystore means open only while WS-3 answers
+  that it has no users (RBAC off).
 - Rights (the table `RIGHTS`), with the existing roles:
 
   | Right | Routes | Smallest role | Which customer |
@@ -89,8 +89,13 @@ The same gate, list, variables and order as ws3-indexer and ws4-detection
   A read that names another customer is answered for the own one, as with a key; a write is refused (403). No route moves
   a stored device from one customer to another: the store's key is `(tenant_id, mac)`.
 - 401 no valid session; 403 role too low, wrong `X-CSRF-Token` on a write, another customer's device, or an admin without
-  the second factor while `FENGARDE_REQUIRE_ADMIN_MFA` is on; **503 when the session store does not answer** (never open).
-- At start, `redis` without a usable store or without the secret ends the process with one sentence.
+  the second factor while `FENGARDE_REQUIRE_ADMIN_MFA` is on; **503 when WS-3 does not answer within 2 s,
+  or with anything but a complete identity** (never open; redirects are not followed).
+- At start, a `WS3_AUTH_URL` that is no plain `http(s)://host:port` ends the process with one sentence. WS-3 need not run yet.
+- To WS-3 every login request comes from WS-6's address: with `RATE_LIMIT_REQUESTS_PER_MIN` on (off by default) WS-3 counts
+  them as one client, and past the limit WS-6 answers 503.
+- A device written by a login is in WS-6's log (`device written by a login session`), not in WS-3's audit trail; one added
+  in the console goes through WS-3 and is audited.
 - Tests: `test_session_roles.py`, `tools/test_shared_login.py` (WS-3 and WS-6 together).
 
 ## MFA — MOVED OUT of this service (2026-08-11)
@@ -190,9 +195,7 @@ The same gate, list, variables and order as ws3-indexer and ws4-detection
   restarts it.
 - `FENGARDE_API_KEY` / `FENGARDE_API_KEYS` / `FENGARDE_API_KEY_PEPPER` — auth;
   `FENGARDE_API_KEYS` is the per-tenant map (`tenant:key,...`, `*:key` admin).
-- `FENGARDE_SESSION_BACKEND` (`redis` = accept WS-3's login sessions; unset or `memory` = keys only),
-  `FENGARDE_SESSION_SECRET`, `FENGARDE_REQUIRE_ADMIN_MFA` — the same values as WS-3. `FENGARDE_PROFILE=prod` requires
-  `redis` and a secret of 32 characters or more.
+- `WS3_AUTH_URL` (Compose: `http://ws3-indexer:8013`) — where WS-6 asks who is logged in; unset = API keys only.
 - `FENGARDE_REQUIRE_AUTH` (`1`/`true`/`yes`) — fail-loud boot guard (`authz.py`, `require_auth_or_die`):
   with an empty keystore (no key ever provisioned) WS-6 exits 1 instead of serving every
   request unauthenticated. Honored independently of WS-3's check of the same variable.

@@ -1,17 +1,17 @@
-"""One login for WS-3 and WS-6 (roadmap C11): both services' real HTTP handlers on one session store.
+"""One login for WS-3 and WS-6 (roadmap C11, ADR-014): both services' real HTTP handlers, WS-6 asking WS-3.
 
-Each service builds its own store object with make_session_store(), as in the containers; the Redis behind both
-is the test kit's. A login, a logout, a disabled account, a new role and an authenticator reset at WS-3 must
-show at WS-6 on the next request. The live counterpart with real Redis: docs/guides/secure-defaults.md.
+A login, a logout, a disabled account, a new role and an authenticator reset at WS-3 must show at WS-6 on the next
+request, with WS-3's sessions in its own memory (the default). Prints what the question to WS-3 costs per request.
 
 Run: python tools/test_shared_login.py
 """
 from __future__ import annotations
 
 import json
-import os
+import statistics
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -20,13 +20,6 @@ from pathlib import Path
 SERVICES = Path(__file__).resolve().parents[1] / "services"
 for d in ("ws6-inventory", "ws3-indexer", "."):
     sys.path.insert(0, str(SERVICES / d))
-
-os.environ["FENGARDE_SESSION_BACKEND"] = "redis"
-os.environ["FENGARDE_SESSION_SECRET"] = "test-only-session-secret-0123456789abcdef"
-
-from shared import testkit_redis  # noqa: E402
-
-REDIS = testkit_redis.install_fake_redis()
 
 import app as ws6  # noqa: E402
 import session_access  # noqa: E402
@@ -53,9 +46,11 @@ class NoAudit:
 
 
 class Stack:
+    def __init__(self, rbac: bool = True):
+        self.rbac = rbac
+        self.mfa_rule = triage_api._admin_mfa_required
+
     def __enter__(self):
-        REDIS.h.clear()
-        REDIS.down = False
         self.users = UserStore(":memory:")
         for name, role, tenant in (("root", "admin", "default"), ("ana", "analyst", "acme"), ("rob", "read_only", "globex")):
             self.users.create_user(name, PASSWORDS[name], role=role, tenant_id=tenant)
@@ -63,21 +58,21 @@ class Stack:
         ws6.KEYSTORE = ws6.TenantKeyStore(":memory:")
         ws6._AUTH_WAS_ENABLED = False
         ws6._auth_fail_by_ip.clear()
-        ws6.SESSIONS = session_access.open_store_or_die("ws6-inventory")
         for tenant, mac in (("acme", "AA:00:00:00:00:01"), ("globex", "BB:00:00:00:00:02")):
             ws6.STORE.upsert({"mac": mac, "ip": "10.0.0.1", "seen_at": "2026-01-01T00:00:00+00:00", "tenant_id": tenant})
         self.audit = NoAudit()
-        handler = triage_api.make_handler(MemoryStore(), users_db=self.users, rate_limiter=LoginRateLimiter(),
+        handler = triage_api.make_handler(MemoryStore(), users_db=self.users if self.rbac else None, rate_limiter=LoginRateLimiter(),
                                           audit_log=self.audit)
-        self.sessions = handler._deps.sessions
         self.servers = {"ws3": ThreadingHTTPServer(("127.0.0.1", 0), handler),
                         "ws6": ThreadingHTTPServer(("127.0.0.1", 0), ws6.Handler)}
+        ws6.LOGINS = session_access.LoginService(f"http://127.0.0.1:{self.servers['ws3'].server_address[1]}")
         for srv in self.servers.values():
             threading.Thread(target=srv.serve_forever, daemon=True).start()
         return self
 
     def __exit__(self, *exc):
-        REDIS.down = False
+        ws6.LOGINS = None
+        triage_api._admin_mfa_required = self.mfa_rule
         for srv in self.servers.values():
             srv.shutdown()
             srv.server_close()
@@ -97,7 +92,7 @@ class Stack:
         return {"Cookie": headers["Set-Cookie"].split(";")[0], "X-CSRF-Token": body["csrf_token"]}
 
     def sees(self, who: dict) -> int:
-        """WS-6's answer to a read with this login; WS-3 is not asked in between."""
+        """WS-6's answer to a read with this login; the caller does not visit WS-3 in between."""
         return self.call("ws6", "GET", "/assets", who)[0]
 
 
@@ -121,8 +116,6 @@ def test_account_changes_end_the_session():
             check(code == 200, f"{label}: PATCH {code} {body}")
             check(s.sees(ana) == 401, f"{label}: the old session must end at WS-6 without a visit to WS-3")
             check(s.sees(root) == 200, f"{label}: the admin's own session goes on")
-            detail = [e["detail"] for e in s.audit.entries if e["event"] == "user_update"][-1]
-            check(detail.get("sessions_ended") == 1, f"{label}: the audit entry must count the ended sessions: {detail}")
     with Stack() as s:
         root = s.login("root")
         s.call("ws3", "PATCH", "/users/root", root, {"role": "admin"})
@@ -132,42 +125,60 @@ def test_account_changes_end_the_session():
         check(s.sees(root) == 401, "an admin who lowers the own role loses the admin session at WS-6 too")
 
 
-def test_sessions_that_could_not_be_ended_are_reported():
-    with Stack() as s:
-        root, ana = s.login("root"), s.login("ana")
-        real = s.sessions.invalidate_user
-
-        def away(*a, **kw):
-            raise ConnectionError("redis away")
-        s.sessions.invalidate_user = away
-        code, body, _ = s.call("ws3", "PATCH", "/users/ana", root, {"disabled": True})
-        check(code == 503 and "send the same change again" in body.get("error", ""), f"must not answer 200: {code} {body}")
-        s.sessions.invalidate_user = real
-        check(s.call("ws3", "PATCH", "/users/ana", root, {"disabled": True})[0] == 200 and s.sees(ana) == 401,
-              "the repeated change must end the session")
-
-
-def test_login_while_the_account_is_changed():
-    """The account is disabled between the password check and the new session: no session may be left behind."""
-    with Stack() as s:
-        real = s.sessions.create
-
-        def create(*a, **kw):
-            s.users.update_user("ana", disabled=True)
-            s.sessions.invalidate_user("ana")
-            return real(*a, **kw)
-        s.sessions.create = create
-        code, _, headers = s.call("ws3", "POST", "/auth/login", body={"username": "ana", "password": PASSWORDS["ana"]})
-        check(code == 401 and not headers.get("Set-Cookie"), f"the login must fail: {code}")
-        check(not REDIS.h, f"no session may be left in the store: {len(REDIS.h)}")
-
-
-def test_redis_away_closes_both():
+def test_account_changed_in_the_user_store():
+    """Also a change that does not go through WS-3's API counts on the next request."""
     with Stack() as s:
         ana = s.login("ana")
-        REDIS.down = True
-        check(s.call("ws3", "GET", "/rules", ana)[0] == 401, "WS-3 without Redis must refuse")
-        check(s.sees(ana) == 503, "WS-6 without Redis must refuse")
+        check(s.sees(ana) == 200, "setup")
+        s.users.update_user("ana", disabled=True)
+        check(s.sees(ana) == 401, "an account disabled in the store must be refused on the next request")
+
+
+def test_writes_and_second_factor():
+    device = {"mac": "CC:00:00:00:00:03", "ip": "10.0.0.3", "seen_at": "2026-01-01T00:00:00+00:00"}
+    with Stack() as s:
+        root, ana = s.login("root"), s.login("ana")
+        check(s.call("ws6", "POST", "/assets/upsert", ana, device)[0] == 403, "an analyst may not write")
+        check(s.call("ws6", "POST", "/assets/upsert", {"Cookie": root["Cookie"]}, device)[0] == 403, "no CSRF token")
+        check(s.call("ws6", "POST", "/assets/upsert", root, {**device, "tenant_id": "acme"})[0] == 200, "an admin writes")
+        code, body, _ = s.call("ws6", "GET", "/assets?tenant_id=acme", root)
+        check(code == 200 and len(body) == 2, f"an admin reads another customer's list: {code} {body}")
+        triage_api._admin_mfa_required = lambda: True
+        code, body, _ = s.call("ws6", "GET", "/assets", root)
+        check(code == 403 and body["error"] == "mfa_setup_required", f"an admin without the second factor: {code} {body}")
+        check(s.sees(ana) == 200, "the rule is for admins only")
+
+
+def test_ws3_without_users_keeps_the_demo():
+    with Stack(rbac=False) as s:
+        check(s.call("ws3", "GET", "/auth/me")[:2] == (404, {"error": "no such path"}), "WS-3's answer without users")
+        check(s.sees({}) == 200, "no users, no keys: the demo stays open")
+        ws6.KEYSTORE.provision("acme", "acme-key")
+        check(s.sees({}) == 401 and s.sees({"X-Api-Key": "acme-key"}) == 200, "no users, one key: the key is needed")
+
+
+def test_ws3_down():
+    with Stack() as s:
+        ana = s.login("ana")
+        s.servers["ws3"].shutdown()
+        s.servers["ws3"].server_close()
+        check(s.sees(ana) == 503, "WS-3 down: WS-6 must refuse")
+
+
+def cost() -> str:
+    """The time one GET /assets takes with a session (WS-3 asked) and with a key (not asked)."""
+    with Stack() as s:
+        ana = s.login("ana")
+        ws6.KEYSTORE.provision("acme", "acme-key")
+        times: dict[str, list[float]] = {"session": [], "key": []}
+        for i in range(330):
+            for name, headers in (("session", ana), ("key", {"X-Api-Key": "acme-key"})):
+                begin = time.perf_counter()
+                s.sees(headers)
+                if i >= 30:
+                    times[name].append((time.perf_counter() - begin) * 1000)
+    with_session, with_key = (statistics.median(times[n]) for n in ("session", "key"))
+    return f"median per request {with_session:.2f} ms with a session, {with_key:.2f} ms with a key"
 
 
 def main() -> int:
@@ -180,7 +191,7 @@ def main() -> int:
             print("   -", f)
         return 1
     print("[OK] shared login: one login for WS-3 and WS-6; logout, disabled account and new role end it in both; "
-          "no Redis, no access")
+          f"WS-3 down, no access; {cost()}")
     return 0
 
 

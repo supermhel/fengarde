@@ -1,38 +1,31 @@
-"""WS-6: the console's login session on the inventory API (roadmap C11), over real HTTP.
+"""WS-6: the console's login session on the inventory API (roadmap C11, ADR-014), over real HTTP.
 
-Sessions are written by the shared store the way WS-3's login writes them; WS-6 reads them through its own
-store object on the same (fake) Redis. tools/test_shared_login.py runs both services together.
+WS-3 is a stub here that can answer anything, also wrongly, slowly or not at all; tools/test_shared_login.py runs
+WS-6 against the real WS-3.
 
 Run: python services/ws6-inventory/test_session_roles.py
 """
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import os
 import subprocess
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
-SECRET = "test-only-session-secret-0123456789abcdef"
-os.environ["FENGARDE_SESSION_SECRET"] = SECRET
-os.environ["FENGARDE_SESSION_BACKEND"] = "redis"
-
-from shared import testkit_redis  # noqa: E402
-
-REDIS = testkit_redis.install_fake_redis()
-
 import app as ws6  # noqa: E402
 import session_access  # noqa: E402
-from shared.sessions import make_session_store  # noqa: E402
 
 FAILS: list[str] = []
 MAC_A, MAC_B = "AA:00:00:00:00:01", "BB:00:00:00:00:02"
@@ -44,18 +37,60 @@ def check(cond, msg):
         FAILS.append(msg)
 
 
+NOT_LOGGED_IN = (401, {"error": "not logged in"})
+RBAC_OFF = (404, {"error": "no such path"})
+
+
+class FakeWs3:
+    """GET /auth/me: an identity per token. `answer` replaces every answer: (status, JSON value), raw bytes for the
+    socket, or a function of the socket."""
+
+    def __init__(self):
+        self.users: dict[str, dict] = {}
+        self.answer = None
+        self.seen: list[tuple[str, str, dict]] = []     # (method, path, headers) of every request
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                outer.seen.append((self.command, self.path, dict(self.headers)))
+                answer = outer.answer
+                if callable(answer):
+                    return answer(self.connection)
+                if isinstance(answer, bytes):
+                    return self.connection.sendall(answer)
+                if answer is None:
+                    token = (self.headers.get("Cookie") or "").partition("fengarde_session=")[2]
+                    answer = (200, outer.users[token]) if token in outer.users else NOT_LOGGED_IN
+                body = json.dumps(answer[1]).encode()
+                self.send_response(answer[0])
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.srv.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.srv.server_address[1]}"
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
 class Service:
     """A fresh WS-6 with one device each for acme and globex, and one key each."""
 
     def __init__(self, keys: bool = True):
-        REDIS.h.clear()
-        REDIS.down = False
         ws6.STORE = ws6.InventoryStore(":memory:")
         ws6.KEYSTORE = ws6.TenantKeyStore(":memory:")
         ws6._AUTH_WAS_ENABLED = False
         ws6._auth_fail_by_ip.clear()
-        ws6.SESSIONS = session_access.open_store_or_die("ws6-inventory")
-        self.login_store = make_session_store()     # WS-3's side
+        self.ws3 = FakeWs3()
+        ws6.LOGINS = session_access.LoginService(self.ws3.url)
         for tenant, mac, ip in (("acme", MAC_A, "10.0.0.1"), ("globex", MAC_B, "10.0.0.2")):
             ws6.STORE.upsert({"mac": mac, "ip": ip, "seen_at": AT, "hostname": f"host-{tenant}", "tenant_id": tenant})
             if keys:
@@ -71,11 +106,14 @@ class Service:
     def __exit__(self, *exc):
         self.srv.shutdown()
         self.srv.server_close()
-        ws6.SESSIONS = None
+        self.ws3.close()
+        ws6.LOGINS = None
 
-    def login(self, role: str, tenant: str, mfa: bool = False) -> dict:
-        token = self.login_store.create(f"{role}-{tenant}", role, tenant, mfa=mfa)
-        return {"Cookie": f"fengarde_session={token}", "X-CSRF-Token": self.login_store.resolve(token).csrf_token}
+    def login(self, role: str, tenant: str, **more) -> dict:
+        token = f"tok-{len(self.ws3.users)}"
+        self.ws3.users[token] = {"username": f"{role}-{tenant}", "role": role, "tenant_id": tenant,
+                                 "csrf_token": f"csrf-{token}", "mfa_setup_required": False, "mfa_active": False, **more}
+        return {"Cookie": f"fengarde_session={token}", "X-CSRF-Token": f"csrf-{token}"}
 
     def call(self, path: str, headers: dict | None = None, body: dict | None = None):
         req = urllib.request.Request(f"http://127.0.0.1:{self.srv.server_address[1]}{path}", headers=headers or {},
@@ -185,41 +223,165 @@ def test_writes_need_the_csrf_token():
         check(stored("acme") == [MAC_A], "a refused write must store nothing")
 
 
+ROUTES = (("/assets", None), (f"/assets/{MAC_A}", None), ("/keys", None),
+          ("/assets/resolve?ip=10.0.0.1&at=2026-01-01", None), ("/assets/upsert", device(MAC_A)))
+
+
 def test_no_valid_session_no_access():
-    for keys in (True, False):      # False: the empty keystore that means "open" while sessions are off
+    for keys in (True, False):      # False: the empty keystore that means "open" while there are no users
         with Service(keys=keys) as s:
             real = s.login("admin", "acme")
-            forged = "fengarde_session=forged-token"
-            from shared.sessions import _redis_key
-            REDIS.h[_redis_key("forged-token")] = {"username": "x", "role": "admin", "tenant_id": "acme", "mfa": "1",
-                                                   "expires_at": "9999999999", "csrf_token": "c", "sig": "0" * 64}
             for label, headers in (("no credential", {}), ("unknown token", {"Cookie": "fengarde_session=nope"}),
-                                   ("unsigned row", {"Cookie": forged, "X-CSRF-Token": "c"}),
-                                   ("other cookie", {"Cookie": "a=b"}), ("a wrong key beside a session",
-                                                                         {**real, "X-Api-Key": "wrong"})):
-                for path, body in (("/assets", None), (f"/assets/{MAC_A}", None), ("/keys", None),
-                                   ("/assets/resolve?ip=10.0.0.1&at=2026-01-01", None), ("/assets/upsert", device(MAC_A))):
+                                   ("other cookie", {"Cookie": "a=b"}), ("unreadable cookie", {"Cookie": "fengarde_session"}),
+                                   ("a wrong key beside a session", {**real, "X-Api-Key": "wrong"})):
+                for path, body in ROUTES:
                     code, _ = s.call(path, headers, body)
                     check(code in (401, 429), f"keys={keys} {label} on {path} must be refused, got {code}")
-            for role, tenant in (("superuser", "acme"), ("", "acme"), ("analyst", ""), ("admin", "Not An Id")):
-                code, _ = s.call("/assets", s.login(role, tenant))
-                check(code == 403, f"a session with role {role!r} and customer {tenant!r} must be 403, got {code}")
 
 
-def test_redis_away_means_no_access():
+def test_blocked_on_the_next_request():
+    with Service() as s:
+        ana = s.login("analyst", "acme")
+        for _ in range(3):
+            check(s.call("/assets", ana)[0] == 200, "setup: the session works")
+        check(len(s.ws3.seen) == 3, f"every request must ask WS-3, no cache: {len(s.ws3.seen)} of 3")
+        s.ws3.users["tok-0"]["tenant_id"] = "globex"
+        check([a["mac"] for a in s.call("/assets", ana)[1]] == [MAC_B], "a new customer counts at once")
+        del s.ws3.users["tok-0"]
+        check(s.call("/assets", ana)[0] == 401, "a blocked account must be refused on the next request")
+
+
+def drip(head: bytes, piece: bytes):
+    """Sends `head`, then `piece` every 0.1 s: each read is quick, the whole answer never ends."""
+    def run(sock):
+        with contextlib.suppress(OSError):
+            sock.sendall(head)
+            for _ in range(100):
+                sock.sendall(piece)
+                time.sleep(0.1)
+    return run
+
+
+def test_any_other_answer_means_no_access():
+    good = {"username": "x", "role": "admin", "tenant_id": "acme", "csrf_token": "csrf-tok-0", "mfa_setup_required": False}
+    other_paths: list = []
+
+    class Elsewhere(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_GET(self):
+            other_paths.append(dict(self.headers))
+            body = json.dumps(good).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    elsewhere = ThreadingHTTPServer(("127.0.0.1", 0), Elsewhere)
+    threading.Thread(target=elsewhere.serve_forever, daemon=True).start()
+    ok = b"HTTP/1.0 200 OK\r\n"
+    text = json.dumps(good).encode()
+    redirect = b"HTTP/1.0 %d X\r\nLocation: http://127.0.0.1:%d/auth/me\r\nContent-Length: 0\r\n\r\n"
+    wrong = {
+        "500": (500, good), "502": (502, good), "503": (503, {}), "403": (403, good), "429": (429, {}), "204": (204, good),
+        "404 that is not WS-3's": (404, {"error": "nope"}), "404 without JSON": b"HTTP/1.0 404 X\r\n\r\nno such path",
+        "301": redirect % (301, elsewhere.server_address[1]), "302": redirect % (302, elsewhere.server_address[1]),
+        "307": redirect % (307, elsewhere.server_address[1]),
+        "HTML": ok + b"Content-Type: text/html\r\n\r\n<html>login</html>", "empty": ok + b"\r\n", "cut off": ok + b"\r\n" + text[:-9],
+        "not HTTP": b"\x00\x01garbage\r\n\r\n", "no answer": lambda sock: None, "list": (200, [good]), "null": (200, None),
+        "string": (200, "admin"), "too long": (200, {**good, "x": "y" * 20_000}),
+        "deeply nested": ok + b"\r\n" + b"[" * 16_000,
+        "slow": lambda sock: time.sleep(3), "trickling body": drip(ok + b"\r\n", b" "), "trickling header": drip(ok, b"X: y\r\n"),
+        "unknown role": (200, {**good, "role": "superuser"}), "malformed customer": (200, {**good, "tenant_id": "Not An Id"}),
+        "MFA flag as text": (200, {**good, "mfa_setup_required": "false"}),
+        **{f"no {k}": (200, {n: v for n, v in good.items() if n != k}) for k in good},
+        **{f"empty {k}": (200, {**good, k: ""}) for k in good}, **{f"null {k}": (200, {**good, k: None}) for k in good},
+        **{f"{k} as list": (200, {**good, k: ["admin"]}) for k in good}}
+    before = session_access.TIMEOUT_S
+    session_access.TIMEOUT_S = 0.4
+    try:
+        for keys in (True, False):
+            with Service(keys=keys) as s:
+                me = s.login("admin", "acme")
+                s.ws3.answer = (200, good)
+                check(s.call("/assets", me)[0] == 200, "setup: the good answer works")
+                for label, answer in wrong.items():
+                    s.ws3.answer = answer
+                    for path, body in (ROUTES[0], ROUTES[-1]):
+                        begin = time.monotonic()
+                        got = s.call(path, me, body)
+                        check(got == (503, session_access.UNAVAILABLE), f"keys={keys} {label} on {path}: {got}")
+                        check(time.monotonic() - begin < 1.5, f"{label}: took {time.monotonic() - begin:.1f} s")
+                    if not keys:
+                        check(s.call("/assets")[0] == 503, f"{label}, no credential, no keys: must not count as the open demo")
+                s.ws3.answer = None
+                check(s.call("/assets", me)[0] == 200, "the session works again once WS-3 answers")
+                s.ws3.close()
+                for path, body in ROUTES:
+                    check(s.call(path, me, body)[0] == 503, f"WS-3 down, {path}")
+                if keys:
+                    check(s.call("/assets", {"X-Api-Key": "acme-key"})[0] == 200, "an API key does not need WS-3")
+                    check(s.call("/assets")[0] == 401, "no credential, WS-3 down: 401")
+                else:
+                    check(s.call("/assets")[0] == 503, "no credential, no keys, WS-3 down: not open")
+                s.ws3 = FakeWs3()   # for __exit__
+    finally:
+        session_access.TIMEOUT_S = before
+        elsewhere.shutdown()
+        elsewhere.server_close()
+    check(not other_paths, f"a redirect must not be followed, least of all with the cookie: {other_paths}")
+
+
+def test_the_cookie_goes_to_ws3_only():
+    """One fixed request, nothing of the caller's but the session cookie, no proxy, no log line with it."""
+    saved = {k: os.environ.get(k) for k in ("http_proxy", "HTTP_PROXY", "no_proxy", "NO_PROXY")}
+    out, real_out = io.StringIO(), sys.stdout
+    try:
+        with Service() as s:
+            me = s.login("admin", "acme")
+            os.environ.update(http_proxy="http://127.0.0.1:9", HTTP_PROXY="http://127.0.0.1:9", no_proxy="", NO_PROXY="")
+            direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            sys.stdout = out
+            for answer in (None, (500, {}), NOT_LOGGED_IN, b"tok-0 fengarde_session=tok-0\r\n\r\n"):
+                s.ws3.answer = answer
+                for path, body in (("/assets?tenant_id=acme", None), ("/assets/upsert", device(MAC_A))):
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{s.srv.server_address[1]}{path}", data=body and json.dumps(body).encode(),
+                        headers={**me, "Cookie": f"other=secret; {me['Cookie']}", "X-Forwarded-Host": "evil", "Authorization": "x"})
+                    with contextlib.suppress(urllib.error.HTTPError):
+                        direct.open(req, timeout=10).close()
+            sys.stdout = real_out
+            check(len(s.ws3.seen) == 8, f"the proxy variables must not count: {len(s.ws3.seen)} of 8 requests at WS-3")
+            for method, path, headers in s.ws3.seen:
+                names = {k.lower() for k in headers}
+                check((method, path) == ("GET", "/auth/me"), f"one fixed request: {method} {path}")
+                check(headers.get("Cookie") == "fengarde_session=tok-0", f"the session cookie alone: {headers.get('Cookie')}")
+                check(names == {"host", "accept", "accept-encoding", "cookie"}, f"nothing else of the caller's: {names}")
+            log = out.getvalue()
+            check("login check at WS-3 failed" in log and "tok-0" not in log and "secret" not in log, f"the log: {log[-300:]}")
+    finally:
+        sys.stdout = real_out
+        for k, v in saved.items():
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
+
+
+def test_ws3_without_users():
+    """RBAC off at WS-3: there are no logins, and API keys count as before."""
     for keys in (True, False):
         with Service(keys=keys) as s:
-            me = s.login("admin", "acme")
-            check(s.call("/assets", me)[0] == 200, "setup: the session works")
-            REDIS.down = True
-            for path, body in (("/assets", None), (f"/assets/{MAC_A}", None), ("/keys", None), ("/assets/upsert", device(MAC_A))):
-                code, answer = s.call(path, me, body)
-                check((code, answer) == (503, {"error": "session store unavailable"}), f"{path} without Redis: {code} {answer}")
-            check(s.call("/assets")[0] == 401, "no credential without Redis must be 401")
+            s.ws3.answer = RBAC_OFF
+            for headers in ({}, {"Cookie": "fengarde_session=old"}):
+                check(s.call("/assets", headers)[0] == (401 if keys else 200), f"keys={keys}, no users, {headers}")
             if keys:
-                check(s.call("/assets", {"X-Api-Key": "acme-key"})[0] == 200, "an API key does not need the session store")
-            REDIS.down = False
-            check(s.call("/assets", me)[0] == 200, "the session works again once Redis is back")
+                check(s.call("/assets", {"X-Api-Key": "acme-key"})[0] == 200, "no users: a key works")
+    with Service() as s:    # the last key revoked: closed for good, also without users
+        s.ws3.answer = RBAC_OFF
+        s.call("/assets")
+        ws6.KEYSTORE = ws6.TenantKeyStore(":memory:")
+        check(s.call("/assets")[0] == 401, "a revoked last key must not open the service")
 
 
 def test_api_keys_work_as_before():
@@ -232,65 +394,48 @@ def test_api_keys_work_as_before():
         # a key beside a session: the key decides, so an admin's cookie does not widen it
         both = {**s.login("admin", "globex"), **key}
         check({a["tenant_id"] for a in s.call("/assets?tenant_id=globex", both)[1]} == {"acme"}, "the key decides, not the cookie")
-    # sessions off: an empty keystore is the open demo, and a cookie changes nothing
+    # no WS3_AUTH_URL: an empty keystore is the open demo, and a cookie changes nothing
     with Service(keys=False) as s:
         me = s.login("read_only", "acme")
-        ws6.SESSIONS = None
+        ws6.LOGINS = None
         check(s.call("/assets")[0] == 200, "sessions off, no key: the demo stays open")
         check([a["mac"] for a in s.call("/assets?tenant_id=globex", me)[1]] == [MAC_B], "sessions off: the cookie is ignored")
 
 
 def test_admin_second_factor():
     with Service() as s:
-        os.environ["FENGARDE_REQUIRE_ADMIN_MFA"] = "true"
-        try:
-            for path, body in (("/assets", None), ("/keys", None), ("/assets/upsert", device(MAC_A))):
-                code, answer = s.call(path, s.login("admin", "acme"), body)
-                check(code == 403 and answer.get("error") == "mfa_setup_required", f"password-only admin on {path}: {code}")
-            check(s.call("/assets", s.login("admin", "acme", mfa=True))[0] == 200, "an admin with the second factor")
-            check(s.call("/assets", s.login("analyst", "acme"))[0] == 200, "the rule is for admins only")
-        finally:
-            del os.environ["FENGARDE_REQUIRE_ADMIN_MFA"]
+        for path, body in ROUTES:
+            code, answer = s.call(path, s.login("admin", "acme", mfa_setup_required=True), body)
+            check(code == 403 and answer.get("error") == "mfa_setup_required", f"password-only admin on {path}: {code}")
 
 
 def start(**env) -> tuple[int, str]:
-    """`serve()` in its own process with these settings; the fake Redis stands in unless `real` is set."""
+    """`serve()` in its own process with these settings."""
     code = ("import sys; sys.path[:0] = ['.', '..']\n"
-            + ("" if env.pop("real", False) else "from shared import testkit_redis; testkit_redis.install_fake_redis()\n")
-            + "import app; app.ThreadingHTTPServer = lambda *a: type('S', (), {'serve_forever': lambda s: print('SERVING')})()\n"
-              "app.serve(port=0)")
-    base = {k: v for k, v in os.environ.items() if not k.startswith(("FENGARDE_", "REDIS_", "BUS_"))}
+            "import app; app.ThreadingHTTPServer = lambda *a: type('S', (), {'serve_forever': lambda s: print('SERVING', "
+            "app.LOGINS is not None)})()\n"
+            "app.serve(port=0)")
+    base = {k: v for k, v in os.environ.items() if not k.startswith(("FENGARDE_", "REDIS_", "BUS_", "WS3_"))}
     r = subprocess.run([sys.executable, "-c", code], cwd=HERE, env={**base, **env}, capture_output=True, text=True, timeout=60)
     return r.returncode, r.stdout + r.stderr
 
 
 def test_start():
-    key, pw = "k" * 24, "r" * 16
-    prod = {"FENGARDE_PROFILE": "prod", "FENGARDE_API_KEY": key, "BUS_BACKEND": "redis", "REDIS_PASSWORD": pw,
-            "REDIS_URL": f"redis://:{pw}@127.0.0.1:1/0", "FENGARDE_SESSION_BACKEND": "redis", "FENGARDE_SESSION_SECRET": SECRET}
+    for label, env, logins in (("nothing set", {}, False), ("empty", {"WS3_AUTH_URL": ""}, False),
+                               ("set, WS-3 not up yet", {"WS3_AUTH_URL": "http://127.0.0.1:1"}, True),
+                               ("https", {"WS3_AUTH_URL": "https://ws3.internal:8013/"}, True)):
+        rc, out = start(**env)
+        check(rc == 0 and f"SERVING {logins}" in out, f"{label}: {rc} {out[-400:]}")
+    for bad in ("ws3-indexer:8013", "ftp://ws3:8013", "http://", "http://ws3:notaport", "http://user:hidden@ws3:8013",
+                "http://ws3:8013/api", "http://ws3:8013?x=1", "file:///etc/passwd"):
+        rc, out = start(WS3_AUTH_URL=bad)
+        check(rc == 1 and "WS3_AUTH_URL is not an address" in out and "SERVING" not in out, f"{bad}: {rc} {out[-400:]}")
+        check("hidden" not in out, "the refusal must not print the value")
+    pw = "r" * 16
+    prod = {"FENGARDE_PROFILE": "prod", "FENGARDE_API_KEY": "k" * 24, "BUS_BACKEND": "redis", "REDIS_PASSWORD": pw,
+            "REDIS_URL": f"redis://:{pw}@127.0.0.1:1/0"}
     rc, out = start(**prod)
-    check(rc == 0 and "SERVING" in out, f"prod with everything set must start: {rc} {out[-400:]}")
-    for label, change, needle in (
-            ("no backend", {"FENGARDE_SESSION_BACKEND": ""}, "FENGARDE_SESSION_BACKEND is not redis"),
-            ("memory backend", {"FENGARDE_SESSION_BACKEND": "memory"}, "FENGARDE_SESSION_BACKEND is not redis"),
-            ("no secret", {"FENGARDE_SESSION_SECRET": ""}, "FENGARDE_SESSION_SECRET is not set"),
-            ("short secret", {"FENGARDE_SESSION_SECRET": "s" * 31}, "shorter than the 32-character minimum"),
-            ("secret = API key", {"FENGARDE_API_KEY": SECRET}, "must be a value of its own")):
-        rc, out = start(**{**prod, **change})
-        check(rc == 1 and needle in out and "SERVING" not in out, f"prod, {label}: {rc} {out[-400:]}")
-        check(SECRET not in out and pw not in out, f"prod, {label}: the refusal must not print a secret")
-    for label, env in (("nothing set", {}), ("variables passed empty by Compose", {
-            "FENGARDE_PROFILE": "", "FENGARDE_SESSION_BACKEND": "", "FENGARDE_SESSION_SECRET": ""})):
-        rc, out = start(**env)
-        check(rc == 0 and "SERVING" in out, f"demo, {label}, must start as before: {rc} {out[-400:]}")
-    for label, env in (("no secret", {"FENGARDE_SESSION_BACKEND": "redis"}),
-                       ("an unknown backend", {"FENGARDE_SESSION_BACKEND": "reddis", "FENGARDE_SESSION_SECRET": SECRET}),
-                       ("Redis away", {"FENGARDE_SESSION_BACKEND": "redis", "FENGARDE_SESSION_SECRET": SECRET, "real": True,
-                                       "REDIS_URL": "redis://:hidden-password@127.0.0.1:1/0"})):
-        rc, out = start(**env)
-        check(rc == 1 and "shared session store cannot be used" in out and "SERVING" not in out,
-              f"{label}: must refuse to start with the sentence: {rc} {out[-400:]}")
-        check("hidden-password" not in out and SECRET not in out, f"{label}: the refusal must not print a secret")
+    check(rc == 0 and "SERVING" in out, f"prod needs no new setting: {rc} {out[-400:]}")
 
 
 def main() -> int:
@@ -302,8 +447,8 @@ def main() -> int:
         for f in FAILS:
             print("   -", f)
         return 1
-    print("[OK] ws6 session roles: customer and role on every route, CSRF, second factor, no access without Redis or a "
-          "credential, keys as before, prod refusals and demo start")
+    print("[OK] ws6 session roles: customer and role on every route, CSRF, second factor, no access without a "
+          "credential or a complete answer from WS-3, blocked at once, cookie to WS-3 only, keys as before, start")
     return 0
 
 

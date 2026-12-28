@@ -1,6 +1,5 @@
-- **Before you upgrade with `FENGARDE_PROFILE=prod` or the hardened profile:** WS-6 now refuses to start without
-  `FENGARDE_SESSION_BACKEND=redis` and a `FENGARDE_SESSION_SECRET` of 32 characters or more. The hardened profile sets
-  the first one itself; add the second to an existing `infra/hardened.env` (`docs/guides/hardened-profile.md`,
-  "Upgrading"). Everybody signs in again once. The demo needs nothing.
-- WS-3 `PATCH /users/{name}`: a new role or a disabled account now ends the user's sessions in the session store at
-  once, and the answer is 503 when that failed (the change itself is saved; send it again).
+- **With users in WS-3 (RBAC on):** the console's inventory page shows a user the devices of the own customer, no longer
+  those of the one server key, and WS-6 without any API key is no longer open. No new setting with the repository's
+  Compose files; update WS-3, WS-6 and WS-7 together. With a Compose file of your own set `WS3_AUTH_URL` for WS-6, or
+  only the inventory page stops working for logins (`docs/guides/secure-defaults.md`, "Upgrading"). Without users
+  nothing changes.

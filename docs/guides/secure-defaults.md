@@ -15,8 +15,6 @@ FENGARDE_RBAC_DB=/path/to/users.sqlite       # role-based access ON (refusal wit
 FENGARDE_ADMIN_PASSWORD=<non-default, ≥ 12>  # OR FENGARDE_FIRST_BOOT_FILE (below)
 REDIS_PASSWORD=<random, ≥ 16 chars>           # required when BUS_BACKEND=redis or redis-sentinel (16 is enforced)
 REDIS_URL=redis://:<same password>@redis:6379/0   # plain redis bus: must carry the SAME password
-FENGARDE_SESSION_BACKEND=redis               # ws6 refuses to start without it: one login for ws3 and ws6 (below)
-FENGARDE_SESSION_SECRET=<random, ≥ 32 chars> # same value for ws3 and ws6, not the Redis password or the API key
 ```
 
 `FENGARDE_PROFILE` accepts exactly `prod`, `dev` or `demo` (case-insensitive;
@@ -52,10 +50,6 @@ by key). So `FENGARDE_PROFILE=prod ... docker compose up` really arms the gate;
 the `ws3-indexer-data` volume (`/app/ws3-indexer/data/rbac.sqlite`) so it
 survives a recreate.
 
-It also forwards `FENGARDE_SESSION_BACKEND`, `FENGARDE_SESSION_SECRET` and
-`FENGARDE_REQUIRE_ADMIN_MFA` to ws3 and ws6, and the first one to the console
-(ws7), so setting them once in `infra/.env` reaches all three.
-
 Every failing gate prints, e.g.:
 
 ```
@@ -69,32 +63,31 @@ and exits 1. Known-default credentials (`admin`, `password`, `changeme`,
 `fengarde`, `admin123`, ...) are REFUSED — a known admin password with RBAC
 on is still default-open.
 
-## One login for the triage API and the inventory API
+## The inventory API and the console's users
 
-By default the inventory API (ws6) knows API keys only, and the console reads it
-with one key of the server, so every user sees the same devices. With RBAC on, set
-
-```
-FENGARDE_SESSION_BACKEND=redis
-FENGARDE_SESSION_SECRET=<openssl rand -hex 32>
-```
-
-and ws6 reads the login session that ws3 made, from the same Redis. Then:
+With RBAC on, the inventory API (ws6) asks ws3 whose login a request carries
+(`WS3_AUTH_URL`, set by compose to `http://ws3-indexer:8013`; ADR-014):
 
 - `read_only` and `analyst` users read the devices of their own customer, an
   `admin` those of every customer (`?tenant_id=`). Only an `admin` may write
   (`POST /assets/upsert`, with the `csrf_token` of the login in `X-CSRF-Token`).
-- API keys keep working; a request with `X-Api-Key` is judged by the key alone.
-- A logout, a disabled account and a new role end the session in both services.
-- Redis away means no access by session (ws6 answers 503), also when no key was
-  ever provisioned. Redis away at the start, or no secret: ws6 does not start.
-- Set `FENGARDE_REQUIRE_ADMIN_MFA` the same for both; compose passes it to both.
-- In the HA profile the store asks the Sentinels for the current Redis master.
-  Replication is asynchronous: a logout in the last moment before a failover can
-  be lost, and that session then lives until it expires (8 h).
+- A logout, a disabled account and a new role count on the next request.
+- ws3 away means no access by login (503). A request with `X-Api-Key` is judged
+  by the key alone and does not need ws3.
+- With users in ws3, ws6 is never open, also when it has no key at all.
 
-An existing `prod` install must add the two variables before it upgrades. Everybody
-signs in again once, because the sessions move from the memory of ws3 to Redis.
+**Upgrading.** The repository's compose files need no new setting and nobody signs
+in again. Update ws3, ws6 and ws7 together (`up -d --build`). With users (RBAC on), if
+
+| you | then |
+|---|---|
+| use a compose file of your own and do not set `WS3_AUTH_URL` for ws6 | only the console's inventory page fails: "401" for every login. Without any inventory key, ws6 stays as open as before |
+| update ws7 but not ws6 | the same |
+| update ws6 but not ws7 | nothing fails, but every login still sees the devices of the one server key |
+| have no inventory key (`FENGARDE_API_KEY`, `FENGARDE_API_KEYS`, `INVENTORY_API_KEY`) | adding a device in the console fails (502), and so do scripts without a key (401): set one |
+
+Alerts, incidents, rules, triage, detection and indexing do not depend on this step.
+`tools/check_open_surfaces.py` shows the state as `inventory-user-scope`.
 
 Try it, with the user's name and password in place of the examples:
 
@@ -224,8 +217,6 @@ services:
       FENGARDE_API_KEY: ${FENGARDE_API_KEY:?set it}
       FENGARDE_RBAC_DB: /app/ws3-indexer/data/rbac.sqlite   # inside the ws3-indexer-data volume
       FENGARDE_FIRST_BOOT_FILE: /secrets/admin-password.txt
-      FENGARDE_SESSION_BACKEND: redis                       # the same two for ws6-inventory
-      FENGARDE_SESSION_SECRET: ${FENGARDE_SESSION_SECRET:?set it}
     volumes:
       - ./secrets:/secrets        # chown 10001:10001 ./secrets (mode 0700) or a tmpfs/secret mount
 ```

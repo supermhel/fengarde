@@ -151,18 +151,7 @@ with actual per-user identity and roles:
   backend does not need it. Generate a high-entropy value and keep it
   identical across every replica sharing the Redis session store — a
   mismatched secret across replicas makes every replica reject every other
-  replica's sessions as forged. Whoever holds it can make a valid session for
-  any user: only WS-3 and WS-6 get it, and it must be a value of its own.
-- **One login for WS-3 and WS-6** (`FENGARDE_SESSION_BACKEND=redis`,
-  `services/ws6-inventory/session_access.py`) — the inventory API then takes the
-  console's session cookie next to its API keys and applies the user's role and
-  customer: every role reads the devices of its own customer, only `admin`
-  writes (with the CSRF token) or reaches another customer. A logout, a disabled
-  account or a new role ends the session in both. If Redis does not answer,
-  requests by session are refused (503), never let through. Limit: WS-6 has no
-  user store, so an account changed directly in the RBAC file, not through
-  WS-3, keeps its session in WS-6 until it expires (8 h) or the user's next
-  request to WS-3. Setup: `docs/guides/secure-defaults.md`.
+  replica's sessions as forged.
 - **MFA/TOTP** (`services/shared/mfa.py`, opt-in per user) — stdlib-only
   RFC 6238. `POST /auth/mfa/enable` provisions a secret (pending), `POST
   /auth/mfa/verify` confirms a code to activate it; once active, `/auth/login`
@@ -219,9 +208,8 @@ boundary only), session sharing between replicas by default (sessions live in
 the WS-3 process; several replicas need `FENGARDE_SESSION_BACKEND=redis` and
 `FENGARDE_SESSION_SECRET`, above; CI tests that session store against a real
 Redis, `services/shared/test_sessions.py`), or
-coverage of the WS-6 inventory API by default (WS-6 takes keys only, until
-`FENGARDE_SESSION_BACKEND=redis` makes it read the same login sessions, above).
-If you need
+users of its own in WS-6 (it asks WS-3 who is logged in, see "Inventory route"
+below). If you need
 TLS or don't yet need real per-user accounts, `FENGARDE_API_KEY` behind a
 reverse proxy/VPN you control remains the right minimum for a trusted LAN.
 
@@ -804,15 +792,16 @@ Read the limits before exposing port 8080:
   stack.
 - **Inventory route.** `/api/inventory/` (GET/HEAD only, ws6) is gated with the same
   `auth_request /api/auth/check` (session or key). Browsers hold no key, so nginx
-  sends the server-side key `WS6_INVENTORY_KEY` (compose: `INVENTORY_API_KEY`, else
-  `FENGARDE_API_KEY`, else empty = zero-config demo) upstream; a caller-supplied
-  `X-Api-Key` takes precedence for machine clients (it must also pass the ws3
-  gate). ws6 IS tenant-aware, but it scopes by the key it receives, so every
-  session reads what that one key sees: the route is session-gated, NOT
-  tenant-scoped. The key stays inside nginx and is never sent to the browser.
-  **With `FENGARDE_SESSION_BACKEND=redis`** (hardened profile, required by
-  `FENGARDE_PROFILE=prod`) nginx sends no key of its own, ws6 judges the session
-  cookie, and the route IS scoped to the user's customer.
+  passes the login cookie on, and ws6 asks ws3 (`GET /auth/me`, ADR-014) whose
+  session it is: every role reads the devices of its own customer, `admin` those
+  of every customer. A blocked account is refused on its next request; if ws3 does
+  not answer, ws6 answers 503, never the list. ws6 holds no secret for this. Only
+  `admin` may write at ws6 directly (`POST /assets/upsert`, port 8000, with the
+  CSRF token). Without users (RBAC off) nginx sends the server-side key
+  `WS6_INVENTORY_KEY` (compose: `INVENTORY_API_KEY`, else `FENGARDE_API_KEY`, else
+  empty = zero-config demo) and every caller reads what that key sees. The key
+  stays inside nginx and is never sent to the browser. A caller-supplied
+  `X-Api-Key` takes precedence for machine clients (it must also pass the ws3 gate).
 - **Legacy `ai-*` documents (WP-6.2 upgrade note).** AI-triage documents
   (`alert_id` prefix `ai-`) written before the ws5 tenant fix carry no
   `tenant_id`, so every scoped read treats them as tenant `default`: a `default`

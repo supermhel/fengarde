@@ -151,16 +151,14 @@ def run():
     m = tpl.find("map $http_x_api_key $ws6_inventory_key")
     check(m >= 0 and re.search(r'""\s+\$ws6_server_key;', tpl[m:m + 400]) and "default $http_x_api_key;" in tpl[m:m + 400],
           "inventory: key map must prefer the caller's key and fall back to the server's")
-    # Roadmap C11: with the shared session store the server-side key is not sent (it would hide the user from ws6).
-    s = tpl[tpl.find('map "${FENGARDE_SESSION_BACKEND}" $ws6_server_key'):][:300]
-    check('default          "${WS6_INVENTORY_KEY}";' in s and re.search(r'redis\S*" "";', s),
-          "inventory: the server's key must be dropped exactly when FENGARDE_SESSION_BACKEND is redis")
+    # ADR-014: beside a login cookie the server-side key is not sent (it would hide the user from ws6).
+    s = tpl[tpl.find("map $http_cookie $ws6_server_key"):][:200]
+    check(re.search(r'default\s+"\$\{WS6_INVENTORY_KEY\}";\s+"~fengarde_session"\s+"";', s),
+          "inventory: the server's key must be dropped exactly when the login cookie is there")
     check("limit_except GET HEAD" in inv, "inventory: lost its GET/HEAD-only restriction")
     check("proxy_pass" in inv, "inventory: lost its proxy_pass")
     compose = (HERE.parents[1] / "infra" / "docker-compose.yml").read_text(encoding="utf-8")
     ws7 = compose[compose.index("  ws7-dashboard:"):]
-    check("FENGARDE_SESSION_BACKEND=${FENGARDE_SESSION_BACKEND:-}" in ws7,
-          "inventory: compose does not pass FENGARDE_SESSION_BACKEND to ws7-dashboard")
     check("WS6_INVENTORY_KEY=${INVENTORY_API_KEY:-${FENGARDE_API_KEY:-}}" in ws7,
           "inventory: compose does not pass WS6_INVENTORY_KEY to ws7-dashboard")
 

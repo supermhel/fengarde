@@ -41,9 +41,8 @@ proof trail if you want to check any of it yourself):
   cutover → revoke-old, no forced downtime.
 - **Per-tenant users and roles** — the opt-in RBAC layer (`FENGARDE_RBAC_DB`) has a real
   `tenant_id` column on every user; your customer's analysts can get their own logins
-  scoped to their own tenant, not a shared account. For the device inventory this needs
-  `FENGARDE_SESSION_BACKEND=redis` ([secure-defaults.md](secure-defaults.md#one-login-for-the-triage-api-and-the-inventory-api));
-  without it the console shows every user the devices of one server-side key.
+  scoped to their own tenant, not a shared account. That includes the device inventory
+  ([secure-defaults.md](secure-defaults.md#the-inventory-api-and-the-consoles-users)).
 - **Outbound webhooks per tenant** — `contracts/webhooks/<id>.yml` supports an optional
   `tenant_id` filter, so you can route one customer's alerts to their ticketing/SOAR
   system without touching another customer's config. HMAC-signed, see

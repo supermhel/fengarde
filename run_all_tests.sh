@@ -272,6 +272,9 @@ echo "== ws6 login sessions (C11): role and customer per route, shared login wit
 $PY services/ws6-inventory/test_session_roles.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_shared_login.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
+echo "== services talk only through the bus (ADR-004, ADR-014) =="; LAST_HEADER="== services talk only through the bus (ADR-004, ADR-014) =="
+$PY tools/test_bus_only_coupling.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+
 echo "== ws6 tenant isolation (F1, 2026-07-29 audit): schema/route/migration scoping =="; LAST_HEADER="== ws6 tenant isolation (F1, 2026-07-29 audit): schema/route/migration scoping =="
 $PY services/ws6-inventory/test_tenant_isolation.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo

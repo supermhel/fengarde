@@ -24,7 +24,10 @@ calls another directly. Bus topics, payloads, and partition keys are frozen
 contracts (`contracts/bus-topics.md`), not implicit agreements discovered by
 reading another service's code. This is enforced, not just documented: a grep
 for cross-workstream imports has been run and re-checked twice (independently)
-with zero hits (`SSOT.md` §2, "Bus-only coupling" row).
+with zero hits (`SSOT.md` §2, "Bus-only coupling" row). Since 2026-12-25
+`tools/test_bus_only_coupling.py` checks it in every gate run, and names the two direct HTTP
+calls that exist: WS-6 asks WS-3 who is calling ([ADR 014](014-ws6-asks-ws3-who-is-calling.md)),
+and WS-3 passes a device added by an admin on to WS-6. A new one needs its own decision.
 
 ## Consequences
 

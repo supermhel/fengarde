@@ -58,8 +58,7 @@ import hardened_env  # noqa: E402
 FAILS: list[str] = []
 REQUIRED = ("REDIS_PASSWORD", "FENGARDE_API_KEY", "FENGARDE_API_KEY_PEPPER", "OPENSEARCH_ADMIN_PASSWORD",
             "OPENSEARCH_DASHBOARDS_PASSWORD", "OPENSEARCH_INDEXER_PASSWORD", "FENGARDE_ADMIN_PASSWORD",
-            "FENGARDE_INGEST_TOKEN", "OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD", "FENGARDE_SENDER_AUTH_KEY",
-            "FENGARDE_SESSION_SECRET")
+            "FENGARDE_INGEST_TOKEN", "OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD", "FENGARDE_SENDER_AUTH_KEY")
 DEMO_OPEN = {"published-on-all-interfaces", "syslog-udp", "opensearch-security", "dashboards-security",
              "console-login", "triage-api-auth", "prod-gate", "redis-auth", "inventory-api-auth",
              "api-key-pepper", "tls-edge", "grafana-default-credential"}
@@ -538,21 +537,7 @@ def test_mutations() -> None:
                               "tls-edge"),
         "cookie not Secure": (lambda c: env_of(c, "ws3-indexer").pop("FENGARDE_COOKIE_SECURE"), "session-cookie-secure"),
         "admin MFA not enforced": (lambda c: env_of(c, "ws3-indexer").pop("FENGARDE_REQUIRE_ADMIN_MFA"), "console-mfa"),
-        # C11: the inventory API must see the console's users
-        "WS-6 keys only": (lambda c: env_of(c, "ws6-inventory").pop("FENGARDE_SESSION_BACKEND"), "inventory-user-scope"),
-        "WS-3 sessions in memory": (lambda c: env_of(c, "ws3-indexer").pop("FENGARDE_SESSION_BACKEND"),
-                                    "inventory-user-scope"),
-        "console still sends the server key": (lambda c: env_of(c, "ws7-dashboard").pop("FENGARDE_SESSION_BACKEND"),
-                                               "inventory-user-scope"),
-        "two session secrets": (lambda c: env_of(c, "ws6-inventory").__setitem__("FENGARDE_SESSION_SECRET", "o" * 48),
-                                "inventory-user-scope"),
-        "short session secret": (lambda c: [env_of(c, s).update(FENGARDE_SESSION_SECRET="short")
-                                            for s in ("ws3-indexer", "ws6-inventory")], "inventory-user-scope"),
-        "session secret is the Redis password": (lambda c: [env_of(c, s).update(
-            FENGARDE_SESSION_SECRET=env_of(c, s)["REDIS_PASSWORD"]) for s in ("ws3-indexer", "ws6-inventory")],
-            "inventory-user-scope"),
-        "admin MFA for WS-3 only": (lambda c: env_of(c, "ws6-inventory").pop("FENGARDE_REQUIRE_ADMIN_MFA"),
-                                    "inventory-user-scope"),
+        "WS-6 does not ask WS-3": (lambda c: env_of(c, "ws6-inventory").pop("WS3_AUTH_URL"), "inventory-user-scope"),
         "ingest dev loopback": (lambda c: env_of(c, "ws1-collectors").update(
             {"FENGARDE_INGEST_TOKEN": "", "FENGARDE_INGEST_DEV_LOOPBACK": "1"}), "http-ingest-auth"),
         # the hardened profile is prod, where ws1 exits on any value of the switch, with a token too

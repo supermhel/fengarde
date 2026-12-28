@@ -25,14 +25,14 @@ components:
         key; empty keystore = open default. Read routes are tenant-narrowed by the
         key's scope; write routes validate the key; failed attempts are rate-limited
         per source IP (429).
-    # Roadmap C11: only with FENGARDE_SESSION_BACKEND=redis (WS-6 then reads the session WS-3 made at login).
+    # Roadmap C11, ADR-014: only with WS3_AUTH_URL set (WS-6 then asks WS-3, GET /auth/me, whose session it is).
     SessionCookie:
       type: apiKey
       in: cookie
       name: fengarde_session
       description: >
-        The console's login session. Accepted only with FENGARDE_SESSION_BACKEND=redis; then an empty keystore no
-        longer means open. A request with X-Api-Key is judged by the key alone. Every role reads the devices of its own
+        The console's login session. Accepted only with WS3_AUTH_URL set; then an empty keystore means open only
+        while WS-3 has no users. A request with X-Api-Key is judged by the key alone. Every role reads the devices of its own
         customer (another tenant_id is overridden without a word); admin reads every customer. POST /assets/upsert
         needs role admin and the session's token in X-CSRF-Token.
   responses:
@@ -43,7 +43,7 @@ components:
         customer it may not write for, or which is an admin's without the second factor while
         FENGARDE_REQUIRE_ADMIN_MFA is on (error: mfa_setup_required)
     TooMany: { description: "too many failed attempts from this address" }
-    StoreAway: { description: "the shared session store does not answer: no access by session, keys still work" }
+    StoreAway: { description: "WS-3 did not say who is logged in (away, slow, or an answer that is not a complete identity): no access by session, keys still work" }
   schemas:
     IpInterval:
       type: object

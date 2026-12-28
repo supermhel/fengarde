@@ -13,8 +13,8 @@ Endpoints:
   GET  /keys                   key metadata (id/tenant/scope/source/created/last_used,
                                 NEVER key material) -- tenant-narrowed like every GET above
 
-Credentials: an API key (keystore.py), or with FENGARDE_SESSION_BACKEND=redis the console's login session
-(session_access.py: role and customer of the user). A request that carries a key is judged by the key.
+Credentials: an API key (keystore.py), or with WS3_AUTH_URL the console's login session
+(session_access.py asks WS-3 for the role and customer of the user). A request that carries a key is judged by the key.
 """
 from __future__ import annotations
 
@@ -73,9 +73,9 @@ _AUTH_FAIL_LIMIT = 25
 # race under the threaded server: any thread setting it True is correct). It
 # is only reset by tests so each test gets a fresh, empty keystore.
 _AUTH_WAS_ENABLED = False
-# The shared session store (session_access.open_store_or_die), set by serve(); None = API keys only. While it is
-# set, a request without a credential is refused even with an empty keystore.
-SESSIONS = None
+# WS-3, which knows the logins (session_access.login_service_or_die), set by serve(); None = API keys only. While it
+# is set and WS-3 has users, a request without a credential is refused even with an empty keystore.
+LOGINS = None
 # NEW-hunt read-plane #4: `_auth_fail_by_ip` buckets are otherwise pruned only
 # on the NEXT failure from the SAME IP, so a "deceased" IP's bucket (and its
 # now-empty/lingering list) stays in the dict for the process lifetime --
@@ -172,12 +172,20 @@ class Handler(BaseHTTPRequestHandler):
         self.session = None
         if KEYSTORE.count() > 0:
             _AUTH_WAS_ENABLED = True
-        if SESSIONS is not None:
-            if not self.headers.get("X-Api-Key"):
-                self.session = session_access.current_session(SESSIONS, self.headers)
-                if self.session is not None:
+        keys_off = KEYSTORE.count() == 0 and not _AUTH_WAS_ENABLED
+        key = self.headers.get("X-Api-Key")
+        # A request with a key is judged by the key alone. But an empty keystore means "open" only while WS-3 has no
+        # users, so then WS-3 is asked whatever the request carries.
+        if LOGINS is not None and (keys_off or (not key and session_access.session_token(self.headers))):
+            try:
+                session = LOGINS.who(self.headers)
+                keys_off = False
+                if session is not None and not key:
+                    self.session = session
                     return True, None, None  # role and customer: the route asks session_access
-        elif KEYSTORE.count() == 0 and not _AUTH_WAS_ENABLED:
+            except session_access.NoUsers:
+                pass
+        if keys_off:
             return True, None, None
         ok, bound, scope = KEYSTORE.verify(self.headers.get("X-Api-Key", ""))
         if not ok:
@@ -210,7 +218,7 @@ class Handler(BaseHTTPRequestHandler):
                 for k in stale:
                     _auth_fail_by_ip.pop(k, None)
             total, in_window = _auth_fail_total, len(window)
-        _log_http_line("warning", "failed API-key authentication" if self.headers.get("X-Api-Key") or SESSIONS is None
+        _log_http_line("warning", "failed API-key authentication" if self.headers.get("X-Api-Key") or LOGINS is None
                        else "request without a valid session or API key",
                        client_ip=ip, method=self.command, path=self.path,
                        auth_fail_total=total, auth_fail_in_window=in_window)
@@ -374,10 +382,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def serve(host="0.0.0.0", port=8000):
-    global _AUTH_WAS_ENABLED, SESSIONS
+    global _AUTH_WAS_ENABLED, LOGINS
     require_auth_or_die("ws6-inventory", KEYSTORE)
-    SESSIONS = session_access.open_store_or_die("ws6-inventory")
-    warn_if_disabled("ws6-inventory", KEYSTORE, sessions=SESSIONS is not None)
+    LOGINS = session_access.login_service_or_die("ws6-inventory")
+    warn_if_disabled("ws6-inventory", KEYSTORE)
     warn_missing_pepper()
     if KEYSTORE.count() > 0:
         # R2-#4: a service booting with provisioned keys is and remains
