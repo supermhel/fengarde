@@ -164,18 +164,19 @@ change: a setting that only the owner can change, and this workflow on `main`. I
    `/console/?scenario=ai-ot` and `/demo/`.
 
 Merged before the setting was changed: GitHub publishes `/docs` from the branch once more, now without the console, so
-`/console/` answers 404 and the landing page shows a 404 page in its frame. What the `deploy` job does in that state is
-not known: it may fail, or it may publish as well, and then the site is what was published last. Change the setting, then
-start the `Pages` workflow by hand on `main` (Actions, Pages, Run workflow).
+`/console/` answers 404 and the landing page shows a 404 page in its frame. The `deploy` job can publish in that
+state as well, and the site is what was published last. So: switch first, then merge. If it did happen, change the
+setting, then start the `Pages` workflow by hand on `main` (Actions, Pages, Run workflow).
 
 ### When a run did not publish
 
-- **`deploy` is skipped on `main`:** by the time the site was built, `main` had a newer commit. The run for that commit
-  publishes.
+- **`deploy` is skipped, or green without publishing, on `main`:** `main` had a newer commit by then. The run for that
+  commit publishes.
 - **`build` failed at "Is this still the newest commit of main?":** GitHub did not say which commit is the newest. Start
   the workflow by hand on `main` (Run workflow), do not re-run the old run.
-- **`deploy` failed:** start the workflow by hand on `main`. Do not re-run the old run: "Re-run failed jobs" publishes that
-  run's commit even if `main` has moved on, and "Re-run all jobs" packs the site a second time under the same name.
+- **`deploy` failed or was cancelled:** start the workflow by hand on `main`. Do not re-run the old run: "Re-run failed
+  jobs" publishes nothing if `main` has moved on, and can push a newer deployment out of the queue; "Re-run all jobs"
+  packs the site a second time under the same name.
 
 ### The way back
 

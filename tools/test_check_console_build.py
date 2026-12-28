@@ -120,6 +120,11 @@ newest = build_job["steps"][-1]
 check(newest.get("id") == "newest" and newest.get("if") == "github.ref == 'refs/heads/main'"
       and build_job["outputs"] == {"newest": "${{ steps.newest.outputs.newest }}"},
       "the build job ends by asking whether its commit is still the head of main")
+again, publish = deploy_job["steps"]
+check(again.get("id") == "newest" and "if" not in again and again["run"] == newest["run"]
+      and publish["uses"].startswith("actions/deploy-pages@") and publish.get("if") == "steps.newest.outputs.newest == 'yes'"
+      and not any("continue-on-error" in x for x in (build_job, deploy_job, newest, again, publish)),
+      "the deploy job asks the same again before it publishes: a re-run takes the build job's old answer")
 
 
 def bash_for(found: str | None, git_core: Path) -> str | None:

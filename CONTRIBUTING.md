@@ -168,8 +168,8 @@ script as **tiers** (`GATE_TIER=<name>`; stanzas are wrapped in `tier_on` blocks
 
 A new push to a PR cancels the runs for its previous commit. Runs on `main`, scheduled and manual runs are never
 cancelled (`tools/test_ci_concurrency.py`). The site's `deploy` job runs one at a time, and a waiting one gives way to
-whichever arrives later. So that this is never an older commit, a build whose commit is no longer the head of `main` does
-not deploy.
+whichever arrives later. So that an older commit is never published, `build` and `deploy` both ask whether their commit is
+still the head of `main`, and stop if it is not.
 
 Artifacts move between jobs with `actions/upload-artifact` / `download-artifact`
 (`eval/adversarial/out/`, `eval/twin/out/`, `eval/twin/report.latest.json`); they are stamped with

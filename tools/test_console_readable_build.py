@@ -48,10 +48,14 @@ def scripts(folder: Path) -> str:
 # --- the detector ----------------------------------------------------------------------------------------------
 for name, text in (("assets/a.js.map", "{}"), ("assets/a.js", "x()\n//# sourceMappingURL=a.js.map"),
                    ("assets/a.css", "a{}/*# sourceMappingURL=data:application/json;base64,e30= */"),
-                   ("assets/a.mjs", "//@ sourceMappingURL=a.map")):
+                   ("assets/a.mjs", "//@ sourceMappingURL=a.map"), ("assets/a.cjs", "//# sourceMappingURL=a.map"),
+                   ("assets/A.JS", "//# sourceMappingURL=a.map"), ("a.htm", "<script>//# sourceMappingURL=a.map</script>"),
+                   ("assets/a.js.MAP", "{}"), ("assets/a.js.map.gz", "x"), ("assets/a.js.map.br", "x"), ("assets/a.js.gz", "x"),
+                   ("assets/a.js", "function App() {}\nfunction Overview() {}\nfunction Alarms() {}")):
     with tempfile.TemporaryDirectory() as td:
         (Path(td) / "assets").mkdir()
         (Path(td) / "assets/clean.js").write_text("x()", encoding="utf-8")
+        (Path(td) / "assets/own.js").write_text("function App() {}\nfunction Overview() {}", encoding="utf-8")
         check(ccb.source_maps(Path(td)) == [], "a folder without a source map passes")
         (Path(td) / name).write_text(text, encoding="utf-8")
         found = ccb.source_maps(Path(td))
@@ -72,10 +76,31 @@ check(command and command[1].split().count("dist-readable") == 1, "the Makefile'
 check(command and f"npx {command[1]}" in guide, "the guide gives the Makefile's command for machines without make")
 
 # --- the image takes the normal build and nothing else -----------------------------------------------------------
+
+
+def image(dockerfile: str) -> list[list[str]]:
+    """Per stage, every instruction that puts files into it."""
+    stages: list[list[str]] = []
+    for line in re.sub(r"\\\n", " ", re.sub(r"^\s*#.*\n", "", dockerfile, flags=re.M)).splitlines():
+        word, _, rest = line.strip().partition(" ")
+        if word.upper() == "FROM":
+            stages.append([])
+        elif word.upper() in ("COPY", "ADD", "RUN"):
+            stages[-1].append(f"{word.upper()} {' '.join(rest.split())}")
+    return stages
+
+
+SHIPS = ["COPY --from=console /build/dist/ /usr/share/nginx/html/",
+         "COPY services/ws7-dashboard/templates/default.conf.template /etc/nginx/templates/default.conf.template",
+         "RUN touch /etc/nginx/dashboard.htpasswd", "COPY LICENSE /usr/share/licenses/fengarde/LICENSE"]
 docker = (ROOT / "services/ws7-dashboard/Dockerfile").read_text(encoding="utf-8")
-check(re.findall(r"^RUN (np.*)$", docker, re.M) == ["npm ci --no-audit --no-fund", "npm run build"]
-      and re.findall(r"^COPY --from=console (\S+)", docker, re.M) == ["/build/dist/"],
-      "the image is made by `npm run build` and takes only its output folder")
+stages = image(docker)
+check(len(stages) == 2 and [i for i in stages[0] if i.startswith("RUN")] == ["RUN npm ci --no-audit --no-fund", "RUN npm run build"]
+      and stages[1] == SHIPS, "the image is made by `npm run build` and takes its output folder and nothing else of the console")
+for more in ("COPY services/ws7-dashboard/app/dist-readable /usr/share/nginx/html/debug", "copy --from=console /build/src /x",
+             "ADD services/ws7-dashboard/app/dist-readable /x", "COPY \\\n  services/ws7-dashboard/app/dist-readable /x",
+             "RUN --mount=from=console,target=/b cp -r /b/build /x"):
+    check(image(docker + more + "\n")[1] != SHIPS, f"one more instruction in the image is seen ({more})")
 
 # --- three real builds -------------------------------------------------------------------------------------------
 if not (APP / "node_modules").is_dir():

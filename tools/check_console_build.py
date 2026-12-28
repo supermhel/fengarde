@@ -11,8 +11,8 @@ that breaks the build turns red in the gate, in CI job `console` and in the `pag
 
 Needs Node 22 and npm. Fails when the type check or the build fails, when the built page names a file that is not
 there or one outside its own folder, when the demo no longer says that its data is recorded, when build output is
-tracked by git again, or when a source map is in the build or under docs/. Readable code is a developer's build
-(`make console-readable`), never a published one.
+tracked by git again, or when a source map or readable console code is in the build or under docs/. That is a
+developer's build (`make console-readable`), never a published one.
 
 --normal runs `npm run build`, the command of the Docker image, into a scratch folder and looks for the texts that only
 src/demo has: the recorded data, the code that answers from it, the demo bar.
@@ -188,14 +188,23 @@ def check_normal() -> int:
 
 
 def source_maps(folder: Path) -> list[str]:
-    """What only a developer's build has: source map files, and scripts, styles or pages that name or carry one."""
+    """What only a developer's build has: source map files, files that name or carry one, and readable console code."""
+    names = {n for p in (ROOT / APP / "src").rglob("*.tsx")
+             for n in re.findall(r"^export (?:default )?function ([A-Z]\w+)\(", p.read_text(encoding="utf-8"), re.M)}
     found = []
     for p in sorted(p for p in folder.rglob("*") if p.is_file()):
-        name = p.relative_to(folder).as_posix()
-        if p.suffix == ".map":
+        name, low = p.relative_to(folder).as_posix(), p.name.lower()
+        if re.search(r"\.map(\.(gz|br|zst|xz))?$", low):
             found.append(f"{name} is a source map, which only `make console-readable` makes: publish the normal build")
-        elif p.suffix in (".js", ".mjs", ".css", ".html") and b"sourceMappingURL=" in p.read_bytes():
-            found.append(f"{name} names or carries a source map: publish the normal build")
+        elif re.search(r"\.(js|mjs|cjs|css|html?)\.(gz|br|zst|xz)$", low):
+            found.append(f"{name} is compressed, so nobody sees what is in it: publish the file as it is")
+        elif re.search(r"\.(js|mjs|cjs|css|html?)$", low):
+            content = p.read_bytes()
+            if b"sourceMappingURL=" in content:
+                found.append(f"{name} names or carries a source map: publish the normal build")
+            # a minified build shortens the names of functions; three of the console's own are no chance
+            elif len(names & set(re.findall(r"\bfunction (\w+)\(", content.decode("utf-8", "replace")))) >= 3:
+                found.append(f"{name} is the console's readable code: publish the normal build")
     return found
 
 

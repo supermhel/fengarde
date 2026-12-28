@@ -3,7 +3,8 @@
 #
 # A pull request builds the same site and does not publish it. Only main publishes.
 #
-# Needs the repository setting Pages -> Source "GitHub Actions". What the deploy job does before that switch is not known.
+# Needs the repository setting Pages -> Source "GitHub Actions", switched before this is merged. Before the switch GitHub
+# may publish the branch as well, and the site is what was published last.
 # The order of the switch, and the way back: docs/guides/console-demo.md, "How the site is published".
 #
 # Only actions published by GitHub, pinned by commit (tools/verify_action_pins.py runs in ci.yml).
@@ -53,8 +54,9 @@ jobs:
           include-hidden-files: true   # docs/.nojekyll is published today, so it stays
           retention-days: 7
       # Two merges close together: the build of the older one may finish last, and would then publish last. So a build
-      # whose commit is no longer the head of main does not publish. This has to be decided here, before the deploy job
-      # queues: a job that waits there is replaced by the next one to arrive, whichever commit that belongs to.
+      # whose commit is no longer the head of main does not publish. This is decided here, before the deploy job queues,
+      # because a job that waits there is replaced by the next one to arrive, whichever commit that belongs to; and again
+      # in the deploy job, because time has passed, and "Re-run failed jobs" takes this job's old answer.
       - name: Is this still the newest commit of main?
         id: newest
         if: github.ref == 'refs/heads/main'
@@ -83,6 +85,17 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Is this still the newest commit of main?
+        id: newest
+        run: |
+          head=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)
+          [ -n "$head" ] || { echo "::error::could not read the head of main, so nothing is published"; exit 1; }
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo "newest=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::not published: main is at $head by now, and the run for that commit publishes the site"
+          fi
       - name: Publish
         id: deployment
+        if: steps.newest.outputs.newest == 'yes'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1
