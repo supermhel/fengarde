@@ -89,11 +89,6 @@ services:
       # signed after). Turn it off with
       # WS3_SEAL_LEAVES=0 (services/ws10-sealer/INTERFACE.md, Capacity; docs/guides/homelab.md).
       - WS3_SEAL_LEAVES=${WS3_SEAL_LEAVES:-1}
-    # ISM policies attach at index CREATION (ism_template), so ws3 must not create an
-    # index before `provision` has installed them. provision is one-shot (restart "no",
-    # exits 0 when done); if it fails, ws3-indexer does not start -- loud, on purpose.
-    depends_on:
-      provision: { condition: service_completed_successfully }
   ws4-detection:
     mem_limit: 768m
   ws5-ai:

@@ -38,6 +38,52 @@ at creation time. The old Elasticsearch-syntax `ilm-policies.json` and
 the templates' dead `index.lifecycle.name` settings were removed
 2026-07-21 when the ISM rewrite landed.
 
+**First start and failed setup:** templates and policies apply only to an
+index created after them, so `ws3-indexer` starts only after the one-shot
+`provision` job (`provision-ha` in the HA profile) has succeeded. The job
+waits up to 300 s for OpenSearch (set `PROVISION_WAIT_S` to change that)
+and tries each policy and template five times, each request at most 60 s
+(a store that accepts requests and never answers ended the job after
+about 10 minutes in a test). If it still fails,
+`docker compose ... up -d` ends with `service "provision" didn't complete
+successfully`, and the reason is in its log:
+
+```sh
+docker compose -f infra/docker-compose.yml logs provision    # "provision: FAILED: <reason>"
+```
+
+The console then shows no data, because its API runs in `ws3-indexer`. If
+you open or reload the page, you see the sign-in form with "Sign-in
+service not reachable", also on an installation without log-ins. A page
+that was already open shows an empty alert list ("The backend did not
+answer") and errors for the rest. Events and alerts wait on the bus. Fix the cause and run the same `up -d` again. For
+an upgrade see `docs/guides/upgrade.md`, step 3. A `ws3-indexer` that is already
+running keeps running when `provision` fails; one that `up -d` replaces
+(a new image, changed settings) stays stopped until the job succeeds.
+After a restart of the host or of Docker, containers with a restart
+policy come back without waiting for `provision`.
+An index created before its template keeps the wrong field types; only
+indexes created later are right (the daily ones from the next day).
+
+**If OpenSearch itself does not start**, Compose never starts the
+`provision` job: `logs provision` prints nothing and `PROVISION_WAIT_S`
+has no effect. `up -d` ends with `dependency failed to start: container
+siem-store is unhealthy` (after about 4.5 minutes in a test) or
+`container siem-store exited (1)` (after seconds; most other services are
+then not started either). Look at OpenSearch instead:
+
+```sh
+docker compose -f infra/docker-compose.yml ps -a opensearch            # running (unhealthy), or exited?
+docker compose -f infra/docker-compose.yml logs --tail 50 opensearch   # why
+```
+
+An OpenSearch that exits says why in its log. One that runs but stays
+`unhealthy` may log no error: its health check asks
+`http://localhost:9200/_cluster/health` inside the container, so look for
+what keeps that from answering (a changed port, too little memory). In the
+HA profile the services are `opensearch-1` to `opensearch-3`. Then run the
+same `up -d` again.
+
 `migrate_opensearch.py`'s logic is proven at the wire-format level
 against a fake transport (`tools/test_migrate_opensearch.py`) and
 exercised against a live cluster by `make test-live`

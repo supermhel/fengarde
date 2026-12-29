@@ -2774,10 +2774,10 @@ claims:
 
 - id: ingest-http-status-codes
   area: parsers
-  claim: "What POST /v1/ingest answers in each case: 11 status codes with their cause and body, listed in the order in which they win."
+  claim: "What POST /v1/ingest answers in each case: 12 answers with their cause and body, listed in the order in which they win."
   source: docs/guides/ingest-http.md
   anchor: "Status | When | Body"
-  table_rows: 11
+  table_rows: 12
   quote: "| 403 | dev switch used from a non-loopback peer; on the client-certificate listener, a certificate that names no usable sender | `error` |"
   status: PASS
   runs_in: gate
@@ -2792,6 +2792,21 @@ claims:
       cmd: python services/ws1-collectors/test_port_source_type.py
   note: "Every code is asserted. test_http_json_ingest_hardening.py sends requests with two faults at once, one per step of the order, and compares the table's order with it. The non-loopback peer of the 403 is simulated. INSUFFICIENT until 2026-12-24: 405, that 403 and the precedence had no test, and the table's order was not the real one (it began with 200), so the table was put in order. It also gained the refused client certificate, and says that methods such as HEAD answer 501."
   exit: "A code or the order changes and the test fails."
+
+- id: ingest-http-batch-counts
+  area: parsers
+  claim: "The six counts in the answer to a batch add up, and say which records to send again."
+  source: docs/guides/ingest-http.md
+  anchor: "Field | Meaning | Resend?"
+  table_rows: 6
+  quote: "| `dropped` | not taken: bus down and no room in a spool | yes: the whole batch"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/ws1-collectors/test_http_batch_answer.py
+      cmd: python services/ws1-collectors/test_http_batch_answer.py
+  note: "Zero-infra: the memory bus is made to fail in the middle of a batch. The test adds the counts up for 200, 202, 429 and 503. A resend stores nothing twice only with the idempotency key of the first try; without one the taken records are stored again (the test measures 6 records becoming 9)."
+  exit: "The test fails."
 
 - id: syslog-tcp-limits
   area: parsers
@@ -3239,20 +3254,26 @@ claims:
 
 - id: homelab-outage-buffer
   area: ha
-  claim: "How long the homelab profile's 768 MB of Redis hold events while OpenSearch is down: from 5 days at 1 event per second and 1.7 KB per event to 1.1 hours at 50 per second and 4 KB."
+  claim: "How long the homelab profile's 768 MB of Redis hold events while OpenSearch is down: at 50 events per second 2.3 hours with 1.7 KB events and 57 minutes with 4 KB events, measured; at 1 and 5 per second calculated from the same runs."
   source: docs/guides/homelab.md
   anchor: "Events per second | 1.7 KB per event | 4 KB per event"
   table_rows: 3
-  quote: "Calculated from that, not measured on a running installation"
-  status: INSUFFICIENT
-  runs_in: none
+  quote: "The 50 per second row was measured on a running homelab stack, the other two are calculated from the same runs"
+  status: PASS
+  runs_in: manual
   evidence:
-    - path: docs/guides/homelab.md
-    - path: infra/docker-compose.homelab.yml
+    - path: docs/reports/live-claims-2026-12-25-cloud.md
+    - path: benchmark/raw/cloud-2026-12-25-outage-buffer/slow50-1700.txt
+    - path: benchmark/raw/cloud-2026-12-25-outage-buffer/slow50-4000.txt
     - path: services/ws3-indexer/test_store_outage.py
       cmd: python services/ws3-indexer/test_store_outage.py
-  note: "The six figures are 768 MiB divided by the rate and the size, rounded; recalculated 2026-12-24. The test shows that messages wait and are stored after a store outage, not how many fit. The memory an event takes in Redis was not measured on a running stack, and the 50 per second row assumes nothing else fills Redis."
-  exit: "OpenSearch is stopped on a running homelab stack at a stated rate and event size until Redis refuses writes, and the recorded time is at least the one in the table."
+  recorded:
+    date: "2026-12-25"
+    cmd: "benchmark/raw/cloud-2026-12-25-outage-buffer/run.sh slow50-1700 50 245 <port offset>; run.sh slow50-4000 50 1395 <port offset>"
+    output: docs/reports/live-claims-2026-12-25-cloud.md
+  why_manual: "Each run needs a full homelab stack and one to two and a half hours until Redis refuses writes."
+  note: "One run per size: Redis refused writes after 2.35 hours and 57.9 minutes; the table rounds down. The rows for 1 and 5 per second were not run over their full time. The lines raised no alerts; events that do need more room. Shared cloud machine with up to three stacks side by side, OpenSearch without locked memory. INSUFFICIENT until the runs of 2026-12-25: the old table was calculated and 10 to 14 % too high at 5 and 50 per second."
+  exit: "The table names a longer time than a recorded run -> FAIL."
 
 - id: testing-paths
   area: demo

@@ -147,7 +147,7 @@ def status_codes() -> None:
         c.stop()
     check(not real("192.0.2.1") and not real("::ffff:192.0.2.1") and real("127.0.0.1") and real("::1"), "_is_loopback")
 
-    # outcome of a batch: dropped > all spooled > rate-limited > ok; no record of the text-type batch reaches a dead bus
+    # outcome of a batch: dropped > rate-limited > all spooled > ok; no record of the text-type batch reaches a dead bus
     from collectors.spool import BoundedSpool
     with tempfile.TemporaryDirectory() as tmp:
         for want, what, bus, kw, path, body in (
@@ -155,8 +155,9 @@ def status_codes() -> None:
                 (503, "one spooled, one that no longer fits", BusUpFor(0),
                  {"spool": BoundedSpool(Path(tmp) / "c.jsonl", max_bytes=600)}, URL, two),
                 (503, "one dropped, one rate-limited", BusUpFor(0), {"max_events_per_sec": 1}, URL, two),
-                (202, "one spooled, one rate-limited", BusUpFor(0),
+                (429, "one spooled, one rate-limited", BusUpFor(0),
                  {"max_events_per_sec": 1, "spool": BoundedSpool(Path(tmp) / "a.jsonl")}, URL, two),
+                (202, "both spooled", BusUpFor(0), {"spool": BoundedSpool(Path(tmp) / "d.jsonl")}, URL, two),
                 (200, "one accepted, one spooled", BusUpFor(1), {"spool": BoundedSpool(Path(tmp) / "b.jsonl")}, URL, two),
                 (429, "one accepted, one rate-limited", BusUpFor(9), {"max_events_per_sec": 1}, URL, two),
                 (422, "no usable line while the bus is down", BusUpFor(0), {}, text_type, b'{"x": 1}')):
@@ -172,7 +173,7 @@ def status_codes() -> None:
 
     guide = (HERE.parents[1] / "docs" / "guides" / "ingest-http.md").read_text(encoding="utf-8")
     listed = re.findall(r"^\| (\d{3}) \|", guide.split("## Response codes (precedence)")[1].split("\n## ")[0], re.M)
-    check(listed == ["405", "404", "401", "403", "400", "413", "422", "503", "202", "429", "200"],
+    check(listed == ["405", "404", "401", "403", "400", "413", "422", "503", "503", "429", "202", "200"],
           f"docs/guides/ingest-http.md lists the codes in another order than tested here: {listed}")
 
 
