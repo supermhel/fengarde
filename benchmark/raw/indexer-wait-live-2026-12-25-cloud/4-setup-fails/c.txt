@@ -1,0 +1,116 @@
+=== point 4, case c, commit ee1ef94327eb58ecbdaabe74b8c0bd11611ad8e1, 2026-12-25T06:36:50Z, volumes before: 0
+
+--- 06:36:50 OpenSearch first, alone; then the whole cluster is set read-only: it refuses every write
+ Container siem-store Healthy 
+{"acknowledged":true,"persistent":{"cluster":{"blocks":{"read_only":"true"}}},"transient":{}}
+
+--- 06:37:07 the block is taken away 5 s after the job has started (in the background)
+
+--- 06:37:07 docker compose ... up -d
+    block removed 06:37:15
+exit 0 after 13 s; last lines:
+ Container infra-ws3-indexer-1 Started 
+ Container infra-ws6-inventory-1 Healthy 
+ Container infra-ws7-dashboard-1 Starting 
+ Container infra-ws7-dashboard-1 Started 
+
+--- 06:37:20 state
+infra-ws7-dashboard-1 | running | Up Less than a second (health: starting)
+infra-ws3-indexer-1 | running | Up 3 seconds (health: starting)
+infra-ws4-detection-1 | running | Up 5 seconds (healthy)
+infra-ws1-collectors-1 | running | Up 4 seconds (health: starting)
+siem-bus | running | Up 11 seconds (healthy)
+siem-provision | exited | Exited (0) 3 seconds ago
+siem-store | running | Up 29 seconds (healthy)
+
+--- 06:37:21 the guide's command, word for word: docker compose -f infra/docker-compose.yml logs provision
+siem-provision  | Waiting for OpenSearch at http://opensearch:9200 ...
+siem-provision  | Installing ISM retention policies ...
+siem-provision  |  - policy events-common-90d installed
+siem-provision  |  - policy events-90d installed
+siem-provision  |  - policy events-400d-pci installed
+siem-provision  |  - policy alerts-365d installed
+siem-provision  |  - policy reports-365d installed
+siem-provision  |  - policy incidents-365d installed
+siem-provision  |  - policy incident-graphs-365d installed
+siem-provision  |  - policy entities-365d installed
+siem-provision  |  - policy seal-400d installed
+siem-provision  | Installing index templates ...
+siem-provision  |  - template events-common ok
+siem-provision  |  - template events-bank ok
+siem-provision  |  - template events-dc ok
+siem-provision  |  - template assets ok
+siem-provision  |  - template alerts ok
+siem-provision  |  - template reports ok
+siem-provision  |  - template incidents ok
+siem-provision  |  - template entities ok
+siem-provision  |  - template incident-graphs ok
+siem-provision  |  - template seal-checkpoints ok
+siem-provision  |  - template seal-receipts ok
+siem-provision  | Provisioning complete.
+
+--- 06:37:21 events that arrive now
+06:37:22.277 sent marker=p4c-1 events=48 addresses=4
+
+--- 06:37:42 what the console answers
+  GET /                HTTP 200 <!doctype html><html lang="en"><head>  <meta charset="utf-8">  <meta name="viewport" c
+  GET /api/incidents   HTTP 200 {"incidents": [], "count": 0}
+  GET /api/dashboard   HTTP 404 <html><head><title>404 Not Found</title></head><body><center><h1>404 Not Found</h1><
+  GET /api/alerts      HTTP 200 {"hits": {"hits": [{"_source": {"alert_id": "8c2f6a14-3d97-4e05-b1a8-7f4d9c0e5b26:default:
+  GET /api/rules       HTTP 200 {"rules": [{"id": "0331c311-7985-47c8-b554-682781ef1069", "title": "Suricata IDS alert wit
+  GET /api/ops/ws3     HTTP 200 {"service": "ws3-indexer", "topics": {"ai.results": {"acked": 9}, "entity.updates": {"acke
+
+--- 06:37:42 bus
+  bus normalized.events: length 64 name cg-index consumers 1 pending 0 last-delivered-id 1798180641511-1 entries-read 64 lag 0
+  bus alerts: length 44 name cg-index consumers 1 pending 0 last-delivered-id 1798180641641-0 entries-read 44 lag 0
+  bus incidents: length 0 name cg-index consumers 1 pending 0 last-delivered-id 0-0 entries-read  lag 0
+  bus seal.receipts: length 21 name cg-index consumers 1 pending 0 last-delivered-id 1798180642062-0 entries-read 21 lag 0
+06:38:24.466 sent marker=p4c-2 events=48 addresses=4
+
+--- 06:38:29 65 s later
+infra-ws7-dashboard-1 | running | Up About a minute (healthy)
+infra-ws3-indexer-1 | running | Up About a minute (healthy)
+infra-ws4-detection-1 | running | Up About a minute (healthy)
+infra-ws1-collectors-1 | running | Up About a minute (healthy)
+siem-bus | running | Up About a minute (healthy)
+siem-provision | exited | Exited (0) About a minute ago
+siem-store | running | Up About a minute (healthy)
+console answers
+06:38:30.675 sent marker=p4c-3 events=48 addresses=4
+sent: 12 sshd + 48 DNS from 203.0.113.77, 4 ASA, 2 CEF -> 127.0.0.1:5514
+
+--- 06:40:03 after
+infra-ws7-dashboard-1 | running | Up 2 minutes (healthy)
+infra-ws3-indexer-1 | running | Up 2 minutes (healthy)
+infra-ws4-detection-1 | running | Up 2 minutes (healthy)
+infra-ws1-collectors-1 | running | Up 2 minutes (healthy)
+siem-bus | running | Up 2 minutes (healthy)
+siem-provision | exited | Exited (0) 2 minutes ago
+siem-store | running | Up 3 minutes (healthy)
+06:40:03.647 count marker=p4c-1 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+06:40:03.753 count marker=p4c-2 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+06:40:03.860 count marker=p4c-3 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+  bus normalized.events: length 224 name cg-index consumers 1 pending 0 last-delivered-id 1798180713258-0 entries-read 224 lag 0
+  bus alerts: length 138 name cg-index consumers 1 pending 0 last-delivered-id 1798180713103-0 entries-read 138 lag 0
+  bus incidents: length 9 name cg-index consumers 1 pending 0 last-delivered-id 1798180713141-0 entries-read 9 lag 0
+  bus seal.receipts: length 181 name cg-index consumers 1 pending 0 last-delivered-id 1798180713269-0 entries-read 181 lag 0
+06:40:04.725 snap p4c-after
+  provision siem-provision: exited started=2026-12-25T06:37:09.791 finished=2026-12-25T06:37:17.610 exit=0 restarts=0 container=93e10fb15ffe created=2026-12-25T06:37:08.022
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T06:37:17.962 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=e3c97750fb6f created=2026-12-25T06:37:08.155
+  indexer started after the setup had ended with 0: True
+  seal-receipts-2026.12.25: right {'tenant_id': 'keyword', 'leaf_kind': 'keyword', 'doc_type': 'keyword', 'doc_id': 'keyword', 'sha256': 'keyword', 'leaf_index': 'long', 'tree_size': 'long'}
+  data indices: 8, without a deletion policy: []
+    alerts-2026.12.25 docs=54 created=2026-12-25T06:37:18.811Z uuid=8ZEqZRQqRKuPrlCUsC4J2w
+    entities-2026.12.25 docs=77 created=2026-12-25T06:37:18.772Z uuid=zq6rYBgFTsiUw1ac8FmgfQ
+    events-common-2026.12.25 docs=224 created=2026-12-25T06:37:18.724Z uuid=67gO3A_0Siu9CN0rcQvRCA
+    incident-graphs-2026.12.25 docs=1 created=2026-12-25T06:38:33.153Z uuid=Lb521_ouQ7mn3S0_9ggQUQ
+    incidents-2026.12.25 docs=1 created=2026-12-25T06:38:33.112Z uuid=sbv2PoprReaSNoDdM6Z6Dg
+    reports-2026.12.25 docs=0 created=2026-12-25T06:37:18.512Z uuid=MdBYitJWSs6FI7Ptc8kjJA
+    seal-checkpoints-2026.12.25 docs=2 created=2026-12-25T06:38:20.840Z uuid=2nAfqSrbQbq0gxHK25S7HA
+    seal-receipts-2026.12.25 docs=507 created=2026-12-25T06:37:18.941Z uuid=u_10FdETRpGMI3KDAZtQDg
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'unverified': 61, 'superseded': 1}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "p4c-after", "indexer_after_setup": true, "receipt_types_right": true, "evidence_http": [200], "indices_without_policy": []}
+siem-provision  |  - template seal-checkpoints ok
+siem-provision  |  - template seal-receipts ok
+siem-provision  | Provisioning complete.

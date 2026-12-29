@@ -1,0 +1,40 @@
+=== 3-ha-fix run 1, commit ee1ef94327eb58ecbdaabe74b8c0bd11611ad8e1, 2026-12-25T06:18:26Z
+volumes of the project before the start: 0, containers: 0
+up -d: exit 0 after 34 s
+console answers 35 s after the start
+sent: 12 sshd + 48 DNS from 203.0.113.77, 4 ASA, 2 CEF -> 127.0.0.1:5514
+06:19:28.379 sent marker=3-ha-fix-r1 events=36 addresses=3
+06:19:53.452 snap 3-ha-fix-r1-early
+  provision siem-provision-ha: exited started=2026-12-25T06:19:20.636 finished=2026-12-25T06:19:23.024 exit=0 restarts=0 container=2de97dfb1577 created=2026-12-25T06:18:49.489
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T06:19:23.274 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=98885ab1fdaf created=2026-12-25T06:18:49.649
+  indexer started after the setup had ended with 0: True
+  seal-receipts-2026.12.25: right {'tenant_id': 'keyword', 'leaf_kind': 'keyword', 'doc_type': 'keyword', 'doc_id': 'keyword', 'sha256': 'keyword', 'leaf_index': 'long', 'tree_size': 'long'}
+  data indices: 7, without a deletion policy: []
+    alerts-2026.12.25 docs=16 created=2026-12-25T06:19:26.091Z uuid=PX4DX0faSWakM_FnagGjJA
+    entities-2026.12.25 docs=22 created=2026-12-25T06:19:25.731Z uuid=b5i_FxpwTjyxe0jf5RYzUg
+    events-common-2026.12.25 docs=104 created=2026-12-25T06:19:24.213Z uuid=rNXJhDMoQt6boGYe07jTbQ
+    incident-graphs-2026.12.25 docs=1 created=2026-12-25T06:19:27.536Z uuid=ChSx12OSSoOYaYmBK7mMEw
+    incidents-2026.12.25 docs=1 created=2026-12-25T06:19:27.209Z uuid=PsorFjzPS-q72iiDlrWrDg
+    reports-2026.12.25 docs=0 created=2026-12-25T06:19:23.873Z uuid=tdFZcTzySTiDcYJsQVG9gg
+    seal-receipts-2026.12.25 docs=225 created=2026-12-25T06:19:24.615Z uuid=Jaeu3vfMT36RtuYeIalFFg
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'pending': 62}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "3-ha-fix-r1-early", "indexer_after_setup": true, "receipt_types_right": true, "evidence_http": [200], "indices_without_policy": []}
+06:20:58.997 count marker=3-ha-fix-r1 sent=36 stored=36 missing=0 doubled=0 addresses_with_alert=3/3 alerts=6
+06:20:59.063 snap 3-ha-fix-r1-late
+  provision siem-provision-ha: exited started=2026-12-25T06:19:20.636 finished=2026-12-25T06:19:23.024 exit=0 restarts=0 container=2de97dfb1577 created=2026-12-25T06:18:49.489
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T06:19:23.274 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=98885ab1fdaf created=2026-12-25T06:18:49.649
+  indexer started after the setup had ended with 0: True
+  seal-receipts-2026.12.25: right {'tenant_id': 'keyword', 'leaf_kind': 'keyword', 'doc_type': 'keyword', 'doc_id': 'keyword', 'sha256': 'keyword', 'leaf_index': 'long', 'tree_size': 'long'}
+  data indices: 8, without a deletion policy: []
+    alerts-2026.12.25 docs=16 created=2026-12-25T06:19:26.091Z uuid=PX4DX0faSWakM_FnagGjJA
+    entities-2026.12.25 docs=22 created=2026-12-25T06:19:25.731Z uuid=b5i_FxpwTjyxe0jf5RYzUg
+    events-common-2026.12.25 docs=104 created=2026-12-25T06:19:24.213Z uuid=rNXJhDMoQt6boGYe07jTbQ
+    incident-graphs-2026.12.25 docs=1 created=2026-12-25T06:19:27.536Z uuid=ChSx12OSSoOYaYmBK7mMEw
+    incidents-2026.12.25 docs=1 created=2026-12-25T06:19:27.209Z uuid=PsorFjzPS-q72iiDlrWrDg
+    reports-2026.12.25 docs=0 created=2026-12-25T06:19:23.873Z uuid=tdFZcTzySTiDcYJsQVG9gg
+    seal-checkpoints-2026.12.25 docs=1 created=2026-12-25T06:20:29.275Z uuid=yZb0UxtRTK6M-jarXrVVvg
+    seal-receipts-2026.12.25 docs=225 created=2026-12-25T06:19:24.615Z uuid=Jaeu3vfMT36RtuYeIalFFg
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'unverified': 47, 'superseded': 15}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "3-ha-fix-r1-late", "indexer_after_setup": true, "receipt_types_right": true, "evidence_http": [200], "indices_without_policy": []}

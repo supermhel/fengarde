@@ -1045,6 +1045,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - name: Build all service images
         run: docker compose -f infra/docker-compose.yml build
+      - name: Install the browser driver of tools/console_e2e
+        run: npm ci --prefix tools/console_e2e --no-audit --no-fund
+      - name: Ids with a slash, a percent sign or a dot segment through the shipped nginx, ws3 and the console
+        run: python3 services/ws7-dashboard/live_id_routes_check.py --ws3 infra-ws3-indexer --ws7 infra-ws7-dashboard --console
 
   # P3-2/P3-3 (2026-07-21 audit fix plan): declared ATT&CK/ATLAS coverage
   # scorecard, published as a CI artifact every run (SigmaHQ does the

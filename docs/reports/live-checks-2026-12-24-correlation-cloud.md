@@ -223,6 +223,8 @@ name matches no policy.
 
 ### 3a. On the default compose, indices of the first start get no policy
 
+**Measured before the default compose made `ws3-indexer` wait for `provision`; it does now.**
+
 OpenSearch attaches a policy when an index is made. On the default compose WS-3 does not wait for `provision`, so on
 fresh volumes it can make its first indices before the policies exist. **In 9 of 10 default starts at least one index had
 no policy** (`reports`, `entities`, `alerts`, sometimes `events-common` and `seal-receipts`):

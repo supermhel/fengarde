@@ -1,0 +1,32 @@
+05:35:41 commit 0db3b3a02c5aa1d37a2c85b2367b871544439cd0, rate 50/s, mean 245 characters, until refused
+05:36:14 up exit 0
+05:36:21 maxmemory 805306368, container limit 1073741824
+07:59:09 sent 428125 lines; mean JSON bytes of the last 2000 messages:
+  raw.events 493.6
+  normalized.events 843.3
+  scored.events 855.0
+07:59:09 spool after the last line:
+total 688
+-rw-r--r-- 1 app app      0 Dec 25 05:35 http-spool.jsonl
+-rw------- 1 app app 702787 Dec 25 07:59 spool.jsonl
+     0 /var/lib/fengarde/spool/http-spool.jsonl
+  1339 /var/lib/fengarde/spool/spool.jsonl
+  1339 total
+07:59:09 ws3 /ready: 503 {"status": "waiting", "service": "ws3-indexer", "waiting": {"seal.checkpoints": {"since_s": 8444, "for": "OpenSearch: cannot connect (gaierror)", "others_pass": false}, "scored.events": {"since_s": 8496, "for": "OpenSearch: cannot connect (gaierror)", "others_pass": false}, "normalized.events": {"si
+07:59:10 opensearch started again
+09:48:54 by hand: the machine was restarted between 08:00:07 and 09:47 during the catch-up; dockerd started again at 09:48:44, all containers came back by themselves; watching goes on (times in the .jsonl start at 0 again)
+10:05:38 by hand: by itself since 09:48: one short burst per clean-up (every 5 minutes), 400,000 and 424,000 of 424,600 still wait at 10:05; watching stopped, now the steps of docs/guides/homelab.md
+10:05:40 by hand: stop ws2-normalization ws4-detection: exit 0
+10:05:40 by hand: CONFIG SET maxmemory 900mb: OK
+10:05:42 by hand: ws3-indexer with STREAM_REAP_INTERVAL_S=5: exit 0
+10:10:13 by hand: nothing waits for the indexer any more (or 40 minutes are over)
+10:10:14 by hand: start ws2-normalization ws4-detection: exit 0
+10:10:16 by hand: ws3-indexer as shipped: exit 0
+10:10:16 by hand: CONFIG SET maxmemory 768mb: OK
+10:11:06 by hand: nothing waits any more
+total 0
+-rw-r--r-- 1 app app 0 Dec 25 05:35 http-spool.jsonl
+-rw------- 1 app app 0 Dec 25 09:53 spool.jsonl
+10:11:13 by hand: verify: {"run": "slow50-1700", "sent": 428125, "documents": 428125, "distinct_lines_stored": 428125, "stored_twice": 0, "missing": 0, "missing_ranges": 0, "first_ranges": []}
+10:11:14 by hand: dead letters: 
+10:11:14 by hand: done
