@@ -1,0 +1,4 @@
+# For the catch-up only (REMEDY=reap5): ws3-indexer cleans the bus up every 5 s instead of every 300 s.
+services:
+  ws3-indexer:
+    environment: ["STREAM_REAP_INTERVAL_S=5"]

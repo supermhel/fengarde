@@ -13,13 +13,12 @@ TLS (RFC 5425, port 6514) is a separate opt-in for the hardened profile
 > **Warning: loopback by default; do not expose the console on a LAN without authentication.**
 > Caddy publishes `127.0.0.1:443` (like the base file's console at
 > `127.0.0.1:8080`). Set `FENGARDE_TLS_BIND=<address>` (for example `0.0.0.0`)
-> only on a network you trust: the console has no login by default, and
-> `/api/config.js` returns the API key to any request that sends
-> `Sec-Fetch-Site: same-origin`, which any non-browser client can do. TLS gives
-> confidentiality in transit, not access control. Console authentication is
-> separate owner-decided work (WP-6.1); until it lands, put an authenticating
-> proxy or a firewall in front before binding beyond loopback. The HTTP ingest
-> endpoint on the same port still requires its bearer token.
+> only on a network you trust: the console has no login by default, so whoever
+> reaches it can read the alerts and change their state. TLS gives
+> confidentiality in transit, not access control. For a LAN use the hardened
+> profile (`make up-hardened`, [hardened-profile.md](hardened-profile.md)): it
+> has the same TLS edge and requires a login. The HTTP ingest endpoint on the
+> same port still requires its bearer token.
 
 Local-CA default: the Caddyfile uses `tls internal`, so Caddy issues
 certs from its own internal CA. No public DNS, no ACME, no cert files to

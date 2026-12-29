@@ -1,0 +1,41 @@
+# Nightly runs of WS-10's second copy (ADR-013 Amendment 4) that are too long for the gate.
+#
+# The gate (run_all_tests.sh) keeps a thinned crash sweep. Here every call of every step is stopped in every
+# way, in both places, and random runs are compared with a model. The seed is the date in UTC, and the job
+# prints it: `--seed YYYYMMDD` repeats a night on any machine. Zero infra, no network. A red run is a finding
+# (docs/guides/ci-gates.md, "Nightly checks"); tools/test_nightly_checks.py checks that it can go red.
+#
+# Actions are SHA-pinned to 40-char commit SHAs (tools/verify_action_pins.py).
+name: Nightly Sealer (second copy)
+
+on:
+  schedule:
+    - cron: '20 1 * * *'  # 01:20 UTC daily, before the other nightly jobs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nightly-sealer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false  # no step pushes or calls the API
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install deps
+        # The same set as the gate: the sealer's tests need cryptography.
+        run: pip install --require-hashes -r .github/ci-requirements/yaml-hypothesis-redis.txt
+      - name: Random runs against a model
+        if: ${{ !cancelled() }}
+        run: python services/ws10-sealer/test_copy_run.py --part random --runs 600 --seed today
+      - name: A crash and an error at every call, in every way
+        if: ${{ !cancelled() }}
+        run: python services/ws10-sealer/test_copy_run.py --part crashes --every
+      - name: The commands stopped at every call, in every way
+        if: ${{ !cancelled() }}
+        run: python services/ws10-sealer/test_copy_command.py --only crashes --every
