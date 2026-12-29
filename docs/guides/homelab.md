@@ -19,8 +19,8 @@ stack on a throwaway run (2026-11-06, `docker stats --no-stream`, no data ingest
 256 MiB) is on here, as in the base file: WS-3 feeds it one leaf per stored event or alert version (ADR-013 WP-3; an
 event's normalized and scored copies are two). It keeps its tree and checkpoints on disk, so in normal running its memory does not
 grow with the log: about 20 MiB per tenant for its dedupe window (`services/ws10-sealer/INTERFACE.md`, Capacity;
-measured with `tracemalloc` in `test_tile_store.py`). **The full check after a large backlog can need far more:** up to 3.2 GiB were
-seen (Redis memory cap, below). What grows is the `seal-log` volume, roughly 550 to 900 bytes per leaf as measured
+measured with `tracemalloc` in `test_tile_store.py`). **If an older version signed a large backlog in one checkpoint, every full check needs far more:** up to 3.2 GiB were
+seen (Redis memory cap, below). One checkpoint now covers at most 10,000 leaves. What grows is the `seal-log` volume, roughly 550 to 900 bytes per leaf as measured
 at 100,000 leaves (about 1 GB a day or more at 10 events/s **[estimate]**), and the time it needs to vouch after a start:
 it takes leaves at once, but signs no checkpoint until a background verify has re-read every leaf and recomputed the
 per-document map, about 240 s of CPU per million leaves at 100,000 leaves on a development laptop, more for a larger log
@@ -309,8 +309,10 @@ container also brings the 768 MB back.
 **If Redis is full because the evidence sealer stood still** (its second copy was missing, for example), mounting the copy is not
 enough: the sealer starts, but cannot write its receipts. Use the same steps, with these differences:
 
-- **Give the sealer 4 GiB of memory before it starts again.** The 256 MiB of this profile are too little to work off a
-  backlog of millions of messages. Add this to `catch-up.yml` and name both services in the `up` command
+- **Give the sealer 4 GiB of memory before it starts again**, unless its log is new since a checkpoint covers at most 10,000
+  leaves. A log from before can hold one very large checkpoint, and then the 256 MiB of this
+  profile are too little. With the limit, 2 million messages were worked off and signed in 256 MiB, with a restart in
+  between (2026-12-29, sealer only, not this whole recipe). Add this to `catch-up.yml` and name both services in the `up` command
   (`up -d --no-deps ws10-sealer ws3-indexer`). The host, or Docker Desktop's virtual machine, needs 4 GiB free for it:
 
   ```yaml

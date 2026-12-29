@@ -389,6 +389,8 @@ echo "== ws10 poison/restart (ADR-013 WP-2b: poisoned log reopened, fatal on a c
 $PY services/ws10-sealer/test_poison_restart.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 tile store (ADR-013: tree and checkpoints on disk, restart restores, nodes.bin rebuilt at open, bounded memory) =="; LAST_HEADER="== ws10 tile store (ADR-013) =="
 $PY services/ws10-sealer/test_tile_store.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 checkpoint limit: a backlog is signed in steps (ADR-013 Part 6) =="; LAST_HEADER="== ws10 checkpoint limit =="
+$PY services/ws10-sealer/test_checkpoint_limit.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 deferred verify + tenant allow-list (owner decisions 2026-12-15: fast open, nothing signed before the full verify, periodic re-check halts, unknown tenants dead-lettered) =="; LAST_HEADER="== ws10 deferred verify + tenant allow-list =="
 $PY services/ws10-sealer/test_deferred_verify.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 seal index (ADR-013 Amendment 1: per-document map on disk = reference, replay + tamper refusal, crash cuts, gap-free catch-up) =="; LAST_HEADER="== ws10 seal index (ADR-013 Amendment 1) =="

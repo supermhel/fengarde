@@ -189,7 +189,7 @@ Still planned: raw leaves from `raw.events` (WP-5).
   **Not built yet:** WS-10 writes no tiles; `leaves.bin` (32-byte leaf hashes, append-only) is the proof
   source today. Tiles, or WS-3 reading `leaves.bin` read-only, are a follow-up before WP-4.
 - **Checkpoint publishing (WP-2b):** a timer (`SEAL_TICK_S`, default 5 s) cuts due checkpoints (60 s or
-  10,000 new leaves) and publishes every stored checkpoint not yet published, in order per tenant: a failed
+  10,000 new leaves, which is also the most one covers: a backlog comes as several) and publishes every stored checkpoint not yet published, in order per tenant: a failed
   publish stops that tenant's run until the next tick, so none is skipped. WS-10 keeps how many went out per
   tenant across restarts; when that record is lost it republishes them all, which WS-3's
   `(tenant_id, tree_size)` idempotence absorbs.

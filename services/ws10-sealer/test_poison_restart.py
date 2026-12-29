@@ -782,6 +782,7 @@ def main() -> None:
     # --- 10. the tick loop survives a failing tick and stops on shutdown -------
     class Flaky:
         calls = 0
+        backlog = False
 
         def tick(self) -> dict:
             Flaky.calls += 1

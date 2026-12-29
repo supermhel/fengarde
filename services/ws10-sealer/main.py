@@ -221,14 +221,19 @@ def open_sealer(store: Path, keys: KeyMap, *, copy: Path | None = None, defer_ve
 
 def tick_loop(service: SealerService, shutdown: threading.Event, tick_s: float) -> None:
     """Tick at once (publishes the last stored checkpoints after a restart),
-    then every `tick_s` seconds until shutdown. An error is logged and the
-    loop goes on; `/health` reports a tick that stopped running."""
+    then every `tick_s` seconds until shutdown. While a tick leaves more to
+    sign, the next one waits only as long as it took: the leaves that come in
+    meanwhile get as much time under the lock as signing. An error is logged
+    and the loop goes on; `/health` reports a tick that stopped running."""
     while True:
+        wait, start = tick_s, time.monotonic()
         try:
             service.tick()
+            if service.backlog:
+                wait = min(tick_s, max(0.01, time.monotonic() - start))
         except Exception as exc:  # noqa: BLE001 -- logged; health shows a stale tick
             _log.error("checkpoint tick failed", error=repr(exc))
-        if shutdown.wait(tick_s):
+        if shutdown.wait(wait):
             return
 
 

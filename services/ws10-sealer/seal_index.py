@@ -62,6 +62,7 @@ from __future__ import annotations
 
 import mmap
 import os
+from collections import deque
 from pathlib import Path
 from typing import BinaryIO, Callable, NamedTuple
 
@@ -70,6 +71,18 @@ from shared import sealing
 
 H = sealing.HASH_SIZE
 NO_INPUT = b"-"
+# A checkpoint covers at most this many leaves after the last one, and applies at most this many catch-up lines
+# (ADR-013 Part 6): the memory to sign it, and to check it again at every full check, grows with both.
+MAX_CHECKPOINT_LEAVES = 10_000
+
+
+class Cut(NamedTuple):
+    """A leaf up to which a checkpoint can sign while more wait, with what the
+    forward lines up to it held when they were written or loaded."""
+
+    size: int
+    inputs_bytes: int
+    last_gap: int
 LOCAL_KEYS = ("catchup_bytes", "inputs_bytes", "map_ptr", "map_records")
 _MAX_STORED_INPUT = st.MAX_INPUT_LINE - 24
 # Every document leaf WS-10 accepts fits one inputs.log line (review of #340, M1).
@@ -215,6 +228,7 @@ class Prepared(NamedTuple):
     map_from: int
     local: dict
     state: tuple
+    root: bytes | None = None    # the tree's root at `tree_size` (`TenantLog.prepare_checkpoint`)
 
 
 class DocIndex:
@@ -247,6 +261,7 @@ class DocIndex:
         self.frontier = 0                  # catch-up leaves [frontier, N) held
         self.catchup_bytes = 0
         self.last_gap = -1                 # highest gap among all forward lines
+        self.cuts: deque[Cut] = deque()    # every MAX_CHECKPOINT_LEAVES leaves after `fwd_upto`
 
     # --- reading -----------------------------------------------------------
     def exists(self) -> bool:
@@ -330,9 +345,10 @@ class DocIndex:
             raise IndexCorrupt(f"the stored input of leaf {index} names another tenant")
         return sealing.map_key(doc[0], doc[1], doc[2]), doc[3]
 
-    def _collect(self, tree_size: int, catchup_upto: int, leaf: LeafHash) -> tuple[dict, tuple]:
+    def _collect(self, tree_size: int, catchup_upto: int, leaf: LeafHash, back_to: int = 0) -> tuple[dict, tuple]:
         """The updates of a checkpoint over [fwd_upto, tree_size) and the
-        catch-up lines up to byte `catchup_upto`, and the state after them."""
+        catch-up lines up to byte `catchup_upto`, at most down to leaf
+        `back_to`, and the state after them."""
         assert self.N is not None
         if tree_size < self.fwd_upto:
             raise IndexCorrupt(f"a checkpoint of {tree_size} leaves after one that applied {self.fwd_upto}")
@@ -369,7 +385,7 @@ class DocIndex:
         if catchup_upto > back_off:
             with open(self.catchup_path, "rb") as f:
                 f.seek(back_off)
-                while back_off < catchup_upto:
+                while back_off < catchup_upto and back_from > back_to:
                     line = f.readline(st.MAX_INPUT_LINE + 1)
                     if not line.endswith(b"\n") or back_off + len(line) > catchup_upto:
                         raise IndexCorrupt(f"{st.CATCHUP} does not hold the lines a checkpoint applied")
@@ -464,6 +480,8 @@ class DocIndex:
         self.records += len(delta.records)
         self.root_ptr, self.root_hash, self.size = delta.root_ptr, delta.root_hash, delta.size
         self.seen_v2 = True
+        while self.cuts and self.cuts[0].size <= tree_size:
+            self.cuts.popleft()
 
     def scan_rest(self, n_leaves: int, leaves: BinaryIO, catchup_upto: int | None = None,
                   inputs_upto: int | None = None) -> dict:
@@ -477,6 +495,7 @@ class DocIndex:
         leaf = self._leaf_reader(leaves)
         isize = self.inputs_path.stat().st_size
         fwd_end, off, last_gap = self.fwd_upto, self.fwd_off, self.applied_gap
+        cuts: deque[Cut] = deque()
         with open(self.inputs_path, "rb") as f:
             f.seek(off)
             while inputs_upto is None or off < inputs_upto:
@@ -496,6 +515,8 @@ class DocIndex:
                     last_gap = index
                 off += len(line)
                 fwd_end += 1
+                if (fwd_end - self.fwd_upto) % MAX_CHECKPOINT_LEAVES == 0:
+                    cuts.append(Cut(fwd_end, off, last_gap))
         csize = self.catchup_path.stat().st_size if self.catchup_path.exists() else 0
         coff, frontier = self.back_off, self.back_from
         if csize > coff:
@@ -519,26 +540,31 @@ class DocIndex:
                                 (st.MAP, msize, self.records * st.MAP_REC)):
             if size < end:
                 raise IndexCorrupt(f"{name} is shorter than its last checkpoint says")
-        self.fwd_end, self.inputs_bytes, self.last_gap = fwd_end, off, last_gap
+        self.fwd_end, self.inputs_bytes, self.last_gap, self.cuts = fwd_end, off, last_gap, cuts
         self.frontier, self.catchup_bytes = frontier, coff
         return {"inputs_keep": off, "inputs_size": isize, "catchup_keep": coff, "catchup_size": csize,
                 "map_keep": self.records * st.MAP_REC, "map_size": msize, "forward_end": fwd_end}
 
     # --- writing -----------------------------------------------------------------
-    def encode_inputs(self, start: int, inputs: list) -> tuple[bytes, int]:
-        """The inputs.log lines for leaves start, start+1, ... and the highest
-        gap among them (-1 for none)."""
+    def encode_inputs(self, start: int, inputs: list) -> tuple[bytes, int, list[Cut]]:
+        """The inputs.log lines for leaves start, start+1, ..., the highest gap
+        among them (-1 for none) and the cuts they reach."""
         out, gap = [], -1
+        cuts, end = [], self.inputs_bytes
         for i, leaf_input in enumerate(inputs):
             if storable(self.tenant_id, leaf_input):
                 out.append(st.input_line(start + i, leaf_input))
             else:
                 out.append(st.input_line(start + i, NO_INPUT))
                 gap = start + i
-        return b"".join(out), gap
+            end += len(out[-1])
+            if (start + i + 1 - self.fwd_upto) % MAX_CHECKPOINT_LEAVES == 0:
+                cuts.append(Cut(start + i + 1, end, max(self.last_gap, gap)))
+        return b"".join(out), gap, cuts
 
-    def note_appended(self, n: int, nbytes: int, gap: int) -> None:
+    def note_appended(self, n: int, nbytes: int, gap: int, cuts: list[Cut]) -> None:
         self.fwd_end += n
+        self.cuts.extend(cuts)
         self.inputs_bytes += nbytes
         if gap >= 0:
             self.last_gap = gap
@@ -550,9 +576,18 @@ class DocIndex:
     def map_from_now(self) -> int:
         return max(self.frontier, self.last_gap + 1)
 
-    def prepare(self, tree_size: int, checked_leaves: Callable[[list[tuple[int, int]]], LeafHash]) -> Prepared:
-        """The map update of a checkpoint over every leaf (`tree_size` = the
-        log size) and every catch-up line held. `checked_leaves` gives the
+    def next_cut(self, signed: int) -> Cut:
+        """Up to where the next checkpoint signs, `signed` leaves being signed: at
+        most MAX_CHECKPOINT_LEAVES more, everything if no more than that wait."""
+        for cut in self.cuts:
+            if cut.size > signed:                  # below it only after a v1 checkpoint, which applies no lines
+                return cut
+        return Cut(self.fwd_end, self.inputs_bytes, self.last_gap)
+
+    def prepare(self, tree_size: int, cut: Cut,
+                checked_leaves: Callable[[list[tuple[int, int]]], LeafHash]) -> Prepared:
+        """The map update of a checkpoint over the leaves up to `cut` (`next_cut`; `tree_size` = the
+        log size) and the next MAX_CHECKPOINT_LEAVES catch-up lines held. `checked_leaves` gives the
         leaf hashes of ranges, checked against the tree the checkpoint signs
         (`tile_store.DiskTree.checked_leaves`). IndexCorrupt when the files do
         not hold what this object does."""
@@ -560,12 +595,13 @@ class DocIndex:
             raise IndexCorrupt("no inputs.log")
         if self.fwd_end != tree_size:
             raise IndexCorrupt(f"{st.INPUTS} reaches leaf {self.fwd_end}, the log holds {tree_size}")
-        ranges = [(lo, hi) for lo, hi in ((self.frontier, self.back_from), (self.fwd_upto, tree_size)) if lo < hi]
-        updates, state = self._collect(tree_size, self.catchup_bytes, checked_leaves(ranges))
-        # The rest of `state` cannot differ here: the walk ends at leaf `tree_size` (== fwd_end) and at byte
+        back_to = max(self.frontier, self.back_from - MAX_CHECKPOINT_LEAVES)
+        ranges = [(lo, hi) for lo, hi in ((back_to, self.back_from), (self.fwd_upto, cut.size)) if lo < hi]
+        updates, state = self._collect(cut.size, self.catchup_bytes, checked_leaves(ranges), back_to)
+        # The rest of `state` cannot differ here: the walk ends at leaf `cut.size` and at `back_to` or byte
         # `catchup_bytes`, or it raises; and as each catch-up line is the one its leaf hash allows, as many bytes
-        # hold as many of them, so it ends at `frontier` too.
-        if (state[1], state[4]) != (self.inputs_bytes, self.last_gap):
+        # hold as many of them, so it does not end before `back_to`.
+        if (state[1], state[4]) != (cut.inputs_bytes, cut.last_gap):
             raise IndexCorrupt(f"{st.INPUTS} or {st.CATCHUP} was changed: a leaf since the last checkpoint has lost or "
                                "gained its input")
         map_f = self._mapped()
@@ -577,7 +613,7 @@ class DocIndex:
         map_from = max(state[2], state[4] + 1)
         local = {"catchup_bytes": state[3], "inputs_bytes": state[1], "map_ptr": delta.root_ptr,
                  "map_records": self.records + len(delta.records)}
-        return Prepared(tree_size, delta, map_from, local, state)
+        return Prepared(cut.size, delta, map_from, local, state)
 
     def commit(self, prep: Prepared) -> None:
         self._adopt(prep.tree_size, prep.delta, prep.state)

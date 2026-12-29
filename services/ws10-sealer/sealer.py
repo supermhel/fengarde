@@ -450,7 +450,8 @@ class Sealer:
         return since is None or now_ms - since >= self.every_ms
 
     def checkpoint(self, tenant_id: str, now_ms: int, kind: str = "regular") -> dict:
-        """Sign and persist a checkpoint over every leaf appended so far."""
+        """Sign and persist a checkpoint over the leaves appended so far, at most
+        `seal_index.MAX_CHECKPOINT_LEAVES` new ones. What it leaves is due at once."""
         log = self.tenant(tenant_id)
         if not log.vouched:
             raise NotVouched(f"tenant {tenant_id!r}: the log was opened fast and its full verify has not passed; "
@@ -460,8 +461,13 @@ class Sealer:
         time_ms = max(now_ms, last["time_ms"]) if last else now_ms
         signer = self._signer(tenant_id)
         prep = log.prepare_checkpoint()
-        fields = dict(tenant_id=tenant_id, kind=kind, store=self.store_kind, tree_size=log.size,
-                      root_hash=log.log.root().hex(), time_ms=time_ms, key_id=signer.key_id)
+        if prep is None:
+            size, root = log.size, log.log.root()
+        else:
+            assert prep.root is not None
+            size, root = prep.tree_size, prep.root
+        fields = dict(tenant_id=tenant_id, kind=kind, store=self.store_kind, tree_size=size,
+                      root_hash=root.hex(), time_ms=time_ms, key_id=signer.key_id)
         if prep is None:
             body = sealing.checkpoint_body(**fields)
         else:   # ADR-013 Amendment 1: the per-document map under the signature
@@ -471,6 +477,10 @@ class Sealer:
         self._pending_since.pop(tenant_id, None)
         self._catchup_since.pop(tenant_id, None)
         return rec
+
+    def backlog(self, tenant_id: str) -> bool:
+        """A checkpoint left enough for a full one, or catch-up lines."""
+        return self.pending(tenant_id) >= self.every_leaves or self.tenant(tenant_id).catchup_unapplied()
 
     def tick(self, now_ms: int) -> TickResult:
         """Cut every checkpoint that is due. Each tenant runs on its own: one

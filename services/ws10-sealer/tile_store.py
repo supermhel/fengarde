@@ -318,6 +318,27 @@ class DiskTree:
             return self._path(r, m, lo, lo + k) + [self._mth(r, lo + k, hi)]
         return self._path(r, m - k, lo + k, hi) + [self._mth(r, lo, lo + k)]
 
+    def root_after(self, signed: int, signed_root: bytes, n: int, step: int) -> bytes:
+        """The root of the first `n` leaves, for a checkpoint to sign while more
+        wait. Hashed from the frontier at the last checkpoint, which must give
+        its signed root, and the leaves after it, `step` at a time through
+        :meth:`checked_leaves`. TreeReadError if a file gives anything else, so
+        a changed one is never signed."""
+        if n == self._size:
+            return self._frontier_root()
+        tree = DiskTree(self.leaves_path, self.nodes_path)
+        tree.load_frontier(signed)
+        if tree.root() != signed_root:
+            raise TreeReadError(f"{self.nodes_path.name} does not give the root of the last checkpoint")
+        out: list[bytes] = []
+        for lo in range(signed, n, step):
+            hi = min(lo + step, n)
+            leaf = self.checked_leaves([(lo, hi)])
+            for i in range(lo, hi):
+                tree._push(leaf(i), out)
+            out.clear()
+        return tree.root()
+
     def consistency_proof(self, first: int, second: int | None = None) -> list[bytes]:
         """RFC 9162 PROOF(first, D[second]). Empty when first is 0 or equals second."""
         n = self._check_size(second)
