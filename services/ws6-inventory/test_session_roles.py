@@ -291,6 +291,8 @@ def test_any_other_answer_means_no_access():
         "HTML": ok + b"Content-Type: text/html\r\n\r\n<html>login</html>", "empty": ok + b"\r\n", "cut off": ok + b"\r\n" + text[:-9],
         "not HTTP": b"\x00\x01garbage\r\n\r\n", "no answer": lambda sock: None, "list": (200, [good]), "null": (200, None),
         "string": (200, "admin"), "too long": (200, {**good, "x": "y" * 20_000}),
+        # a whole identity first: only the limits on size and time tell these from a good answer
+        "identity, then 20 kB": ok + b"\r\n" + text + b" " * 20_000, "identity, then no end": drip(ok + b"\r\n" + text, b" "),
         "deeply nested": ok + b"\r\n" + b"[" * 16_000,
         "slow": lambda sock: time.sleep(3), "trickling body": drip(ok + b"\r\n", b" "), "trickling header": drip(ok, b"X: y\r\n"),
         "unknown role": (200, {**good, "role": "superuser"}), "malformed customer": (200, {**good, "tenant_id": "Not An Id"}),
