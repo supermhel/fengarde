@@ -25,6 +25,7 @@ import time
 from typing import Optional
 
 from .base import Parser, SEV_INFO
+from .origin import strip_line_end
 from .timeutil import to_epoch_ms
 from shared.ocsf import valid_ip
 
@@ -34,6 +35,26 @@ _CLASS = 4002  # DNS / HTTP Activity
 _QUERY = re.compile(
     r"query\[(?P<qtype>[A-Za-z]+)\]\s+(?P<name>\S+)\s+from\s+(?P<ip>[0-9A-Fa-f:.]+)"
 )
+_HEAD = re.compile(r"query\[(?P<qtype>[A-Za-z]+)\]\s+")
+_ADDRESS = re.compile(r"[0-9A-Fa-f:.]+")
+
+
+def _read_query(line: str) -> Optional[tuple[str, str, str]]:
+    """``(type, name, source)``. The client chooses the name, blanks included, and dnsmasq writes the address last,
+    so a ``from`` inside the name is never the source. A line that goes on after the address is read as one word, and
+    without a source when it has more than one ``from``: nothing tells then which one is dnsmasq's."""
+    line = strip_line_end(line)
+    head = _HEAD.search(line)
+    if head is None:
+        return None
+    rest = line[head.end():]
+    name, found, source = rest.rpartition(" from ")
+    if found and name.strip() and _ADDRESS.fullmatch(source.strip()):
+        return head.group("qtype"), name.strip(), source.strip()
+    m = _QUERY.match(line, head.start())
+    if m is None:
+        return None
+    return m.group("qtype"), m.group("name"), m.group("ip") if rest.count(" from ") == 1 else "unknown"
 
 
 # Second-level labels that, under a two-letter country code, make the REGISTERED
@@ -111,11 +132,12 @@ class DnsQueryParser(Parser):
         line = raw.get("raw")
         if not isinstance(line, str):
             return None
-        m = _QUERY.search(line)
-        if not m:
+        query = _read_query(line)
+        if query is None:
             return None
         meta = raw.get("meta") or {}
-        name = m.group("name").rstrip(".")
+        qtype, name, source = query
+        name = name.rstrip(".")
         if not name:
             return None
 
@@ -127,7 +149,7 @@ class DnsQueryParser(Parser):
         # shared.ocsf.valid_ip) -- an invalid IP placed straight into
         # src_endpoint.ip would fail Contract A's endpoint pattern and
         # dead-letter the whole event.
-        ip = valid_ip(m.group("ip")) or valid_ip(meta.get("ip"))
+        ip = valid_ip(source) or valid_ip(meta.get("ip"))
 
         event = self.base_event(
             class_uid=_CLASS,
@@ -135,7 +157,7 @@ class DnsQueryParser(Parser):
             severity_id=SEV_INFO,
             time_ms=self._time_ms(meta),
             ingest_id=meta.get("ingest_id"),
-            message=f"DNS query {m.group('qtype')} {name} from {m.group('ip')}",
+            message=f"DNS query {qtype} {name} from {source}",
             meta=meta,
             sector=self.resolve_sector(meta),
         )

@@ -20,13 +20,21 @@ logsource:
   category: authentication
 detection:
   # A line with no syslog hostname (and no meta.host) has no device and is not counted here.
+  # A failed logon can be written two ways: activity 4, or activity 1 (Logon) with status Failure
+  # (how OCSF 1.10.0 writes it). Neither Siemens parser writes the second form today: both write
+  # activity 4. The second selection keeps the rule counting if one of them moves to OCSF's form.
   failed_device_logon:
     class_uid: 3002
     activity_id: 4
     siem.source_type: {in: [siemens_netsyslog, ruggedcom_ros]}
+  failed_device_logon_status:
+    class_uid: 3002
+    activity_id: 1
+    status: Failure
+    siem.source_type: {in: [siemens_netsyslog, ruggedcom_ros]}
   port_access_failed:
     unmapped.siemens.event: port_auth_failed
-  condition: failed_device_logon and not port_access_failed
+  condition: (failed_device_logon or failed_device_logon_status) and not port_access_failed
 fields:
   - unmapped.siemens.device
   - actor.user.name

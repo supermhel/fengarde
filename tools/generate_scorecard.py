@@ -454,6 +454,10 @@ def _storyline_rows(arts: dict, errors: list[str] | None = None) -> dict[str, li
                     isinstance(raw, bool) else "?"
                 val = (f"{val} (non-gap steps detected {hit}/{non_gap}; oracle declares "
                        f"{n_steps} step(s) and {n_gaps} gap(s))")
+            if m.key == "false_correlation_rate":
+                base = ((arts.get(m.source) or {}).get("scenarios", {}).get(s) or {}).get("baseline") or {}
+                if base.get("forbidden_denominator"):   # a rate over one pair reads like a rate over many
+                    val = f"{val} ({base.get('forbidden_joins')} of {base['forbidden_denominator']} forbidden pair(s))"
             rows[s].append((m, val))
     return rows
 

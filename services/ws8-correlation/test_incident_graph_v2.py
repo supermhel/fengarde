@@ -158,6 +158,8 @@ def test_v2_emitted_shape_and_incidents_topic_untouched():
         "member_count": 2,
         "severity": 20,
         "truncated": False,
+        "members_left": False,
+        "members_recorded": False,   # nobody listens here (Correlator.on_leave is not set)
     }
     check(inc == expected_incident,
           f"incidents: the incidents payload must be byte-for-byte untouched "

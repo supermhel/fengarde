@@ -141,9 +141,10 @@ in [CLAIMS.md](../CLAIMS.md).
 
 - **Shows:** on the synthetic keyed storylines, the links the pipeline calls causal are the ones the
   scenario author keyed, and order manipulations are caught.
-- **Does not show:** the same on real captures. Two have been graded, and both gave "not enough data": one Windows
-  Sandbox run (2026-12-10, 1 link) and one [network recording in our own lab](../reports/network-recording-2026-12.md)
-  (2026-12-24, 36 links from one made-up attack). The files of the second are public, with a command to grade it again.
+- **Does not show:** the same on real captures. That was measured apart from this command: a
+  [Windows and a network recording in our own lab](../reports/windows-recording-2026-12-25.md) pass the gate together
+  (82 of 82 process links and 36 of 36 network links, made-up attacks, not independent, sender token set by the grader). Only the files of the
+  [network half](../reports/network-recording-2026-12.md) are public, with a command to grade it again.
 
 ## 6. Check an evidence package with the offline verifier
 

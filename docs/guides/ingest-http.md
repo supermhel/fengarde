@@ -61,6 +61,12 @@ request → `401`. For local development only, an explicit loopback-only switch
 (`FENGARDE_INGEST_DEV_LOOPBACK=1`) allows a missing token while bound to
 loopback.
 
+Under `FENGARDE_PROFILE=prod` ws1 does not start when that switch is set, to any
+value (`0` and `false` too) and with or without a token next to it: it exits 1
+and the message names the switch. Under Compose it then restarts in a loop; read
+the message with `docker compose logs ws1-collectors`. Remove the switch and set `FENGARDE_INGEST_TOKEN`, or
+give each sender its own token (next section).
+
 ### Per-sender tokens (ADR-012 amendment S2)
 
 The shared token says "some holder of the token", not which sender, and the
@@ -303,7 +309,7 @@ What each recipe does and does NOT cover, per source, is tracked in
 | Var | Default | Meaning |
 |---|---|---|
 | `FENGARDE_INGEST_TOKEN` | — (required) | bearer token for `/v1/ingest` |
-| `FENGARDE_INGEST_DEV_LOOPBACK` | off | allow missing token, loopback-only (dev) |
+| `FENGARDE_INGEST_DEV_LOOPBACK` | off | allow missing token, loopback-only (dev); with `FENGARDE_PROFILE=prod` ws1 refuses to start while it is set |
 | `INGEST_HTTP_HOST` | `127.0.0.1` | bind address |
 | `INGEST_HTTP_PORT` | `8554` | bind port (checked by `infra/preflight.sh`) |
 | `INGEST_HTTP_MAX_BODY_BYTES` | `1048576` | per-request body cap → 413 |
