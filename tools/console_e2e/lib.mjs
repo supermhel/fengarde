@@ -11,12 +11,14 @@ export const ENV = process.env.FENGARDE_ENV_FILE || path.join(REPO, "infra", ".e
 export const OUT = process.env.FENGARDE_E2E_OUT || path.join(here, "out");
 export const ROUTES = ["overview", "alarms", "incidents", "events", "coverage", "sources", "inventory", "operations", "audit", "account", "settings"];
 
-/** admin / analyst / read-only test accounts from the env file (FENGARDE_TEST_{ADMIN,ANALYST,READONLY}_{USER,PASSWORD}). */
+/** admin / analyst / read-only test accounts (FENGARDE_TEST_{ADMIN,ANALYST,READONLY}_{USER,PASSWORD}): from the environment
+ *  if the analyst password is set there, so a caller need not write one to disk, otherwise all from the env file. */
 export function creds() {
-  if (!fs.existsSync(ENV)) {
+  const fromEnv = Boolean(process.env.FENGARDE_TEST_ANALYST_PASSWORD);
+  if (!fromEnv && !fs.existsSync(ENV)) {
     throw new Error(`test-account env file not found: ${ENV}\nSet FENGARDE_ENV_FILE, or create it (see tools/console_e2e/README.md).`);
   }
-  const cfg = Object.fromEntries(fs.readFileSync(ENV, "utf8").split(/\r?\n/).filter((l) => l.includes("=") && !l.startsWith("#")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+  const cfg = fromEnv ? process.env : Object.fromEntries(fs.readFileSync(ENV, "utf8").split(/\r?\n/).filter((l) => l.includes("=") && !l.startsWith("#")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
   return {
     admin: [cfg.FENGARDE_TEST_ADMIN_USER, cfg.FENGARDE_TEST_ADMIN_PASSWORD],
     analyst: [cfg.FENGARDE_TEST_ANALYST_USER, cfg.FENGARDE_TEST_ANALYST_PASSWORD],

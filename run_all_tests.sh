@@ -235,6 +235,9 @@ echo
 echo "== Phase 5 (2026-09-04): entity/causal-graph/evidence read path =="; LAST_HEADER="== Phase 5 (2026-09-04): entity/causal-graph/evidence read path =="
 $PY services/ws3-indexer/test_phase5_read_path.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws3: an id in a path may hold any character (slash, percent, dot segment, UTF-8) =="; LAST_HEADER="== ws3: an id in a path may hold any character (slash, percent, dot segment, UTF-8) =="
+$PY services/ws3-indexer/test_ids_in_path.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ADR-012 WP 9: graph route names the hashed keys behind each link (response-only) =="; LAST_HEADER="== ADR-012 WP 9: graph route names the hashed keys behind each link (response-only) =="
 $PY services/ws3-indexer/test_graph_links.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -741,6 +744,7 @@ $PY services/ws1-collectors/test_syslog_tcp_hardening.py || { fail=1; FAILED="${
 echo "== ws1 HTTP/JSON ingest (WP-1.1): auth, 400/413/429, malformed-line skip, idempotent redelivery, spool fallback =="; LAST_HEADER="== ws1 HTTP/JSON ingest (WP-1.1): auth, 400/413/429, malformed-line skip, idempotent redelivery, spool fallback =="
 $PY services/ws1-collectors/test_http_json_ingest.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws1-collectors/test_http_json_ingest_hardening.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY services/ws1-collectors/test_http_batch_answer.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws1-collectors/test_http_json_ingest_source_identity.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws1-collectors/test_seed_switch.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo

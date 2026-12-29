@@ -341,7 +341,7 @@ claims:
 - id: why-ocsf
   area: parsers
   claim: "OCSF-native: every source normalizes to one schema (the events name OCSF 1.10.0 but do not yet validate against it; FENGARDE mapping in contracts/ocsf-classes.md), so one rule covers SSH, Windows and AD logins."
-  state: "Every source normalizes to one schema; events name OCSF 1.10.0 but do not yet validate"
+  state: "One schema for every source; events name OCSF 1.10.0 but do not yet validate"
   source: README.md
   readme: "OCSF-native, not retrofitted."
   quote: "an SSH login, a Windows login and an Active Directory login are one brute-force detection"
@@ -2912,8 +2912,25 @@ claims:
       cmd: python services/ws1-collectors/test_http_json_ingest_hardening.py
     - path: services/ws1-collectors/test_port_source_type.py
       cmd: python services/ws1-collectors/test_port_source_type.py
-  note: "Every code is asserted. test_http_json_ingest_hardening.py sends requests with two faults at once, one per step of the order, and compares the table's order with it. The non-loopback peer of the 403 is simulated. INSUFFICIENT until 2026-12-24: 405, that 403 and the precedence had no test, and the table's order was not the real one (it began with 200), so the table was put in order. It also gained the refused client certificate, and says that methods such as HEAD answer 501."
+  note: "Every code is asserted. test_http_json_ingest_hardening.py sends requests with two faults at once, one per step of the order, and compares the table's order with it. The non-loopback peer of the 403 is simulated. INSUFFICIENT until 2026-12-24: 405, that 403 and the precedence had no test, and the table's order was not the real one (it began with 200), so the table was put in order. It also gained the refused client certificate, and says that methods such as HEAD answer 501. Since pull request 428 a batch that is partly spooled and partly rate limited answers 429, no longer 202, so 429 stands above 202."
   exit: "A code or the order changes and the test fails."
+
+- id: ingest-counts
+  area: parsers
+  claim: "Every answer to a processed batch counts its records: received is the sum of accepted, spooled, skipped, dropped and rate_limited, so a sender sees whether a part has to be sent again."
+  source: docs/guides/ingest-http.md
+  anchor: "Field | Meaning | Resend?"
+  table_rows: 6
+  quote: "`received` = `accepted` + `spooled` + `skipped` + `dropped` + `rate_limited`."
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/ws1-collectors/test_http_batch_answer.py
+      cmd: python services/ws1-collectors/test_http_batch_answer.py
+    - path: services/ws1-collectors/test_http_json_ingest.py
+      cmd: python services/ws1-collectors/test_http_json_ingest.py
+  note: "The test checks the sum for each kind of outcome (all taken, bus failing in the middle, all spooled, rate limited, dropped, spool full) on the real listener with a bus that breaks on purpose. It also checks the resend column: with the key of the first try nothing is stored twice, without it the taken records are (6 records become 9)."
+  exit: "A count is missing, the counts do not add up, or a resend with the first key stores a record twice: the test fails."
 
 - id: syslog-tcp-limits
   area: parsers
