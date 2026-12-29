@@ -27,14 +27,14 @@ an administrator and a reboot.)
 > CI cannot run a sandbox: it checks this folder statically and runs the counting
 > and waiting functions on made-up lines.
 >
-> **Redesigned 2026-12-15, not run yet.** The 2026-12-10 run graded
+> **Redesigned 2026-12-15, run on 2026-12-25.** The 2026-12-10 run graded
 > `insufficient_n` for RD1: almost all churn descended from the capture script,
 > which started before Fluent Bit read anything. The capture now waits out the
 > tracker's cold-host guard, then starts a fresh workload process that plays 8
 > runs of four attack-like storylines and nested churn (why and how:
 > [`../README.md`](../README.md#why-the-kit-is-shaped-this-way)). It is checked on
-> simulated captures by `../test_capture_kit.py`; the next sandbox run is the first
-> real one.
+> simulated captures by `../test_capture_kit.py`. Of three real runs on 2026-12-25 the
+> second and third were complete ([report](../../../docs/reports/windows-recording-2026-12-25.md)).
 
 ## What goes in and what comes out
 

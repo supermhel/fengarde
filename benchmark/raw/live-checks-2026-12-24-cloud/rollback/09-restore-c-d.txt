@@ -1,0 +1,28 @@
+checkout exit 0
+
+### 08:15:02Z c: delete stale sidecars in the volume, copy, fix ownership (the guide's commands, per volume)
+exit 0
+total 328
+drwxr-xr-x    2 10001    ping          4096 Dec 24 08:10 .
+drwxr-xr-x    1 root     root          4096 Dec 24 08:15 ..
+-rw-r--r--    1 10001    ping          4096 Dec 24 08:10 inventory.db
+-rw-r--r--    1 10001    ping         32768 Dec 24 08:14 inventory.db-shm
+-rw-r--r--    1 10001    ping        284312 Dec 24 08:14 inventory.db-wal
+exit 0
+rbac exit 0
+audit exit 0
+inventory exit 0
+service uid read exit 0
+contracts/ copied into the checkout, changed files: 0
+
+### 08:15:03Z d: start the previous release
+up exit 0
+ws3 image: sha256:92648c7703f01f54a41a66f9c8845315fc62a69ef52c539c3d657960904f5372 created 2026-12-24T08:15:07.245582098Z
+ws6 store has the MAC rewrite: 0
+
+### 08:15:35Z verify: read back
+login admin 200 | logins: {'before': 200, 'after': 401, 'rolled': 401, 'restored': 401}
+assets 200 [('AA:BB:CC:00:11:01', 'core-switch-01', '10.0.0.1'), ('AA:BB:CC:00:11:02', 'edge-router-02', '10.0.0.2'), ('aa:bb:cc:00:00:01', 'host-before', '10.0.0.31')]
+console alerts 200 ['198.51.100.23', '203.0.113.31', '203.0.113.32', '203.0.113.33']
+events in OpenSearch per phase {'before': 12, 'after': 12, 'rolled': 12, 'restored': 0}
+health {'ws1': 200, 'ws2': 200, 'ws3': 200, 'ws4': 200, 'ws5': 200, 'ws8': 200}

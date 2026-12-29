@@ -276,6 +276,45 @@ def test_docker_agrees() -> None:
               f"{[(p, q) for p, q in zip(a, b) if p != q][:3]}")
 
 
+def test_name_only_environment() -> None:
+    """A variable passed by name only (`- NAME`, or `NAME:`) takes the caller's value, in the built-in renderer as in
+    `docker compose config`: WS-1's developer switch set in the shell must not read as a closed ingest."""
+    switch, ws1 = "FENGARDE_INGEST_DEV_LOOPBACK", "ws1-collectors"
+    forms = {"list": f"[{switch}]", "map": f"{{{switch}: }}", "override": f"!override [FENGARDE_PROFILE=prod, {switch}]"}
+    clean = {k: v for k, v in os.environ.items() if k not in hardened_env.SECRETS
+             and k not in ("FENGARDE_SYSLOG_BIND", "FENGARDE_TLS_BIND", "FENGARDE_PROFILE", switch)}
+    renderers = ["yaml"] + (["docker"] if shutil.which("docker") else [])
+    saved = cos.PROFILES["hardened"]
+    with tempfile.TemporaryDirectory() as d:
+        env_file = Path(d) / "switch.env"
+        env_file.write_text(f"{switch}=1\n", encoding="utf-8")
+        base = Path(d) / "base.yml"      # a value here is hidden by the name-only entry after it, also when unset
+        base.write_text(f"services: {{{ws1}: {{environment: {{{switch}: '1'}}}}}}\n", encoding="utf-8")
+        try:
+            for form, text in forms.items():
+                over = Path(d) / f"{form}.yml"
+                over.write_text(f"services: {{{ws1}: {{environment: {text}}}}}\n", encoding="utf-8")
+                cos.PROFILES["hardened"] = [*saved, str(base), str(over)]
+                for where, shell, file, on in (("shell", {switch: "1"}, None, True), ("shell, 0", {switch: "0"}, None, True),
+                                               ("env file", {}, env_file, True), ("nowhere", {}, None, False)):
+                    for renderer in renderers:
+                        env = {**clean, **secrets_env(), **shell}
+                        try:
+                            cfg = cos.render("hardened", env, renderer=renderer, env_file=file)
+                        except cos.RenderError as exc:
+                            if renderer == "yaml":
+                                raise
+                            print(f"  (docker compose config unavailable: {str(exc)[:120]}; cross-check skipped)")
+                            renderers.remove("docker")
+                            continue
+                        got = by_surface(cos.evaluate(cfg))["http-ingest-auth"]
+                        opened = got.status == "OPEN" and switch in got.detail
+                        check(opened == on, f"{renderer}, {form} form, switch set in {where}: want "
+                              f"{'OPEN' if on else 'not OPEN'}, got {got.status} ({got.detail})")
+        finally:
+            cos.PROFILES["hardened"] = saved
+
+
 def test_opensearch_entrypoint() -> None:
     text = (ROOT / "infra" / "opensearch" / "hardened-entrypoint.sh").read_text(encoding="utf-8")
     check("-env \"$1\"" in text and not re.search(r"hash\.sh\"?\s+-p\b", text),
@@ -506,6 +545,15 @@ def test_mutations() -> None:
         "admin MFA not enforced": (lambda c: env_of(c, "ws3-indexer").pop("FENGARDE_REQUIRE_ADMIN_MFA"), "console-mfa"),
         "ingest dev loopback": (lambda c: env_of(c, "ws1-collectors").update(
             {"FENGARDE_INGEST_TOKEN": "", "FENGARDE_INGEST_DEV_LOOPBACK": "1"}), "http-ingest-auth"),
+        # the hardened profile is prod, where ws1 exits on any value of the switch, with a token too
+        "ingest dev switch next to the token": (lambda c: env_of(c, "ws1-collectors").update(
+            {"FENGARDE_INGEST_DEV_LOOPBACK": "0"}), "http-ingest-auth"),
+        "ingest dev loopback outside prod": (lambda c: env_of(c, "ws1-collectors").update(
+            {"FENGARDE_INGEST_TOKEN": "", "FENGARDE_INGEST_DEV_LOOPBACK": "1", "FENGARDE_PROFILE": "dev"}),
+            "http-ingest-auth"),
+        **{f"ingest dev loopback {v!r} outside prod": ((lambda v: lambda c: env_of(c, "ws1-collectors").update(
+            {"FENGARDE_INGEST_TOKEN": "", "FENGARDE_INGEST_DEV_LOOPBACK": v, "FENGARDE_PROFILE": ""}))(v),
+            "http-ingest-auth") for v in ("0", "on", "false", " ")},
         "unknown service on loopback": (lambda c: c["services"].__setitem__(
             "mystery", {"ports": ["127.0.0.1:9999:9999"]}), "port mystery 127.0.0.1:9999/tcp"),
         # S3b d: OpenSearch TLS
@@ -888,7 +936,13 @@ def test_seal_copy_overlay() -> None:
         ws10 = cfg["services"]["ws10-sealer"]
         check(ws10["environment"].get("SEAL_COPY_DIR") == "/var/lib/fengarde/seal-copy"
               and ws10["environment"].get("SEAL_STORE_DIR") == "/var/lib/fengarde/seal", f"seal-copy on {name}: the setting")
-        check(ws10["ulimits"]["nofile"] == {"soft": 32768, "hard": 32768}, f"seal-copy on {name}: open files, two per tenant")
+        # Docker does not start a container that asks for more than the host's hard limit, so the overlay asks for no more
+        # than the base file, and one variable sets both
+        limits = {n: [int(v) for v in cos.render_yaml(f, {**env, "SEAL_COPY_HOST_DIR": "/mnt/x", **more}, set())
+                      ["services"]["ws10-sealer"]["ulimits"]["nofile"].values()]
+                  for n, f, more in (("base", paths[:-1], {}), ("copy", paths, {}), ("raised", paths, {"SEAL_NOFILE": "32768"}))}
+        check(limits == {"base": [16384] * 2, "copy": [16384] * 2, "raised": [32768] * 2},
+              f"seal-copy on {name}: open files: {limits}")
         holders = {s: v for s, svc in cfg["services"].items() for v in svc.get("volumes") or []
                    if "/mnt/other/seal-copy" in str(v)}
         check(set(holders) == ({"ws10-sealer", cos.VOLUME_GUARD} if name == "hardened" else {"ws10-sealer"}),
@@ -903,6 +957,14 @@ def test_seal_copy_overlay() -> None:
         env_file = Path(tmp) / "hardened.env"
         env_file.write_text("".join(f"{k}={v}\n" for k, v in {**secrets_env(), "SEAL_COPY_HOST_DIR": str(place)}.items()),
                             encoding="utf-8")
+        argv = ["--profile", "hardened", "--renderer", "yaml", "--env-file", str(env_file)]
+        # SEAL_COPY=1 forgotten: the sealer would refuse to start while everything else runs and Redis fills up
+        place.mkdir()
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said), contextlib.redirect_stdout(io.StringIO()):
+            code = cos.main(argv)
+        check(code == 2 and "make up-hardened SEAL_COPY=1" in said.getvalue(), f"SEAL_COPY=1 forgotten: {code} {said.getvalue()}")
+        place.rmdir()
         for there in (False, True):
             if there:
                 place.mkdir()
@@ -910,12 +972,15 @@ def test_seal_copy_overlay() -> None:
             check(found == ([] if there else [f"{place} (mounted into {cos.VOLUME_GUARD})"]), f"missing_binds: {found}")
             said = io.StringIO()
             with contextlib.redirect_stderr(said), contextlib.redirect_stdout(io.StringIO()):
-                code = cos.main(["--profile", "hardened", "--renderer", "yaml", "--env-file", str(env_file)])
-            check((code == 2 and "Is its drive mounted" in said.getvalue()) != there, f"up-hardened's check: {code} {said.getvalue()}")
+                code = cos.main([*argv, "--seal-copy"])
+            check(code == (0 if there else 2) and ("Is its drive mounted" in said.getvalue()) != there,
+                  f"up-hardened's check: {code} {said.getvalue()}")
     check(cos.missing_binds(cos.render_yaml(hardened, secrets_env(), set())) == [], "missing_binds: nothing without a second copy")
     mk = (ROOT / "Makefile").read_text(encoding="utf-8")
     check("$(if $(SEAL_COPY),-f infra/docker-compose.seal-copy.yml)" in mk.split("HARDENED_COMPOSE :=", 1)[1].split("\n", 1)[0]
-          and "$(if $(SEAL_COPY),--seal-copy)" in mk, "Makefile: SEAL_COPY=1 adds the overlay, also when secrets are rotated")
+          and all("$(if $(SEAL_COPY),--seal-copy)" in mk.split(f"\n{target}:", 1)[1].split("\n\n", 1)[0]
+                  for target in ("up-hardened", "rotate-hardened", "check-surfaces")),
+          "Makefile: SEAL_COPY=1 adds the overlay, and the check before a start and the rotation know it")
     import rotate_hardened  # noqa: PLC0415
     for on in (True, False):
         files = rotate_hardened.Rotation(Path("x.env"), None, seal_copy=on).compose
@@ -961,7 +1026,8 @@ def test_opensearch_start_period() -> None:
 if __name__ == "__main__":
     for fn in (test_opensearch_start_period, test_interpolation, test_demo, test_hardened, test_fail_closed,
                test_operator_binds,
-               test_mutations, test_strict_exit_codes, test_docker_agrees, test_opensearch_entrypoint,
+               test_mutations, test_strict_exit_codes, test_docker_agrees, test_name_only_environment,
+               test_opensearch_entrypoint,
                test_provision_auth, test_opensearch_tls, test_certs_script_run, test_compose_unique_keys,
                test_hardened_env, test_dashboards_conf, test_volume_guard, test_sender_auth_integrity, test_seal_copy_overlay,
                test_wiring,

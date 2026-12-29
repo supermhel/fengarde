@@ -36,8 +36,10 @@ def main() -> int:
     expect("full chain passes every stage check", errs == [], errs)
     expect("incident carries both tactics", any({"TA0006", "TA0007"} <= set(i.get("tactics") or [])
                                                  for i in full.get("incidents") or []), full.get("incidents"))
-    expect("German and English drafts rendered from a verified package",
-           set(full.get("nis2") or {}) == {"de", "en"} and all(d["evidence_verified"] for d in full["nis2"].values()))
+    # the demo runs no sealer: the drafts say that the hash chain is intact, and that no seal proves the documents
+    expect("German and English drafts rendered from a package with an intact hash chain",
+           set(full.get("nis2") or {}) == {"de", "en"}
+           and all(d["evidence_chain_intact"] and not d["evidence_verified"] for d in full["nis2"].values()))
 
     for stage in demo.STAGES:
         errs = demo.check(quiet_run(skip={stage}))

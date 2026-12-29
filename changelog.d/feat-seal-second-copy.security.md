@@ -14,5 +14,5 @@
     refuses if the variable is set and that is missing.
   - **Upgrading:** without the setting nothing changes. To turn it on, build the new image first: one from before the signed
     tail ignores `--copy` and starts as the service.
-  - Not run on a live Compose stack. Tests: `test_copy_start.py`, `test_copy_run.py`, `test_copy_command.py` (stopped or failed at calls in
+  - Run on live Compose stacks, 2026-12-25 (`docs/reports/second-copy-live-2026-12-25.md`), not with a real second drive. Tests: `test_copy_start.py`, `test_copy_run.py`, `test_copy_command.py` (stopped or failed at calls in
     both places; all of them and random runs against a model each night, `nightly-sealer.yml`).

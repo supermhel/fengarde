@@ -1,0 +1,10 @@
+run 12 quick t0=2026-12-24T08:06:45.758Z
+up_exit=0 up_s=17329ms
+demo_alert_in_opensearch=19021ms
+events_indexed="count":12
+ws3_trimmed_before_reading=5 ws8_got_demo_alert=1
+indices_without_ism_policy=alerts-2025.06.15,entities-2026.12.24,reports-2026.12.24,seal-receipts-2026.12.24
+started opensearch 2026-12-24T08:06:47.013937766Z finished 0001-01-01T00:00:00Z
+started provision 2026-12-24T08:07:02.960676914Z finished 2026-12-24T08:07:04.844912068Z
+started ws3-indexer 2026-12-24T08:07:02.826639685Z finished 0001-01-01T00:00:00Z
+started devkit-feeder 2026-12-24T08:06:54.28819339Z finished 2026-12-24T08:06:54.807971703Z

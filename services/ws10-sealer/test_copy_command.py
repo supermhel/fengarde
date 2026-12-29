@@ -47,7 +47,7 @@ import sealer as sl  # noqa: E402
 import tail_copy  # noqa: E402
 import tail_file  # noqa: E402
 import test_tail_start as starts  # noqa: E402
-from fault_disk import FaultDisk, Stop, close_logs, snapshot, temp_store  # noqa: E402
+from fault_disk import FaultDisk, Stop, close_logs, make_link, snapshot, temp_store  # noqa: E402
 from store_lock import StoreLock  # noqa: E402
 from test_copy_run import CUTS, new_pair, of, open_again, open_service, raw_of  # noqa: E402
 from test_tail_crash import FAILS, KEYS, check  # noqa: E402
@@ -465,6 +465,42 @@ def test_main(tmp: Path) -> None:
     check(call() == 0 and served and served[-1]["info"].get("copy") == "ok", f"a start with the copy ({said.getvalue()}, {served})")
     check(served[-1]["measured"].get("copy_same_device") == 1 and served[-1]["measured"].get("copy_behind_tenants") == 0,
           f"/metrics ({served[-1]['measured']})")
+    # what helps is said last, and "mount it" only where that helps
+    mount, changed, name = "Mount the copy", "find out what changed the copy", "a" * 32
+    away, listdir = tmp / "away", os.listdir
+
+    def closed(d: Any = ".") -> list[str]:
+        if Path(d) == copy:
+            raise PermissionError(13, "Permission denied", str(copy))
+        return listdir(d)
+
+    def directory_for_a_mark() -> None:
+        (copy / MARK).unlink()
+        (copy / MARK).mkdir()
+    hints: list[tuple[str, Callable[[], Any], str, str]] = [
+        ("the directory is missing", lambda: shutil.rmtree(copy), mount, "is not there"),
+        ("it has no mark", lambda: (copy / MARK).unlink(), mount, "has no valid copy.mark"),
+        ("its mark is a directory", directory_for_a_mark, changed, "not a regular file"),
+        ("a tenant's directory is a file", lambda: (copy / name).write_bytes(b"x"), changed, "is not a directory"),
+        ("a tenant's directory is a link", lambda: make_link(copy / name, tmp), changed, "is a link"),
+        ("a tenant's directory in upper case", lambda: (copy / name.upper()).mkdir(), changed, "not lower-case hex"),
+        ("the wrong owner", lambda: None, "owner and mode", str(copy))]
+    shutil.copytree(copy, away)
+    for what, change, do, why in hints:
+        change()
+        with mock.patch.object(os, "listdir", closed if what == "the wrong owner" else listdir):
+            code, text = call(), said.getvalue()
+        last = text.partition("says nothing about the logs.")[2]
+        check(code == 2 and why in text and do in last and (mount in last) == (do == mount), f"{what}: what helps ({text})")
+        if (copy / name).is_symlink() or os.name == "nt" and (copy / name).exists() and what.endswith("link"):
+            os.unlink(copy / name)               # not what it leads to
+        shutil.rmtree(copy, ignore_errors=True)
+        shutil.copytree(away, copy)
+    check(call(SEAL_COPY_DIR="") == 2 and "Put the setting back" in said.getvalue() and mount not in said.getvalue(),
+          f"the setting is gone: what helps ({said.getvalue()})")
+    check(call(SEAL_COPY_DIR=str(root)) == 2 and "directory of its own" in said.getvalue() and mount not in said.getvalue(),
+          f"the copy is the store: what helps ({said.getvalue()})")
+    check(call() == 0, f"a start with the copy as it was ({said.getvalue()})")
     lock, sealer = ws10.open_sealer(root, keys, copy=copy)
     log = sealer.tenant("t1")
     sealer.append("t1", [b"x"], 1)

@@ -1,0 +1,5 @@
+# The dependency infra/docker-compose.homelab.yml already has: ws3-indexer (the only index writer) starts after provision is done.
+services:
+  ws3-indexer:
+    depends_on:
+      provision: { condition: service_completed_successfully }

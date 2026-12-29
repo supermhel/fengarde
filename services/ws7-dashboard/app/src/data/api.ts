@@ -2,8 +2,6 @@
 // console (services/ws7-dashboard/templates/default.conf.template). No mocks:
 // an unreachable backend yields `ok:false` and the views say so.
 
-import { DEMO } from "../demo/flag";
-
 export type Level = "critical" | "high" | "medium" | "low" | "info" | string;
 
 export interface Mitre { tactic?: string; technique?: string; tactics?: string[]; techniques?: string[] }
@@ -85,7 +83,8 @@ export interface GraphLink {
 export interface IncidentGraph { nodes: GraphNode[]; edges: GraphEdge[]; incident_id: string; links?: GraphLink[]; links_truncated?: boolean }
 export interface EvidencePackage {
   package_id: string; incident_id: string; built_at_ms: number;
-  blocks: { block_id: string; content?: unknown; header_hash?: string }[];
+  /** `seal` on alert and event blocks (absent in a v1 package): read it with lib/seal.ts. */
+  blocks: { block_id: string; content?: unknown; header_hash?: string; seal?: { status?: string; reason?: string } }[];
   chain?: unknown;
   /** Roadmap S11: events the alerts reference that the package does not hold (absent on older packages). */
   missing_events?: {
@@ -94,6 +93,8 @@ export interface EvidencePackage {
     alerts_without_evidence?: { alert_id: string; reason: string }[];
     uncited_by_cap: number;
   };
+  /** Alerts the incident names that the package does not hold (absent when there is none). */
+  missing_alerts?: string[];
 }
 
 export interface Rule {
@@ -138,7 +139,7 @@ function headers(extra: Record<string, string> = {}): Record<string, string> {
 }
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<Result<T>> {
-  if (DEMO) return (await import("../demo/adapter")).demoCall(path, init) as Promise<Result<T>>;
+  if (import.meta.env.VITE_DEMO === "1") return (await import("../demo/adapter")).demoCall(path, init) as Promise<Result<T>>;
   try {
     const r = await fetch(path, {
       credentials: "same-origin", ...init,

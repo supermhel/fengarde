@@ -1,0 +1,6 @@
+RESULT_JSON {"mode": "spread", "alerts": 20000, "replicas": 2, "inject_s": 0.9, "until_idle_s": 16.6, "ws8_alerts_per_s": 1205.5, "incident_emissions": 0}
+RESULT_JSON {"mode": "spread", "alerts": 20000, "replicas": 2, "inject_s": 0.9, "until_idle_s": 14.5, "ws8_alerts_per_s": 1375.6, "incident_emissions": 0}
+RESULT_JSON {"mode": "spread", "alerts": 20000, "replicas": 2, "inject_s": 0.9, "until_idle_s": 15.9, "ws8_alerts_per_s": 1257.2, "incident_emissions": 0}
+RESULT_JSON {"mode": "spread", "alerts": 20000, "replicas": 2, "inject_s": 1.2, "until_idle_s": 14.8, "ws8_alerts_per_s": 1351.8, "incident_emissions": 0}
+RESULT_JSON {"mode": "spread", "alerts": 20000, "replicas": 2, "inject_s": 0.9, "until_idle_s": 16.3, "ws8_alerts_per_s": 1227.2, "incident_emissions": 0}
+RESULT_JSON {"mode": "spread", "alerts": 20000, "replicas": 2, "inject_s": 0.9, "until_idle_s": 16.8, "ws8_alerts_per_s": 1193.0, "incident_emissions": 0}

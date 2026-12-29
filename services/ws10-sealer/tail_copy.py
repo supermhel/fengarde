@@ -50,9 +50,18 @@ _log = get_logger("ws10-sealer")
 T = TypeVar("T")
 
 
+MOUNT_IT = "Mount the copy and start again"
+PUT_BACK = ("WS-10 did not put that there: find out what changed the copy, put back what WS-10 wrote (do not only remove this: "
+            "what is missing in the copy is not compared), and start again")
+
+
 class CopyNotAvailable(RuntimeError):
     """The copy cannot be read, or is not there. Nothing was compared and nothing
-    was changed, so this is no verdict on any log."""
+    was changed, so this is no verdict on any log. `do` is what helps."""
+
+    def __init__(self, what: str, do: str = MOUNT_IT) -> None:
+        super().__init__(what)
+        self.do = do
 
 
 class _LeftAlone(Exception):
@@ -137,6 +146,8 @@ def check_mark(copy: Path) -> None:
     """CopyNotAvailable unless `copy` is a directory that was set up as a copy."""
     if not stat.S_ISDIR(os.stat(copy).st_mode):
         raise CopyNotAvailable(f"{copy} (SEAL_COPY_DIR) is not a directory")
+    if os.path.lexists(copy / MARK) and not stat.S_ISREG(os.lstat(copy / MARK).st_mode):
+        raise CopyNotAvailable(f"{copy / MARK} is not a regular file", PUT_BACK)
     if _read_mark(copy) != MARK_LINE:
         raise CopyNotAvailable(f"{copy} (SEAL_COPY_DIR) has no valid {MARK}: the copy is not mounted there, or was never "
                                "set up (INTERFACE.md, The second copy)")
@@ -151,7 +162,7 @@ def check_no_link(d: Path) -> None:
     except FileNotFoundError:
         return
     if stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", -1):
-        raise CopyNotAvailable(f"{d} is a link: a tenant's directory in the copy must be a directory of its own")
+        raise CopyNotAvailable(f"{d} is a link: a tenant's directory in the copy must be a directory of its own", PUT_BACK)
 
 
 def store_has_mark(store: Path) -> bool:
@@ -188,9 +199,12 @@ def read_unmarked(copy: Path, timeout_s: float = ANSWER_S, *, mark: bool = False
             alive()
             if not log_store.is_tenant_dir_name(name):
                 if log_store.is_tenant_dir_name(name.lower()):
-                    raise CopyNotAvailable(f"{copy / name} looks like a tenant's directory, but its name is not lower-case hex")
+                    raise CopyNotAvailable(f"{copy / name} looks like a tenant's directory, but its name is not lower-case hex",
+                                           PUT_BACK)
                 continue
             check_no_link(copy / name)
+            if not stat.S_ISDIR(os.lstat(copy / name).st_mode):
+                raise CopyNotAvailable(f"{copy / name} has the name of a tenant's directory, but is not a directory", PUT_BACK)
             try:
                 out[name] = seal_state.read_slots(copy / name)
             except RecordRefused:
@@ -202,6 +216,11 @@ def read_unmarked(copy: Path, timeout_s: float = ANSWER_S, *, mark: bool = False
         return answer_within(timeout_s, copy, work)
     except FileNotFoundError:
         raise CopyNotAvailable(f"{copy} (SEAL_COPY_DIR) is not there") from None
+    except PermissionError as exc:
+        who = f"uid {os.geteuid()}" if hasattr(os, "geteuid") else "the user it runs as"
+        raise CopyNotAvailable(f"WS-10 ({who}) may not read {exc.filename or copy} (SEAL_COPY_DIR is {copy}; {exc!r})",
+                               f"Give {who} the copy (owner and mode of the directory and of everything in it) and start again"
+                               ) from None
     except OSError as exc:
         raise CopyNotAvailable(f"reading {copy} (SEAL_COPY_DIR) failed ({exc!r})") from None
 
@@ -217,7 +236,7 @@ def check_place(store: Path, copy: Path) -> bool:
             return problem, False                # `read_all` says what is wrong
     problem, same_device = answer_within(ANSWER_S, copy, work)
     if problem is not None:
-        raise CopyNotAvailable(problem)
+        raise CopyNotAvailable(problem, "Give the copy a directory of its own and start again")
     return same_device
 
 

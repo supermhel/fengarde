@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { api, setCsrf, type Session } from "./data/api";
 import { DEMO } from "./demo/flag";
 import { AlarmShape, Icon, Shield } from "./hmi/hmi";
+import { askAgain, authFrom, RETRY_MS, type Auth } from "./lib/session";
 import { isAbnormal, rank } from "./lib/severity";
 import { unit } from "./lib/i18n";
 import { RANGES, ago, type RangeKey } from "./lib/time";
@@ -19,20 +20,23 @@ import { Overview } from "./views/Overview";
 import { Settings } from "./views/Settings";
 import { Sources } from "./views/Sources";
 
-const DemoBar = DEMO ? lazy(() => import("./demo/DemoBar")) : null;
-
-type Auth = { state: "checking" } | { state: "login"; error?: string; down?: boolean } | { state: "in"; session: Session | null; rbac: boolean };
+const DemoBar = import.meta.env.VITE_DEMO === "1" ? lazy(() => import("./demo/DemoBar")) : null;
 
 export function App() {
   const [auth, setAuth] = useState<Auth>({ state: "checking" });
 
   useEffect(() => {
-    api.me().then((r) => {
-      if (r.ok) { setCsrf(r.data.csrf_token || null); setAuth({ state: "in", session: r.data, rbac: true }); }
-      else if (r.status === 404) setAuth({ state: "in", session: null, rbac: false }); // RBAC off: no auth backend
-      else if (r.status === 0) setAuth({ state: "in", session: null, rbac: false }); // unreachable: show the console, which says so
-      else setAuth({ state: "login", down: r.status >= 500 }); // 5xx: nginx is up but WS-3 is not answering
+    let timer = 0, gone = false;
+    const ask = () => api.me().then((r) => {
+      if (gone) return;
+      if (r.ok) setCsrf(r.data.csrf_token || null);
+      const next = authFrom(r);
+      // Never over a sign-in that went through in the meantime.
+      setAuth((now) => (now.state === "in" ? now : next));
+      if (askAgain(next)) timer = window.setTimeout(ask, RETRY_MS);
     });
+    ask();
+    return () => { gone = true; window.clearTimeout(timer); };
   }, []);
 
   const setSession = useCallback((s: Session | null) => {

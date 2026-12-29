@@ -1,0 +1,29 @@
+# docker compose config only, nothing started; main at d44b158 (homelab, HA)
+
+### homelab: volume names
+volumes:
+  hardened-profile-state:
+    name: infra_hardened-profile-state
+  inventory-data:
+    name: fengarde-homelab-inventory
+  os-data:
+    name: fengarde-homelab-opensearch
+  redis-data:
+    name: fengarde-homelab-redis
+  seal-key:
+    name: fengarde-homelab-seal-key
+  seal-log:
+    name: fengarde-homelab-seal-log
+  tenants-config:
+    name: fengarde-homelab-tenants
+  ws1-spool:
+    name: fengarde-homelab-ws1-spool
+  ws3-indexer-data:
+    name: fengarde-homelab-ws3-data
+
+### HA without --profile ha
+service "ws7-dashboard" depends on undefined service "opensearch-2": invalid compose project
+exit 1
+
+### HA with --profile ha
+exit 0

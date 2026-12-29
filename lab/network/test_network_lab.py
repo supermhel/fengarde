@@ -16,6 +16,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 
 from pathlib import Path
@@ -26,8 +27,10 @@ HERE = Path(__file__).resolve().parent
 for p in (HERE, HERE / "traffic", HERE.parents[1] / "eval" / "real"):
     sys.path.insert(0, str(p))
 
+import baselines  # noqa: E402
 import check  # noqa: E402
 import client  # noqa: E402
+import clockwatch  # noqa: E402
 import network_truth as nt  # noqa: E402
 import pcap_truth as pt  # noqa: E402
 import plan  # noqa: E402
@@ -312,6 +315,9 @@ def test_planned_capture(tmp: Path):
         res = sg.grade([], [net])
     finally:
         sg.PLAN_SINCE_MS = since
+    guess = {k: v[:3] for k, v in baselines.baselines(net).items()}
+    ok(guess == {"uid": (36, 36, 36), "address and port, without time": (36, 39, 36),
+                 "client address only": (0, 51, 36), "time only": (0, 53, 36)}, f"the simple guesses ({guess})")
     links = res["planned_links"]["network_flow"]
     basis = res["pooled"]["per_basis"]["network_flow"]
     ok(res["captures"][0]["state"] == "complete" and res["captures"][0]["counted"], "the grader counts it")
@@ -570,6 +576,76 @@ def test_recipe(tmp: Path):
     ok('"down", "-v", "--remove-orphans"' in remove and "--rmi" not in remove, "remove is compose down for this project")
 
 
+def test_clock_watch(tmp: Path):
+    """A pause or a jump of the clock ends the attempt, and a real capture without the watch never counts."""
+    data, conn, dns = simulate("trial")
+    times = [t / 1e6 for t, _f in pt.packets(data)]
+    first, last = min(times), max(times)
+
+    def rows(pause=0.0, wall=0.0, mono=0.0, boot=0.0, lead=60, tail=30, ask=True):
+        """Readings every second; half way, each clock moves by its own amount and ``pause`` seconds really pass."""
+        out = []
+        for n in range(-lead, int(last - first) + tail):
+            half = n > (last - first) / 2
+            at = first + n + half * wall
+            out.append({"wall": at, "MONOTONIC": 5000.0 + n + half * mono, "BOOTTIME": 5000.0 + n + half * boot})
+            if ask and n % 30 == 0:
+                out.append({"before": at + 0.01, "after": at + 0.05, "date": float(int(first + n + half * pause + 0.03))})
+        return out
+
+    def judged(name, lines):
+        path = tmp / f"{name}.jsonl"
+        path.write_text("".join(json.dumps(r) + "\n" for r in lines), encoding="ascii")
+        return clockwatch.problems(path, first, last)
+
+    ok(judged("steady", rows()) == [], "steady clocks vouch for the recording")
+    ok(judged("short", rows(pause=1.5, wall=1.5, mono=1.5, boot=1.5)) == [], "a pause under the limit is not an alarm")
+    for name, word, lines in (
+            ("all-count-it", "between two readings", rows(pause=4, wall=4, mono=4, boot=4)),
+            ("only-wall", "against the monotonic", rows(pause=4, wall=4)),
+            ("small-jump", "clock wall moved", rows(wall=0.8)),
+            ("suspended", "clock BOOTTIME moved", rows(pause=4, wall=4, boot=4)),
+            ("nobody-counts-it", "outside clock", rows(pause=4)),
+            ("back", "clock wall went back", rows(wall=-3)),
+            ("late", "whole recording", rows(lead=-5)),
+            ("early-end", "whole recording", rows(tail=-5)),
+            ("no-outside", "no usable outside", rows(ask=False)),
+            ("slow-outside", "no usable outside", [dict(r, after=r["before"] + 3) if "date" in r else r for r in rows()]),
+            ("empty", "whole recording", [])):
+        found = judged(name, lines)
+        ok(any(word in p for p in found), f"NEGATIVE: clock watch, {name} ({found})")
+    (tmp / "cut.jsonl").write_text('{"wall": 1', encoding="ascii")
+    ok("cannot be read" in clockwatch.problems(tmp / "cut.jsonl", first, last)[0], "NEGATIVE: a cut clock file")
+    ok("cannot be read" in clockwatch.problems(tmp / "none.jsonl", first, last)[0], "NEGATIVE: no clock file")
+
+    def run_with(name, lines):
+        run = run_folder(tmp, name, "trial", data, conn, dns)
+        meta = run / "raw" / "metadata.json"
+        meta.write_text(json.dumps(dict(json.loads(meta.read_text(encoding="utf-8")), clock=clockwatch.FILE)), encoding="utf-8")
+        (run / "raw" / clockwatch.FILE).write_text("".join(json.dumps(r) + "\n" for r in lines), encoding="ascii")
+        (run / check.RAW_SUMS).unlink()
+        check.seal_raw(run)
+        return run
+
+    ok(check.check(run_with("clock-good", rows()))[0] == [], "a run with steady clocks passes")
+    paused = run_with("clock-paused", rows(pause=4))
+    ok(any("outside clock" in p for p in check.check(paused)[0])
+       and "outside clock" in (paused / "INCOMPLETE.txt").read_text(encoding="utf-8"), "NEGATIVE: check.py ends a paused run")
+    data, conn, dns = simulate("capture")
+    ok(any("without it" in p for p in check.check(run_folder(tmp, "unwatched", "capture", data, conn, dns))[0]),
+       "NEGATIVE: a real capture without the clock watch")
+
+    # the watch itself, with a made-up outside clock that fails at first
+    answers = iter([{}] * 3)
+    live = tmp / "live.jsonl"
+    with clockwatch.watching(live, 0.02, lambda: next(answers, {"before": 1.0, "after": 1.1, "date": 1.0}), 0.02):
+        time.sleep(0.3)
+    own, out = clockwatch.read(live)
+    ok(len(own) > 5 and own[-1]["wall"] >= own[0]["wall"] + 0.25 and out, "the watch reads all clocks until the block ends")
+    source = (HERE / "start.py").read_text(encoding="utf-8")
+    ok("with clockwatch.watching(run" in source and '"clock": clockwatch.FILE' in source, "start.py runs the watch")
+
+
 def main() -> int:
     check.RUNS = Path(tempfile.gettempdir()) / "fblab-no-runs"   # never the operator's own captures
     test_reader()
@@ -587,6 +663,7 @@ def main() -> int:
         test_second_reading(Path(d))
         test_sensor_pass(Path(d))
         test_recipe(Path(d))
+        test_clock_watch(Path(d))
     for f in FAILS:
         print(f"FAIL: {f}")
     print(f"network lab: {'FAILED' if FAILS else 'ok'} (simulated packets)")

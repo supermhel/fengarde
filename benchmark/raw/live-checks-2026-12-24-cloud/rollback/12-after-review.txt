@@ -1,0 +1,75 @@
+
+### 13:17:49Z a copy from a volume name that does not exist
+exit 0, files copied: 0, volume now exists: 1
+
+### 13:17:50Z an unrelated project in another folder named infra
+ Container infra-unrelated-1 Started 
+
+### 13:17:51Z main (d44b158), base file: start
+exit 0
+
+### 13:18:47Z real volume names, read from the containers (base file)
+/var/lib/fengarde/spool = infra_ws1-spool
+/app/contracts/tenants = infra_tenants-config
+/app/ws3-indexer/data = infra_ws3-indexer-data
+/var/lib/fengarde/seal-tiles = infra_seal-log
+/data = infra_inventory-data
+
+### 13:18:47Z rollback 1 to v0.13.0 WITHOUT --remove-orphans
+exit 0
+Found orphan containers (infra-ws10-sealer-1, infra-ws10-seal-keygen-1, infra-ws10-seal-init-1, infra-unrelated-1)
+
+### 13:19:32Z which container came from which folder
+infra-devkit-feeder-1 | exited | WORK/upg/fengarde/infra
+infra-unrelated-1 | running | WORK/other/infra
+infra-ws1-collectors-1 | running | WORK/upg/fengarde/infra
+infra-ws10-seal-init-1 | exited | WORK/upg/fengarde/infra
+infra-ws10-seal-keygen-1 | exited | WORK/upg/fengarde/infra
+infra-ws10-sealer-1 | running | WORK/upg/fengarde/infra
+infra-ws2-normalization-1 | running | WORK/upg/fengarde/infra
+infra-ws3-indexer-1 | running | WORK/upg/fengarde/infra
+infra-ws4-detection-1 | running | WORK/upg/fengarde/infra
+infra-ws5-ai-1 | running | WORK/upg/fengarde/infra
+infra-ws6-inventory-1 | running | WORK/upg/fengarde/infra
+infra-ws7-dashboard-1 | running | WORK/upg/fengarde/infra
+infra-ws8-correlation-1 | running | WORK/upg/fengarde/infra
+infra-ws9-resolver-1 | running | WORK/upg/fengarde/infra
+siem-bus | running | WORK/upg/fengarde/infra
+siem-dashboards | running | WORK/upg/fengarde/infra
+siem-demo-profile-mark | exited | WORK/upg/fengarde/infra
+siem-provision | running | WORK/upg/fengarde/infra
+siem-store | running | WORK/upg/fengarde/infra
+siem-ws1-spool-init | exited | WORK/upg/fengarde/infra
+siem-ws3-indexer-init | exited | WORK/upg/fengarde/infra
+
+### 13:19:32Z remove only the ones of the failed release, by name
+infra-ws10-sealer-1
+infra-ws10-seal-keygen-1
+infra-ws10-seal-init-1
+infra-unrelated-1 | running | WORK/other/infra
+health {'ws1': 200, 'ws2': 200, 'ws3': 200, 'ws4': 200, 'ws5': 200, 'ws8': 200}
+
+### 13:19:39Z for comparison: the same start with --remove-orphans
+docker compose -f infra/docker-compose.yml -f WORK/upg/overlay.yml -f WORK/ca/nomemlock.yml -f WORK/ca/override-v0130.yml up -d --remove-orphans
+ Container infra-unrelated-1 Stopping 
+ Container infra-unrelated-1 Stopped 
+ Container infra-unrelated-1 Removing 
+ Container infra-unrelated-1 Removed 
+0
+
+### 13:19:51Z stop
+ Network infra_default Removed 
+infra_seal-key
+infra_seal-log
+
+### 13:20:03Z homelab profile (main): volume names, containers created but not started
+create exit 0
+ Container infra-ws10-sealer-1 Created 
+ Container infra-ws7-dashboard-1 Created 
+/var/lib/fengarde/spool = fengarde-homelab-ws1-spool
+/app/contracts/tenants = fengarde-homelab-tenants
+/app/ws3-indexer/data = fengarde-homelab-ws3-data
+/var/lib/fengarde/seal-tiles = fengarde-homelab-seal-log
+/data = fengarde-homelab-inventory
+ Network infra_default Removed 
+done

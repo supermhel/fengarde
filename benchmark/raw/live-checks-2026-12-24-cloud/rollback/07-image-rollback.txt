@@ -1,0 +1,48 @@
+
+### 08:12:44Z guide rollback layer 1: git checkout <previous-tag>; up -d --build
+checkout exit 0
+up exit 0
+time="2026-12-24T08:12:53Z" level=warning msg="Found orphan containers (infra-ws10-sealer-1, infra-ws10-seal-keygen-1, infra-ws10-seal-init-1) for this project. If you removed or renamed this service in your compose file, you can run this command with the --remove-orphans flag to clean it up."
+infra-ws1-collectors-1 infra-ws1-collectors Up 25 seconds (healthy)
+infra-ws10-sealer-1 ec76c2412256 Up 2 minutes (healthy)
+infra-ws2-normalization-1 infra-ws2-normalization Up 26 seconds (healthy)
+infra-ws3-indexer-1 infra-ws3-indexer Up 6 seconds (healthy)
+infra-ws4-detection-1 infra-ws4-detection Up 25 seconds (healthy)
+infra-ws5-ai-1 infra-ws5-ai Up 26 seconds (healthy)
+infra-ws6-inventory-1 infra-ws6-inventory Up 25 seconds (healthy)
+infra-ws7-dashboard-1 infra-ws7-dashboard Up 19 seconds (healthy)
+infra-ws8-correlation-1 infra-ws8-correlation Up 26 seconds (healthy)
+infra-ws9-resolver-1 infra-ws9-resolver Up 26 seconds (healthy)
+siem-bus redis:7-alpine Up 2 minutes (healthy)
+siem-dashboards opensearchproject/opensearch-dashboards:2.13.0 Up About a minute
+siem-store opensearchproject/opensearch:2.13.0 Up 27 seconds (healthy)
+ws3 image: sha256:c750ecc6d357fc6be3ad3835ed0dc484ab9c2ba7783d65b8d5bfbb790cfd8e80 created 2026-12-24T08:13:04.70907491Z
+ws6 store has the MAC rewrite: 0
+
+### 08:13:34Z read after the image rollback
+login admin 200 | logins: {'before': 200, 'after': 200, 'rolled': 401, 'restored': 401}
+assets 200 [('AA:BB:CC:00:00:01', 'host-before', '10.0.0.31'), ('AA:BB:CC:00:00:02', 'host-after', '10.0.0.32'), ('AA:BB:CC:00:11:01', 'core-switch-01', '10.0.0.1'), ('AA:BB:CC:00:11:02', 'edge-router-02', '10.0.0.2')]
+console alerts 200 ['198.51.100.23', '203.0.113.31', '203.0.113.32']
+events in OpenSearch per phase {'before': 12, 'after': 12, 'rolled': 0, 'restored': 0}
+health {'ws1': 200, 'ws2': 200, 'ws3': 200, 'ws4': 200, 'ws5': 200, 'ws8': 200}
+
+### 08:13:35Z write: the device of before the upgrade is seen again (aa:bb:cc:00:00:01)
+login admin 200
+create user (201, {'username': 'viewer-rolled', 'role': 'read_only', 'tenant_id': 'default', 'created_at': 1798100016, 'last_login_at': None, 'mfa_active': False, 'disabled': False})
+asset aa:bb:cc:00:00:01 exit 0 
+burst 203.0.113.33: alerts in OpenSearch 1 after 0.6 s
+login admin 200 | logins: {'before': 200, 'after': 200, 'rolled': 200, 'restored': 401}
+assets 200 [('AA:BB:CC:00:00:01', 'host-before', '10.0.0.31'), ('AA:BB:CC:00:00:02', 'host-after', '10.0.0.32'), ('AA:BB:CC:00:11:01', 'core-switch-01', '10.0.0.1'), ('AA:BB:CC:00:11:02', 'edge-router-02', '10.0.0.2'), ('aa:bb:cc:00:00:01', 'host-rolled', '10.0.0.33')]
+console alerts 200 ['198.51.100.23', '203.0.113.31', '203.0.113.32', '203.0.113.33']
+events in OpenSearch per phase {'before': 12, 'after': 12, 'rolled': 12, 'restored': 0}
+health {'ws1': 200, 'ws2': 200, 'ws3': 200, 'ws4': 200, 'ws5': 200, 'ws8': 200}
+
+### 08:13:41Z ws3/ws6 warnings and errors
+{"ts": "2026-12-24T08:13:28Z", "level": "warn", "service": "ws3-indexer-triage", "trace_id": "-", "msg": "auth disabled: FENGARDE_API_KEY not set"}
+
+### 08:13:41Z dead letters
+raw.events.deadletter 29  raw.events 12
+normalized.events.deadletter 0  normalized.events 25
+alerts.deadletter 0  alerts 29
+assets.updates.deadletter 0  assets.updates 1
+seal.leaves.deadletter 0  seal.leaves 61

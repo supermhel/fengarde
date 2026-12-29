@@ -141,7 +141,10 @@ in [CLAIMS.md](../CLAIMS.md).
 
 - **Shows:** on the synthetic keyed storylines, the links the pipeline calls causal are the ones the
   scenario author keyed, and order manipulations are caught.
-- **Does not show:** the same on a real Sysmon, Suricata or Zeek capture. No real capture has been graded yet.
+- **Does not show:** the same on real captures. That was measured apart from this command: a
+  [Windows and a network recording in our own lab](../reports/windows-recording-2026-12-25.md) pass the gate together
+  (82 of 82 process links and 36 of 36 network links, made-up attacks, not independent, sender token set by the grader). Only the files of the
+  [network half](../reports/network-recording-2026-12.md) are public, with a command to grade it again.
 
 ## 6. Check an evidence package with the offline verifier
 

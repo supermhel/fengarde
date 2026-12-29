@@ -51,6 +51,7 @@ class _Group:
     def __init__(self, last: str) -> None:
         self.last = last
         self.pending: dict[str, dict] = {}      # id -> {consumer, since_ms, count, fields}, in id order
+        self.seen: dict[str, int] = {}          # consumer -> time of its last XREADGROUP
 
 
 class _Pipeline:
@@ -170,12 +171,19 @@ class FakeRedis:
                  "lag": sum(1 for i, _ in self.streams[name] if _parts(i) > _parts(g.last))}
                 for n, g in self.groups.get(name, {}).items()]
 
+    def xinfo_consumers(self, name: str, groupname: str) -> list[dict]:
+        self._called("xinfo_consumers", name, groupname)
+        group = self._group(name, groupname)
+        return [{"name": c, "pending": sum(p["consumer"] == c for p in group.pending.values()),
+                 "idle": self.now_ms - seen} for c, seen in group.seen.items()]
+
     def xreadgroup(self, groupname: str, consumername: str, streams: dict,
                    count: int | None = None, block: int | None = None) -> list:
         (name, start), = streams.items()
         self._called("xreadgroup", name, groupname)
         assert start == ">"
         group = self._group(name, groupname)
+        group.seen[consumername] = self.now_ms
         entries, start_at = self.streams[name], 0
         if entries and _parts(entries[-1][0]) <= _parts(group.last):
             return []

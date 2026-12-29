@@ -294,7 +294,7 @@ aside what lies past the signed tail record, and refuses the log if it holds les
 writing `HALT` failed too, nothing on disk stops a restart: stop the service (`docker compose stop
 ws10-sealer`) and do the same check before starting it again.
 
-**Capacity.** Memory no longer grows with the log (the tile store, `tile_store.py`).
+**Capacity.** In normal running, memory no longer grows with the log (the tile store, `tile_store.py`).
 - **Per tenant in memory:** the tree's frontier (at most 64 hashes), the last checkpoint and one file offset per
   256 checkpoints (the one part that still grows: about 100 KB a year at one checkpoint a minute). The dedupe map takes about 200 bytes per remembered leaf, up to `SEAL_DEDUPE_WINDOW`: about
   19 MiB per active tenant at the default.
@@ -308,9 +308,15 @@ ws10-sealer`) and do the same check before starting it again.
   per checkpoint (measured below, The signed tail). Nothing is pruned, as ADR-013 keeps the log.
 - **Open files:** one per tenant log, because `tail.sig` stays open, two with a second copy, and a few more for a moment. The limit is `nofile`.
   Compose sets it to 16,384, enough for the 10,000 tenants that an allow-list may name; without Compose set it yourself
-  (`ulimit -n`; not looked up on Windows). With a second copy 10,000 tenants need 20,064; its overlay sets 32,768. WS-10 keeps 64 files free for the rest. With more logs than that allows, a
-  start is refused (exit 2, `too many open files`, with the numbers). While it runs, the first message of one tenant too
-  many is not acked and comes again; the other tenants go on.
+  (`ulimit -n`; not looked up on Windows). **With a second copy that is enough for 8,160 tenants. If you have more, set
+  `SEAL_NOFILE`** where your other variables are, to at least two per tenant plus 64 (20,064 for 10,000). The host's own hard
+  limit has to allow it: a container that asks for more does not start (`error setting rlimit type 7: operation not permitted`).
+  On a host whose hard limit is below 16,384, set `SEAL_NOFILE` to that limit. WS-10 keeps 64 files free for the rest. With more
+  logs than that allows, a start is refused (exit 2, `too many open files`, with the numbers). While it runs, the first message
+  of one tenant too many is not acked and comes again; the other tenants go on. But `seal.leaves` cannot be trimmed past that message,
+  so Redis grows until you raise the limit or remove a tenant.
+- **After a large backlog the full check needs more memory:** up to 3.2 GiB were seen for a log of 3.2 million leaves that was
+  mostly worked off in 11 minutes (2026-12-25). Give the container 4 GiB in that case: `docs/guides/homelab.md`, Redis memory cap.
 - **Start time:** the service takes leaves right after the fast open (sizes, the frontier and the last
   checkpoint: O(log n) reads plus one pass over `checkpoints.jsonl` and one over the leaves and inputs that wait
   for a checkpoint, see Deferred signing above): 30 to 60 ms
@@ -380,7 +386,8 @@ case `keys` is swapped later. It is a deny-list on that marker; the allow-list a
 - `fengarde-verify` needs **verify** only, for evidence package v2 (WP-4). It is the optional extra
   `sealed` (`pip install -e ".[sealed]"`), so v1 verification keeps its single PyYAML dependency. A v2 signature
   that cannot be checked because the extra is missing is reported as "SEALS NOT CHECKED", never as a pass.
-- ws3 needs nothing: it carries signatures and never checks them. It reads the tiles read-only
+- ws3 needs **verify** only, with public keys from `WS3_SEAL_TRUSTED_KEYS`: it checks a checkpoint before it calls
+  a block `sealed` (roadmap C4), and holds no signing key. It reads the tiles read-only
   (`services/shared/seal_tiles.py`) to compute inclusion proofs and to pick a checkpoint whose root they reproduce.
 
 ## Storage guarantee
@@ -502,16 +509,34 @@ store that is put back together with its records (a restored backup, for example
 host admin,** who can change both places.
 
 **If WS-10 refuses to start because of the copy, act at once: the whole pipeline depends on it.** Nothing is lost at
-first, because what is not acknowledged stays on the bus. But Redis grows for as long as sealing stands still. At a memory
+first, because what is not acknowledged stays on the bus. But Redis grows for as long as sealing stands still, by about 2.4
+small leaf messages and 0.7 KB for each short event (measured, 2026-12-25); the events' own streams are still trimmed. At a memory
 limit (homelab: 768 MB, `noeviction`) Redis then refuses writes, and **the whole pipeline stops**: new events wait in the
 collector's spool if there is one, get a 503, or are dropped (`docs/guides/homelab.md`, Redis memory cap). The base compose
-file sets no limit; there Redis grows until the host runs out of memory. How long that takes was not measured. The
-message after `refusing to start:` (exit 2) begins with one of these:
+file sets no limit; there Redis grows until the host runs out of memory. Calculated from the 0.7 KB: 768 MB last about 13 hours at
+24 events per second, if nothing else used them.
+
+**If Redis is already at its limit, mounting the copy is not enough:** the sealer starts, but cannot write its receipts
+(`"waiting_for": "Redis: OutOfMemoryError"` in its log), and stands still. Raise the limit for a while (homelab; stay below the
+container's 1 GiB), and give the sealer 4 GiB of memory before it starts: `docs/guides/homelab.md`, Redis memory cap, has the steps.
+
+```sh
+docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" CONFIG SET maxmemory 900mb'
+docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" XINFO GROUPS seal.leaves'     # done at lag 0, pending 0
+docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" INFO memory' | grep used_memory_human
+```
+
+**A higher limit alone works in steps.** Finished messages make room only when WS-3 trims the streams, every 5 minutes
+(`STREAM_REAP_INTERVAL_S`). In between, new events and receipts can use up the new room, and then nothing moves until the next trim.
+Set the old limit (`768mb`) again only when `used_memory_human` is well below it. Stopping the senders is no
+substitute: if nothing is left to trim, the sealer does not get going again (not run; this follows from how the clean-up works).
+
+The message after `refusing to start:` (exit 2) begins with one of these, and says at its end what helps:
 
 | It begins with | It means | Do |
 |---|---|---|
-| `copy not available` | The copy is not mounted, not set up, cannot be read, holds a link in place of a tenant's directory, or gave no answer for 30 s; or the store has a copy and the setting is gone. **Nothing was compared: this says nothing about the logs** | Mount the copy, or put the setting back, and start again. Only if the copy is lost for good: "The copy is lost", below |
-| `the log does not hold what its copy says` | A verdict, with the tenants, how many leaves are missing, and SIZE and ROOT of the copy's record. Neither the store nor the copy was changed | If a backup of the store was restored: "Restore a backup", below. Otherwise find out first who or what changed the store |
+| `copy not available` | The copy is not mounted, not set up, cannot be read (wrong owner), holds a link or a file in place of a tenant's directory, or gave no answer for 30 s; or the store has a copy and the setting is gone. **Nothing was compared: this says nothing about the logs** | Do what the end of the message says: mount the copy, put the setting back, or give uid 10001 the directory and everything in it. A link or a file that WS-10 did not write: find out who put it there, and put the tenant's own directory back. **Do not only remove it:** a tenant that is missing in the copy is not compared. Then start again. Only if the copy is lost for good: "The copy is lost", below |
+| `the log does not hold what its copy says` | A verdict, with the tenants, how many leaves are missing, and SIZE and ROOT of the copy's record. Neither the store nor the copy was changed | If a backup of the store was restored: "Restore a backup", below. **If it says `tail.sig in the copy … is refused`, look at the copy, not at the store:** a link, a FIFO or a directory in place of that file gives this message too. Otherwise find out first who or what changed the store |
 
 ### What is written, and when
 
@@ -538,9 +563,18 @@ message after `refusing to start:` (exit 2) begins with one of these:
   the first tenant falls behind and every hour, also while a call to the copy hangs, and one line when all are up to date.
 - **`ok` means that the last write worked, not that the copy is there now.** Without new entries or checkpoints nothing is
   written, and nothing looks at the copy: if it vanishes while the sealer is idle, `/health` says `ok` until the next record.
-- **After its drive was unmounted and mounted again, restart the container** (`docker compose restart ws10-sealer`). Docker
-  normally gives a container the mounts of the moment it started, so a running one would not see the new mount and would stay
-  `behind` (expected from Docker's rules, not tested). A sealer that runs without a container goes on by itself.
+- **Stop the sealer before you unplug the drive** (`docker compose stop ws10-sealer`, then `umount`). A container keeps the
+  mounts of the moment it started: while it runs, `umount` on the host succeeds, but the sealer goes on writing to that drive,
+  and `/health` goes on saying `ok`.
+- **After the drive itself was lost** (pulled out, failed, back as a new device) **mount it and restart the container**
+  (`docker compose restart ws10-sealer`): a running one does not see the new mount and stays `behind`. After a plain `umount`
+  and `mount` of the same drive, or a call that hung for a while, it goes on by itself (seen on Linux with a loop device in place
+  of the drive, 2026-12-25). A sealer that runs without a container goes on by itself.
+- **After a reboot, or a restart of Docker, without the drive** the container is `Exited (127)`, and Docker does not try it
+  again, also when the drive is back: mount it and run `docker compose up -d`. (If the directory is there but empty, the sealer
+  refuses in a loop instead, and goes on by itself once the drive is mounted.)
+- A copy that WS-10 may read but not write (wrong owner) does not stop a start; it stays `behind`, with `PermissionError` in the
+  log.
 
 ### What a start does
 
@@ -568,11 +602,11 @@ run it again. `docker compose` stands for your usual command with **all** your `
 1. Make a directory on **another drive** or machine, owned by uid 10001, mode 0700: `install -d -o 10001 -g 10001 -m 0700 <dir>`.
 2. Set `SEAL_COPY_HOST_DIR=<dir>` (an absolute path) where your other variables are, and add
    `-f infra/docker-compose.seal-copy.yml` to **every** compose command from now on (`make up-hardened SEAL_COPY=1`; the same for
-   `down-hardened` and `rotate-hardened`). It mounts the directory into `ws10-sealer` only and raises `nofile`. Compose stops if
-   the variable is empty, and is told not to create a directory that is missing. **So if that directory is missing because its
-   drive is not mounted, `docker compose up` fails, and other services may not start either;** in the hardened profile none
-   starts, because the volume guard mounts it too (read from the compose files and Docker's rules, not tried on a live stack). Mount the
-   drive, then run the command again.
+   `down-hardened` and `rotate-hardened`). It mounts the directory into `ws10-sealer` only. With more than 8,160 tenants set
+   `SEAL_NOFILE` too (Capacity, above). Compose stops if the variable is empty, and is told not to create a directory that is
+   missing. **So if that directory is missing because its drive is not mounted, `docker compose up` fails, and from a stopped
+   stack no other service starts either:** they stay `Created`. In the hardened profile they are not even created, because the
+   volume guard mounts it too. Mount the drive, then run the command again.
 3. `docker compose build ws10-sealer`, then `docker compose stop ws10-sealer`. **An older image does not know
    `--copy`:** one with the signed tail stops with a usage error; one from before it ignores the option and starts as the service
    (`sealer started` in the log). Stop that with Ctrl-C and get the new image.
@@ -593,8 +627,10 @@ list, then accept each tenant:
 `docker compose run --rm ws10-sealer python main.py --accept-unsigned --tenant ID` prints why a start refuses the log and the number N that
 `--copy-size` needs: the size in the copy's record, 0 if there is no record or one that fails a check. With `--yes --copy-size N` the log gets
 a record of what its files hold now, and then the copy's file is kept as `tail.sig.refused-<ns>`. The log goes on from there and gives
-the lost numbers a second time; WS-3 keeps both receipts. With an unknown key in the copy no N is accepted: correct the mount or
-`SEAL_TRUSTED_KEYS_FILE`.
+the lost numbers a second time; WS-3 keeps both receipts. **The lost entries are not sealed again:** in an evidence package
+their documents read `unsealed` from then on, and one that was stored in more than one version can read "changed after sealing",
+so that its export answers 409. Your list of lost entries explains both. With an unknown key in the copy no N is accepted:
+correct the mount or `SEAL_TRUSTED_KEYS_FILE`.
 
 **A log that `--accept-unsigned` itself refuses** (The signed tail, above): after its directory was moved out of the store, the copy still
 says what is missing. Run the command with `--tenant` and `--copy-size` for it; without files in the store it only sets the copy's file aside.
@@ -609,7 +645,8 @@ any other.
 
 **Turn it off:** stop WS-10, `--copy stop`, then with `--yes`, remove the overlay and the variable, `docker compose up -d ws10-sealer`. It removes only the store's
 `copy.mark`. Without this step WS-10 refuses to start without the setting, so that a forgotten `-f` does not switch the protection off
-in silence.
+in silence. **Do it before you go back to an older version, too:** an image from before the second copy does not know
+`copy.mark`, seals without a copy and says nothing about it.
 
 ### What it does not stop
 
@@ -636,6 +673,7 @@ and 2.8 to 5.4 s without it (three starts each), because every log but the first
 |---|---|---|
 | `SEAL_STORE_DIR` | `/var/lib/fengarde/seal` | The per-tenant logs. |
 | `SEAL_COPY_DIR` | unset | The second copy of the tail records, a directory on another volume (The second copy). In Compose: `infra/docker-compose.seal-copy.yml` with `SEAL_COPY_HOST_DIR`. |
+| `SEAL_NOFILE` | `16384` | Compose only: how many files the container may open (soft and hard limit; Capacity). |
 | `SEAL_KEY_FILE` | `/run/fengarde/seal-key/signing-key.pem` | The signing key (PKCS#8 PEM). |
 | `SEAL_TRUSTED_KEYS_FILE` | unset | Retired public keys that still verify. |
 | `SEAL_TICK_S` | `5` | Seconds between checkpoint ticks (finite, above 0, at most 30 days). |

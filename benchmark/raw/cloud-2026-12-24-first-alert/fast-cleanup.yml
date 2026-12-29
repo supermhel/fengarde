@@ -1,0 +1,6 @@
+# NOT the shipped setting (300 s): WS-3's clean-up runs 50 times a second, so that it meets the moment before WS-3's
+# own reader group exists on nearly every start.
+services:
+  ws3-indexer:
+    environment:
+      - STREAM_REAP_INTERVAL_S=0.02

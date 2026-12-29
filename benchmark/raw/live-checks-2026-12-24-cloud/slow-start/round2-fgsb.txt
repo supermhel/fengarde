@@ -1,0 +1,54 @@
+2026-12-24T08:15:56Z fgsb delay=160s nofix healthcheck: {"test": ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"], "timeout": "5s", "interval": "10s", "retries": 10, "start_period": "0s"}
+up_exit=1 after 104s
+ Container fgsb-dashboards-1 not started: condition "service_healthy" of service "opensearch" not met 
+ Container fgsb-provision-1 not started: condition "service_healthy" of service "opensearch" not met 
+ Container fgsb-ws3-indexer-1 not started: condition "service_healthy" of service "opensearch" not met 
+dependency failed to start: container fgsb-opensearch-1 is unhealthy
+104s opensearch running unhealthy;provision created ;ws3-indexer created ;ws3-indexer-init exited ;
+109s opensearch running unhealthy;provision created ;ws3-indexer created ;ws3-indexer-init exited ;
+115s opensearch running unhealthy;provision created ;ws3-indexer created ;ws3-indexer-init exited ;
+120s opensearch running unhealthy;provision created ;ws3-indexer created ;ws3-indexer-init exited ;
+125s opensearch running unhealthy;provision created ;ws3-indexer created ;ws3-indexer-init exited ;
+131s opensearch running unhealthy;provision created ;ws3-indexer created ;ws3-indexer-init exited ;
+137s opensearch running unhealthy;provision created ;ws3-indexer created ;ws3-indexer-init exited ;
+142s opensearch running unhealthy;provision created ;ws3-indexer created ;ws3-indexer-init exited ;
+148s opensearch running unhealthy;provision created ;ws3-indexer created ;ws3-indexer-init exited ;
+153s opensearch running unhealthy;provision created ;ws3-indexer created ;ws3-indexer-init exited ;
+159s opensearch running unhealthy;provision created ;ws3-indexer created ;ws3-indexer-init exited ;
+164s opensearch running unhealthy;provision created ;ws3-indexer created ;ws3-indexer-init exited ;
+170s opensearch running unhealthy;provision created ;ws3-indexer created ;ws3-indexer-init exited ;
+176s opensearch running unhealthy;provision created ;ws3-indexer created ;ws3-indexer-init exited ;
+181s opensearch running unhealthy;provision created ;ws3-indexer created ;ws3-indexer-init exited ;
+187s opensearch running unhealthy;provision created ;ws3-indexer created ;ws3-indexer-init exited ;
+193s opensearch running unhealthy;provision created ;ws3-indexer created ;ws3-indexer-init exited ;
+198s opensearch running healthy;provision created ;ws3-indexer created ;ws3-indexer-init exited ;
+204s opensearch running healthy;provision created ;ws3-indexer created ;ws3-indexer-init exited ;
+209s opensearch running healthy;provision created ;ws3-indexer created ;ws3-indexer-init exited ;
+215s opensearch running healthy;provision created ;ws3-indexer created ;ws3-indexer-init exited ;
+220s opensearch running healthy;provision created ;ws3-indexer created ;ws3-indexer-init exited ;
+226s opensearch running healthy;provision created ;ws3-indexer created ;ws3-indexer-init exited ;
+231s opensearch running healthy;provision created ;ws3-indexer created ;ws3-indexer-init exited ;
+delaying start by 160s
+[2026-12-24T08:19:05,285][INFO ][o.o.n.Node               ] [b9753c28725d] started
+"healthy" failing=0
+dashboards created 
+demo-profile-mark exited 
+devkit-feeder exited 
+opensearch running healthy
+provision created 
+redis running healthy
+ws1-collectors running healthy
+ws1-spool-init exited 
+ws10-seal-init exited 
+ws10-seal-keygen exited 
+ws10-sealer running healthy
+ws2-normalization running healthy
+ws3-indexer created 
+ws3-indexer-init exited 
+ws4-detection running healthy
+ws5-ai running healthy
+ws6-inventory running healthy
+ws7-dashboard running healthy
+ws8-correlation running healthy
+ws9-resolver running healthy
+248s done

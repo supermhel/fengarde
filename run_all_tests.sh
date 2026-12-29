@@ -60,7 +60,7 @@ echo "== CHANGELOG fragments (changelog.d/ names and format, release fold, CI gu
 $PY tools/changelog.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_changelog.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
-echo "== SSOT split: SSOT.md headings, append-only status log (docs/status/log/), caps report-only until M4 =="; LAST_HEADER="== SSOT split: SSOT.md + status log =="
+echo "== SSOT split: SSOT.md headings, append-only status log (docs/status/log/), size limits =="; LAST_HEADER="== SSOT split: SSOT.md + status log =="
 $PY tools/ssot.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_ssot.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -103,6 +103,7 @@ $PY tools/test_alert_fp_report.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"
 echo
 echo "== WP-2.2 labelling lane: export->label->scrub->publish refusal + eval/real per-rule precision =="; LAST_HEADER="== WP-2.2 labelling lane =="
 $PY tools/test_alert_labeller.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_label_words.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== RD1 lab sandbox kit: wsb isolation, sandbox-only guard, no network or host access (static) =="; LAST_HEADER="== RD1 lab sandbox kit =="
 $PY tools/test_lab_sandbox.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -191,6 +192,8 @@ echo "== ws8 shared correlator state: tactics/scores/members survive a restart a
 $PY services/ws8-correlation/test_shared_state.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws8 track bounds: entries and calls per alert stay flat past the member cap; redelivery, late alerts and two interleaved replicas give the same incident =="; LAST_HEADER="== ws8 track bounds =="
 $PY services/ws8-correlation/test_track_bounds.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws8 member records: every alert that leaves an incident is recorded before it leaves (crash, second replica, replay, old tracks) =="; LAST_HEADER="== ws8 member records =="
+$PY services/ws8-correlation/test_member_records.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
 echo "== ws8 timeline (owner decision WS-8 B, 2026-10-14): read-side time order of an incident's member alerts =="; LAST_HEADER="== ws8 timeline (owner decision WS-8 B, 2026-10-14): read-side time order of an incident's member alerts =="
 $PY services/ws8-correlation/test_timeline.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -200,6 +203,8 @@ $PY services/ws8-correlation/test_it_ot_chain.py || { fail=1; FAILED="${FAILED} 
 echo
 echo "== ws3 WS-8 wiring: incident routing (day-stable across growth), storage list_incidents, OpenSearch wire format =="; LAST_HEADER="== ws3 WS-8 wiring: incident routing (day-stable across growth), storage list_incidents, OpenSearch wire format =="
 $PY services/ws3-indexer/test_ws8_incidents_routing.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws3 incident members: records stored once, never over an incident, per tenant, kept on the bus until read =="; LAST_HEADER="== ws3 incident members =="
+$PY services/ws3-indexer/test_incident_members.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
 echo
 echo "== ws3 v0.3 (C1): triage API (persistence, tolerant defaults, malformed input) =="; LAST_HEADER="== ws3 v0.3 (C1): triage API (persistence, tolerant defaults, malformed input) =="
@@ -411,6 +416,8 @@ echo "== ws3 sealing (ADR-013 WP-3: seal.leaves after the write and before the a
 $PY services/ws3-indexer/test_seal.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws3 evidence package v2 + fengarde-verify v2 (ADR-013 WP-4: proofs from the tile store, Ed25519 checkpoint with a pinned key, tamper cases fail, superseded, mutants) =="; LAST_HEADER="== ws3 evidence package v2 (ADR-013 WP-4) =="
 $PY services/ws3-indexer/test_evidence_v2.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws3 seal status (roadmap C4: sealed only after the proof and the signature were checked; forged receipts, changed checkpoints, damaged tiles, no key) =="; LAST_HEADER="== ws3 seal status (roadmap C4) =="
+$PY services/ws3-indexer/test_seal_status.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
 echo "== shared bus trim_acked (P0-5: acked-stream reaper; RedisBus half is opt-in via make test-live) =="; LAST_HEADER="== shared bus trim_acked (P0-5: acked-stream reaper; RedisBus half is opt-in via make test-live) =="
 $PY services/shared/test_bus_trim_acked.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -521,6 +528,9 @@ $PY services/ws4-detection/test_flow_record_rules.py || { fail=1; FAILED="${FAIL
 $PY services/ws4-detection/test_process_creation_rules.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws4-detection/test_siemens_netdevice_rules.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws4: a failed logon is counted whichever form the parser wrote (every parser, real rules) =="; LAST_HEADER="== ws4 failed-logon sources =="
+$PY services/ws4-detection/test_failed_logon_sources.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws4 v0.3: password-spray + priv-grant fire on REAL parser output =="; LAST_HEADER="== ws4 v0.3: password-spray + priv-grant fire on REAL parser output =="
 $PY services/ws4-detection/test_v03_new_rules.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -593,6 +603,9 @@ echo
 echo "== ws2 registry routing (P0.4: non-shadowing content-sniff) =="; LAST_HEADER="== ws2 registry routing (P0.4: non-shadowing content-sniff) =="
 $PY services/ws2-normalization/parsers/test_registry_routing.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws2 log type from the syslog header (the writing program decides) =="; LAST_HEADER="== ws2 log type from the syslog header (the writing program decides) =="
+$PY services/ws2-normalization/parsers/test_log_type_from_header.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ws2 live UDP syslog routing (generic_syslog label -> content-sniffed specific parser; sshd burst -> brute-force alert) =="; LAST_HEADER="== ws2 live UDP syslog routing (generic_syslog label -> content-sniffed specific parser; sshd burst -> brute-force alert) =="
 $PY services/ws2-normalization/test_syslog_udp_routing.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws2-normalization/test_siemens_syslog_e2e.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -663,6 +676,8 @@ echo "== PR #153 review: AD 4625 edge cases =="; LAST_HEADER="== AD 4625 edges =
 $PY services/ws2-normalization/parsers/test_ad_4625_edges.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== Windows 4648 explicit-credential logon =="; LAST_HEADER="== Windows 4648 =="
 $PY services/ws2-normalization/parsers/test_windows_4648.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== Cisco ASA: outcome and addresses by message number =="; LAST_HEADER="== ASA message numbers =="
+$PY services/ws2-normalization/parsers/test_asa_message_numbers.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== fuzz findings (2026-10-20): parser bugs found by the repaired atheris harnesses =="; LAST_HEADER="== fuzz findings =="
 $PY services/ws2-normalization/parsers/test_fuzz_findings.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -750,6 +765,8 @@ $PY tools/integration_e2e.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== acceptance e2e (brute-force -> alert, idempotent) =="; LAST_HEADER="== acceptance e2e (brute-force -> alert, idempotent) =="
 $PY tools/demo_e2e.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== demo feeder (current burst, one alert, fixed dates on request) =="; LAST_HEADER="== demo feeder =="
+$PY services/devkit-feeder/test_feed.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== R2 one-minute path (raw -> incident -> verified evidence -> NIS2 DE+EN; every stage required) =="; LAST_HEADER="== R2 one-minute path =="
 $PY tools/fengarde_demo.py > /dev/null || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -884,6 +901,10 @@ echo "== infra/preflight.sh: Git Bash/MSYS/Cygwin recognised, unknown OS still f
 $PY tools/test_preflight_os.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
 echo
+echo "== infra/preflight.sh: port check (netstat/ss/lsof formats, busy ports found, failing tool fails) =="; LAST_HEADER="== infra/preflight.sh: port check (netstat/ss/lsof formats, busy ports found, failing tool fails) =="
+$PY tools/test_preflight_ports.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+
+echo
 echo "== React console: typecheck + unit tests (services/ws7-dashboard/app) =="; LAST_HEADER="== React console: typecheck + unit tests (services/ws7-dashboard/app) =="
 # node is required: a console that cannot be typechecked must not pass the gate silently (R4-#69 stance).
 if command -v npm >/dev/null 2>&1; then
@@ -895,6 +916,14 @@ fi
 echo
 echo "== Console demo: docs/console matches its recorded build of services/ws7-dashboard/app (no silent drift) =="; LAST_HEADER="== Console demo: docs/console matches its recorded build of services/ws7-dashboard/app (no silent drift) =="
 $PY tools/test_check_console_build.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+
+echo
+echo "== Console without the demo: the normal build carries no recorded data and none of the demo's code =="; LAST_HEADER="== Console without the demo: the normal build carries no recorded data and none of the demo's code =="
+$PY tools/test_console_without_demo.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+
+echo
+echo "== Console readable build: source maps for developers, none in what ships =="; LAST_HEADER="== Console readable build: source maps for developers, none in what ships =="
+$PY tools/test_console_readable_build.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 fi  # tier: fast
 
 # == AI-to-OT twin (WP-1-A..F): PLC sim, attack chain, degradation rig, FPR ==

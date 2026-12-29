@@ -1,0 +1,106 @@
+
+### 13:22:30Z an unrelated project in another folder named infra
+ Container infra-unrelated-1 Started 
+
+### 13:22:30Z v0.13.0: start, write data
+exit 0
+console not ready yet: HTTP Error 502: Bad Gateway
+login admin 200
+create user (201, {'username': 'viewer-before', 'role': 'read_only', 'tenant_id': 'default', 'created_at': 1798118577, 'last_login_at': None, 'mfa_active': False, 'disabled': False})
+asset aa:bb:cc:00:00:01 exit 0 
+burst 203.0.113.31: alerts in OpenSearch 1 after 1.2 s
+
+### 13:22:59Z upgrade to main (d44b158) as in the guide: down, checkout, up -d --build
+ Network infra_default Resource is still in use 
+exit 0
+console not ready yet: HTTP Error 502: Bad Gateway
+login admin 200
+create user (201, {'username': 'viewer-after', 'role': 'read_only', 'tenant_id': 'default', 'created_at': 1798118612, 'last_login_at': None, 'mfa_active': False, 'disabled': False})
+asset aa:bb:cc:00:00:02 exit 0 
+burst 203.0.113.32: alerts in OpenSearch 2 after 1.6 s
+login admin 200 | logins: {'before': 200, 'after': 200, 'rolled': 401, 'restored': 401}
+
+### 13:23:35Z volume names from the compose files (config)
+volumes:
+  hardened-profile-state:
+    name: infra_hardened-profile-state
+  inventory-data:
+    name: infra_inventory-data
+  os-data:
+    name: infra_os-data
+  redis-data:
+    name: infra_redis-data
+  seal-key:
+    name: infra_seal-key
+  seal-log:
+    name: infra_seal-log
+  tenants-config:
+    name: infra_tenants-config
+  ws1-spool:
+    name: infra_ws1-spool
+  ws3-indexer-data:
+    name: infra_ws3-indexer-data
+
+### 13:23:35Z rollback 1: down with the files of the failed release
+docker compose -f infra/docker-compose.yml -f WORK/upg/overlay.yml -f WORK/ca/nomemlock.yml -f WORK/ca/override.yml down
+ Container infra-devkit-feeder-1 Removed 
+ Container siem-provision Removed 
+ Container infra-ws7-dashboard-1 Removed 
+ Container infra-ws4-detection-1 Removed 
+ Container infra-ws5-ai-1 Removed 
+ Container infra-ws9-resolver-1 Removed 
+ Container infra-ws2-normalization-1 Removed 
+ Container siem-dashboards Removed 
+ Container infra-ws8-correlation-1 Removed 
+ Container infra-ws10-sealer-1 Removed 
+ Container infra-ws10-seal-keygen-1 Removed 
+ Container infra-ws10-seal-init-1 Removed 
+ Container infra-ws3-indexer-1 Removed 
+ Container siem-ws3-indexer-init Removed 
+ Container infra-ws1-collectors-1 Removed 
+ Container siem-ws1-spool-init Removed 
+ Container infra-ws6-inventory-1 Removed 
+ Container siem-bus Removed 
+ Container siem-store Removed 
+ Container siem-demo-profile-mark Removed 
+ Network infra_default Resource is still in use 
+infra-unrelated-1 | running | WORK/other/infra
+
+### 13:23:47Z rollback 1: checkout v0.13.0, up -d --build
+exit 0
+Found orphan containers (infra-unrelated-1)
+
+### 13:24:12Z containers afterwards
+infra-devkit-feeder-1 | exited | WORK/upg/fengarde/infra
+infra-unrelated-1 | running | WORK/other/infra
+infra-ws1-collectors-1 | running | WORK/upg/fengarde/infra
+infra-ws2-normalization-1 | running | WORK/upg/fengarde/infra
+infra-ws3-indexer-1 | running | WORK/upg/fengarde/infra
+infra-ws4-detection-1 | running | WORK/upg/fengarde/infra
+infra-ws5-ai-1 | running | WORK/upg/fengarde/infra
+infra-ws6-inventory-1 | running | WORK/upg/fengarde/infra
+infra-ws7-dashboard-1 | running | WORK/upg/fengarde/infra
+infra-ws8-correlation-1 | running | WORK/upg/fengarde/infra
+infra-ws9-resolver-1 | running | WORK/upg/fengarde/infra
+siem-bus | running | WORK/upg/fengarde/infra
+siem-dashboards | running | WORK/upg/fengarde/infra
+siem-demo-profile-mark | exited | WORK/upg/fengarde/infra
+siem-provision | running | WORK/upg/fengarde/infra
+siem-store | running | WORK/upg/fengarde/infra
+siem-ws1-spool-init | exited | WORK/upg/fengarde/infra
+siem-ws3-indexer-init | exited | WORK/upg/fengarde/infra
+ws3 image: sha256:9b586497b7d91b461e353461b42c37358e14938fe0f83248b15f6e242fdf0d4a created 2026-12-24T13:23:50.790609706Z
+ws6 store has the MAC rewrite: 0
+login admin 200 | logins: {'before': 200, 'after': 200, 'rolled': 401, 'restored': 401}
+assets 200 [('AA:BB:CC:00:00:01', 'host-before', '10.0.0.31'), ('AA:BB:CC:00:00:02', 'host-after', '10.0.0.32'), ('AA:BB:CC:00:11:01', 'core-switch-01', '10.0.0.1'), ('AA:BB:CC:00:11:02', 'edge-router-02', '10.0.0.2')]
+console alerts 200 ['198.51.100.23', '203.0.113.31', '203.0.113.32']
+events in OpenSearch per phase {'before': 12, 'after': 12, 'rolled': 0, 'restored': 0}
+health {'ws1': 200, 'ws2': 200, 'ws3': 200, 'ws4': 200, 'ws5': 200, 'ws8': 200}
+
+### 13:24:14Z stop
+ Volume infra_tenants-config Removed 
+ Network infra_default Removed 
+infra_seal-key
+infra_seal-log
+0
+done

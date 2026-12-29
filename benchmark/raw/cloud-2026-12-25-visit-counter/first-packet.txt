@@ -1,0 +1,19 @@
+06:05:44 capture runs; packets so far: 3
+06:05:44 GoatCounter started
+06:05:49 site created: exit 0
+06:22:54 views stored: views 9 
+06:22:54 packets that are not the counter's own port 8081, start to end:
+06:05:42.003703 ifb0  M   IP 172.23.0.1 > 224.0.0.22: igmp v3 report, 1 group record(s)
+06:05:42.422270 ifb0  Out ARP, Request who-has 172.23.0.2 tell 172.23.0.2, length 28
+06:05:43.422255 ifb0  Out ARP, Request who-has 172.23.0.2 tell 172.23.0.2, length 28
+06:22:54 (end of list: 3 packets)
+06:22:54 control: a lookup and a connection from the same namespace
+06:22:54.491479 lo    In  IP 127.0.0.1.59131 > 127.0.0.11.42250: UDP, length 45
+06:22:54.491523 lo    In  IP 127.0.0.1.59131 > 127.0.0.11.42250: UDP, length 45
+06:22:54.492572 lo    In  IP 127.0.0.11.53 > 127.0.0.1.59131: 56059 NXDomain 0/0/0 (45)
+06:22:54.492585 lo    In  IP 127.0.0.11.53 > 127.0.0.1.59131: 5874 NXDomain 0/0/0 (45)
+06:22:54.494155 ifb0  Out ARP, Request who-has 172.23.0.1 tell 172.23.0.2, length 28
+06:22:54.494176 ifb0  In  ARP, Reply 172.23.0.1 is-at fe:1c:9c:f5:d3:5f, length 28
+06:22:54.494178 ifb0  Out IP 172.23.0.2.41550 > 192.0.2.1.80: Flags [S], seq 2545210344, win 64240, options [mss 1460,sackOK,TS val 2816211573 ecr 0,nop,wscale 
+06:22:54.494354 ifb0  In  IP 192.0.2.1.80 > 172.23.0.2.41550: Flags [R.], seq 0, ack 2545210345, win 0, length 0
+06:22:57 done

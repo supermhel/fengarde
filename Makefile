@@ -4,7 +4,7 @@
 
 COMPOSE := docker compose -f infra/docker-compose.yml
 
-.PHONY: help preflight demo up-hardened down-hardened rotate-hardened check-surfaces test adversarial e2e one-minute nis2-demo up down ha-up ha-down chaos test-live ha-verify ha-recovery attack-scorecard eval-detection eval-blind-recall mutation-test bench loadtest scorecard scorecard-run
+.PHONY: help preflight demo up-hardened down-hardened rotate-hardened check-surfaces console-readable test adversarial e2e one-minute nis2-demo up down ha-up ha-down chaos test-live ha-verify ha-recovery attack-scorecard eval-detection eval-blind-recall mutation-test bench loadtest scorecard scorecard-run
 
 PYTHON ?= python3
 
@@ -20,6 +20,7 @@ help:
 	@echo "  make up-hardened - start the hardened profile: TLS edge, console login, OpenSearch security (needs infra/hardened.env)"
 	@echo "  make rotate-hardened - rotate the hardened secrets of the running stack (ROTATE_ARGS=--dry-run to preview)"
 	@echo "  make check-surfaces - list open surfaces of the demo and hardened profiles (reads config, starts nothing)"
+	@echo "  make console-readable - for developers: build the console unminified, with source maps (Node 22; docs/guides/console-debugging.md)"
 	@echo "  make down       - stop the stack and remove volumes"
 	@echo "  make ha-up      - OPT-IN: Sentinel + 3-node OpenSearch HA profile (needs REDIS_PASSWORD)"
 	@echo "  make ha-recovery - kill and restart the HA stack under traffic, count losses (about 40 min)"
@@ -54,6 +55,12 @@ demo: preflight
 # Contributor inner loop — zero infrastructure.
 test:
 	@bash run_all_tests.sh
+
+# For developers only. The build that ships is `npm run build`; nothing publishes this one, and
+# tools/check_console_build.py fails when a source map turns up in docs/. The result is git-ignored.
+console-readable:
+	cd services/ws7-dashboard/app && { [ -d node_modules ] || npm ci --no-audit --no-fund; }
+	cd services/ws7-dashboard/app && npx vite build --sourcemap --minify false --outDir dist-readable --emptyOutDir
 
 # Phase 1 twin (WP-1-F): full AI-to-OT attack-chain scorecard, zero infra.
 # Runs eval/twin/report.py (PLC sim -> real parsers -> real detector -> oracle
@@ -99,12 +106,12 @@ HARDENED_ENV ?= infra/hardened.env
 # ADR-012 S2-M: MTLS=1 adds ws1's client-certificate listeners (infra/docker-compose.mtls.yml, needs FENGARDE_MTLS_DIR).
 MTLS ?=
 # ADR-013: SEAL_COPY=1 adds the sealer's second copy (infra/docker-compose.seal-copy.yml, needs SEAL_COPY_HOST_DIR). Once
-# the copy is set up, every target below needs it: without it ws10-sealer refuses to start.
+# the copy is set up, every target below needs it: without it ws10-sealer refuses to start (up and rotate say so first).
 SEAL_COPY ?=
 HARDENED_COMPOSE := docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml -f infra/docker-compose.hardened.yml $(if $(MTLS),-f infra/docker-compose.mtls.yml) $(if $(SEAL_COPY),-f infra/docker-compose.seal-copy.yml) --env-file $(HARDENED_ENV)
 
 up-hardened: preflight
-	$(PYTHON) tools/check_open_surfaces.py --profile hardened --env-file $(HARDENED_ENV) --observability $(if $(MTLS),--mtls) --strict
+	$(PYTHON) tools/check_open_surfaces.py --profile hardened --env-file $(HARDENED_ENV) --observability $(if $(MTLS),--mtls) $(if $(SEAL_COPY),--seal-copy) --strict
 	$(HARDENED_COMPOSE) up -d
 
 down-hardened:
@@ -119,7 +126,7 @@ rotate-hardened:
 check-surfaces:
 	$(PYTHON) tools/check_open_surfaces.py --profile demo
 	@echo
-	$(PYTHON) tools/check_open_surfaces.py --profile hardened --env-file $(HARDENED_ENV) $(if $(MTLS),--mtls)
+	$(PYTHON) tools/check_open_surfaces.py --profile hardened --env-file $(HARDENED_ENV) $(if $(MTLS),--mtls) $(if $(SEAL_COPY),--seal-copy)
 
 down:
 	$(COMPOSE) down -v

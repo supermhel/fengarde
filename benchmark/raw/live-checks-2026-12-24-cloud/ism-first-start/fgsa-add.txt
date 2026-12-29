@@ -1,0 +1,13 @@
+2026-12-24T11:34:59Z fgsa
+up_exit=0 29s
+49s without a policy: alerts-2025.06.15 entities-2026.12.24 events-common-2025.06.15 reports-2026.12.24 seal-receipts-2026.12.24
+POST _plugins/_ism/add/alerts-2025.06.15 alerts-365d: {"updated_indices":1,"failures":false,"failed_indices":[]}
+POST _plugins/_ism/add/entities-2026.12.24 entities-365d: {"updated_indices":1,"failures":false,"failed_indices":[]}
+POST _plugins/_ism/add/events-common-2025.06.15 events-common-90d: {"updated_indices":1,"failures":false,"failed_indices":[]}
+POST _plugins/_ism/add/reports-2026.12.24 reports-365d: {"updated_indices":1,"failures":false,"failed_indices":[]}
+POST _plugins/_ism/add/seal-receipts-2026.12.24 seal-400d: {"updated_indices":1,"failures":false,"failed_indices":[]}
+53s without a policy: none
+57s without a policy: none
+60s without a policy: none
+{"reports-2026.12.24":{"index.plugins.index_state_management.policy_id":"reports-365d","index.opendistro.index_state_management.policy_id":"reports-365d","index":"reports-2026.12.24","index_uuid":"RjtQk4zWTsSKVUC_bF0Sgw","policy_id":"reports-365d","enabled":true},"total_managed_indices":1}
+done

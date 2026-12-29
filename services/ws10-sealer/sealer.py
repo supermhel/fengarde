@@ -172,7 +172,7 @@ class Sealer:
         elif tail_copy.store_has_mark(self.root):
             raise tail_copy.CopyNotAvailable(
                 f"{self.root / tail_copy.MARK} says that this store has a second copy, but SEAL_COPY_DIR is not set "
-                "(INTERFACE.md, The second copy)")
+                "(INTERFACE.md, The second copy)", "Put the setting back and start again")
         found = []
         for d in sorted(self.root.iterdir()):
             if d.name in (tail_file.MARKER, tail_copy.MARK):

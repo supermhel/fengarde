@@ -1,0 +1,1226 @@
+{
+ "seal-checkpoints-2026.01.01": {
+  "index.plugins.index_state_management.policy_id": "seal-400d",
+  "index.opendistro.index_state_management.policy_id": "seal-400d",
+  "index": "seal-checkpoints-2026.01.01",
+  "index_uuid": "0Qx5ADMcSqyRR4yjsOoI_Q",
+  "policy_id": "seal-400d",
+  "policy_seq_no": 10,
+  "policy_primary_term": 1,
+  "index_creation_date": 1798099824076,
+  "state": {
+   "name": "hot",
+   "start_time": 1798099908141
+  },
+  "action": {
+   "name": "transition",
+   "start_time": 1798099946480,
+   "index": -1,
+   "failed": false,
+   "consumed_retries": 0,
+   "last_retry_time": 0
+  },
+  "step": {
+   "name": "attempt_transition_step",
+   "start_time": 1798099946480,
+   "step_status": "condition_not_met"
+  },
+  "retry_info": {
+   "failed": false,
+   "consumed_retries": 0
+  },
+  "info": {
+   "message": "Evaluating transition conditions [index=seal-checkpoints-2026.01.01]"
+  },
+  "enabled": true,
+  "policy": {
+   "policy_id": "seal-400d",
+   "description": "FENGARDE retention: ADR-013 sealing records (WS-10 checkpoints and receipts, indexed by WS-3), delete 400 days after index creation. ADR-013 keeps leaves for the incident retention or longer; 400 d is the longest document retention (events-bank-*), so a package rebuilt for any stored or aged-out document can still find its leaf and checkpoint. Age-based only (daily date-suffixed indices, no write alias).",
+   "last_updated_time": 1798099818936,
+   "schema_version": 21,
+   "error_notification": null,
+   "default_state": "hot",
+   "states": [
+    {
+     "name": "hot",
+     "actions": [],
+     "transitions": [
+      {
+       "state_name": "delete",
+       "conditions": {
+        "min_index_age": "400d"
+       }
+      }
+     ]
+    },
+    {
+     "name": "delete",
+     "actions": [
+      {
+       "retry": {
+        "count": 3,
+        "backoff": "exponential",
+        "delay": "1m"
+       },
+       "delete": {}
+      }
+     ],
+     "transitions": []
+    }
+   ],
+   "ism_template": [
+    {
+     "index_patterns": [
+      "seal-checkpoints-*",
+      "seal-receipts-*"
+     ],
+     "priority": 100,
+     "last_updated_time": 1798099818936
+    }
+   ]
+  }
+ },
+ "reports-2026.12.24": {
+  "index.plugins.index_state_management.policy_id": null,
+  "index.opendistro.index_state_management.policy_id": null,
+  "enabled": null
+ },
+ "events-bank-2026.01.01": {
+  "index.plugins.index_state_management.policy_id": "events-400d-pci",
+  "index.opendistro.index_state_management.policy_id": "events-400d-pci",
+  "index": "events-bank-2026.01.01",
+  "index_uuid": "HAEIhsjVSsCBOiqcC6lIYg",
+  "policy_id": "events-400d-pci",
+  "policy_seq_no": 2,
+  "policy_primary_term": 1,
+  "index_creation_date": 1798099822549,
+  "state": {
+   "name": "hot",
+   "start_time": 1798099901792
+  },
+  "action": {
+   "name": "transition",
+   "start_time": 1798099949988,
+   "index": -1,
+   "failed": false,
+   "consumed_retries": 0,
+   "last_retry_time": 0
+  },
+  "step": {
+   "name": "attempt_transition_step",
+   "start_time": 1798099949988,
+   "step_status": "condition_not_met"
+  },
+  "retry_info": {
+   "failed": false,
+   "consumed_retries": 0
+  },
+  "info": {
+   "message": "Evaluating transition conditions [index=events-bank-2026.01.01]"
+  },
+  "enabled": true,
+  "policy": {
+   "policy_id": "events-400d-pci",
+   "description": "FENGARDE retention: banking events, PCI-DSS minimum 1 year -- kept 400 days. force_merge + read_only at 30 days, delete 400 days after index creation. Age-based only (daily date-suffixed indices, no write alias -- see ism-events-common-90d.json).",
+   "last_updated_time": 1798099817884,
+   "schema_version": 21,
+   "error_notification": null,
+   "default_state": "hot",
+   "states": [
+    {
+     "name": "hot",
+     "actions": [],
+     "transitions": [
+      {
+       "state_name": "warm",
+       "conditions": {
+        "min_index_age": "30d"
+       }
+      }
+     ]
+    },
+    {
+     "name": "warm",
+     "actions": [
+      {
+       "retry": {
+        "count": 3,
+        "backoff": "exponential",
+        "delay": "1m"
+       },
+       "force_merge": {
+        "max_num_segments": 1
+       }
+      },
+      {
+       "retry": {
+        "count": 3,
+        "backoff": "exponential",
+        "delay": "1m"
+       },
+       "read_only": {}
+      }
+     ],
+     "transitions": [
+      {
+       "state_name": "delete",
+       "conditions": {
+        "min_index_age": "400d"
+       }
+      }
+     ]
+    },
+    {
+     "name": "delete",
+     "actions": [
+      {
+       "retry": {
+        "count": 3,
+        "backoff": "exponential",
+        "delay": "1m"
+       },
+       "delete": {}
+      }
+     ],
+     "transitions": []
+    }
+   ],
+   "ism_template": [
+    {
+     "index_patterns": [
+      "events-bank-*"
+     ],
+     "priority": 100,
+     "last_updated_time": 1798099817884
+    }
+   ]
+  }
+ },
+ "events-common-2025.06.15": {
+  "index.plugins.index_state_management.policy_id": "events-common-90d",
+  "index.opendistro.index_state_management.policy_id": "events-common-90d",
+  "index": "events-common-2025.06.15",
+  "index_uuid": "-mIiLsRoR-WYcxNZhhCcMg",
+  "policy_id": "events-common-90d",
+  "policy_seq_no": 0,
+  "policy_primary_term": 1,
+  "index_creation_date": 1798099818114,
+  "state": {
+   "name": "hot",
+   "start_time": 1798100226821
+  },
+  "action": {
+   "name": "transition",
+   "start_time": 1798100548185,
+   "index": -1,
+   "failed": false,
+   "consumed_retries": 0,
+   "last_retry_time": 0
+  },
+  "step": {
+   "name": "attempt_transition_step",
+   "start_time": 1798100548185,
+   "step_status": "condition_not_met"
+  },
+  "retry_info": {
+   "failed": false,
+   "consumed_retries": 0
+  },
+  "info": {
+   "message": "Evaluating transition conditions [index=events-common-2025.06.15]"
+  },
+  "enabled": true,
+  "policy": {
+   "policy_id": "events-common-90d",
+   "description": "FENGARDE retention: common events, delete 90 days after index creation. Age-based only -- WS-3 writes daily date-suffixed indices (events-common-YYYY.MM.DD) directly, no write alias, so ES-style rollover does not apply. ism_template auto-attaches this policy to matching indices at creation time (including tenant-scoped events-common-<tenant>-* indices). Design-A (2026-07-29 audit): raised from 30d -- the sector backing the majority of the 27 detection rules was retained for LESS time than the alerts (365d, ism-alerts-365d.json) those events substantiate, so an analyst opening an older alert could no longer pull the raw events behind it. 90d matches a realistic investigation/compliance floor; it still does not fully match the 365d alert lifetime (that would multiply this sector's storage cost ~12x) -- see engine.py's Rule.contributing_event_ids()/window.py's members() for the complementary fix that captures MORE of an alert's contributing event ids up front, and SSOT.md for the honestly-disclosed remaining gap on anything older than 90d.",
+   "last_updated_time": 1798099816690,
+   "schema_version": 21,
+   "error_notification": null,
+   "default_state": "hot",
+   "states": [
+    {
+     "name": "hot",
+     "actions": [],
+     "transitions": [
+      {
+       "state_name": "delete",
+       "conditions": {
+        "min_index_age": "90d"
+       }
+      }
+     ]
+    },
+    {
+     "name": "delete",
+     "actions": [
+      {
+       "retry": {
+        "count": 3,
+        "backoff": "exponential",
+        "delay": "1m"
+       },
+       "delete": {}
+      }
+     ],
+     "transitions": []
+    }
+   ],
+   "ism_template": [
+    {
+     "index_patterns": [
+      "events-common-*"
+     ],
+     "priority": 100,
+     "last_updated_time": 1798099816690
+    }
+   ]
+  }
+ },
+ "events-dc-2026.01.01": {
+  "index.plugins.index_state_management.policy_id": "events-90d",
+  "index.opendistro.index_state_management.policy_id": "events-90d",
+  "index": "events-dc-2026.01.01",
+  "index_uuid": "AdeFFolaQtawYgPM9jkLig",
+  "policy_id": "events-90d",
+  "policy_seq_no": 1,
+  "policy_primary_term": 1,
+  "index_creation_date": 1798099822317,
+  "state": {
+   "name": "hot",
+   "start_time": 1798099909704
+  },
+  "action": {
+   "name": "transition",
+   "start_time": 1798099949332,
+   "index": -1,
+   "failed": false,
+   "consumed_retries": 0,
+   "last_retry_time": 0
+  },
+  "step": {
+   "name": "attempt_transition_step",
+   "start_time": 1798099949332,
+   "step_status": "condition_not_met"
+  },
+  "retry_info": {
+   "failed": false,
+   "consumed_retries": 0
+  },
+  "info": {
+   "message": "Evaluating transition conditions [index=events-dc-2026.01.01]"
+  },
+  "enabled": true,
+  "policy": {
+   "policy_id": "events-90d",
+   "description": "FENGARDE retention: data-center events, force_merge at 7 days, delete 90 days after index creation. Age-based only (daily date-suffixed indices, no write alias -- see ism-events-common-90d.json).",
+   "last_updated_time": 1798099817538,
+   "schema_version": 21,
+   "error_notification": null,
+   "default_state": "hot",
+   "states": [
+    {
+     "name": "hot",
+     "actions": [],
+     "transitions": [
+      {
+       "state_name": "warm",
+       "conditions": {
+        "min_index_age": "7d"
+       }
+      }
+     ]
+    },
+    {
+     "name": "warm",
+     "actions": [
+      {
+       "retry": {
+        "count": 3,
+        "backoff": "exponential",
+        "delay": "1m"
+       },
+       "force_merge": {
+        "max_num_segments": 1
+       }
+      }
+     ],
+     "transitions": [
+      {
+       "state_name": "delete",
+       "conditions": {
+        "min_index_age": "90d"
+       }
+      }
+     ]
+    },
+    {
+     "name": "delete",
+     "actions": [
+      {
+       "retry": {
+        "count": 3,
+        "backoff": "exponential",
+        "delay": "1m"
+       },
+       "delete": {}
+      }
+     ],
+     "transitions": []
+    }
+   ],
+   "ism_template": [
+    {
+     "index_patterns": [
+      "events-dc-*"
+     ],
+     "priority": 100,
+     "last_updated_time": 1798099817538
+    }
+   ]
+  }
+ },
+ ".opendistro-ism-config": {
+  "index.plugins.index_state_management.policy_id": null,
+  "index.opendistro.index_state_management.policy_id": null,
+  "enabled": null
+ },
+ "seal-receipts-2026.01.01": {
+  "index.plugins.index_state_management.policy_id": "seal-400d",
+  "index.opendistro.index_state_management.policy_id": "seal-400d",
+  "index": "seal-receipts-2026.01.01",
+  "index_uuid": "vkkYn7joSPO52BafxPeBEQ",
+  "policy_id": "seal-400d",
+  "policy_seq_no": 10,
+  "policy_primary_term": 1,
+  "index_creation_date": 1798099824777,
+  "state": {
+   "name": "hot",
+   "start_time": 1798099894088
+  },
+  "action": {
+   "name": "transition",
+   "start_time": 1798099964897,
+   "index": -1,
+   "failed": false,
+   "consumed_retries": 0,
+   "last_retry_time": 0
+  },
+  "step": {
+   "name": "attempt_transition_step",
+   "start_time": 1798099964897,
+   "step_status": "condition_not_met"
+  },
+  "retry_info": {
+   "failed": false,
+   "consumed_retries": 0
+  },
+  "info": {
+   "message": "Evaluating transition conditions [index=seal-receipts-2026.01.01]"
+  },
+  "enabled": true,
+  "policy": {
+   "policy_id": "seal-400d",
+   "description": "FENGARDE retention: ADR-013 sealing records (WS-10 checkpoints and receipts, indexed by WS-3), delete 400 days after index creation. ADR-013 keeps leaves for the incident retention or longer; 400 d is the longest document retention (events-bank-*), so a package rebuilt for any stored or aged-out document can still find its leaf and checkpoint. Age-based only (daily date-suffixed indices, no write alias).",
+   "last_updated_time": 1798099818936,
+   "schema_version": 21,
+   "error_notification": null,
+   "default_state": "hot",
+   "states": [
+    {
+     "name": "hot",
+     "actions": [],
+     "transitions": [
+      {
+       "state_name": "delete",
+       "conditions": {
+        "min_index_age": "400d"
+       }
+      }
+     ]
+    },
+    {
+     "name": "delete",
+     "actions": [
+      {
+       "retry": {
+        "count": 3,
+        "backoff": "exponential",
+        "delay": "1m"
+       },
+       "delete": {}
+      }
+     ],
+     "transitions": []
+    }
+   ],
+   "ism_template": [
+    {
+     "index_patterns": [
+      "seal-checkpoints-*",
+      "seal-receipts-*"
+     ],
+     "priority": 100,
+     "last_updated_time": 1798099818936
+    }
+   ]
+  }
+ },
+ ".kibana_1": {
+  "index.plugins.index_state_management.policy_id": null,
+  "index.opendistro.index_state_management.policy_id": null,
+  "enabled": null
+ },
+ "zz-control-2026.01.02": {
+  "index.plugins.index_state_management.policy_id": null,
+  "index.opendistro.index_state_management.policy_id": null,
+  "enabled": null
+ },
+ ".opendistro-ism-managed-index-history-2026.12.24-1": {
+  "index.plugins.index_state_management.policy_id": null,
+  "index.opendistro.index_state_management.policy_id": null,
+  "enabled": null
+ },
+ "events-common-2026.12.24": {
+  "index.plugins.index_state_management.policy_id": "events-common-90d",
+  "index.opendistro.index_state_management.policy_id": "events-common-90d",
+  "index": "events-common-2026.12.24",
+  "index_uuid": "xttBl5aTRAKE9xWe7wUg5Q",
+  "policy_id": "events-common-90d",
+  "policy_seq_no": 0,
+  "policy_primary_term": 1,
+  "index_creation_date": 1798099818253,
+  "state": {
+   "name": "hot",
+   "start_time": 1798100141680
+  },
+  "action": {
+   "name": "transition",
+   "start_time": 1798100422237,
+   "index": -1,
+   "failed": false,
+   "consumed_retries": 0,
+   "last_retry_time": 0
+  },
+  "step": {
+   "name": "attempt_transition_step",
+   "start_time": 1798100422237,
+   "step_status": "condition_not_met"
+  },
+  "retry_info": {
+   "failed": false,
+   "consumed_retries": 0
+  },
+  "info": {
+   "message": "Evaluating transition conditions [index=events-common-2026.12.24]"
+  },
+  "enabled": true,
+  "policy": {
+   "policy_id": "events-common-90d",
+   "description": "FENGARDE retention: common events, delete 90 days after index creation. Age-based only -- WS-3 writes daily date-suffixed indices (events-common-YYYY.MM.DD) directly, no write alias, so ES-style rollover does not apply. ism_template auto-attaches this policy to matching indices at creation time (including tenant-scoped events-common-<tenant>-* indices). Design-A (2026-07-29 audit): raised from 30d -- the sector backing the majority of the 27 detection rules was retained for LESS time than the alerts (365d, ism-alerts-365d.json) those events substantiate, so an analyst opening an older alert could no longer pull the raw events behind it. 90d matches a realistic investigation/compliance floor; it still does not fully match the 365d alert lifetime (that would multiply this sector's storage cost ~12x) -- see engine.py's Rule.contributing_event_ids()/window.py's members() for the complementary fix that captures MORE of an alert's contributing event ids up front, and SSOT.md for the honestly-disclosed remaining gap on anything older than 90d.",
+   "last_updated_time": 1798099816690,
+   "schema_version": 21,
+   "error_notification": null,
+   "default_state": "hot",
+   "states": [
+    {
+     "name": "hot",
+     "actions": [],
+     "transitions": [
+      {
+       "state_name": "delete",
+       "conditions": {
+        "min_index_age": "90d"
+       }
+      }
+     ]
+    },
+    {
+     "name": "delete",
+     "actions": [
+      {
+       "retry": {
+        "count": 3,
+        "backoff": "exponential",
+        "delay": "1m"
+       },
+       "delete": {}
+      }
+     ],
+     "transitions": []
+    }
+   ],
+   "ism_template": [
+    {
+     "index_patterns": [
+      "events-common-*"
+     ],
+     "priority": 100,
+     "last_updated_time": 1798099816690
+    }
+   ]
+  }
+ },
+ ".opensearch-observability": {
+  "index.plugins.index_state_management.policy_id": null,
+  "index.opendistro.index_state_management.policy_id": null,
+  "enabled": null
+ },
+ ".plugins-ml-config": {
+  "index.plugins.index_state_management.policy_id": null,
+  "index.opendistro.index_state_management.policy_id": null,
+  "enabled": null
+ },
+ "entities-2026.01.01": {
+  "index.plugins.index_state_management.policy_id": "entities-365d",
+  "index.opendistro.index_state_management.policy_id": "entities-365d",
+  "index": "entities-2026.01.01",
+  "index_uuid": "kOqv_tXpQlKDsSdrK6mQKw",
+  "policy_id": "entities-365d",
+  "policy_seq_no": 9,
+  "policy_primary_term": 1,
+  "index_creation_date": 1798099823399,
+  "state": {
+   "name": "hot",
+   "start_time": 1798099905811
+  },
+  "action": {
+   "name": "transition",
+   "start_time": 1798099957622,
+   "index": -1,
+   "failed": false,
+   "consumed_retries": 0,
+   "last_retry_time": 0
+  },
+  "step": {
+   "name": "attempt_transition_step",
+   "start_time": 1798099957622,
+   "step_status": "condition_not_met"
+  },
+  "retry_info": {
+   "failed": false,
+   "consumed_retries": 0
+  },
+  "info": {
+   "message": "Evaluating transition conditions [index=entities-2026.01.01]"
+  },
+  "enabled": true,
+  "policy": {
+   "policy_id": "entities-365d",
+   "description": "FENGARDE retention: WS-9 entity records, day-bucketed by first-seen, delete 365 days after index creation. A record updated while its bucket is older than 330 days is written into the current bucket first (WS-3 canonical.py). The pattern needs the two dots of a day suffix so that it never matches the older flat entities and entities-{tenant} indices.",
+   "last_updated_time": 1798099818772,
+   "schema_version": 21,
+   "error_notification": null,
+   "default_state": "hot",
+   "states": [
+    {
+     "name": "hot",
+     "actions": [],
+     "transitions": [
+      {
+       "state_name": "delete",
+       "conditions": {
+        "min_index_age": "365d"
+       }
+      }
+     ]
+    },
+    {
+     "name": "delete",
+     "actions": [
+      {
+       "retry": {
+        "count": 3,
+        "backoff": "exponential",
+        "delay": "1m"
+       },
+       "delete": {}
+      }
+     ],
+     "transitions": []
+    }
+   ],
+   "ism_template": [
+    {
+     "index_patterns": [
+      "entities-*.*.*"
+     ],
+     "priority": 100,
+     "last_updated_time": 1798099818772
+    }
+   ]
+  }
+ },
+ "alerts-2026.01.01": {
+  "index.plugins.index_state_management.policy_id": "alerts-365d",
+  "index.opendistro.index_state_management.policy_id": "alerts-365d",
+  "index": "alerts-2026.01.01",
+  "index_uuid": "l-IKen7dSY-3cmLToTURRA",
+  "policy_id": "alerts-365d",
+  "policy_seq_no": 3,
+  "policy_primary_term": 1,
+  "index_creation_date": 1798099822727,
+  "state": {
+   "name": "hot",
+   "start_time": 1798099888667
+  },
+  "action": {
+   "name": "transition",
+   "start_time": 1798099959277,
+   "index": -1,
+   "failed": false,
+   "consumed_retries": 0,
+   "last_retry_time": 0
+  },
+  "step": {
+   "name": "attempt_transition_step",
+   "start_time": 1798099959277,
+   "step_status": "condition_not_met"
+  },
+  "retry_info": {
+   "failed": false,
+   "consumed_retries": 0
+  },
+  "info": {
+   "message": "Evaluating transition conditions [index=alerts-2026.01.01]"
+  },
+  "enabled": true,
+  "policy": {
+   "policy_id": "alerts-365d",
+   "description": "FENGARDE retention: alerts, delete 365 days after index creation. Age-based only (daily date-suffixed indices, no write alias -- see ism-events-common-90d.json). Pattern alerts-* also covers tenant-scoped alerts-<tenant>-* indices. reports-* has its OWN matching 365d policy (ism-reports-365d.json, added Design-A 2026-07-29 audit) rather than being covered by this pattern, since a report's retention needs to key off the alert(s) it cites, not off this policy's alerts-* pattern.",
+   "last_updated_time": 1798099818045,
+   "schema_version": 21,
+   "error_notification": null,
+   "default_state": "hot",
+   "states": [
+    {
+     "name": "hot",
+     "actions": [],
+     "transitions": [
+      {
+       "state_name": "delete",
+       "conditions": {
+        "min_index_age": "365d"
+       }
+      }
+     ]
+    },
+    {
+     "name": "delete",
+     "actions": [
+      {
+       "retry": {
+        "count": 3,
+        "backoff": "exponential",
+        "delay": "1m"
+       },
+       "delete": {}
+      }
+     ],
+     "transitions": []
+    }
+   ],
+   "ism_template": [
+    {
+     "index_patterns": [
+      "alerts-*"
+     ],
+     "priority": 100,
+     "last_updated_time": 1798099818045
+    }
+   ]
+  }
+ },
+ ".opensearch-sap-log-types-config": {
+  "index.plugins.index_state_management.policy_id": null,
+  "index.opendistro.index_state_management.policy_id": null,
+  "enabled": null
+ },
+ "reports-2026.01.01": {
+  "index.plugins.index_state_management.policy_id": "reports-365d",
+  "index.opendistro.index_state_management.policy_id": "reports-365d",
+  "index": "reports-2026.01.01",
+  "index_uuid": "rUoLWP5mQeyQGWAZQEBevw",
+  "policy_id": "reports-365d",
+  "policy_seq_no": 4,
+  "policy_primary_term": 1,
+  "index_creation_date": 1798099823210,
+  "state": {
+   "name": "hot",
+   "start_time": 1798099891692
+  },
+  "action": {
+   "name": "transition",
+   "start_time": 1798099956371,
+   "index": -1,
+   "failed": false,
+   "consumed_retries": 0,
+   "last_retry_time": 0
+  },
+  "step": {
+   "name": "attempt_transition_step",
+   "start_time": 1798099956371,
+   "step_status": "condition_not_met"
+  },
+  "retry_info": {
+   "failed": false,
+   "consumed_retries": 0
+  },
+  "info": {
+   "message": "Evaluating transition conditions [index=reports-2026.01.01]"
+  },
+  "enabled": true,
+  "policy": {
+   "policy_id": "reports-365d",
+   "description": "FENGARDE retention: generated incident/NIS2 reports, delete 365 days after index creation. Design-A (2026-07-29 audit): reports-* previously had NO ISM policy at all (self-disclosed gap -- a NIS2/compliance report citing an alert could sit on an index with undefined retention behavior, worse than merely 'short'). Matches ism-alerts-365d.json's lifetime since a report is only as substantiable as the alert(s) it cites -- retaining the report for less time than the alert it was generated from would recreate the exact evidentiary gap this policy exists to close. Age-based only (daily date-suffixed indices, no write alias -- see ism-events-common-90d.json). ism_template auto-attaches this policy to matching indices at creation time.",
+   "last_updated_time": 1798099818274,
+   "schema_version": 21,
+   "error_notification": null,
+   "default_state": "hot",
+   "states": [
+    {
+     "name": "hot",
+     "actions": [],
+     "transitions": [
+      {
+       "state_name": "delete",
+       "conditions": {
+        "min_index_age": "365d"
+       }
+      }
+     ]
+    },
+    {
+     "name": "delete",
+     "actions": [
+      {
+       "retry": {
+        "count": 3,
+        "backoff": "exponential",
+        "delay": "1m"
+       },
+       "delete": {}
+      }
+     ],
+     "transitions": []
+    }
+   ],
+   "ism_template": [
+    {
+     "index_patterns": [
+      "reports-*"
+     ],
+     "priority": 100,
+     "last_updated_time": 1798099818273
+    }
+   ]
+  }
+ },
+ "seal-checkpoints-2026.12.24": {
+  "index.plugins.index_state_management.policy_id": "seal-400d",
+  "index.opendistro.index_state_management.policy_id": "seal-400d",
+  "index": "seal-checkpoints-2026.12.24",
+  "index_uuid": "0E5aL6sTTquRl5Yeore-mA",
+  "policy_id": "seal-400d",
+  "policy_seq_no": 10,
+  "policy_primary_term": 1,
+  "index_creation_date": 1798099879412,
+  "state": {
+   "name": "hot",
+   "start_time": 1798099974221
+  },
+  "action": {
+   "name": "transition",
+   "start_time": 1798100029044,
+   "index": -1,
+   "failed": false,
+   "consumed_retries": 0,
+   "last_retry_time": 0
+  },
+  "step": {
+   "name": "attempt_transition_step",
+   "start_time": 1798100029044,
+   "step_status": "condition_not_met"
+  },
+  "retry_info": {
+   "failed": false,
+   "consumed_retries": 0
+  },
+  "info": {
+   "message": "Evaluating transition conditions [index=seal-checkpoints-2026.12.24]"
+  },
+  "enabled": true,
+  "policy": {
+   "policy_id": "seal-400d",
+   "description": "FENGARDE retention: ADR-013 sealing records (WS-10 checkpoints and receipts, indexed by WS-3), delete 400 days after index creation. ADR-013 keeps leaves for the incident retention or longer; 400 d is the longest document retention (events-bank-*), so a package rebuilt for any stored or aged-out document can still find its leaf and checkpoint. Age-based only (daily date-suffixed indices, no write alias).",
+   "last_updated_time": 1798099818936,
+   "schema_version": 21,
+   "error_notification": null,
+   "default_state": "hot",
+   "states": [
+    {
+     "name": "hot",
+     "actions": [],
+     "transitions": [
+      {
+       "state_name": "delete",
+       "conditions": {
+        "min_index_age": "400d"
+       }
+      }
+     ]
+    },
+    {
+     "name": "delete",
+     "actions": [
+      {
+       "retry": {
+        "count": 3,
+        "backoff": "exponential",
+        "delay": "1m"
+       },
+       "delete": {}
+      }
+     ],
+     "transitions": []
+    }
+   ],
+   "ism_template": [
+    {
+     "index_patterns": [
+      "seal-checkpoints-*",
+      "seal-receipts-*"
+     ],
+     "priority": 100,
+     "last_updated_time": 1798099818936
+    }
+   ]
+  }
+ },
+ "seal-receipts-2026.12.24": {
+  "index.plugins.index_state_management.policy_id": "seal-400d",
+  "index.opendistro.index_state_management.policy_id": "seal-400d",
+  "index": "seal-receipts-2026.12.24",
+  "index_uuid": "sztR26mPS0CtGqC4OhSe6Q",
+  "policy_id": "seal-400d",
+  "policy_seq_no": 10,
+  "policy_primary_term": 1,
+  "index_creation_date": 1798099819708,
+  "state": {
+   "name": "hot",
+   "start_time": 1798100186137
+  },
+  "action": {
+   "name": "transition",
+   "start_time": 1798100578294,
+   "index": -1,
+   "failed": false,
+   "consumed_retries": 0,
+   "last_retry_time": 0
+  },
+  "step": {
+   "name": "attempt_transition_step",
+   "start_time": 1798100578294,
+   "step_status": "condition_not_met"
+  },
+  "retry_info": {
+   "failed": false,
+   "consumed_retries": 0
+  },
+  "info": {
+   "message": "Evaluating transition conditions [index=seal-receipts-2026.12.24]"
+  },
+  "enabled": true,
+  "policy": {
+   "policy_id": "seal-400d",
+   "description": "FENGARDE retention: ADR-013 sealing records (WS-10 checkpoints and receipts, indexed by WS-3), delete 400 days after index creation. ADR-013 keeps leaves for the incident retention or longer; 400 d is the longest document retention (events-bank-*), so a package rebuilt for any stored or aged-out document can still find its leaf and checkpoint. Age-based only (daily date-suffixed indices, no write alias).",
+   "last_updated_time": 1798099818936,
+   "schema_version": 21,
+   "error_notification": null,
+   "default_state": "hot",
+   "states": [
+    {
+     "name": "hot",
+     "actions": [],
+     "transitions": [
+      {
+       "state_name": "delete",
+       "conditions": {
+        "min_index_age": "400d"
+       }
+      }
+     ]
+    },
+    {
+     "name": "delete",
+     "actions": [
+      {
+       "retry": {
+        "count": 3,
+        "backoff": "exponential",
+        "delay": "1m"
+       },
+       "delete": {}
+      }
+     ],
+     "transitions": []
+    }
+   ],
+   "ism_template": [
+    {
+     "index_patterns": [
+      "seal-checkpoints-*",
+      "seal-receipts-*"
+     ],
+     "priority": 100,
+     "last_updated_time": 1798099818936
+    }
+   ]
+  }
+ },
+ "incidents-2026.01.01": {
+  "index.plugins.index_state_management.policy_id": "incidents-365d",
+  "index.opendistro.index_state_management.policy_id": "incidents-365d",
+  "index": "incidents-2026.01.01",
+  "index_uuid": "9nGG5QzyTlOAQlYVIYl4Ng",
+  "policy_id": "incidents-365d",
+  "policy_seq_no": 7,
+  "policy_primary_term": 1,
+  "index_creation_date": 1798099822908,
+  "state": {
+   "name": "hot",
+   "start_time": 1798099907704
+  },
+  "action": {
+   "name": "transition",
+   "start_time": 1798099965522,
+   "index": -1,
+   "failed": false,
+   "consumed_retries": 0,
+   "last_retry_time": 0
+  },
+  "step": {
+   "name": "attempt_transition_step",
+   "start_time": 1798099965522,
+   "step_status": "condition_not_met"
+  },
+  "retry_info": {
+   "failed": false,
+   "consumed_retries": 0
+  },
+  "info": {
+   "message": "Evaluating transition conditions [index=incidents-2026.01.01]"
+  },
+  "enabled": true,
+  "policy": {
+   "policy_id": "incidents-365d",
+   "description": "FENGARDE retention: WS-8 correlated incidents, delete 365 days after index creation. Matches ism-alerts-365d.json's lifetime (same reasoning as ism-reports-365d.json): an incident is only as substantiable as the member alerts it cites, so retaining it for less time than those alerts would recreate the same evidentiary gap that policy was written to close. Age-based only (daily date-suffixed indices, no write alias -- see ism-events-common-90d.json). ism_template auto-attaches this policy to matching indices at creation time.",
+   "last_updated_time": 1798099818412,
+   "schema_version": 21,
+   "error_notification": null,
+   "default_state": "hot",
+   "states": [
+    {
+     "name": "hot",
+     "actions": [],
+     "transitions": [
+      {
+       "state_name": "delete",
+       "conditions": {
+        "min_index_age": "365d"
+       }
+      }
+     ]
+    },
+    {
+     "name": "delete",
+     "actions": [
+      {
+       "retry": {
+        "count": 3,
+        "backoff": "exponential",
+        "delay": "1m"
+       },
+       "delete": {}
+      }
+     ],
+     "transitions": []
+    }
+   ],
+   "ism_template": [
+    {
+     "index_patterns": [
+      "incidents-*"
+     ],
+     "priority": 100,
+     "last_updated_time": 1798099818412
+    }
+   ]
+  }
+ },
+ "incident-graphs-2026.01.01": {
+  "index.plugins.index_state_management.policy_id": "incident-graphs-365d",
+  "index.opendistro.index_state_management.policy_id": "incident-graphs-365d",
+  "index": "incident-graphs-2026.01.01",
+  "index_uuid": "wHQDsF3PSTe7dUJ8AzKuGQ",
+  "policy_id": "incident-graphs-365d",
+  "policy_seq_no": 8,
+  "policy_primary_term": 1,
+  "index_creation_date": 1798099823670,
+  "state": {
+   "name": "hot",
+   "start_time": 1798099890379
+  },
+  "action": {
+   "name": "transition",
+   "start_time": 1798099956628,
+   "index": -1,
+   "failed": false,
+   "consumed_retries": 0,
+   "last_retry_time": 0
+  },
+  "step": {
+   "name": "attempt_transition_step",
+   "start_time": 1798099956628,
+   "step_status": "condition_not_met"
+  },
+  "retry_info": {
+   "failed": false,
+   "consumed_retries": 0
+  },
+  "info": {
+   "message": "Evaluating transition conditions [index=incident-graphs-2026.01.01]"
+  },
+  "enabled": true,
+  "policy": {
+   "policy_id": "incident-graphs-365d",
+   "description": "FENGARDE retention: WS-8 incident graphs, day-bucketed by oldest edge, delete 365 days after index creation. A record updated while its bucket is older than 330 days is written into the current bucket first (WS-3 canonical.py). The pattern needs the two dots of a day suffix so that it never matches the older flat incident-graphs and incident-graphs-{tenant} indices.",
+   "last_updated_time": 1798099818609,
+   "schema_version": 21,
+   "error_notification": null,
+   "default_state": "hot",
+   "states": [
+    {
+     "name": "hot",
+     "actions": [],
+     "transitions": [
+      {
+       "state_name": "delete",
+       "conditions": {
+        "min_index_age": "365d"
+       }
+      }
+     ]
+    },
+    {
+     "name": "delete",
+     "actions": [
+      {
+       "retry": {
+        "count": 3,
+        "backoff": "exponential",
+        "delay": "1m"
+       },
+       "delete": {}
+      }
+     ],
+     "transitions": []
+    }
+   ],
+   "ism_template": [
+    {
+     "index_patterns": [
+      "incident-graphs-*.*.*"
+     ],
+     "priority": 100,
+     "last_updated_time": 1798099818609
+    }
+   ]
+  }
+ },
+ ".opendistro-job-scheduler-lock": {
+  "index.plugins.index_state_management.policy_id": null,
+  "index.opendistro.index_state_management.policy_id": null,
+  "enabled": null
+ },
+ "events-common-2026.01.01": {
+  "index.plugins.index_state_management.policy_id": "events-common-90d",
+  "index.opendistro.index_state_management.policy_id": "events-common-90d",
+  "index": "events-common-2026.01.01",
+  "index_uuid": "iBv-hja7TaWIWOhvjXPg9w",
+  "policy_id": "events-common-90d",
+  "policy_seq_no": 0,
+  "policy_primary_term": 1,
+  "index_creation_date": 1798099822048,
+  "state": {
+   "name": "hot",
+   "start_time": 1798099902493
+  },
+  "action": {
+   "name": "transition",
+   "start_time": 1798099947092,
+   "index": -1,
+   "failed": false,
+   "consumed_retries": 0,
+   "last_retry_time": 0
+  },
+  "step": {
+   "name": "attempt_transition_step",
+   "start_time": 1798099947092,
+   "step_status": "condition_not_met"
+  },
+  "retry_info": {
+   "failed": false,
+   "consumed_retries": 0
+  },
+  "info": {
+   "message": "Evaluating transition conditions [index=events-common-2026.01.01]"
+  },
+  "enabled": true,
+  "policy": {
+   "policy_id": "events-common-90d",
+   "description": "FENGARDE retention: common events, delete 90 days after index creation. Age-based only -- WS-3 writes daily date-suffixed indices (events-common-YYYY.MM.DD) directly, no write alias, so ES-style rollover does not apply. ism_template auto-attaches this policy to matching indices at creation time (including tenant-scoped events-common-<tenant>-* indices). Design-A (2026-07-29 audit): raised from 30d -- the sector backing the majority of the 27 detection rules was retained for LESS time than the alerts (365d, ism-alerts-365d.json) those events substantiate, so an analyst opening an older alert could no longer pull the raw events behind it. 90d matches a realistic investigation/compliance floor; it still does not fully match the 365d alert lifetime (that would multiply this sector's storage cost ~12x) -- see engine.py's Rule.contributing_event_ids()/window.py's members() for the complementary fix that captures MORE of an alert's contributing event ids up front, and SSOT.md for the honestly-disclosed remaining gap on anything older than 90d.",
+   "last_updated_time": 1798099816690,
+   "schema_version": 21,
+   "error_notification": null,
+   "default_state": "hot",
+   "states": [
+    {
+     "name": "hot",
+     "actions": [],
+     "transitions": [
+      {
+       "state_name": "delete",
+       "conditions": {
+        "min_index_age": "90d"
+       }
+      }
+     ]
+    },
+    {
+     "name": "delete",
+     "actions": [
+      {
+       "retry": {
+        "count": 3,
+        "backoff": "exponential",
+        "delay": "1m"
+       },
+       "delete": {}
+      }
+     ],
+     "transitions": []
+    }
+   ],
+   "ism_template": [
+    {
+     "index_patterns": [
+      "events-common-*"
+     ],
+     "priority": 100,
+     "last_updated_time": 1798099816690
+    }
+   ]
+  }
+ },
+ "total_managed_indices": 14
+}

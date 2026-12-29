@@ -1,0 +1,10 @@
+
+### 08:11:17Z guide step 3, first half: git pull --ff-only && git checkout <new release> (new release = current main d44b158, no newer tag exists)
+You are not currently on a branch.
+Please specify which branch you want to merge with.
+See git-pull(1) for details.
+
+    git pull <remote> <branch>
+
+exit 1
+6bfee46 Merge pull request #289 from supermhel/release/0.13.0

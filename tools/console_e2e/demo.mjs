@@ -53,7 +53,9 @@ ok("incident detail shows the entity graph", !!(await page.$(".graph")));
   await shot("demo-edge-panel");
 }
 await page.locator("button.btn", { hasText: /build/i }).first().click(); await sleep(1500);
-ok("evidence package builds and reads Verified", (await page.textContent("main")).includes("Verified"));
+// the demo's packages carry no seals
+const main1 = await page.textContent("main");
+ok("evidence package builds: chain intact, seal not proven, never \"Verified\"", main1.includes("Hash chain intact") && /Seal not proven for (\d+) of \1 alerts and events/.test(main1) && !main1.includes("Verified"));
 await shot("demo-incident");
 
 // alarm faceplate, triage and a recorded NIS2 report
@@ -108,7 +110,7 @@ ok("ai-ot: two incidents (ip 7 members, actor 5)", (await page.$$("table.data tb
 await page.locator("table.data tbody tr.clk", { hasText: "10.20.0.50" }).first().click(); await sleep(900);
 ok("ai-ot: incident detail shows the entity graph", !!(await page.$(".graph")));
 await page.locator("button.btn", { hasText: /build/i }).first().click(); await sleep(1500);
-ok("ai-ot: evidence package builds and reads Verified", (await page.textContent("main")).includes("Verified"));
+ok("ai-ot: evidence package builds, hash chain intact", (await page.textContent("main")).includes("Hash chain intact"));
 await page.locator("select[aria-label='Incident report']").selectOption("en"); await page.locator("button.btn", { hasText: /^Report$/ }).click(); await sleep(1200);
 ok("ai-ot: incident NIS2 report (EN) from the pipeline", (await page.textContent(".report")).length > 300);
 await shot("demo-ai-ot-incident");
@@ -123,7 +125,7 @@ ok("ai-ot: alarm NIS2 draft (DE) is German", de.length > 200 && /Meldung|Vorfall
 await page.goto(URL + "#/incidents"); await sleep(1000);
 await page.locator("table.data tbody tr.clk", { hasText: "10.20.0.50" }).first().click(); await sleep(900);
 await page.locator("button.btn", { hasText: /Erstellen/ }).first().click(); await sleep(1500);
-ok("ai-ot DE: evidence reads Geprüft", (await page.textContent("main")).includes("Geprüft"));
+ok("ai-ot DE: evidence reads Hash-Kette intakt", (await page.textContent("main")).includes("Hash-Kette intakt"));
 await shot("demo-ai-ot-de");
 await page.click('.top .seg button:has-text("EN")'); await sleep(300);
 

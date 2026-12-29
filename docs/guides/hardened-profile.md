@@ -243,6 +243,13 @@ per stored event and alert version (ADR-013 WP-3, `WS3_SEAL_LEAVES`, on by defau
   never overwrites one that exists. The sealer mounts that volume read-only. The key is never in the env file
   or any container's environment and is never logged; keygen prints only its key id and public key.
   `ws10-seal-init` (busybox, no network) first gives both sealer volumes to uid 10001 with mode 0700.
+- **Give WS-3 the public key.** Copy the value after `public_key=` from the log of `ws10-seal-keygen` into
+  `WS3_SEAL_TRUSTED_KEYS` in the env file and recreate `ws3-indexer`. Until then the evidence API reports
+  `unverified` instead of `sealed`, because it cannot check who signed the checkpoint. Keep the same value outside
+  this host: `fengarde-verify --trusted-key` needs it.
+- **Before you change the signing key, add the new public key first.** Put it into `WS3_SEAL_TRUSTED_KEYS` next to
+  the old one, separated by a comma, and recreate `ws3-indexer`; only then let the sealer sign with the new key. In the
+  other order the evidence API reports `invalid` and logs an error for genuine checkpoints until the key is listed.
 - **The sealer has no OpenSearch access** (ADR-013 decision 1). In prod it refuses to start with any
   `OPENSEARCH*` variable in its environment, or with a key file that has any permission for group or others.
 - **The logs live on the named volume `seal-log`.** That store is local, not write-once: it detects changes
@@ -253,12 +260,16 @@ per stored event and alert version (ADR-013 WP-3, `WS3_SEAL_LEAVES`, on by defau
   stop someone who can write to both places, a host admin first of all. Set `SEAL_COPY_HOST_DIR` in `infra/hardened.env`
   to a directory on another drive (owned by uid 10001, mode 0700), then follow "Turn it on" in
   `services/ws10-sealer/INTERFACE.md`, and run `make up-hardened`, `down-hardened` and `rotate-hardened` with
-  `SEAL_COPY=1` from then on. Without it the sealer refuses to start, on purpose. **While the sealer does not start, Redis
-  grows, and at its memory limit the whole pipeline stops.** With `SEAL_COPY_HOST_DIR` set, that directory has to be there at every
-  `make up-hardened`: if it is missing because its drive is not mounted, **no service of this profile starts,** since they all wait
-  for the volume guard, which mounts it too. `make up-hardened` then names the directory and stops; plain `docker compose up`
-  fails with Docker's `bind source path does not exist`. `make rotate-hardened` refuses in the same case, and also if `SEAL_COPY=1`
-  is missing while the variable is set. Neither the overlay nor this wiring has run on a live stack yet.
+  `SEAL_COPY=1` from then on. On a running stack use the full compose command of that guide (`up -d ws10-sealer`), or
+  `make down-hardened SEAL_COPY=1` first: the preflight of `make up-hardened` fails while the stack itself holds the ports. Without
+  the overlay the sealer refuses to start, on purpose. **While the sealer does not start, Redis grows, and at its memory limit
+  the whole pipeline stops** (the way out: "The second copy" in that file). With `SEAL_COPY_HOST_DIR` set, that directory has to
+  be there at every `make up-hardened`: if it is missing because its drive is not mounted, **no service of this profile
+  starts,** since they all wait for the volume guard, which mounts it too. `make up-hardened` then names the directory and
+  stops; plain `docker compose up` fails with Docker's `bind source path does not exist`. `make rotate-hardened` refuses in the
+  same case. **Both, and `tools/check_open_surfaces.py` without `--seal-copy`, also refuse if `SEAL_COPY=1` is missing while the
+  variable is set.** Run on a live stack on 2026-12-25 ([report](../reports/second-copy-live-2026-12-25.md)); a real rotation
+  with the copy on was not, only `--dry-run`.
 - Both volumes are checked by the volume guard below (`seal-log/.lock`, `seal-key/signing-key.pem`), and the second copy
   if there is one (`copy.mark`).
   `tools/hardened_live_check.py` checks the key file's owner and mode, that the sealer's environment has no
@@ -328,7 +339,7 @@ Sections refer to [SECURITY.md](../../SECURITY.md) "Threat boundary".
 | § | Surface | Demo profile | Hardened profile |
 |---|---|---|---|
 | 1 | Published ports | syslog UDP 5514 on all interfaces; Redis, OpenSearch, Dashboards, inventory, console, ingest on loopback | nothing on all interfaces. Published: Caddy `127.0.0.1:443` (or `FENGARDE_TLS_BIND`), Dashboards `127.0.0.1:5601` (login), inventory `127.0.0.1:8000` (key), syslog UDP `127.0.0.1:5514` (or `FENGARDE_SYSLOG_BIND`); with `--profile observability` also Grafana `127.0.0.1:3000` (guarded password), Prometheus `127.0.0.1:9090` (open by design) and GoatCounter `127.0.0.1:8081`. Redis, OpenSearch and the console: not published. The check prints one line per published port with its reason; a port of a service it does not know is OPEN. |
-| 1 | OpenSearch security plugin | disabled (`DISABLE_SECURITY_PLUGIN=true`) | **on**. `infra/opensearch/hardened-entrypoint.sh` writes three internal users before the first boot: `admin` (all access), `kibanaserver` (Dashboards), `fengarde_indexer` (WS-3, read/write on `events*`, `alerts*`, `incidents*`, `incident-graphs*`, `reports*`, `entities*`, `assets*`, `seal-*` only; `seal-*` holds the sealer's checkpoints and receipts, ADR-013 WP-3). The image's demo users with published passwords are not created. |
+| 1 | OpenSearch security plugin | disabled (`DISABLE_SECURITY_PLUGIN=true`) | **on**. `infra/opensearch/hardened-entrypoint.sh` writes three internal users before the first boot: `admin` (all access), `kibanaserver` (Dashboards), `fengarde_indexer` (WS-3, read/write on `events*`, `alerts*`, `incidents*`, `incident-members-*`, `incident-graphs*`, `reports*`, `entities*`, `assets*`, `seal-*` only; `seal-*` holds the sealer's checkpoints and receipts, ADR-013 WP-3). The image's demo users with published passwords are not created. |
 | 1, 10 | OpenSearch TLS (HTTP and transport) | plaintext HTTP (security plugin off) | **FENGARDE's own CA**. The one-shot `opensearch-certs` service (`infra/opensearch/hardened-certs.sh`, keytool from the OpenSearch image) creates a CA, a node certificate (`opensearch`, `localhost`) and a super-admin client certificate before OpenSearch starts; `infra/opensearch/opensearch.hardened.yml` uses them for HTTPS and transport TLS. The image's demo installer, whose private keys ship with the plugin, is off. WS-3 (`OPENSEARCH_CA_FILE`), provisioning (curl `cacert`) and Dashboards (`verificationMode: full`) verify the certificate and the host name against the CA. Keys stay with the services that need them: the CA key in `opensearch-tls-ca` (certs service only), the node and admin keys in `opensearch-tls` (certs service and OpenSearch), the public `ca.pem` in `opensearch-ca` for the clients. Leaf certificates last 825 days and are re-issued on a start within 30 days of expiry. |
 | 1 | OpenSearch Dashboards | no login | security plugin **on**: login page, operator accounts only. Session cookies are signed with `OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD` (48 random characters from `tools/hardened_env.py`), read by the mounted `infra/opensearch/opensearch_dashboards.hardened.yml`; Dashboards refuses to start when it is missing. |
 | 1 | Volumes a demo run filled | n/a | refused: `hardened-volume-guard` stops the start ("Volumes from another profile" above) |
@@ -371,7 +382,9 @@ runs it that way before starting. On the current files the demo profile lists 12
 
 It reads configuration, not a running stack. It tells you what a fresh install of these files
 exposes, not what is listening right now; a port you published by hand outside these files is not
-in it.
+in it. The files are the repository's own: an override file you add with another `-f` is not read, so
+a port or a variable set there (WS-1's developer switch `FENGARDE_INGEST_DEV_LOOPBACK`, say) is not
+reported.
 
 ## Rotating secrets: `make rotate-hardened`
 
@@ -461,6 +474,20 @@ there, including any an operator added. Run it once: a second run appends a dupl
 The answer should say `"status":"OK"`. This step has not been rehearsed on a live cluster.
 `tools/test_ism_coverage.py` (in the gate) pins the role's pattern list, refuses a catch-all or
 system-index pattern, and fails when an index WS-3 writes matches none of the role's patterns.
+
+**Second pattern, `incident-members-*` (since 2026-12-24).** An install whose volume is older than that needs it the
+same way: run the command above with `incident-members-*` as the value, before the new ws3 starts. If the step was skipped:
+
+- OpenSearch refuses every record (403). Everything else is indexed as before, and the container stays healthy.
+- The records wait on the bus until the pattern is there, and the stream `incident.members` grows in Redis. ws3 logs an
+  error once a minute, `/ready` answers 503 after 60 seconds and names `incident.members`, and
+  `incident.members.waiting_s` on `/metrics` rises. **The incident shows no sign of it:** it still reads
+  `members_recorded: true`, because ws8 sent the records and does not learn that they were refused.
+- To repair it, add the pattern. ws3 then stores what waited, by itself.
+- Correction (2026-12-25): this page said that the records go to `incident.members.deadletter` after an hour. That
+  happens only to a record that is refused while others get through (`docs/guides/upgrade.md`, "Incident member
+  records"). Seen live with a write block, which answers 403 as well, not with the missing pattern
+  (`docs/reports/incident-members-live-2026-12-25.md`).
 
 ## Known limits (the check prints them as LIMIT)
 

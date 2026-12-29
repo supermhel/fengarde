@@ -360,7 +360,7 @@ of #335 (2026-12-16); each item states the decision.
   `--require-sealed`, `--allow-unsealed`. It checks the Ed25519 checkpoint signature against the pinned keys,
   every inclusion proof (and the newer version's proof for `superseded`), and prints the storage warning, the
   backfill label, the pending and unsealed lists. With a pinned key, pending and unsealed blocks fail unless
-  `--allow-unsealed` is given (external review of #335, F2). Exit codes: 0 pass, 1 fail, 2 unreadable input or
+  `--allow-unsealed` is given (review of #335 by a separate AI session, F2). Exit codes: 0 pass, 1 fail, 2 unreadable input or
   bad key, 3 superseded (neither pass nor tamper). Without `--trusted-key` it checks the structure only and
   says "SEALS NOT CHECKED".
 - v1 packages keep verifying as v1 with the v1 NOT COVERED text when no key is given (the committed sample is
@@ -376,7 +376,9 @@ of #335 (2026-12-16); each item states the decision.
 
 1. **Strict keys.** v2 is not "additive with optional fields": a v2 package with an unknown top-level, block,
    seal or checkpoint key fails. An extra field would otherwise be uncovered by any hash. Owner: accepted (a new
-   field needs a schema bump).
+   field needs a schema bump). One exception: `missing_alerts` was added before v2's first release, without a
+   bump (tools built from `main` before it refuse such a package and say "edited after the build"); from the
+   first release with v2 on, a new field needs one.
 2. **The manifest block is last and is not part of `package_id`.** It covers the envelope, the seal section and
    every block's `seal` object by sha256, and is chained like the other blocks. `package_id` is computed over
    the evidence blocks only, so a rebuild with new seal state (a pending leaf that became sealed) keeps the
@@ -393,7 +395,7 @@ of #335 (2026-12-16); each item states the decision.
 4. **`superseded` is stated by the package builder and is not signed.** Receipts are found by `doc_id` in
    `seal-receipts-*`. Someone who can write OpenSearch and deletes the newer receipt together with rolling the
    document back makes the older version read `sealed` (`test_known_limit_receipt_removed` pins this). Wider
-   (external review of #335, F3): whoever holds the package file can relabel a `superseded` block `sealed`
+   (review of #335 by a separate AI session, F3): whoever holds the package file can relabel a `superseded` block `sealed`
    (drop `newest`, re-hash) and it passes; `test_store_tamper_and_rollback` pins this. Detecting a change still
    works; "is it the latest" is not proven, so `sealed` means "a version FENGARDE recorded", not "the newest".
    Owner: no code in WP-4; the limit stays stated here, in the claim row and in the verifier. Next WP (below).
@@ -1072,8 +1074,8 @@ Recommendation: (a). Consequence: the latest release date, but both limits are a
 
 ## Amendment 3: signing the entries that wait for a checkpoint (accepted 2026-12-23)
 
-**Status:** accepted 2026-12-23 (PR #361; proposed and revised the same day after an external security review). Steps
-1 to 3 are built and no claim changes. The owner decided that WS-10 signs its waiting entries too, in a PR and a security review
+**Status:** accepted 2026-12-23 (PR #361; proposed and revised the same day after a security review by a separate AI
+session that did not write it). Steps 1 to 3 are built and no claim changes. The owner decided that WS-10 signs its waiting entries too, in a PR and a security review
 of their own, and that this blocks the next release. It lands before step 2 of Amendment 2 (compacting the map).
 
 ### In short
@@ -1655,8 +1657,10 @@ checkpoint would save little and leave acknowledged entries that are in no copy.
 
 **Open files.** As in the store, each tenant's file in the copy stays open, so WS-10 needs two per tenant. The check
 that #363 added (`tail_file.py:46`) has to count them twice, and the overlay sets `nofile` to 32,768: 10,000 tenants
-need 20,064, and the base file allows 16,384. To open the file anew for each record would cost about 2.7 ms more per
-record **[measured on the laptop above: 3 x 300 records]**; not measured on Linux.
+need 20,064, and the base file allows 16,384. (Changed 2026-12-25 after a live run: a host with a lower hard limit did not start the
+container, so the overlay sets nothing any more; 16,384 is enough for 8,160 tenants, and `SEAL_NOFILE` raises it.) To open the
+file anew for each record would cost about 2.7 ms more per record **[measured on the laptop above: 3 x 300 records]**; not
+measured on Linux.
 
 Entries acknowledged while `behind` have no second copy: they can be removed as today, until the tenant is `ok` again.
 Everything of Amendment 3 still holds for them, which is more than a document waiting on the bus has.
@@ -1671,8 +1675,8 @@ log at the change and every hour, and one line when it ends.
 A start that is refused because of the copy exits with 2. After `refusing to start:` its message begins with one of
 these:
 
-- **`copy not available`:** nothing was compared, so this **says nothing about the log**. Nothing was changed. Mount
-  the copy and start again.
+- **`copy not available`:** nothing was compared, so this **says nothing about the log**. Nothing was changed. The
+  message ends with what helps: mount the copy, put the setting back, or repair its owner or what stands in a wrong place.
 - **`the log does not hold what its copy says`:** a verdict. The refused log and its file in the copy are not changed.
 
 **First: is the copy there?** WS-10 reads all of it before it opens a log (8 KB per tenant).
