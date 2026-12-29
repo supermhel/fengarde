@@ -61,11 +61,11 @@ SEV_BY_CATEGORY = {
 # siem.sector enum (Contract A ocsf-event.schema.json). An override outside this
 # set would otherwise reach the schema's enum check unvalidated and fail the
 # WHOLE event (dead-letter) instead of falling back to the parser's own sector.
+_VALID_SECTORS = frozenset({"bank", "datacenter", "common"})
+
 #: Longest ``activity_name``. It comes from the source's text and is indexed as one term; OpenSearch refuses a document
 #: with a term over 32,766 bytes.
 _MAX_ACTIVITY_NAME = 64
-
-_VALID_SECTORS = frozenset({"bank", "datacenter", "common"})
 
 
 # Outcome-token vocabularies for status_from_outcome(). Kept broad on purpose:
