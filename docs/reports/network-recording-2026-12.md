@@ -2,6 +2,9 @@
 
 Label: **real recording, own cloud lab, not independent.**
 
+*Added 2026-12-25: the Windows half has been recorded since. See
+[the report of both halves](windows-recording-2026-12-25.md). The text below describes 2026-12-24.*
+
 **In one self-made, quiet DNS-tunnel recording, FENGARDE kept Zeek's connection id intact and joined all 36 planned
 same-connection alert pairs, none wrong; this shows neither causality, direction nor generality.**
 

@@ -198,8 +198,8 @@ package exported before the loss that passes `fengarde-verify --trusted-key`, or
 newer copy of the store. They reach only as far as that checkpoint; later entries are listed as not proven.
 WS-3's `seal-checkpoints-*` documents hold the same fields, but on their own they are no proof: neither WS-3 nor
 this command checks their signature, and whoever can write to OpenSearch can delete the newest ones or add one.
-The second copy of the signed tail record (ADR-013 Amendment 4, not built yet) is to print both values when a
-start is refused.
+With the second copy of the signed tail record (ADR-013 Amendment 4, off by default) WS-10 prints both values when it
+refuses to start on a log that lacks entries (`services/ws10-sealer/INTERFACE.md`, "The second copy").
 
 Example output (a log of 9 leaves put back to 6):
 
@@ -237,6 +237,11 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
 
 ## Triage API — HTTP, separate listener (grown well past v0.3 C1; refreshed 2026-07-21)
 - `TRIAGE_PORT` (default `8013`), on its own thread alongside the bus consumer.
+- **`{id}` in a path** can hold any character, because an id holds what the log's author wrote. The path is split as
+  sent, then the id is decoded once (`triage_api.py`, `_id_from_path`; no other code decodes it), so `%2F` is part of
+  the id and never of the route. An id with a dot segment goes into the query: `/incidents/-/graph?id=x%2F..%2Fy`.
+  Rules: `contracts/triage-api.yaml`, "Ids in the path". Tests: `test_ids_in_path.py`, and through the real nginx
+  `services/ws7-dashboard/live_id_routes_check.py`.
 - `GET /alerts/{id}/triage` → current `{status, note, updated_at}` (defaults to
   `status: "new"` for an alert with no triage yet — tolerant reader).
 - `POST /alerts/{id}/triage` → `{status?, note?}`; partial update (an omitted field

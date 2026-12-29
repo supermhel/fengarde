@@ -33,6 +33,7 @@ import sys
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -635,6 +636,53 @@ def test_sender_rotation_refusals() -> None:
     check(code == 2, f"--rotate-sender with --only is refused by the argument parser (exit 2), got {code}")
 
 
+def test_seal_copy() -> None:
+    """ADR-013 Amendment 4: a restart without the overlay of the sealer's second copy, or without its drive, would leave
+    services stopped. Both runs refuse that before they change anything, a dry run and --no-restart too."""
+    def runs(rot: rh.Rotation, **kw: bool) -> list[int]:
+        return [rot.execute(["FENGARDE_INGEST_TOKEN"], **kw), rot.execute_sender("fw-01", finish=False, **kw),
+                rot.execute_sender("fw-01", finish=True, **kw)]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        env, path, stack, _, _ = sender_setup(Path(tmp))
+        place = Path(tmp) / "seal-copy"
+        plain = path.read_text(encoding="utf-8")
+        for seal_copy, there, words in ((False, True, "--seal-copy is missing"), (True, False, "is its drive mounted")):
+            place.mkdir() if there else place.rmdir()
+            for quote in ("", '"'):
+                text = plain + f"SEAL_COPY_HOST_DIR={quote}{place}{quote}\n"
+                path.write_text(text, encoding="utf-8")
+                for kw in ({"dry_run": False, "restart": True}, {"dry_run": True, "restart": True},
+                           {"dry_run": False, "restart": False}):
+                    lines: list[str] = []
+                    rot = rh.Rotation(path, "fgtest", run=stack.run, http=stack.http, out=lines.append, seal_copy=seal_copy)
+                    check(runs(rot, **kw) == [2, 2, 2] and all(words in ln and ln.endswith("Nothing done.") for ln in lines)
+                          and len(lines) == 3, f"seal copy, {words}, {kw}: refused ({lines})")
+            check(path.read_text(encoding="utf-8") == text and not stack.argv and not rot.staged.exists(),
+                  f"seal copy, {words}: nothing changed, Docker not called")
+        place.mkdir()
+        lines = []
+        rot = rh.Rotation(path, "fgtest", run=stack.run, http=stack.http, out=lines.append, seal_copy=True)
+        check(rot.execute(["FENGARDE_INGEST_TOKEN"], dry_run=False, restart=True) == 0
+              and any("docker-compose.seal-copy.yml" in a for a in stack.restarts[-1]), f"with --seal-copy it goes on ({lines})")
+        for text in (plain, plain + "SEAL_COPY_HOST_DIR=\n", plain + "# SEAL_COPY_HOST_DIR=/mnt/x\n"):
+            path.write_text(text, encoding="utf-8")
+            rot = rh.Rotation(path, "fgtest", run=stack.run, http=stack.http, out=lines.append)
+            check(rot.execute(["FENGARDE_INGEST_TOKEN"], dry_run=False, restart=True) == 0, f"no second copy: as before ({lines})")
+        for value in (f"{place} # the USB drive", f"{place}\t # it", f'"{place}" # it', f"'{place}'# it", "/${WHERE}/x"):
+            path.write_text(plain + f"SEAL_COPY_HOST_DIR={value}\n", encoding="utf-8")
+            rot = rh.Rotation(path, "fgtest", run=stack.run, http=stack.http, out=lines.append, seal_copy=True)
+            check(rot.execute(["FENGARDE_INGEST_TOKEN"], dry_run=False, restart=True) == 0, f"value {value!r}: goes on ({lines[-1:]})")
+        for raw, want in (("/a#b", "/a#b"), ("/a #b", "/a"), ("# none", ""), ("'/a #b' # c", "/a #b"), ('""', ""), ('"/a', '"/a')):
+            check(rh.env_value(raw) == want, f"env_value({raw!r}) is {want!r}, got {rh.env_value(raw)!r}")
+        path.write_text(plain, encoding="utf-8")
+        rot = rh.Rotation(path, "fgtest", run=stack.run, http=stack.http, out=lines.append)
+        before = path.read_text(encoding="utf-8")
+        with mock.patch.dict(os.environ, {"SEAL_COPY_HOST_DIR": str(place)}):    # Compose takes the shell's value first
+            check(runs(rot, dry_run=False, restart=True) == [2, 2, 2] and path.read_text(encoding="utf-8") == before,
+                  "seal copy, set in the shell: refused")
+
+
 def test_sender_dry_run_matches_the_real_run() -> None:
     """Review of #307, finding 2: a dry run refuses what the real run refuses, with the same exit code."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -830,7 +878,7 @@ if __name__ == "__main__":
                test_review_r1_login_503,
                test_review_r2_lost_answer, test_review_r3_grafana_check, test_rereview_exceptions, test_rereview3_e6_e7,
                test_rotating_file_ignored, test_container_name_clash, test_sender_rotation,
-               test_sender_rotation_refusals, test_sender_dry_run_matches_the_real_run, test_env_file_lock,
+               test_sender_rotation_refusals, test_seal_copy, test_sender_dry_run_matches_the_real_run, test_env_file_lock,
                test_staged_file_owner_only, test_admin_script):
         fn()
     if FAILS:
