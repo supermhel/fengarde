@@ -76,7 +76,7 @@ minutes, WS-4 x3, sealer (WS-10) on, fresh volumes each time.
 | Run | Commit | Stored/s | Backlog at the end | Empty after | Sealer memory, start / end |
 |---|---|---|---|---|---|
 | **100 events/s, WS-2 x1** (22:09) | `d5206c32` | **100.0, held** | 0 | 2 s | 45.9 / 96.3 MB |
-| 100 events/s, this morning | `a53149d1` | 100.0, held | 0 | 2 s | 27 / 77 MB |
+| 100 events/s, this morning | `a53149d1` | 100.0, held | 0 | 2 s | 46 / 96 MB (corrected 2026-12-28: 27 / 77 was without mapped files) |
 | **500 events/s, WS-2 x2** (22:24) | `d5206c32` | **408.8, not held** | 133,447 | 102 s | 45.5 / 345.8 MB |
 | **500 events/s, again** (22:55) | `d5206c32` | **439.1, not held** | 89,158 | 64 s | 45.8 / 268.4 MB |
 | 500 events/s, control (23:12) | `a53149d1` | 430.0, not held | 101,794 | 72 s | 45.9 / 303.1 MB |

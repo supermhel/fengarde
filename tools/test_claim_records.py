@@ -2,6 +2,8 @@
 
     python tools/test_claim_records.py
 
+The speed, outage and visit-counter figures are held to their raw files by tools/test_measured_figures.py instead.
+
 Each case reads the sentence (docs/claims.yml and the page it quotes), computes the same numbers from the files the
 run left in the repository, and fails when text, raw file and report disagree. The second half of the run changes one
 number at a time in a copy of those files and demands that the case goes red.
@@ -14,10 +16,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import re
 import shutil
-import statistics
 import subprocess
 import sys
 import tarfile
@@ -138,50 +138,6 @@ def ai_triage_miss_the_bar(root: Path) -> None:
           f"the stub ({stub}/54)", f"always-malicious ({malicious}/54)")
 
 
-# ---------------------------------------------------------------------------- zero-infra speed
-ZERO = [RAW + "zero-infra-2026-12-24-cloud.json", RAW + "zero-infra-2026-12-24-cloud-run2.json"]
-
-
-@case(("perf-zero-infra",), [*ZERO, SIZING],
-      [("row:perf-zero-infra.claim", "~12,800 ev/s normalize", "~13,800 ev/s normalize"),
-       ("row:perf-zero-infra.claim", "2,000 ev/s end to end", "3,000 ev/s end to end"),
-       (SIZING, "13,315 / 12,816", "13,315 / 12,916"),
-       (SIZING, "98.0 / 97.8 MB", "88.0 / 97.8 MB"),
-       (ZERO[1], "12816.0", "11816.0")])
-def zero_infra_speed(root: Path) -> None:
-    runs = [_json(root, f) for f in ZERO]
-
-    def pick(doc, scenario, profile="realistic", offered=None):
-        return [r for r in doc["runs"] if (r["profile"], r["scenario"], r.get("offered_eps")) == (profile, scenario, offered)]
-
-    def med(doc, scenario, key="events_per_s", **kw):
-        return statistics.median(r[key] for r in pick(doc, scenario, **kw))
-
-    ws2 = [med(d, "stage-ws2") for d in runs]
-    ws4 = [med(d, "stage-ws4") for d in runs]
-    paced = [r for d in runs for r in pick(d, "e2e", offered=2000)]
-    top = max(x for d in runs for x in d["meta"]["params"]["rates"])
-    assert len(paced) == 6 and all(r["sustained"] for r in paced) and top == 2000, "2,000 ev/s was not held by all"
-    mem = [max(r["peak_rss_mb"] for r in d["runs"] if r["profile"] == "realistic") for d in runs]
-    rules = {r["rules"] for d in runs for r in pick(d, "stage-ws4")}
-    assert len(rules) == 1 and max(mem) < 100
-    claim = _field(root, "perf-zero-infra")
-    _says("row perf-zero-infra", claim, f"{rules.pop()} rules", f"~{_floor100(min(ws2))} ev/s normalize",
-          f"~{_floor100(min(ws4))} ev/s detect", f"{top:,} ev/s end to end for {int(paced[0]['wall_s'] + 0.5)} s",
-          f"<100 MB for {runs[0]['meta']['params']['n']:,} events")
-    table = {r[0]: r[1] for t in md_tables.tables((root / SIZING).read_text(encoding="utf-8"))
-             if t.header[0].startswith("Zero-infra") for r in t.rows}
-    cell = lambda start: next(v for k, v in table.items() if k.startswith(start))  # noqa: E731
-    _says("sizing.md, normalize", cell("WS-2 normalize"), f"~{_floor100(min(ws2))} (slower median): {ws2[0]:,.0f} / {ws2[1]:,.0f}")
-    _says("sizing.md, detect", cell("WS-4 detect"), f"~{_floor100(min(ws4))} (slower median): {ws4[0]:,.0f} / {ws4[1]:,.0f}")
-    ceiling = [med(d, "e2e", "achieved_eps", offered="max") for d in runs]
-    allrep = [r["achieved_eps"] for d in runs for r in pick(d, "e2e", offered="max")]
-    half_up = lambda x: f"{math.floor(x + 0.5):,}"  # noqa: E731
-    _says("sizing.md, unpaced", cell("End to end, unpaced"),
-          f"{half_up(ceiling[0])} / {half_up(ceiling[1])} events/s", f"{half_up(min(allrep))}-{half_up(max(allrep))}")
-    _says("sizing.md, memory", cell("Peak resident"), f"<100 MB: {mem[0]:.1f} / {mem[1]:.1f} MB")
-
-
 # ---------------------------------------------------------------------------- CI runner envelope
 ENV = [RAW + f"ci-envelope-2026-12-03-run{i}{s}.json" for i in (1, 2) for s in ("", ".envelope")]
 
@@ -215,55 +171,6 @@ def ci_envelope(root: Path) -> None:
           f"held through {held[1][-1]:,} and fell behind at {behind[1]:,}", f"a {minutes}-minute {rate} events/s soak held on both")
     _says("sizing.md", _text(root, SIZING), f"whole {lo}-{hi} events/s ramp, the other held through {held[1][-1]:,} "
           f"events/s and fell behind at {behind[1]:,}", f"A {minutes}-minute soak at {rate} events/s held on both")
-
-
-# ---------------------------------------------------------------------------- live stack on the cloud machines
-C24, C25 = RAW + "cloud-2026-12-24-d5206c32/", RAW + "cloud-2026-12-25-"
-HOLD100 = (C25 + "dfacdb69/hold100-ws2x1-ws4x3-sealer.json", C24 + "hold100-ws2x1-ws4x3-sealer.json",
-           RAW + "cloud-2026-12-24/live-hold100-ws2x1-ws4x3-sealer.json")
-HOLD500 = (C24 + "hold500-ws2x2-ws4x3-sealer.json", C24 + "hold500-repeat.json", C24 + "hold500-control-a53149d1.json",
-           RAW + "cloud-2026-12-24/live-hold500-ws2x2-ws4x3-sealer.json")
-SOAK150 = tuple(C25 + f"capacity/soak150-ws4x1-run{i}.json" for i in (1, 2))
-RAMP = tuple(C25 + f"capacity/ramp300-ws4x3-run{i}.json" for i in (1, 2))
-
-
-def half_up(x: float) -> int:
-    return math.floor(x + 0.5)
-
-
-def _held(root: Path, files: tuple, rate: int) -> int:
-    """Every run offered ``rate`` for 12 minutes, stored at that pace, and ended with nothing waiting."""
-    for rel in files:
-        s = _json(root, rel)["soak"]
-        assert (s["offered_eps"], s["minutes"]) == (rate, 12) and s["events_sent"] >= rate * 720, f"{rel}: not {rate}/s"
-        assert s["os_events_docs_per_s"] >= 0.99 * rate and s["ws4_detect_eps"] >= 0.99 * rate, f"{rel}: not held"
-        assert s["lag_end"] < rate and s["post_drain_seconds"] is not None, f"{rel}: a backlog stayed"
-    return len(files)
-
-
-@case(("perf-live", "perf-measured-capacity"), [*HOLD100, *HOLD500, *SOAK150, *RAMP],
-      [("row:perf-live.claim", "held 100 events/s", "held 120 events/s"),
-       ("row:perf-live.claim", "409 to 467", "449 to 467"),
-       ("row:perf-measured-capacity.claim", "at 150 with one", "at 250 with one"),
-       (HOLD100[0], '"ws4_detect_eps": 100.0', '"ws4_detect_eps": 80.0'),
-       (SOAK150[0], '"offered_eps": 150', '"offered_eps": 140'),
-       (HOLD500[0], '"os_events_docs_per_s": 408.8', '"os_events_docs_per_s": 498.8')])
-def cloud_live_stack(root: Path) -> None:
-    """The rates only. That no event was lost is in the reports; the stored samples end before the last index."""
-    held100, held150 = _held(root, HOLD100, 100), _held(root, SOAK150, 150)
-    stored = [_json(root, rel)["soak"]["os_events_docs_per_s"] for rel in HOLD500]
-    assert all(_json(root, rel)["soak"]["offered_eps"] == 500 for rel in HOLD500) and max(stored) < 475, stored
-    for rel in RAMP:
-        step = _json(root, rel)["steps"][0]
-        assert step["offered_eps"] == 300 and step["os_events_docs_per_s"] >= 297, f"{rel}: the 300 step"
-        assert _json(root, rel)["params"]["step_s"] == 40
-    words = {2: "two", 3: "three", 4: "four"}
-    _says("row perf-live", _field(root, "perf-live"),
-          f"held 100 events/s for 12 minutes in all {words[held100]} runs",
-          f"({half_up(min(stored))} to {half_up(max(stored))} stored per second in {words[len(stored)]} runs")
-    _says("row perf-measured-capacity", _field(root, "perf-measured-capacity"),
-          f"100 events/s with three WS-4 replicas ({words[held100]} runs)",
-          f"at 150 with one ({words[held150]} runs)", f"300 events/s only in a 40-second step ({words[len(RAMP)]} runs)")
 
 
 # ---------------------------------------------------------------------------- sealer (table: test_claim_guards.py)
@@ -419,62 +326,6 @@ def planted_defects(root: Path) -> None:
           f"{words[own]} on a plant of their own, {words[len(jobs_only) - own]} on one made for another row")
     n = len(required.rows)
     _says("row ci-gates-required", _field(root, "ci-gates-required"), f"({n} plants, 2026-12-16)")
-
-
-# ---------------------------------------------------------------------------- homelab outage table: the arithmetic
-HOMELAB, OVERRIDE = "docs/guides/homelab.md", "infra/docker-compose.homelab.yml"
-
-
-def outage_table(root: Path) -> tuple[int, list[tuple[float, int, float]]]:
-    """(Redis cap in bytes, [(events per second, bytes per event, hours the page states)])."""
-    code = [x for x in (root / OVERRIDE).read_text(encoding="utf-8").splitlines() if not x.lstrip().startswith("#")]
-    sizes_set = set(re.findall(r"--maxmemory (\d+)mb", "\n".join(code)))
-    assert len(sizes_set) == 1, f"the override starts Redis with different caps: {sizes_set}"
-    cap = int(sizes_set.pop()) * 1024 ** 2
-    table = next(t for t in md_tables.tables((root / HOMELAB).read_text(encoding="utf-8"))
-                 if t.header[0] == "Events per second")
-    sizes = [int(float(_found(r"^([\d.]+) KB", h)) * 1024) for h in table.header[1:]]
-    cells = []
-    for row in table.rows:
-        for size, cell in zip(sizes, row[1:]):
-            value, unit = cell.split()
-            cells.append((float(row[0]), size, float(value) * {"day": 24, "hou": 1, "min": 1 / 60}[unit[:3]]))
-    return cap, cells
-
-
-LIVE_REPORT = "docs/reports/live-claims-2026-12-25-cloud.md"
-SLOW = tuple(RAW + f"cloud-2026-12-25-outage-buffer/slow50-{n}.jsonl" for n in (1700, 4000))
-
-
-@case(("homelab-outage-buffer",), [HOMELAB, OVERRIDE, LIVE_REPORT, *SLOW],
-      [("row:homelab-outage-buffer.claim", "768 MB", "512 MB"),
-       ("row:homelab-outage-buffer.claim", "from 4.9 days", "from 6 days"),
-       ("row:homelab-outage-buffer.claim", "to 57 minutes", "to 97 minutes"),
-       (HOMELAB, "| 23 hours |", "| 26 hours |"),
-       (HOMELAB, "| 57 minutes |", "| 66 minutes |"),
-       (LIVE_REPORT, "| 1,890 bytes |", "| 1,740 bytes |"),
-       (OVERRIDE, "768mb --maxmemory-policy noeviction --requirepass", "512mb --maxmemory-policy noeviction --requirepass")])
-def homelab_table_follows_from_the_runs(root: Path) -> None:
-    """The 50 per second row is the two recorded runs; the others are the report's formula. Both rounded down."""
-    cap, cells = outage_table(root)
-    report = (root / LIVE_REPORT).read_text(encoding="utf-8")
-    num = r"\| ([\d,]+)(?:-([\d,]+))? bytes "
-    waiting_row = _found(r"both waiting copies (\| [^\n]*)", report)
-    waiting = [int(x.replace(",", "")) for x, _ in re.findall(num, waiting_row)]
-    raw_row = _found(r"raw line, until the next clean-up \(every 300 s\) (\| [^\n]*)", report)
-    raw = [int((hi or lo).replace(",", "")) for lo, hi in re.findall(num, raw_row + " |")]
-    measured = []
-    for rel in SLOW:
-        rows = [json.loads(x) for x in (root / rel).read_text(encoding="utf-8").splitlines()]
-        measured.append(next(r["since_down"] for r in rows if r["kind"] == "first_refusal") / 3600)
-    for rate, size, hours in cells:
-        col = 0 if size < 3000 else 1
-        got = measured[col] if rate == 50 else (cap - 1.9e6 - rate * 300 * raw[col]) / (rate * waiting[col]) / 3600
-        assert 0.95 * got <= hours <= got, f"{rate}/s, {size} B: page {hours:.2f} h, the runs give {got:.2f} h"
-    first, last = cells[0], cells[-1]
-    _says("row homelab-outage-buffer", _field(root, "homelab-outage-buffer"), f"{cap // 1024 ** 2} MB of Redis",
-          f"from {first[2] / 24:.1f} days at 1 event per second and 1.7 KB per event",
-          f"to {last[2] * 60:.0f} minutes at 50 per second and 4 KB")
 
 
 # ---------------------------------------------------------------------------- runner
