@@ -290,7 +290,8 @@ $ python3 -c "print('{\"pad\":\"'+'x'*2000000+'\"}')" | curl -s -w '\nHTTP=%{htt
 HTTP=413
 
 # Idempotent redelivery: same X-Fengarde-Idempotency-Key -> SAME ingest_id on the bus
-$ docker exec siem-bus redis-cli xrange raw.events - + COUNT 100 | grep -o '"ingest_id": *"[^"]*"' | tail -2
+# without a Redis password: docker exec siem-bus redis-cli ...
+$ docker exec siem-bus sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user admin xrange raw.events - + COUNT 100' | grep -o '"ingest_id": *"[^"]*"' | tail -2
 "ingest_id": "15fe782b-10b8-cc03-d298-6a940edd8fba"
 "ingest_id": "15fe782b-10b8-cc03-d298-6a940edd8fba"
 

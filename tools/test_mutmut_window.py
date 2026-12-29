@@ -24,7 +24,13 @@ tools/test_mutmut_shared.py gives for excluding RedisSessionStore).
 """
 from __future__ import annotations
 
-from services.shared.window import DequeWindowCounter, RedisWindowCounter
+import sys
+from pathlib import Path
+
+# The mutated module is still imported as services.shared.*; this only lets its own `from shared.redis_scripts` resolve.
+sys.path.append(str(Path(__file__).resolve().parents[1] / "services"))
+
+from services.shared.window import DequeWindowCounter, RedisWindowCounter  # noqa: E402
 
 
 # ---- DequeWindowCounter: hit() / member dedup / eviction -------------------

@@ -13,13 +13,16 @@ Run: python tools/test_compose_prod_env.py
 """
 from __future__ import annotations
 
-import re
 import sys
 from pathlib import Path
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import redis_rights  # noqa: E402
+from check_open_surfaces import interpolate  # noqa: E402
+
 COMPOSE = ROOT / "infra" / "docker-compose.yml"
 HA = ROOT / "infra" / "docker-compose.ha.yml"
 
@@ -28,20 +31,12 @@ GATED = ("ws1-collectors", "ws2-normalization", "ws3-indexer", "ws4-detection",
          "ws5-ai", "ws6-inventory", "ws8-correlation", "ws9-resolver", "ws10-sealer")
 WS3_EXTRA = ("FENGARDE_RBAC_DB", "FENGARDE_ADMIN_PASSWORD", "FENGARDE_FIRST_BOOT_FILE", "FENGARDE_API_KEY")
 
-_VAR = re.compile(r"\$\{(\w+)(?::?-([^}]*))?\}")
 FAILS: list[str] = []
 
 
 def check(cond: object, msg: str) -> None:
     if not cond:
         FAILS.append(msg)
-
-
-def interpolate(value: str, environ: dict) -> str:
-    def sub(m: re.Match) -> str:
-        got = environ.get(m.group(1))
-        return got if got else (m.group(2) or "")
-    return _VAR.sub(sub, value)
 
 
 def rendered_env(service: dict, environ: dict) -> dict:
@@ -61,7 +56,9 @@ def main() -> int:
     services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
     prod_env = {"FENGARDE_PROFILE": "prod", "FENGARDE_RBAC_DB": "/app/ws3-indexer/data/rbac.sqlite",
                 "FENGARDE_ADMIN_PASSWORD": "a-long-test-admin-pw", "FENGARDE_FIRST_BOOT_FILE": "/secrets/pw.txt",
-                "FENGARDE_API_KEY": "k" * 24, "REDIS_PASSWORD": "r" * 16}
+                "FENGARDE_API_KEY": "k" * 24, "REDIS_PASSWORD": "r" * 16,
+                **{name: name.lower() + "-" + "r" * 16 for name in redis_rights.USER_SECRETS}}
+    secret = dict(redis_rights.USERS)
     for name in GATED:
         svc = services.get(name)
         check(svc is not None, f"{name} missing from docker-compose.yml")
@@ -74,9 +71,11 @@ def main() -> int:
         check(demo.get("FENGARDE_PROFILE") == "",
               f"{name}: unset profile must render EMPTY (demo no-op), got {demo.get('FENGARDE_PROFILE')!r}")
         if name != "ws6-inventory" and name != "ws3-indexer":
-            # redis-bus consumers: the password and the URL carrying it must both reach the gate
-            check(got.get("REDIS_PASSWORD") == "r" * 16, f"{name}: REDIS_PASSWORD not forwarded")
-            check(got.get("REDIS_URL", "").startswith("redis://:" + "r" * 16 + "@"), f"{name}: REDIS_URL must carry the password")
+            # redis-bus consumers: the service's own user, its password and the URL with both must reach the gate
+            own = prod_env[secret[name]]
+            check(got.get("REDIS_USERNAME") == name and got.get("REDIS_PASSWORD") == own, f"{name}: own Redis login not forwarded")
+            check(got.get("REDIS_URL", "").startswith(f"redis://{name}:{own}@"), f"{name}: REDIS_URL must carry its own login")
+            check(demo.get("REDIS_USERNAME") == demo.get("REDIS_PASSWORD") == "", f"{name}: a Redis login without a password")
     ws3 = rendered_env(services["ws3-indexer"], prod_env)
     for var in WS3_EXTRA:
         check(ws3.get(var) == prod_env[var], f"ws3-indexer: {var} must be forwarded to the container, got {ws3.get(var)!r}")
