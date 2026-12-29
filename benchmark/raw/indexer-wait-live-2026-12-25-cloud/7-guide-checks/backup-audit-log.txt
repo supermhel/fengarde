@@ -1,0 +1,48 @@
+# tools/backup.py on copies of the ws3-indexer volume, made as docs/guides/upgrade.md step 2 says. WORK is the work directory.
+# 1) 2026-12-25 09:50 UTC, commit ee1ef943, a stack on which nobody has done an audited action. `before`: the copy as it is.
+== backup.py before [with --audit-log]
+[FAIL] backup aborted: --audit-log WORK/stage/ws3/audit.jsonl does not exist -- refusing to create an archive that silently omits the configured store (file renamed, never initialized, or it lives in a Docker volume this host-side script cannot see?)
+exit 1; archives: 0
+== backup.py before []
+[WARN] NOT backed up by this archive:
+  - RBAC DB (FENGARDE_RBAC_DB / --rbac-db not set)
+  - WS-6 keystore/inventory DB (INVENTORY_KEYSTORE_DB / INVENTORY_DB not set, or :memory:)
+  - WS-3 audit log (FENGARDE_AUDIT_LOG / --audit-log not set)
+  - OpenSearch index data (events/alerts/reports): use OpenSearch's snapshot API
+  - Redis state (bus streams, detection windows, entity state): use Redis RDB/AOF
+  - FENGARDE_GEOIP_PATH operator GeoIP map: copy it yourself
+  - Docker named volumes are not read directly: extract the files first (docs/guides/upgrade.md)
+{"backup": "WORK/b/fengarde-backup-20261225T095014Z.tar.gz", "size_bytes": 129816}
+exit 0; archives: 1
+    109 contracts
+      1 manifest.json
+# The status change that was meant to come here went to a wrong address (404), so the run called `after` is a second
+# run WITHOUT an audited action, with the same result:
+== backup.py after [with --audit-log]
+[FAIL] backup aborted: --audit-log WORK/stage/ws3/audit.jsonl does not exist -- refusing to create an archive that silently omits the configured store (file renamed, never initialized, or it lives in a Docker volume this host-side script cannot see?)
+exit 1; archives: 0
+== backup.py after []
+[WARN] NOT backed up by this archive:
+  - RBAC DB (FENGARDE_RBAC_DB / --rbac-db not set)
+  - WS-6 keystore/inventory DB (INVENTORY_KEYSTORE_DB / INVENTORY_DB not set, or :memory:)
+  - WS-3 audit log (FENGARDE_AUDIT_LOG / --audit-log not set)
+  - OpenSearch index data (events/alerts/reports): use OpenSearch's snapshot API
+  - Redis state (bus streams, detection windows, entity state): use Redis RDB/AOF
+  - FENGARDE_GEOIP_PATH operator GeoIP map: copy it yourself
+  - Docker named volumes are not read directly: extract the files first (docs/guides/upgrade.md)
+{"backup": "WORK/b/fengarde-backup-20261225T095015Z.tar.gz", "size_bytes": 129792}
+exit 0; archives: 1
+# 2) 2026-12-25 09:54 UTC, commit 5f85d961 (merged with main), after one alarm's status was changed through the console's API;
+# first line: its answer, then the files in the copy, then backup.py with --audit-log, then what the archive holds of ws3:
+{"status": "triaged", "updated_at": 1798192435047} HTTP 200
+audit.jsonl
+audit.jsonl.lock
+[WARN] NOT backed up by this archive:
+  - RBAC DB (FENGARDE_RBAC_DB / --rbac-db not set)
+  - WS-6 keystore/inventory DB (INVENTORY_KEYSTORE_DB / INVENTORY_DB not set, or :memory:)
+  - OpenSearch index data (events/alerts/reports): use OpenSearch's snapshot API
+  - Redis state (bus streams, detection windows, entity state): use Redis RDB/AOF
+  - FENGARDE_GEOIP_PATH operator GeoIP map: copy it yourself
+  - Docker named volumes are not read directly: extract the files first (docs/guides/upgrade.md)
+{"backup": "WORK/b/fengarde-backup-20261225T095355Z.tar.gz", "size_bytes": 129987}
+ws3/audit.jsonl

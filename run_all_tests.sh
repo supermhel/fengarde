@@ -37,6 +37,7 @@ echo "== Phase 0: contract validator =="; LAST_HEADER="== Phase 0: contract vali
 $PY tools/validate_contract.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_validate_contract.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_homelab_compose.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_indexer_waits_for_setup.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== S6: OCSF profile (metadata.version 1.10.0, declared class/activity pairs, deviations recomputed from captions, doc wording) =="; LAST_HEADER="== S6: OCSF profile =="
 $PY tools/test_ocsf_profile.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -231,6 +232,9 @@ echo
 echo "== Phase 5 (2026-09-04): entity/causal-graph/evidence read path =="; LAST_HEADER="== Phase 5 (2026-09-04): entity/causal-graph/evidence read path =="
 $PY services/ws3-indexer/test_phase5_read_path.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== ws3: an id in a path may hold any character (slash, percent, dot segment, UTF-8) =="; LAST_HEADER="== ws3: an id in a path may hold any character (slash, percent, dot segment, UTF-8) =="
+$PY services/ws3-indexer/test_ids_in_path.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== ADR-012 WP 9: graph route names the hashed keys behind each link (response-only) =="; LAST_HEADER="== ADR-012 WP 9: graph route names the hashed keys behind each link (response-only) =="
 $PY services/ws3-indexer/test_graph_links.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -399,6 +403,14 @@ echo "== ws10 signed tail: a crash at every call =="; LAST_HEADER="== ws10 signe
 $PY services/ws10-sealer/test_tail_crash.py --part steps || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 signed tail: disk errors and random runs =="; LAST_HEADER="== ws10 signed tail: disk errors and random runs =="
 $PY services/ws10-sealer/test_tail_crash.py --part errors || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 second copy of the tail records: what a start does (ADR-013 Amendment 4) =="; LAST_HEADER="== ws10 second copy: starts =="
+$PY services/ws10-sealer/test_copy_start.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 second copy: a crash or an error at the calls to both places (all ways: nightly-sealer.yml) =="; LAST_HEADER="== ws10 second copy: a crash at every call =="
+$PY services/ws10-sealer/test_copy_run.py --part crashes || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 second copy: it fails, hangs or is slow while running (random runs: nightly-sealer.yml) =="; LAST_HEADER="== ws10 second copy: failures while running =="
+$PY services/ws10-sealer/test_copy_run.py --part failures || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 second copy: set-up, stop, and accepting a log that lacks entries =="; LAST_HEADER="== ws10 second copy: commands =="
+$PY services/ws10-sealer/test_copy_command.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== shared tenant allow-list (FENGARDE_TENANTS, allowed-tenants.txt, default + TENANT_ID; refusals; reload) =="; LAST_HEADER="== shared tenant allow-list =="
 $PY services/shared/test_tenant_allowlist.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws3 + ws4 tenant allow-list: unlisted tenants dead-lettered before scoring or indexing; off without a list; reload; requeue; bounded under made-up ids =="; LAST_HEADER="== ws3 + ws4 tenant allow-list =="
@@ -729,6 +741,7 @@ $PY services/ws1-collectors/test_syslog_tcp_hardening.py || { fail=1; FAILED="${
 echo "== ws1 HTTP/JSON ingest (WP-1.1): auth, 400/413/429, malformed-line skip, idempotent redelivery, spool fallback =="; LAST_HEADER="== ws1 HTTP/JSON ingest (WP-1.1): auth, 400/413/429, malformed-line skip, idempotent redelivery, spool fallback =="
 $PY services/ws1-collectors/test_http_json_ingest.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws1-collectors/test_http_json_ingest_hardening.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY services/ws1-collectors/test_http_batch_answer.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws1-collectors/test_http_json_ingest_source_identity.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws1-collectors/test_seed_switch.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
