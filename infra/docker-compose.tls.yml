@@ -47,8 +47,8 @@
 #
 # Exposure: Caddy publishes on ${FENGARDE_TLS_BIND:-127.0.0.1}:443, i.e.
 # loopback by default like the base file's console publish. The console has no
-# login by default and /api/config.js hands the API key to a same-origin
-# request: do NOT set FENGARDE_TLS_BIND to a LAN address on an untrusted network
+# login by default, so whoever reaches it can read the alerts and change their
+# state: do NOT set FENGARDE_TLS_BIND to a LAN address on an untrusted network
 # (docs/guides/tls-profile.md).
 #
 # The local CA root KEY lives unencrypted in the caddy-data volume
