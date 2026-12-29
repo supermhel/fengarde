@@ -233,13 +233,14 @@ covered: WS-3 never writes an `assets` index (WS-6 keeps the inventory in
 SQLite), so the `assets` index template in `infra/provision.sh` is currently
 unused. Experiment and development indices also keep no policy.
 
-**First start of the base compose.** A policy attaches when an index is created. On
-fresh volumes `ws3-indexer` does not wait for `provision` and can create its first
-indices before the policies are installed: seen in 9 of 10 default starts on 2026-12-24
-(`docs/reports/live-checks-2026-12-24-correlation-cloud.md` section 3a). Those indices
-(the first start's only) are never deleted. The homelab profile is started in the right
-order: `ws3-indexer` waits there. Look for indices whose `policy_id` is `null` and add
-the policy from the table above, one call per index:
+**Installs first started with v0.13.0 or older on the base or the HA compose.** A policy
+attaches when an index is created. There `ws3-indexer` did not wait for `provision` and
+could create its first indices before the policies were installed: seen in 9 of 10 base
+starts on 2026-12-24 (`docs/reports/live-checks-2026-12-24-correlation-cloud.md`
+section 3a). Those indices (the first start's only) are never deleted, also after an
+upgrade. Since then `ws3-indexer` waits in every profile; the homelab profile always
+did. Look for indices whose `policy_id` is `null` and add the policy from the table
+above, one call per index:
 
 ```sh
 curl -s 'localhost:9200/_plugins/_ism/explain/*?pretty'
@@ -250,7 +251,7 @@ curl -X POST 'localhost:9200/_plugins/_ism/add/<index>' \
 `<policy>` is the file name without `ism-` and `.json`, for example `reports-365d`.
 
 **Sealing (ADR-013 WP-3).** Three costs, two of them growing with event volume.
-- **Sealer memory: grows under load, then falls back; not flat. This is a known fault, not fixed in this version.** In the 12-minute runs on the cloud machine the process of `ws10-sealer` grew from 46 to 96 MB at 100 events/s and from 46 to 268-346 MB at 500, and was still rising at the end (loadtest section 11g and the first run of 11k); in one more run at 500 it fell from 320 MB, or 538 during a checkpoint, to 139. What is bounded is what it keeps on purpose: about 20 MiB per active tenant for its dedupe window (`SEAL_DEDUPE_WINDOW`) and a few KiB per tenant beside it, however many leaves the log has (`test_tile_store.py` measures that); the tree and checkpoints are on disk. The rest is data of finished checkpoints that Python frees only in a full garbage collection. In a test without Docker it rose to 1.4 GB between checkpoints before that happened, more than once, with a peak of 3.4 GB during a checkpoint, when the per-document index is mapped as well. At about 10 events/s it stayed at 86 MB between checkpoints, with a peak of 460 MB; most of such a peak is mapped file pages, which the kernel can take back. With a limit of 256 MB, as in the homelab profile, that test survived at about 10 events/s and was killed at about 100 (after 15 to 23 minutes of simulated time) and at about 500 (3 to 5 minutes). The live service with that limit was not killed in 25 minutes at 300 events/s, but had filled 242 of the 256 MB (loadtest section 11h). The peak in the running service is not known, so do not set a tight memory limit at high rates. Only tenants on the allow-list get a log (`services/ws10-sealer/INTERFACE.md`).
+- **Sealer memory: grows under load, then falls back; not flat. This is a known fault, not fixed in this version.** In the 12-minute runs on the cloud machine the process of `ws10-sealer` grew from 46 to 96 MB at 100 events/s and from 46 to 268-346 MB at 500, and was still rising at the end (loadtest section 11g and the first run of 11k); in one more run at 500 it fell from 320 MB, or 538 during a checkpoint, to 139. What is bounded is what it keeps on purpose: about 20 MiB per active tenant for its dedupe window (`SEAL_DEDUPE_WINDOW`) and a few KiB per tenant beside it, however many leaves the log has (`test_tile_store.py` measures that); the tree and checkpoints are on disk. The rest is data of finished checkpoints that Python frees only in a full garbage collection. In a test without Docker it rose to 1.4 GB between checkpoints before that happened, more than once, with a peak of 3.4 GB during a checkpoint, when the per-document index is mapped as well. At about 10 events/s it stayed at 86 MB between checkpoints, with a peak of 460 MB; most of such a peak is mapped file pages, which the kernel can take back. With a limit of 256 MB, as in the homelab profile, that test survived at about 10 events/s and was killed at about 100 (after 15 to 23 minutes of simulated time) and at about 500 (3 to 5 minutes). The live service with that limit was not killed in 25 minutes at 300 events/s, but had filled 242 of the 256 MB (loadtest section 11h). The peak in the running service is not known, so do not set a tight memory limit at high rates. Only tenants on the allow-list get a log (`services/ws10-sealer/INTERFACE.md`). **The full check after a large backlog can need far more:** up to 3.2 GiB were seen ([homelab.md](homelab.md), Redis memory cap).
 - **Sealer disk: grows.** With about 2 leaves per event plus one per alert write, a leaf took 544 bytes on the `seal-log` volume at 100,000 leaves (two leaves per document, 1,200 per checkpoint: what the 60 s policy cuts at 10 events/s), and 894 when every leaf was a new document (1,000 per checkpoint). `leaves.bin` and `nodes.bin` are 64 of those bytes; the rest is mostly the per-document index (`map.bin`, `inputs.log`), and `map.bin` grows faster than the log. At 10 events/s that is about 1 GB a day or more, at 100 events/s about 9 to 15 GB a day or more **[estimate]**. Nothing is pruned.
 - **Sealer time to vouch: grows, and it is long.** The sealer takes leaves right after it starts, but signs no checkpoint until a background verify has re-read every leaf and recomputed the per-document map. Measured on one Windows development laptop (CPU seconds, 2026-12-24, `python services/ws10-sealer/test_tile_store.py --bench-docs N`; two runs unless stated):
 

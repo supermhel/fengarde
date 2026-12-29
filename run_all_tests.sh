@@ -38,6 +38,7 @@ $PY tools/validate_contract.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_validate_contract.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_homelab_compose.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_published_ports.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_indexer_waits_for_setup.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== S6: OCSF profile (metadata.version 1.10.0, declared class/activity pairs, deviations recomputed from captions, doc wording) =="; LAST_HEADER="== S6: OCSF profile =="
 $PY tools/test_ocsf_profile.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -402,6 +403,14 @@ echo "== ws10 signed tail: a crash at every call =="; LAST_HEADER="== ws10 signe
 $PY services/ws10-sealer/test_tail_crash.py --part steps || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 signed tail: disk errors and random runs =="; LAST_HEADER="== ws10 signed tail: disk errors and random runs =="
 $PY services/ws10-sealer/test_tail_crash.py --part errors || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 second copy of the tail records: what a start does (ADR-013 Amendment 4) =="; LAST_HEADER="== ws10 second copy: starts =="
+$PY services/ws10-sealer/test_copy_start.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 second copy: a crash or an error at the calls to both places (all ways: nightly-sealer.yml) =="; LAST_HEADER="== ws10 second copy: a crash at every call =="
+$PY services/ws10-sealer/test_copy_run.py --part crashes || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 second copy: it fails, hangs or is slow while running (random runs: nightly-sealer.yml) =="; LAST_HEADER="== ws10 second copy: failures while running =="
+$PY services/ws10-sealer/test_copy_run.py --part failures || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 second copy: set-up, stop, and accepting a log that lacks entries =="; LAST_HEADER="== ws10 second copy: commands =="
+$PY services/ws10-sealer/test_copy_command.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== shared tenant allow-list (FENGARDE_TENANTS, allowed-tenants.txt, default + TENANT_ID; refusals; reload) =="; LAST_HEADER="== shared tenant allow-list =="
 $PY services/shared/test_tenant_allowlist.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws3 + ws4 tenant allow-list: unlisted tenants dead-lettered before scoring or indexing; off without a list; reload; requeue; bounded under made-up ids =="; LAST_HEADER="== ws3 + ws4 tenant allow-list =="

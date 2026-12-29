@@ -166,8 +166,8 @@ register (what else is checked: end of this section). Detection numbers: **[`ben
   ([2026-12-24](docs/reports/sealer-upgrade-live-2026-12-24.md)), and its log is not write-once.
 - [TLS syslog](docs/guides/capabilities.md#pipeline-and-detection) with client certificates is opt-in and not booted live.
 - The [date-bucket retention delete](docs/guides/capabilities.md#operating-it) has run only with the age set to 5 minutes
-  ([2026-12-24](docs/reports/live-checks-2026-12-24-correlation-cloud.md)), not at the real 365 days. On the base compose, indices
-  of the very first start can miss their policy and are then kept until you add it
+  ([2026-12-24](docs/reports/live-checks-2026-12-24-correlation-cloud.md)), not at the real 365 days. Installs first
+  started with v0.13.0 or older on the base or HA compose can have indices without a policy, kept until you add it
   ([sizing](docs/guides/sizing.md)).
 
 **Fails its bar, or not done:**

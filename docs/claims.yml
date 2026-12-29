@@ -1370,8 +1370,8 @@ claims:
 
 - id: ops-ism-retention
   area: pipeline-core
-  claim: "Every OpenSearch index WS-3 writes is matched by an ISM policy that provision.sh installs, with no exemption since S7b; on the base compose the indices of the first start can miss it."
-  state: "Every index WS-3 writes is matched by an ISM policy, no exemption; on the base compose the first start can miss it"
+  claim: "Every OpenSearch index WS-3 writes is matched by an ISM policy that provision.sh installs, with no exemption since S7b. Indices made at the first start of an install that began with v0.13.0 or older on the base or HA compose can still lack it."
+  state: "Every index WS-3 writes is matched by an ISM policy, no exemption; first indices of v0.13.0 or older installs can lack it"
   source: docs/guides/capabilities.md
   anchor: "Index retention (ISM)"
   quote: "Every OpenSearch index WS-3 writes is matched by an ISM policy that `infra/provision.sh` installs"
@@ -1380,9 +1380,12 @@ claims:
   evidence:
     - path: tools/test_ism_coverage.py
       cmd: python tools/test_ism_coverage.py
+    - path: tools/test_indexer_waits_for_setup.py
+      cmd: python tools/test_indexer_waits_for_setup.py
     - path: infra/provision.sh
     - path: docs/guides/sizing.md
     - path: docs/reports/live-checks-2026-12-08.md
+    - path: docs/reports/indexer-wait-live-2026-12-25.md
   note: >-
     Roadmap S7, ISM retention (PR #236); not the S7/PROFINET parser (row notdone-s7).
     Zero-infra: derives the index names WS-3 can write from router.route() for every
@@ -1391,8 +1394,8 @@ claims:
     installs, or an exemption with a reason; a stale exemption fails. Not tested here:
     that the policies run on a live cluster. S7b (PR #260, row ops-s7b-buckets)
     closed the two exemptions (incident-graphs and entities): EXEMPT is now empty.
-    Live 2026-12-08 (docs/reports/live-checks-2026-12-08.md section 2c, hardened profile): the shipped events-common-90d was attached to the live events-common-* index, and a short-age TEST policy attached the same way (ism_template, delete at 3m, job interval 1 min for the test) deleted its index about 5 min after creation. The shipped policies' own ages were not run. Live 2026-12-24 (docs/reports/live-checks-2026-12-24-correlation-cloud.md section 3): all ten index families were deleted by age with the ages set to 5 minutes; on the base compose, where ws3-indexer does not wait for provision, 9 of 10 first starts left at least one index without its policy, and such an index is never deleted until the operator adds it (docs/guides/sizing.md). Path: ws3-indexer waits for provision in the base compose, as in the homelab overlay.
-  exit: "tools/test_ism_coverage.py fails, or an index WS-3 writes has neither a policy nor a reasoned exemption."
+    Live 2026-12-08 (docs/reports/live-checks-2026-12-08.md section 2c, hardened profile): the shipped events-common-90d was attached to the live events-common-* index, and a short-age TEST policy attached the same way (ism_template, delete at 3m, job interval 1 min for the test) deleted its index about 5 min after creation. The shipped policies' own ages were not run. Live 2026-12-24 (docs/reports/live-checks-2026-12-24-correlation-cloud.md section 3): all ten index families were deleted by age with the ages set to 5 minutes; on the base compose, where ws3-indexer did not wait for provision then, 9 of 10 first starts left at least one index without its policy, and such an index is never deleted until the operator adds it (docs/guides/sizing.md). Since pull request 411 ws3-indexer waits for provision in the base and the HA compose too (test_indexer_waits_for_setup.py); live 2026-12-25 (docs/reports/indexer-wait-live-2026-12-25.md) no index lacked its policy in 7 of 7 fresh starts, 5 base and 2 HA.
+  exit: "tools/test_ism_coverage.py or tools/test_indexer_waits_for_setup.py fails, or an index WS-3 writes has neither a policy nor a reasoned exemption."
 
 - id: release-verify
   area: supply-chain
@@ -2747,7 +2750,7 @@ claims:
   claim: "The doc index says which document is current, which is dated and which is historical."
   source: SSOT.md
   anchor: "File | Purpose | Trust level"
-  table_rows: 25
+  table_rows: 26
   quote: "what each file is for, and its trust level"
   status: PASS
   runs_in: gate
@@ -3286,10 +3289,10 @@ claims:
   evidence:
     - path: tools/test_ism_coverage.py
       cmd: python tools/test_ism_coverage.py
-    - path: tools/test_homelab_compose.py
-      cmd: python tools/test_homelab_compose.py
+    - path: tools/test_indexer_waits_for_setup.py
+      cmd: python tools/test_indexer_waits_for_setup.py
     - path: docs/guides/homelab.md
-  note: "The same policies as row ops-ism-policies, and the same test compares each row of this table with the policy files, all patterns included. The sealing records (400 days) were missing from the table until 2026-12-24. The homelab test checks that WS-3 waits for provisioning, so no index is created without a policy. The page's own live observation (reports-365d attached on a throwaway stack) left no output."
+  note: "The same policies as row ops-ism-policies, and the same test compares each row of this table with the policy files, all patterns included. The sealing records (400 days) were missing from the table until 2026-12-24. tools/test_indexer_waits_for_setup.py checks, for the homelab files too, that WS-3 waits for provisioning, so no index is created without a policy. The page's own live observation (reports-365d attached on a throwaway stack) left no output."
   exit: "One of the two tests fails."
 
 - id: stack-ports
