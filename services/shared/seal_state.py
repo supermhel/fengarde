@@ -1,9 +1,10 @@
 """Two tail records of one log, in two places: which one counts, and whether the
-other one is an earlier state of it (ADR-013 Amendment 4, A1 and A3; step 1:
-nothing uses this yet).
+other one is an earlier state of it (ADR-013 Amendment 4, A1 and A3; used by
+WS-10's `tail_copy.py` and `log_store.py`).
 
-WS-10 will keep its newest tail record a second time, on another volume, so
-that an earlier state put back into the store does not open. A start then reads
+With `SEAL_COPY_DIR` (off by default) WS-10 keeps its newest tail record a second
+time, on another volume, so that an earlier state put back into the store does
+not open. A start then reads
 both places (:func:`read_slots`, :func:`newest`), asks which record counts
 (:func:`which_counts`), and refuses unless the other one is an earlier state of
 this log (:func:`not_earlier`). :func:`where_to_put` says into which slot a

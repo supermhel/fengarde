@@ -9,6 +9,10 @@ compared with the one under its name.
 
 An error of the system stays an `OSError`: no verdict, nothing changed, try
 again. `tail_record.RecordRefused` is a verdict.
+
+With a second copy (Amendment 4, `tail_copy.py`) the same record goes into a
+file of the same form on another volume; :func:`put` is the one way to put a
+record into a file, for both places.
 """
 from __future__ import annotations
 
@@ -20,7 +24,7 @@ import time
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from shared import tail_record
+from shared import seal_state, tail_record
 from shared.tail_record import FILE_SIZE, SLOT_SIZE, SLOTS, RecordRefused
 
 TAIL = "tail.sig"
@@ -43,14 +47,15 @@ def open_file_limit() -> int | None:
     return None if soft == resource.RLIM_INFINITY else soft
 
 
-def check_open_files(logs: int) -> None:
-    """Whether so many logs can be open at once: each keeps its `tail.sig` open.
+def check_open_files(logs: int, places: int = 1) -> None:
+    """Whether so many logs can be open at once: each keeps its `tail.sig` open,
+    with a second copy (`places=2`) in both places.
     An OSError before the limit is reached, because at the limit every write of
     every log fails."""
-    limit = open_file_limit()
-    if limit is not None and logs + SPARE_FILES > limit:
-        raise OSError(errno.EMFILE, f"{logs} logs need up to {logs + SPARE_FILES} open files, and this process may open "
-                                    f"{limit}: raise the limit `nofile` (INTERFACE.md, Capacity)")
+    limit, need = open_file_limit(), logs * places + SPARE_FILES
+    if limit is not None and need > limit:
+        raise OSError(errno.EMFILE, f"{logs} logs{' with a second copy' if places > 1 else ''} need up to {need} open files, "
+                                    f"and this process may open {limit}: raise the limit `nofile` (INTERFACE.md, Capacity)")
 
 
 def fsync_file(f: Any) -> None:
@@ -177,6 +182,25 @@ def exists(directory: Path) -> bool:
 def create(directory: Path, slot0: bytes) -> None:
     """`tail.sig` with its first record; the other slot stays empty."""
     replace_file(Path(directory) / TAIL, f".{TAIL}.new", slot0.ljust(FILE_SIZE, b"\0"))
+
+
+def put(directory: Path, have: seal_state.Found | None, raw: bytes, seq: int) -> TailFile:
+    """Put the record `raw` with this `seq` into the `tail.sig` of `directory`,
+    whose newest record is `have`, and return the open file (Amendment 4, A1):
+    the same record again into its own slot, a newer one into the other slot;
+    without a record there, or with one whose `seq` is not lower, the file is
+    created again."""
+    slot = seal_state.where_to_put(have, raw, seq)
+    if slot is None:
+        create(directory, raw)
+        return TailFile(directory)
+    f = TailFile(directory)
+    try:
+        f.write(slot, raw)
+    except BaseException:
+        f.close()
+        raise
+    return f
 
 
 def set_aside(directory: Path) -> str:

@@ -1,0 +1,41 @@
+=== 2-base-main run 2, commit 311db01e530e5d9273ec660f594cb8086b07a878, 2026-12-25T06:10:57Z
+volumes of the project before the start: 0, containers: 0
+preflight exit 0
+up -d: exit 0 after 17 s
+console answers 18 s after the start
+sent: 12 sshd + 48 DNS from 203.0.113.77, 4 ASA, 2 CEF -> 127.0.0.1:5514
+06:11:31.321 sent marker=2-base-main-r2 events=36 addresses=3
+06:11:56.384 snap 2-base-main-r2-early
+  provision siem-provision: exited started=2026-12-25T06:11:26.388 finished=2026-12-25T06:11:28.718 exit=0 restarts=0 container=718b35318f7b created=2026-12-25T06:11:09.573
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T06:11:26.244 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=53fc7f4d44d1 created=2026-12-25T06:11:09.621
+  indexer started after the setup had ended with 0: False
+  seal-receipts-2026.12.25: WRONG {'tenant_id': 'text', 'leaf_kind': 'text', 'doc_type': 'text', 'doc_id': 'text', 'sha256': 'text', 'leaf_index': 'long', 'tree_size': 'long'}
+  data indices: 7, without a deletion policy: ['alerts-2026.12.25', 'entities-2026.12.25', 'reports-2026.12.25']
+    alerts-2026.12.25 docs=18 created=2026-12-25T06:11:27.122Z uuid=L3iKVUL1QtChnZ9JuJs2tg
+    entities-2026.12.25 docs=23 created=2026-12-25T06:11:27.189Z uuid=x5KPgnmFSI6VraFHSpxV2A
+    events-common-2026.12.25 docs=116 created=2026-12-25T06:11:27.060Z uuid=V5_I9AjZSyKg_OFj-yKhNA
+    incident-graphs-2026.12.25 docs=1 created=2026-12-25T06:11:30.073Z uuid=O-Y-g0KpQWqnDwY1AjIdFg
+    incidents-2026.12.25 docs=1 created=2026-12-25T06:11:30.026Z uuid=JWXHBnPwTbycP00X-GK9jg
+    reports-2026.12.25 docs=0 created=2026-12-25T06:11:26.821Z uuid=SYSwmWrjR3eRPmaZtQ8bNw
+    seal-receipts-2026.12.25 docs=259 created=2026-12-25T06:11:27.786Z uuid=4uiVJSKDRieLuGmyuP-t_Q
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'pending': 62}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "2-base-main-r2-early", "indexer_after_setup": false, "receipt_types_right": false, "evidence_http": [200], "indices_without_policy": ["alerts-2026.12.25", "entities-2026.12.25", "reports-2026.12.25"]}
+06:13:01.762 count marker=2-base-main-r2 sent=36 stored=36 missing=0 doubled=0 addresses_with_alert=3/3 alerts=6
+06:13:01.818 snap 2-base-main-r2-late
+  provision siem-provision: exited started=2026-12-25T06:11:26.388 finished=2026-12-25T06:11:28.718 exit=0 restarts=0 container=718b35318f7b created=2026-12-25T06:11:09.573
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T06:11:26.244 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=53fc7f4d44d1 created=2026-12-25T06:11:09.621
+  indexer started after the setup had ended with 0: False
+  seal-receipts-2026.12.25: WRONG {'tenant_id': 'text', 'leaf_kind': 'text', 'doc_type': 'text', 'doc_id': 'text', 'sha256': 'text', 'leaf_index': 'long', 'tree_size': 'long'}
+  data indices: 8, without a deletion policy: ['alerts-2026.12.25', 'entities-2026.12.25', 'reports-2026.12.25']
+    alerts-2026.12.25 docs=18 created=2026-12-25T06:11:27.122Z uuid=L3iKVUL1QtChnZ9JuJs2tg
+    entities-2026.12.25 docs=23 created=2026-12-25T06:11:27.189Z uuid=x5KPgnmFSI6VraFHSpxV2A
+    events-common-2026.12.25 docs=116 created=2026-12-25T06:11:27.060Z uuid=V5_I9AjZSyKg_OFj-yKhNA
+    incident-graphs-2026.12.25 docs=1 created=2026-12-25T06:11:30.073Z uuid=O-Y-g0KpQWqnDwY1AjIdFg
+    incidents-2026.12.25 docs=1 created=2026-12-25T06:11:30.026Z uuid=JWXHBnPwTbycP00X-GK9jg
+    reports-2026.12.25 docs=0 created=2026-12-25T06:11:26.821Z uuid=SYSwmWrjR3eRPmaZtQ8bNw
+    seal-checkpoints-2026.12.25 docs=1 created=2026-12-25T06:12:32.103Z uuid=t8ajBz8UQ6yp-XyOXQuHnw
+    seal-receipts-2026.12.25 docs=259 created=2026-12-25T06:11:27.786Z uuid=4uiVJSKDRieLuGmyuP-t_Q
+  evidence default:ip:203.0.113.77:20812: HTTP 409 blocks={} body={"error": "evidence package failed verification", "detail": "changed after sealing (WS-10 has no record of this version)", "failures": ["block 'event:d106e71f-fca0-4f7e-b20d-5b89714fbe8f' (event): its content matches none of the 1 sealed version(s) of this document: changed after sealing (WS-10 has no record of this version)", "block 'event:0a456182-458c-4464-a42a-b08eafd74eac' (event): its conten
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "2-base-main-r2-late", "indexer_after_setup": false, "receipt_types_right": false, "evidence_http": [409], "indices_without_policy": ["alerts-2026.12.25", "entities-2026.12.25", "reports-2026.12.25"]}
