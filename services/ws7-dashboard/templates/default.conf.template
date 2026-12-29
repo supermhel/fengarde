@@ -240,8 +240,12 @@ server {
         # /api/config.js and nginx compared it itself.)
         resolver 127.0.0.11 ipv6=off valid=30s;
         set $ws3_triage "http://ws3-indexer:${WS3_TRIAGE_PORT}";
-        rewrite ^/api/triage/(.*)$ /$1 break;
-        proxy_pass $ws3_triage;
+        # The path goes on exactly as it was sent ($request_uri): a rewrite would pass on nginx's decoded copy, in
+        # which the %2F of an id is a slash and so another route. A path that only nginx's decoding or `..`
+        # brought here is refused. ws3 splits the path before it decodes (triage_api.py, _id_from_path) and does
+        # every login, role and tenant check on what it splits.
+        if ($request_uri !~ "^/api/triage(?<ws3_path>/.*)$") { return 404; }
+        proxy_pass $ws3_triage$ws3_path;
         proxy_set_header Host $host;
         proxy_set_header Content-Type $content_type;
         # Forward the caller-PRESENTED key (never inject one).
@@ -310,8 +314,9 @@ server {
     location /api/incidents/ {
         resolver 127.0.0.11 ipv6=off valid=30s;
         set $ws3_incidents_sub "http://ws3-indexer:${WS3_TRIAGE_PORT}";
-        rewrite ^/api/incidents/(.*)$ /incidents/$1 break;
-        proxy_pass $ws3_incidents_sub;
+        # As sent, like /api/triage/ above.
+        if ($request_uri !~ "^/api(?<ws3_path>/incidents/.*)$") { return 404; }
+        proxy_pass $ws3_incidents_sub$ws3_path;
         proxy_set_header Host $host;
         proxy_set_header X-Api-Key $http_x_api_key;
         proxy_set_header X-Forwarded-For $remote_addr;
@@ -327,8 +332,9 @@ server {
     location /api/entities/ {
         resolver 127.0.0.11 ipv6=off valid=30s;
         set $ws3_entities "http://ws3-indexer:${WS3_TRIAGE_PORT}";
-        rewrite ^/api/entities/(.*)$ /entities/$1 break;
-        proxy_pass $ws3_entities;
+        # As sent, like /api/triage/ above.
+        if ($request_uri !~ "^/api(?<ws3_path>/entities/.*)$") { return 404; }
+        proxy_pass $ws3_entities$ws3_path;
         proxy_set_header Host $host;
         proxy_set_header X-Api-Key $http_x_api_key;
         proxy_set_header X-Forwarded-For $remote_addr;
@@ -376,8 +382,9 @@ server {
         auth_request /api/auth/check;
         resolver 127.0.0.11 ipv6=off valid=30s;
         set $ws6_inventory "http://ws6-inventory:8000";
-        rewrite ^/api/inventory/(.*)$ /$1 break;
-        proxy_pass $ws6_inventory;
+        # As sent, like /api/triage/ above.
+        if ($request_uri !~ "^/api/inventory(?<ws6_path>/.*)$") { return 404; }
+        proxy_pass $ws6_inventory$ws6_path;
         proxy_set_header Host $host;
         proxy_set_header X-Api-Key $ws6_inventory_key;
         proxy_set_header X-Forwarded-For $remote_addr;

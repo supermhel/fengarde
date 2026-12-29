@@ -65,8 +65,9 @@
       "fengarde_name": "Network Activity",
       "upstream_name": "Network Activity",
       "upstream_equivalent_uid": 4001,
-      "upstream_activities": {"1": "Open", "2": "Close", "3": "Reset", "4": "Fail", "5": "Refuse", "6": "Traffic", "7": "Listen", "99": "Other"},
+      "upstream_activities": {"0": "Unknown", "1": "Open", "2": "Close", "3": "Reset", "4": "Fail", "5": "Refuse", "6": "Traffic", "7": "Listen", "99": "Other"},
       "activities": {
+        "0": {"fengarde": "Unknown", "emitted_by": "cisco_asa, a message whose outcome the parser does not know (status Unknown)"},
         "1": {"fengarde": "Open", "emitted_by": "inventory_diff (a new device seen on the network; see source_mismatches)"},
         "2": {"fengarde": "Close", "emitted_by": "suricata_eve flow, zeek_json conn.log"},
         "6": {"fengarde": "Deny / Traffic", "emitted_by": "cisco_asa and cef deny (Deny), modbus_anomaly every frame (Traffic)"},
