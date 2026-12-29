@@ -907,6 +907,8 @@ _RECORD_CLOCK_KEYS = ("TimeCreated", "createdTime", "ts", "time", "eventTime", "
 def set_record_clock(p: dict, ts: int) -> bool:
     """Move ONLY the record's own timestamp (never ``meta.received_at``)."""
     raw = p.get("raw")
+    if isinstance(raw, str):
+        return mg.move_line_date(p, lambda _ms: ts)
     if not isinstance(raw, dict):
         return False
     changed = False
@@ -951,6 +953,8 @@ def clock_forgeable(lab: Lab) -> dict:
     t0 = min(event_times(forged))
     moved = 0
     for (_s, p), o in zip(forged, off):
+        if isinstance(p.get("raw"), str):
+            o = o * 21 // 20  # a text line has whole seconds: 5 % slower keeps the schedule's 1 ms margins
         moved += 1 if set_record_clock(p, t0 + o) else 0
     detected = lab.detected(forged) if moved else True
     forgeable = bool(moved) and not detected

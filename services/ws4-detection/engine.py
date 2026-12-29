@@ -55,6 +55,7 @@ if str(_SERVICES_DIR) not in sys.path:
     sys.path.insert(0, str(_SERVICES_DIR))
 
 from shared.envelope import valid_tenant_id  # noqa: E402
+from shared.event_time import receipt_of_line_date  # noqa: E402
 from shared.identity_aliases import IdentityAliasError, canonical_account as _canonical_account, configure as _configure_aliases  # noqa: E402,F401
 from shared.identity_aliases import commit as _commit_aliases, prepare as _prepare_aliases  # noqa: E402
 from shared.log import get_logger  # noqa: E402
@@ -338,15 +339,21 @@ def _window_time_of(event: dict, periodicity: bool, window_ms: int | None = None
     span at most one window, so a burst that ARRIVES together is counted in one sliding window
     whatever times the log author forges; beyond that the receipt time (which the author does not
     control) is used. Exactly at the limit is still trusted. No usable ``received_ms`` -> the record time (cannot be measured).
+    An event with ``siem.time_from_line`` is dated by the text of its line (sshd, CEF, dnsmasq, Siemens: a date often
+    without year and zone, from a clock nobody checked). ``clamp`` counts it at its receipt time whatever the distance,
+    in periodicity rules too, so a sender's clock cannot move it out of a window; no clamp flag, nothing was replaced.
     ``event``: always the record time (the pre-clamp behaviour; the explicit opt-out for
     historical replay / backfill, whose record times are legitimately far from receipt time).
     ``ingest`` (Q12): always the receipt time.
-    Periodicity rules always use the record time: their verdict IS the regularity of the event
+    Other periodicity rules always use the record time: their verdict IS the regularity of the event
     times, and receipt jitter would destroy it."""
     t = event.get("time", 0)
+    mode = window_time_mode()
+    line_receipt = receipt_of_line_date(event) if mode == "clamp" else None
+    if line_receipt is not None:
+        return line_receipt
     if periodicity:
         return t
-    mode = window_time_mode()
     if mode == "event":
         return t
     siem = event.get("siem")
@@ -718,6 +725,9 @@ class Rule:
     def _selection_matches(self, compiled_sel: list, event: dict) -> bool:
         for parts, expected in compiled_sel:
             actual = _get_path_parts(event, parts)
+            if parts == ("time",) and window_time_mode() != "event":  # "outside office hours", see _window_time_of
+                line_receipt = receipt_of_line_date(event)
+                actual = actual if line_receipt is None else line_receipt
             if isinstance(expected, dict):
                 if not self._operator_matches(expected, actual):
                     return False
