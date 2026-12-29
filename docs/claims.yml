@@ -868,7 +868,7 @@ claims:
 
 - id: cap-ha
   area: ha
-  claim: "HA profile: Sentinel promotion under 8 s, CI-enforced (measured 6.2-6.3 s in CI run 49611876435), no acked message lost, and OpenSearch write round-robin, live-kill-tested in CI job ha-live."
+  claim: "HA profile: Sentinel promotion under 8 s with all three Sentinels up, CI-enforced (measured 6.2-6.3 s in CI run 49611876435), no acked message lost, and OpenSearch write round-robin, live-kill-tested in CI job ha-live."
   source: docs/guides/capabilities.md
   anchor: "HA profile (Redis Sentinel and 3-node OpenSearch)"
   quote: "promotion under 8 s, CI-enforced: measured 6.2-6.3 s in CI run 49611876435"
@@ -887,6 +887,11 @@ claims:
       cmd: "FENGARDE_E2E_STRICT=1 OPENSEARCH_URL=http://127.0.0.1:9201,http://127.0.0.1:9202,http://127.0.0.1:9203 python services/ws3-indexer/storage/test_opensearch_ha_failover_live.py"
     - path: docs/archive/handoff/live-proof-ha-2026-10-23.md
     - path: docs/reports/ha-recovery-2026-12-24.md
+    - path: docs/reports/sentinel-split-vote-2026-12-29.md
+    - path: tools/sentinel_split_vote_live.py
+      cmd: "python tools/sentinel_split_vote_live.py --kills 100 --late 5000 7000 --out result.jsonl  # kills containers; needs the HA profile's Redis and Sentinels"
+    - path: tools/check_ha_sentinel_timing.py
+      cmd: python tools/check_ha_sentinel_timing.py
     - path: tools/ha_recovery_live.py
       cmd: "make ha-recovery  # needs the running HA stack (INVENTORY_BASELINE_SECONDS=0 make ha-up)"
     - path: tools/test_redis_node_entrypoint.py
@@ -929,6 +934,12 @@ claims:
     with its old data. If the old master was still down at the restart, every write acknowledged since the failover was
     gone from the bus (15 of 15 rounds); if it had already rejoined and copied the new data, 1 of 4638 events was lost
     in 5 rounds. infra/redis-node-entrypoint.sh fixes that. The row's own wording and its level (live-ci) are unchanged.
+    2026-12-29: CI run 51747111449 (main, 2026-12-25) failed this row: 46.97 s, a split vote among the three Sentinels, 1 slow failover in the
+    427 that CI had timed up to 2026-12-28. Sentinel 3 now has down-after 7000 instead of 5000 and does not stand for election.
+    docs/reports/sentinel-split-vote-2026-12-29.md: 1 slow of 237 before and 0 of 246 after on a cloud machine. Counting alone does not prove that
+    split votes are gone (0 of 246 allows up to 1.5 %); that Sentinel 3 is never a candidate does carry it. The bound stays 8 s, a
+    split vote still fails, and the failure names it. "With all three Sentinels up" was added because with Sentinel 1 or 2 down
+    the failover starts only after 7 s; that case was not measured.
   exit: "CI job ha-live fails: a promotion of 8 s or more, an acked write or window count lost across the failover, or the store failing to index after an OpenSearch node kill."
 
 # ------------------------------------------------------ What is real: analyst workflow

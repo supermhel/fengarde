@@ -143,7 +143,7 @@ esac
 # not see the master down yet. Two seconds, because an early Sentinel can itself be about one second late
 # (a master that hangs instead of dying, or a reconnect that takes a second try). It costs nothing in the normal case: the
 # failover starts when the SECOND Sentinel notices. With an early Sentinel down it starts after 7 s instead of 5 s.
-# Never raise only one of the two early ones: that delays every failover.
+# Never raise only one of the two early ones: that delays every failover. Measured: docs/reports/sentinel-split-vote-2026-12-29.md.
 #
 # failover-timeout is 20s (default below), not the 60s this script used to carry. Sentinel's
 # leader election is Raft-like and CAN split: all three Sentinels see the master go objectively
