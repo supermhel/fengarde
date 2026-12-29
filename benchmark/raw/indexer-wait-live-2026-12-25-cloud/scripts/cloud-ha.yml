@@ -1,0 +1,40 @@
+# Local to this cloud machine, NOT part of the product. The sandbox has no CAP_SYS_RESOURCE: RLIMIT_MEMLOCK (8 MB) and
+# RLIMIT_NOFILE (20000) cannot be raised. OpenSearch enforces its bootstrap checks only when the transport leaves
+# loopback, so the three nodes share one network namespace and form their cluster over 127.0.0.1.
+services:
+  opensearch-1:
+    ulimits: !reset null
+    depends_on: !reset null
+    environment:
+      - bootstrap.memory_lock=false
+      - network.host=127.0.0.1
+      - network.publish_host=127.0.0.1
+      - http.host=0.0.0.0
+      - http.port=9200
+      - transport.port=9301
+      - discovery.seed_hosts=127.0.0.1:9301,127.0.0.1:9302,127.0.0.1:9303
+    networks: !override
+      ha: { aliases: [opensearch-2, opensearch-3] }
+  opensearch-2: &peer
+    ulimits: !reset null
+    network_mode: "service:opensearch-1"
+    networks: !reset null
+    ports: !reset null
+    healthcheck: { test: ["CMD-SHELL", "curl -sf http://localhost:9202/_cluster/health || exit 1"] }
+    environment:
+      - bootstrap.memory_lock=false
+      - network.host=127.0.0.1
+      - network.publish_host=127.0.0.1
+      - http.port=9202
+      - transport.port=9302
+      - discovery.seed_hosts=127.0.0.1:9301,127.0.0.1:9302,127.0.0.1:9303
+  opensearch-3:
+    <<: *peer
+    healthcheck: { test: ["CMD-SHELL", "curl -sf http://localhost:9203/_cluster/health || exit 1"] }
+    environment:
+      - bootstrap.memory_lock=false
+      - network.host=127.0.0.1
+      - network.publish_host=127.0.0.1
+      - http.port=9203
+      - transport.port=9303
+      - discovery.seed_hosts=127.0.0.1:9301,127.0.0.1:9302,127.0.0.1:9303

@@ -181,6 +181,14 @@ python tools/backup.py --out ./backups \
 #    that means ONLY `--audit-log` applies (see "What the default compose
 #    actually persists" above; WS-6 runs on ":memory:" there and RBAC is off
 #    until you set the env vars in that table).
+#    "[FAIL] backup aborted: --audit-log ... does not exist" means that NO archive was
+#    made. ws3-indexer creates the audit log at the first audited action (a log-in, an
+#    alarm's status changed, a report made). If nobody has done one yet, stage/ws3/ holds
+#    no audit.jsonl: run the command again without `--audit-log`. That makes an archive, and it
+#    lists the audit log under "NOT backed up". With log-ins in use (RBAC), the audit
+#    log exists once anyone has tried to log in (creating the first admin writes nothing to it). If
+#    somebody has, a missing file means a wrong volume or a failed copy, so look for that.
+#    An archive exists only if the last line is {"backup": "<path>", ...}.
 #    --keystore-db / INVENTORY_KEYSTORE_DB defaults to the inventory DB
 #    (same as ws6-inventory/app.py): ONE file holds assets AND API keys and is
 #    archived as keystore/<name>.
@@ -232,8 +240,9 @@ OpenSearch may refuse a template or a policy, for example because its disk is fu
 
 - **What you see:** `up -d` ends with exit 1 and `service "provision" didn't complete successfully`.
   `ws3-indexer` is `Created`, not running (the old container is already gone); the other services run.
-  The console page opens, but the alert list is empty and the other views report errors, because the
-  console's API runs in `ws3-indexer`. **An empty list does not mean that the alerts are lost.**
+  The console shows no data, because its API runs in `ws3-indexer`: opened or reloaded, the page shows the
+  sign-in form with "Sign-in service not reachable"; a page that was already open shows an empty alert list
+  and errors in the other views. **An empty list does not mean that the alerts are lost.**
 - **What still works:** collecting and detecting. New events and alerts are not stored, they wait in
   Redis, so act soon: at a memory limit (homelab: 768 MB) Redis refuses writes.
 - **What to do:** read the reason, remove it, and run the same `up -d` again. Free disk space if
@@ -242,6 +251,9 @@ OpenSearch may refuse a template or a policy, for example because its disk is fu
   ```sh
   docker compose -f infra/docker-compose.yml -f <overlays...> logs provision    # "provision: FAILED: <reason>"
   ```
+
+  If `logs provision` is empty and `up -d` names `siem-store`, OpenSearch itself did not start: see "If
+  OpenSearch itself does not start" in [ops-lifecycle.md](ops-lifecycle.md).
 
   If you cannot remove the cause, go back to the old release ("Documented rollback").
 
@@ -258,6 +270,43 @@ migration); the notes say which stores re-init and what the operator must set
 after (e.g. re-issue inventory API keys, re-create RBAC users) when the
 automatic path cannot carry data forward. Nothing here auto-rewrites existing
 files backwards -- that is what makes rollback below safe.
+
+### Incident member records (first release after 2026-12-24)
+
+ws8 now records every alert that leaves an incident (topic `incident.members`, index `incident-members-*`). The new
+version ran on a live stack with three ws8 replicas (`docs/reports/incident-members-live-2026-12-25.md`). The upgrade
+itself was not rehearsed there; its cases are tested in memory (`services/ws8-correlation/test_member_records.py`,
+`services/ws3-indexer/test_incident_members.py`).
+
+1. **Stop every old ws8 replica before the first new one starts.** The standard procedure does that. In a rolling
+   upgrade an old replica drops alerts without a record, and the incident may still read `members_recorded: true`.
+2. **Hardened profile, existing OpenSearch volume:** add the index pattern `incident-members-*` to the role first
+   (`docs/guides/hardened-profile.md`, "Upgrading the `fengarde_indexer` role"; what you see without it is there, too).
+3. **Let `provision` finish before ws3 writes.** It installs the index template and the 365-day policy, and a policy
+   only attaches to an index created after it. `docker compose -f ... up provision` runs it alone and returns; look for
+   `policy incident-members-365d installed`. The homelab profile waits for it by itself.
+
+What to expect:
+
+- Incidents that were open during the upgrade keep `members_recorded: false`. Alerts that leave them from now on are
+  recorded; those that left before cannot be restored. Incidents that begin after it read `true`, except where that is
+  not certain (events that arrive a day late, tracks that begin in the last 10 minutes of a UTC day).
+- A new ws8 with an old ws3 loses nothing: the records wait on the bus, and the new ws3 reads them from the first one
+  on. Until then the stream `incident.members` grows.
+- **Records that cannot be stored.** The incident does not show it: `members_recorded` stays `true`, because ws8 sent
+  the record. Watch `/ready` and the log of ws3, and look at `incident.members.deadletter`
+  (`python tools/dlq_peek.py`) from time to time.
+  - OpenSearch refuses every record (a missing right, a read-only index): they wait on the bus, for as long as it
+    lasts, and are stored when the cause is gone. Meanwhile the stream grows in Redis.
+  - It refuses some while others get through: those go to the dead letters after half to all of
+    `BUS_REFUSED_MAX_WAIT_HOURS` (default 1 hour).
+  - A message of another shape goes there after five redeliveries, about five minutes.
+  - Remove the cause, then put them back: `python tools/dlq_peek.py --requeue incident.members.deadletter`. A record
+    that is stored already is not stored twice.
+- **Rollback:** the old ws8 ignores the new fields, but drops alerts without a record. A later upgrade cannot see that
+  on a track that began under the new version and is still open: it reads `members_recorded: true`.
+  Treat incidents that were open during the rollback as not recorded. The old ws3 leaves the new index and the topic
+  alone.
 
 ## Documented rollback
 

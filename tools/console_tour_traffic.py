@@ -27,7 +27,8 @@ sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
 
 def stamp() -> str:
-    return time.strftime("%b %d %H:%M:%S").replace(" 0", "  ", 1)
+    t = time.localtime()  # RFC 3164: the day is padded with a blank, the hour with a zero
+    return f"{time.strftime('%b', t)} {t.tm_mday:2d} {time.strftime('%H:%M:%S', t)}"
 
 
 def send(line: str, pause: float = 0.04) -> None:

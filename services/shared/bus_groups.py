@@ -24,6 +24,7 @@ EXPECTED_GROUPS: "dict[str, tuple[str, ...]]" = {
     "alerts": ("cg-index", "cg-correlate", "cg-entity"),
     "incidents": ("cg-index",),
     "entity.updates": ("cg-index", "cg-entity-self"),
+    "incident.members": ("cg-index",),
     "incident.graph": ("cg-index",),
     "assets.updates": ("cg-inventory",),
     "seal.leaves": ("cg-seal",),
