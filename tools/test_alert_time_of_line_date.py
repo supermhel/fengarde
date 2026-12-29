@@ -34,7 +34,9 @@ def load(name: str, path: str):
 ws2 = load("ws2_main", "ws2-normalization/main.py")
 ws4 = load("ws4_main", "ws4-detection/main.py")
 ws5 = load("ws5_main", "ws5-ai/main.py")
-router = load("ws3_router", "ws3-indexer/router.py")
+sys.path.insert(0, str(SERVICES / "ws3-indexer"))
+router = load("router", "ws3-indexer/router.py")
+ws3 = load("ws3_main", "ws3-indexer/main.py")
 from correlator import Correlator  # noqa: E402
 
 BRUTE = "6f1c8a2e-0d3b-4c11-9a21-7b5e2f9a1c01"  # 10 failed logons in 60 s, by source address
@@ -114,6 +116,31 @@ def test_replay_uses_the_date_of_the_line():
     with time_source("event"):
         events, alerts = burst(ssh, [-6 * D])
     check(bool(alerts) and {router.route(a)[0] for a in alerts} == {"alerts-2026.12.03"}, "a replayed burst is dated by its lines")
+
+
+def test_a_resent_line_is_stored_once_while_its_date_holds():
+    """What docs/guides/ingest-http.md says about a batch that is sent again with its key (the same ingest_id)."""
+    from storage.memory import MemoryStore
+    first = datetime(2026, 12, 9, 23, 59, 50, tzinfo=timezone.utc)
+    tail = "h sshd[7]: Failed password for root from 203.0.113.5 port 51000 ssh2"
+    dated, late, bare = f"<38>Dec  9 23:59:40 {tail}", timedelta(minutes=1), tail[2:]
+    asa = '<166>Dec  9 23:59:40 fw %ASA-4-106023: Deny tcp src outside:203.0.113.5/5100 dst inside:10.0.0.5/22 by access-group "x"'
+    for label, source, raw, wait, want in (
+            ("dated, over midnight", "linux_ssh", dated, late, 1), ("dated, 6 days later", "linux_ssh", dated, 6 * D, 1),
+            ("dated, 8 days later", "linux_ssh", dated, 8 * D, 2), ("no date, over midnight", "linux_ssh", bare, late, 2),
+            ("no date, the same day", "linux_ssh", bare, timedelta(seconds=5), 1),
+            ("a date 36 h ahead, 13 h later", "linux_ssh", f"<38>Dec 11 11:59:50 {tail}", 13 * H, 2),
+            ("zone in letters", "linux_ssh", f"<38>Dec  9 2026 23:59:40 CEST {tail}", late, 2),
+            ("cisco_asa, dated by its arrival", "cisco_asa", asa, late, 2)):
+        store = MemoryStore()
+        handler = ws3.BatchIndexHandler(store, create_only=True)  # as WS-3 reads normalized.events
+        for at in (first, first + wait):
+            event, errors = ws2.normalize_one({"source_type": source, "raw": raw, "meta": {
+                "received_at": int(at.timestamp()), "ingest_id": "same", "trace_id": "t"}})
+            assert event is not None, errors
+            handler(event)
+        stored = sum(len(docs) for name, docs in store._indices.items() if name.startswith("events-"))
+        check(stored == want, f"resend, {label}: stored {stored} times, not {want}")
 
 
 def test_ai_alert():
