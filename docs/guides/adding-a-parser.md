@@ -154,7 +154,8 @@ sample-driven. Three small additions:
    `[category_uid, class_uid, activity_id]`. Take the ids from
    [`contracts/ocsf-classes.md`](../../contracts/ocsf-classes.md) and the meaning of the record, **not from your
    parser's output**: copied from there, a wrong class would prove itself.
-   `python tools/test_ocsf_profile.py` fails when your parser gives an activity that no sample shows.
+   `python tools/test_ocsf_profile.py` fails when your parser gives an activity that no sample shows. A new kind of
+   record that no test contains stays unseen, so think of the sample yourself.
 
 The test then parses your samples, validates the OCSF output, checks the `type_uid`
 invariant, and confirms category, class, activity and sector match — and runs your sample through the full

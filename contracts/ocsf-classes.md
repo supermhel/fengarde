@@ -60,7 +60,7 @@ Whole classes (every activity in the class carries the FENGARDE meaning, not the
 | Pair | FENGARDE meaning | OCSF 1.10.0 at this id | Where upstream files the FENGARDE meaning |
 |------|------------------|------------------------|-------------------------------------------|
 | `1002/*` | Kernel / Process: Launch, Privilege Use, Service Install / Terminate, Log Cleared, Process Access, Script | Kernel Extension Activity (Load, Unload) | Process Activity, class 1007 |
-| `3003/*` | Account Change: Create, Enable, Delete, Privilege Grant, Directory Object Modified | Authorize Session | Account Change, class 3001 (deprecated since 1.9.0 in favour of User Management, 3007) |
+| `3003/*` | Account Change: Create, Enable, Password Change, Delete, Privilege Grant, Directory Object Modified | Authorize Session | Account Change, class 3001 (deprecated since 1.9.0 in favour of User Management, 3007) |
 | `4002/*` | DNS Activity: Query, Response | HTTP Activity | DNS Activity, class 4003 |
 
 Single activities in classes that otherwise match upstream:

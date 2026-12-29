@@ -56,6 +56,7 @@
       "activities": {
         "1": {"fengarde": "Create", "emitted_by": "windows_eventlog 4720"},
         "2": {"fengarde": "Enable", "emitted_by": "windows_eventlog 4722"},
+        "3": {"fengarde": "Password Change", "emitted_by": "siemens_netsyslog, ruggedcom_ros"},
         "4": {"fengarde": "Delete", "emitted_by": "windows_eventlog 4726"},
         "5": {"fengarde": "Privilege Grant", "emitted_by": "windows_eventlog 4728 / 4732"},
         "6": {"fengarde": "Directory Object Modified", "emitted_by": "windows_eventlog 5136"}

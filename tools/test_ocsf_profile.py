@@ -23,7 +23,7 @@ Standalone (NOT pytest): ``[OK]``/``[FAIL]`` lines, exit 0 only when every check
                 no parser. "What the parsers give" is the events above, one sample per kind of record
                 (``services/ws2-normalization/mocks/class_samples.json``) and every event ws2's own tests make a parser
                 build. A pair that a storyline or a ws2 test shows and no sample does fails too, so a new activity
-                cannot stay out of the list unseen. Not seen: a pair that no sample, storyline or ws2 test produces.
+                cannot stay out of the list unseen. Not seen: a kind of record that no sample, storyline or ws2 test contains.
   (e) NEGATIVE  an event still saying 1.1.0, an undeclared pair, a deviation table that lost a row and a mismatch
                 table that lost a row are each caught, and so are a list that calls a used activity reserved, lost a class or
                 names one that nobody gives.
@@ -59,9 +59,9 @@ _LIST_ACTIVITY = re.compile(r"`(\d{1,2})` (?=[A-Z])")
 _TABLE_CLASS = re.compile(r"^\| \d \([A-Za-z]+\)\s*\|\s*(\d{4})\s*\|", re.M)
 _RESERVED = "reserved: no parser emits it"
 WS2 = ROOT / "services" / "ws2-normalization"
-#: Pairs the parsers give and contracts/ocsf-profile.json does not declare. The contract folder is frozen, so the gap is
-#: named here; the check fails once the profile declares the pair, and the entry then goes.
-PROFILE_GAPS = {"3003/3": "Password Change (siemens_netsyslog, ruggedcom_ros): the profile has no such activity"}
+#: Pairs the parsers give and contracts/ocsf-profile.json does not declare, with the reason. Empty, and it should stay so:
+#: an undeclared pair is the exit condition of the claim cap-parsers (docs/claims.yml), so declare it in the profile.
+PROFILE_GAPS: dict = {}
 _PAIR = re.compile(r"`(\d{4})/(\d{1,2}|\*)`")
 
 
@@ -105,7 +105,8 @@ def emitted_events() -> list:
 
 
 def sample_events() -> list:
-    """(source_type, event) for every sample of ``mocks/class_samples.json``, one per kind of record."""
+    """(source_type, event) for every sample of ``mocks/class_samples.json``, one per kind of record a parser knows. A new
+    kind that no test contains is not seen here; test_contract.py says which parsers are checked against their table."""
     from parsers import get_parser  # noqa: PLC0415
     samples = json.loads((WS2 / "mocks" / "class_samples.json").read_text(encoding="utf-8"))["samples"]
     out = [(s["source_type"], get_parser(s["source_type"]).parse(

@@ -13,7 +13,9 @@ collects the set of dotted field paths each parser's OUTPUT actually populates
 (union across all parsers = "fields the pipeline can ever produce"), then checks
 every rule's selections/group_by/distinct_field against that ground-truth set.
 It does NOT check rule semantics (that's test_engine_*.py) -- only "does this
-field path ever exist on a real event".
+field path ever exist on a real event". Every `or` branch of a condition is
+checked on its own. Of an operator such as `in: [...]` only the path is checked,
+not whether a parser gives one of the listed values.
 
 Run: python tools/check_rule_producers.py   (exit 0 = no dormant rules found)
 Wired into run_all_tests.sh (v0.3).
@@ -223,6 +225,11 @@ FIXTURES: dict[str, list[dict]] = {
                  "userIdentity": {"type": "Root", "arn": "arn:aws:iam::123456789012:root"},
                  "responseElements": {"ConsoleLogin": "Success"},
                  "additionalEventData": {"MFAUsed": "No"}}, "meta": {}},
+        # a failed logon written as activity 1 (Logon) with status Failure: the second `or` branch of the logon rules
+        {"raw": {"eventTime": "2026-07-20T10:00:05Z", "eventSource": "signin.amazonaws.com",
+                 "eventName": "ConsoleLogin", "sourceIPAddress": "203.0.113.9",
+                 "userIdentity": {"type": "IAMUser", "accountId": "123456789012", "userName": "alice"},
+                 "responseElements": {"ConsoleLogin": "Failure"}}, "meta": {}},
     ],
     "modbus_anomaly": [
         {"raw": {"unitId": 1, "functionCode": 3, "address": 40001,
@@ -455,6 +462,45 @@ def rule_alternatives(rule: dict) -> list[tuple[set[tuple[str, object]], set[str
     return alts or [union]
 
 
+#: `or` branches that no parser feeds today, on purpose: rule file -> (a selection value only that branch has, reason).
+#: The other branch must still have an event, and an entry whose branch has got one fails the check until it is deleted.
+UNFED_BRANCHES = {
+    "common_bruteforce_sourceless.yml": (
+        ("status", "Failure"),
+        "counts per src_endpoint.hostname; the sources that write a failed logon as activity 1 give no host name"),
+    "ot_netdevice_failed_logon_burst.yml": (
+        ("status", "Failure"),
+        "both Siemens parsers write activity 4; the rule keeps the second form for a later move to OCSF's"),
+}
+
+
+def shortest_alternatives(alternatives: list) -> list:
+    """The alternatives that hold no other one: for `a or b` that is a and b, without a-and-b. EVERY one of them must be
+    satisfiable (2026-12-29). Before, one was enough, and a dead `or` branch passed beside a live one."""
+    def inside(a, b) -> bool:
+        return a[0] <= b[0] and a[1] <= b[1] and a != b
+    return [a for a in alternatives if not any(inside(b, a) for b in alternatives)]
+
+
+def dead_alternatives(alternatives: list, events: list) -> list:
+    """The shortest alternatives that no single event matches while carrying the fields the rule counts on."""
+    return [(eq, paths) for eq, paths in shortest_alternatives(alternatives)
+            if not any(all(f in e for f in paths) for e in events if _event_matches(e, eq))]
+
+
+def self_check() -> str | None:
+    """Prove on made-up rules that a dead `or` branch is found and a live one is not called dead."""
+    rule = {"detection": {"a": {"x": 1}, "b": {"x": 2}, "no": {"y": 1}, "condition": "(a or b) and not no"},
+            "siem": {"group_by": "g"}}
+    both = [{"x": 1, "g": "s"}, {"x": 2, "g": "s"}]
+    if dead_alternatives(rule_alternatives(rule), both):
+        return "a rule whose two `or` branches both have an event is called dormant"
+    for events in (both[:1], [both[0], {"x": 2}]):
+        if len(dead_alternatives(rule_alternatives(rule), events)) != 1:
+            return "a dead `or` branch is not found"
+    return None
+
+
 def collect_events() -> tuple[list[dict[str, object]], list[tuple[str, int]]]:
     """(one flattened dotted-path map per REAL event a parser produces
     (post-enrich), fixtures that parsed to None).
@@ -525,6 +571,11 @@ def main() -> int:
               f"a removed/renamed parser left a stale fixture behind.")
         return 1
 
+    broken = self_check()
+    if broken:
+        print(f"[FAIL] this check does not work: {broken}")
+        return 1
+
     events, dropped = collect_events()
     # Gap-hunt finding (2026-08-26): a fixture that parses to None contributes
     # zero fields to the ground truth but used to vanish silently from the
@@ -558,16 +609,20 @@ def main() -> int:
         # 2026-11-20: per way the condition can be true (rule_alternatives), so `or`/`not`
         # conditions are judged on the selections that must actually hold together.
         alternatives = rule_alternatives(rule)
-        satisfied = False
-        for equality, path_only in alternatives:
-            matching = [e for e in events if _event_matches(e, equality)]
-            if any(all(f in e for f in path_only) for e in matching):
-                satisfied = True
-                break
-        if satisfied:
+        dead = dead_alternatives(alternatives, events)
+        if path.name in UNFED_BRANCHES:
+            value, why = UNFED_BRANCHES[path.name]
+            unfed = [a for a in dead if value in a[0]]
+            if not unfed:
+                dormant.append((rule.get("title", path.name),
+                                [f"the `or` branch with {value} has an event now: delete it from UNFED_BRANCHES"]))
+                continue
+            print(f"[NOTE] {path.name}: no parser feeds its `or` branch with {value[0]} {value[1]}: {why}")
+            dead = [a for a in dead if a not in unfed]
+        if not dead:
             continue
-        # Diagnostics describe the alternative that got furthest (most events matching its equality pairs).
-        equality, path_only = max(alternatives, key=lambda a: sum(_event_matches(e, a[0]) for e in events))
+        # Diagnostics describe the dead alternative that got furthest (most events matching its equality pairs).
+        equality, path_only = max(dead, key=lambda a: sum(_event_matches(e, a[0]) for e in events))
         matching = [e for e in events if _event_matches(e, equality)]
 
         # Build a precise reason.
@@ -590,8 +645,8 @@ def main() -> int:
         dormant.append((rule.get("title", path.name), problems))
 
     if dormant:
-        print("[FAIL] rules that can NEVER fire on real data (no single real event "
-              "both matches the rule AND carries the fields it needs to count):")
+        print("[FAIL] rules, or `or` branches of a rule, that can NEVER fire on real data (no single real "
+              "event both matches them AND carries the fields the rule needs to count):")
         for title, problems in dormant:
             print(f"  - {title!r}:")
             for p in problems:
@@ -612,7 +667,8 @@ def main() -> int:
               f"nothing about rule coverage.")
         return 1
 
-    print(f"[OK] all {checked} rules are satisfiable by a "
+    print(f"[OK] all {checked} rules, each `or` branch of theirs included (but for the "
+          f"{len(UNFED_BRANCHES)} noted), are satisfiable by a "
           f"real event that both matches them and carries their group/distinct "
           f"fields ({len(events)} events, {len(all_paths)} paths, "
           f"{len(all_pairs)} (path,value) pairs checked)")
