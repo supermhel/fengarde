@@ -1,0 +1,96 @@
+=== point 4, case d, commit ee1ef94327eb58ecbdaabe74b8c0bd11611ad8e1, 2026-12-25T06:40:17Z, volumes before: 0
+
+--- 06:40:17 fault: OpenSearch never starts (its container only sleeps), so it never gets healthy
+
+--- 06:40:17 docker compose ... up -d
+exit 1 after 273 s; last lines:
+ Container siem-dashboards not started: condition "service_healthy" of service "opensearch" not met 
+ Container infra-ws3-indexer-1 not started: condition "service_healthy" of service "opensearch" not met 
+ Container siem-provision not started: condition "service_healthy" of service "opensearch" not met 
+dependency failed to start: container siem-store is unhealthy
+
+--- 06:44:50 state
+infra-ws7-dashboard-1 | running | Up 4 minutes (healthy)
+infra-ws3-indexer-1 | created | Created
+infra-ws4-detection-1 | running | Up 4 minutes (healthy)
+infra-ws1-collectors-1 | running | Up 4 minutes (healthy)
+siem-provision | created | Created
+siem-bus | running | Up 4 minutes (healthy)
+siem-store | running | Up 4 minutes (unhealthy)
+
+--- 06:44:50 the guide's command, word for word: docker compose -f infra/docker-compose.yml logs provision
+
+--- 06:44:50 events that arrive now
+06:44:51.404 sent marker=p4d-1 events=48 addresses=4
+
+--- 06:45:11 what the console answers
+  GET /                HTTP 200 <!doctype html><html lang="en"><head>  <meta charset="utf-8">  <meta name="viewport" c
+  GET /api/incidents   HTTP 502 <html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</
+  GET /api/dashboard   HTTP 404 <html><head><title>404 Not Found</title></head><body><center><h1>404 Not Found</h1><
+  GET /api/alerts      HTTP 200 {"hits":{"hits":[]},"_fengarde_proxy":"opensearch_unavailable"}
+  GET /api/rules       HTTP 502 <html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</
+  GET /api/ops/ws3     HTTP 500 <html><head><title>500 Internal Server Error</title></head><body><center><h1>500 Int
+
+--- 06:45:11 bus
+  bus normalized.events: length 64   (no group cg-index on normalized.events)
+  bus alerts: length 44   (no group cg-index on alerts)
+  bus incidents: length 0   (no group cg-index on incidents)
+  bus seal.receipts: length 0   (no group cg-index on seal.receipts)
+06:45:53.397 sent marker=p4d-2 events=48 addresses=4
+
+--- 06:45:58 65 s later
+infra-ws7-dashboard-1 | running | Up 5 minutes (healthy)
+infra-ws3-indexer-1 | created | Created
+infra-ws4-detection-1 | running | Up 5 minutes (healthy)
+infra-ws1-collectors-1 | running | Up 5 minutes (healthy)
+siem-provision | created | Created
+siem-bus | running | Up 5 minutes (healthy)
+siem-store | running | Up 5 minutes (unhealthy)
+
+--- 06:45:58 fix the cause
+fault.yml is empty again
+
+--- 06:45:58 the same up -d again
+exit 0 after 29 s; last lines:
+ Container siem-provision Exited 
+ Container infra-ws3-indexer-1 Starting 
+ Container infra-ws3-indexer-1 Started 
+console answers
+06:46:29.284 sent marker=p4d-3 events=48 addresses=4
+sent: 12 sshd + 48 DNS from 203.0.113.77, 4 ASA, 2 CEF -> 127.0.0.1:5514
+
+--- 06:48:02 after
+siem-store | running | Up About a minute (healthy)
+infra-ws7-dashboard-1 | running | Up 7 minutes (healthy)
+infra-ws3-indexer-1 | running | Up About a minute (healthy)
+infra-ws4-detection-1 | running | Up 7 minutes (healthy)
+infra-ws1-collectors-1 | running | Up 7 minutes (healthy)
+siem-provision | exited | Exited (0) About a minute ago
+siem-bus | running | Up 7 minutes (healthy)
+06:48:02.217 count marker=p4d-1 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+06:48:02.329 count marker=p4d-2 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+06:48:02.424 count marker=p4d-3 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+  bus normalized.events: length 236 name cg-index consumers 1 pending 0 last-delivered-id 1798181191878-0 entries-read 236 lag 0
+  bus alerts: length 142 name cg-index consumers 1 pending 0 last-delivered-id 1798181191722-0 entries-read 142 lag 0
+  bus incidents: length 9 name cg-index consumers 1 pending 0 last-delivered-id 1798181191725-0 entries-read 9 lag 0
+  bus seal.receipts: length 181 name cg-index consumers 1 pending 0 last-delivered-id 1798181191893-0 entries-read 181 lag 0
+06:48:03.259 snap p4d-after
+  provision siem-provision: exited started=2026-12-25T06:46:25.371 finished=2026-12-25T06:46:26.804 exit=0 restarts=0 container=3a1642270f54 created=2026-12-25T06:40:18.094
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T06:46:27.016 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=e565bc553925 created=2026-12-25T06:40:18.176
+  indexer started after the setup had ended with 0: True
+  seal-receipts-2026.12.25: right {'tenant_id': 'keyword', 'leaf_kind': 'keyword', 'doc_type': 'keyword', 'doc_id': 'keyword', 'sha256': 'keyword', 'leaf_index': 'long', 'tree_size': 'long'}
+  data indices: 8, without a deletion policy: []
+    alerts-2026.12.25 docs=56 created=2026-12-25T06:46:27.947Z uuid=wwE0PeCqQrWGAQCrEUVFCA
+    entities-2026.12.25 docs=77 created=2026-12-25T06:46:27.873Z uuid=pvpDMZFhRx-byIkCJGXudg
+    events-common-2026.12.25 docs=236 created=2026-12-25T06:46:27.763Z uuid=ajKrdPt6Q26ujJdUpx2_Eg
+    incident-graphs-2026.12.25 docs=1 created=2026-12-25T06:46:31.616Z uuid=WUmQGAW1SwW-QoGt4hdiLQ
+    incidents-2026.12.25 docs=1 created=2026-12-25T06:46:31.540Z uuid=AJCtK9d6Sr-c9VW0zjAkWw
+    reports-2026.12.25 docs=0 created=2026-12-25T06:46:27.558Z uuid=-cP8b1syRaeExz81KHn1jA
+    seal-checkpoints-2026.12.25 docs=1 created=2026-12-25T06:47:31.401Z uuid=CKeAPHTgT_aJGTiudT3Xiw
+    seal-receipts-2026.12.25 docs=536 created=2026-12-25T06:46:28.156Z uuid=2qDrheXTSMO-o5rIdiFo2g
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'unverified': 57, 'superseded': 5}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "p4d-after", "indexer_after_setup": true, "receipt_types_right": true, "evidence_http": [200], "indices_without_policy": []}
+siem-provision  |  - template seal-checkpoints ok
+siem-provision  |  - template seal-receipts ok
+siem-provision  | Provisioning complete.

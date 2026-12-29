@@ -38,7 +38,7 @@ win_service_installed_suspicious_path does with `unmapped.service.suspicious_pat
 Authentication (3002): `1` Logon, `2` Logoff, `3` Auth Ticket, `4` Failure, `99` Other (not a logon: a rejected OPC UA
 certificate or a refused OPC UA CreateSession, or with `activity_name` Lockout an account or login service locked after too many failures)
 Account Change (3003): `1` Create, `2` Enable, `3` Password Change (siemens_netsyslog, ruggedcom_ros), `4` Delete, `5` Privilege Grant, `6` Directory Object Modified (5136, 2026-10-20)
-Network Activity (4001): `1` Open (a new device on the network), `2` Close (a finished flow), `6` Deny (firewall) / Traffic (Modbus frames), `7` Accept, `99` Other (sensor alerts)
+Network Activity (4001): `0` Unknown (an ASA message without a known outcome), `1` Open (a new device on the network), `2` Close (a finished flow), `6` Deny (firewall) / Traffic (Modbus frames), `7` Accept, `99` Other (sensor alerts)
 DNS Activity (4002): `1` Query, `2` Response
 Email Activity (4009): `1` Send, `2` Receive, `3` Scan (reserved: no parser emits it)
 Device Config State Change (5019): `1` Log

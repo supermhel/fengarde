@@ -103,7 +103,10 @@ Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by def
   key inherits the original message's partition key (`meta.ip`/`meta.mac`).
 
 ## Parsers (one per source type, registry in `parsers/__init__.py`)
-- `cisco_asa` → Network Activity (4001), sector common
+- `cisco_asa` → Network Activity (4001), sector common. The message number decides the outcome and where the two
+  addresses stand (lists in `parsers/cisco_asa.py`, after Cisco's message guide). Any other number: a denial only when
+  the message begins with "Deny" or "Denied", else activity 0 with status Unknown, never Accept; no address from the
+  text, the source is the sender of the log line
 - `active_directory` → Authentication (3002), sector bank
 - `vmware_vsphere` → API Activity (6003), sector datacenter
 - `linux_ssh` → Authentication (3002), sector common

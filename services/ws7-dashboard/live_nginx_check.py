@@ -129,6 +129,16 @@ def main() -> None:
             code, body = get(port, front)
             check(stub_of(body).get("path", "").startswith(back),
                   f"{front} must proxy to ws3 {back}: {code} {body[:120]}")
+        # an id reaches ws3 as the client encoded it: decoded here, a slash in it (user "CORP/bob") would split the path
+        for front, back in (("/api/incidents/", "/incidents/"), ("/api/entities/", "/entities/"),
+                            ("/api/triage/alerts/", "/alerts/")):
+            for rest in ("a%3Aactor%3ACORP%2Fbob%3A9", "a%25b%3Fc%23d%20e/graph?tenant_id=acme", "a:ip:10.0.0.1:9"):
+                code, body = get(port, front + rest)
+                check(stub_of(body).get("path") == back + rest, f"{front}{rest} must reach ws3 unchanged: {code} {body[:160]}")
+        # a path that only becomes one of these after "../" or "//" is not passed on as such
+        for odd in ("/x/../api/incidents/a", "//api/triage/alerts/a"):
+            code, body = get(port, odd)
+            check(stub_of(body).get("path") in (None, "/unrouted"), f"{odd} must not reach a ws3 route: {code} {body[:160]}")
         # query strings survive the rewrite: ?gte= and tenant_id= reach ws3 /dashboard/*
         for front, back in (("/api/alerts", "/dashboard/alerts"), ("/api/events", "/dashboard/events"),
                             ("/api/ai-triage", "/dashboard/ai-triage")):
@@ -169,7 +179,8 @@ def main() -> None:
         sys.exit(1)
     print("[OK] live nginx: nginx -t passes; /api/ops/* admin-gated (401/403/200) and exact-match; "
           "console feeds proxy to ws3 /dashboard/* with ?gte=/tenant_id= intact; /api/prom/* admin-gated; "
-          "/api/inventory/ session-gated with the server key sent upstream -- real nginx, real requests")
+          "/api/inventory/ session-gated with the server key sent upstream; "
+          "ids reach ws3 as they were encoded -- real nginx, real requests")
 
 
 if __name__ == "__main__":

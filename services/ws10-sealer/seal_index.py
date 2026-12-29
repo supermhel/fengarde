@@ -115,47 +115,46 @@ class MapDelta(NamedTuple):
     size: int                # documents in the map
 
 
-def apply_updates(read: Callable[[int], bytes], base: int, root_ptr: int, root_hash: bytes, size: int,
-                  updates: dict[bytes, tuple[int, str]]) -> MapDelta:
-    """Apply {key: (leaf_index, doc_sha256)} to the map at `root_ptr`, whose
-    root is `root_hash` (`read(ptr)` gives a stored record's bytes; the new
-    ones are numbered from `base`). A key's entry changes only to a higher
-    leaf index: an older leaf (the catch-up) never replaces a newer one. Pure
-    and deterministic. Every record read must hash to what its parent holds,
-    the root record to `root_hash`; else MapRecordChanged."""
-    new: list[bytes] = []
+class _MapUpdate:
+    """The work of one `apply_updates`. A class, not functions inside it: a nested
+    function that calls itself is a reference cycle, which kept `new` (all records
+    of the checkpoint) until a full pass of Python's garbage collector."""
 
-    def rec(ptr: int, expect: bytes) -> tuple:
+    def __init__(self, read: Callable[[int], bytes], base: int, root_ptr: int) -> None:
+        self.read, self.base, self.root_ptr = read, base, root_ptr
+        self.new: list[bytes] = []
+
+    def rec(self, ptr: int, expect: bytes) -> tuple:
         try:
-            return st.checked_map_record(read(ptr), ptr, expect, root=ptr == root_ptr)
+            return st.checked_map_record(self.read(ptr), ptr, expect, root=ptr == self.root_ptr)
         except st.TileError as exc:
             raise MapRecordChanged(str(exc)) from None
 
-    def emit(b: bytes) -> int:
-        new.append(b)
-        return base + len(new) - 1
+    def emit(self, b: bytes) -> int:
+        self.new.append(b)
+        return self.base + len(self.new) - 1
 
-    def build(items: list, depth: int) -> tuple[int, bytes]:
+    def build(self, items: list, depth: int) -> tuple[int, bytes]:
         if not items:
             return st.MAP_NONE, sealing.MAP_EMPTY
         if len(items) == 1:
             k, li, sh = items[0]
-            return emit(st.map_record_entry(k, li, sh)), sealing.map_entry_hash(k, li, sh)
+            return self.emit(st.map_record_entry(k, li, sh)), sealing.map_entry_hash(k, li, sh)
         if depth >= sealing.MAP_KEY_BITS:
             raise IndexCorrupt("two map entries with one key")
         left = [x for x in items if not sealing.key_bit(x[0], depth)]
         right = [x for x in items if sealing.key_bit(x[0], depth)]
-        lp, lh = build(left, depth + 1)
-        rp, rh = build(right, depth + 1)
-        return emit(st.map_record_inner(lh, rh, lp, rp)), sealing.map_node_hash(lh, rh)
+        lp, lh = self.build(left, depth + 1)
+        rp, rh = self.build(right, depth + 1)
+        return self.emit(st.map_record_inner(lh, rh, lp, rp)), sealing.map_node_hash(lh, rh)
 
-    def upd(ptr: int, expect: bytes, depth: int, items: list) -> tuple[int, bytes, int]:
+    def upd(self, ptr: int, expect: bytes, depth: int, items: list) -> tuple[int, bytes, int]:
         if ptr == st.MAP_NONE:
             if expect != sealing.MAP_EMPTY:      # else the documents below it would drop out of the map
                 raise MapRecordChanged(f"{st.MAP}: a pointer to no record, but its hash is not the empty map's")
-            p, h = build(items, depth)
+            p, h = self.build(items, depth)
             return p, h, len(items)
-        r = rec(ptr, expect)
+        r = self.rec(ptr, expect)
         if r[0] == "entry":
             _, k0, l0, s0 = r
             merged, seen, changed = [], False, False
@@ -174,28 +173,38 @@ def apply_updates(read: Callable[[int], bytes], base: int, root_ptr: int, root_h
             if len(merged) == 1 and not changed:
                 return ptr, expect, 0
             merged.sort()
-            p, h = build(merged, depth)
+            p, h = self.build(merged, depth)
             return p, h, len(items) - (1 if seen else 0)
         if depth >= sealing.MAP_KEY_BITS:
             raise IndexCorrupt("a map path deeper than 256 bits")
         _, lh, rh, lp, rp = r
         left = [x for x in items if not sealing.key_bit(x[0], depth)]
         right = [x for x in items if sealing.key_bit(x[0], depth)]
-        nlp, nlh, a1 = upd(lp, lh, depth + 1, left) if left else (lp, lh, 0)
-        nrp, nrh, a2 = upd(rp, rh, depth + 1, right) if right else (rp, rh, 0)
+        nlp, nlh, a1 = self.upd(lp, lh, depth + 1, left) if left else (lp, lh, 0)
+        nrp, nrh, a2 = self.upd(rp, rh, depth + 1, right) if right else (rp, rh, 0)
         if nlp == lp and nrp == rp:
             return ptr, expect, 0
-        return emit(st.map_record_inner(nlh, nrh, nlp, nrp)), sealing.map_node_hash(nlh, nrh), a1 + a2
+        return self.emit(st.map_record_inner(nlh, nrh, nlp, nrp)), sealing.map_node_hash(nlh, nrh), a1 + a2
 
+
+def apply_updates(read: Callable[[int], bytes], base: int, root_ptr: int, root_hash: bytes, size: int,
+                  updates: dict[bytes, tuple[int, str]]) -> MapDelta:
+    """Apply {key: (leaf_index, doc_sha256)} to the map at `root_ptr`, whose
+    root is `root_hash` (`read(ptr)` gives a stored record's bytes; the new
+    ones are numbered from `base`). A key's entry changes only to a higher
+    leaf index: an older leaf (the catch-up) never replaces a newer one. Pure
+    and deterministic. Every record read must hash to what its parent holds,
+    the root record to `root_hash`; else MapRecordChanged."""
+    work = _MapUpdate(read, base, root_ptr)
     if root_ptr < 0 and root_hash != sealing.MAP_EMPTY:
         raise MapRecordChanged("the map has no root record, but its signed root is not the empty map's")
     if not updates:
         if root_ptr >= 0:
-            rec(root_ptr, root_hash)             # the root is signed again: its record must still be there
+            work.rec(root_ptr, root_hash)        # the root is signed again: its record must still be there
         return MapDelta([], root_ptr, root_hash, size)
     items = sorted((k, li, sh) for k, (li, sh) in updates.items())
-    p, h, added = upd(st.MAP_NONE if root_ptr < 0 else root_ptr, root_hash, 0, items)
-    return MapDelta(new, -1 if p == st.MAP_NONE else p, h, size + added)
+    p, h, added = work.upd(st.MAP_NONE if root_ptr < 0 else root_ptr, root_hash, 0, items)
+    return MapDelta(work.new, -1 if p == st.MAP_NONE else p, h, size + added)
 
 
 class Prepared(NamedTuple):
