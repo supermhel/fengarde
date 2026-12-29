@@ -1,0 +1,1479 @@
+{
+ "captures": [
+  {
+   "basis": "process_tree",
+   "capture": "run-20261225-071040",
+   "counted": false,
+   "started_utc": "2026-12-25T06:13:39+00:00",
+   "state": "incomplete: no DONE.txt, or INCOMPLETE.txt"
+  },
+  {"basis": "process_tree", "capture": "run-20261225-073552", "counted": true, "started_utc": "2026-12-25T06:38:50+00:00", "state": "complete"},
+  {"basis": "process_tree", "capture": "run-20261225-075329", "counted": false, "started_utc": "2026-12-25T06:56:15+00:00", "state": "complete"},
+  {
+   "basis": "network_flow",
+   "capture": "20261224T191917Z-capture-suricata",
+   "counted": false,
+   "started_utc": "2026-12-24T19:21:00.001000+00:00",
+   "state": "Suricata run: reported, never counted"
+  },
+  {"basis": "network_flow", "capture": "20261224T191917Z-capture-zeek", "counted": true, "started_utc": "2026-12-24T19:21:00.001000+00:00", "state": "complete"}
+ ],
+ "counted_storylines": {"FBLAB-N: DNS tunnel": 36, "FBLAB-S: destruction": 22, "FBLAB-S: document": 20, "FBLAB-S: persistence": 20, "FBLAB-S: takeover": 20},
+ "gate": {
+  "bases_below_min": [],
+  "claimable_bases": ["network_flow", "process_tree"],
+  "failures": [],
+  "key_shuffle": {"metrics": {"precision": {"baseline": 1.0, "ok": true, "shuffled": 0.1136}, "recall": {"baseline": 1.0, "ok": true, "shuffled": 0.0847}}, "ok": true},
+  "max_storyline_share": 0.3051,
+  "order_controls_not_testable": [],
+  "reasons": [],
+  "verdict": "pass"
+ },
+ "kit_plan_sha256": "2c432cf2a75744da859bb5d9a71aa74ac2eddafa037a7a8208cd7f9239919239",
+ "label": "process_tree: real recording, own lab, not independent; network_flow: real recording, own cloud lab, not independent",
+ "network_captures": [
+  {
+   "bad_lines": 0,
+   "capture": "20261224T191917Z-capture-zeek",
+   "checksums_ok": true,
+   "files": {
+    "conn.log": "eb049211c3fab01545d4cca23ab2a6b10cd3723f7d6bc63aa1e7a0f8be321a87",
+    "dns.log": "e15aa2d16b0137f7707a8674d18f6c897671a3d4038d7060f208aa78aaf36420",
+    "network-truth.json": "ce52c7b4223ac0bdabc1a9924d6b18a3622af2e79348452174bdd7fb6fd74066",
+    "notice.log": "856d85ff8ee6c8e71e71f8d16c95b821c1037ccf86d32dc6aa52da1e9948b3e4"
+   },
+   "pipeline": {"normalized": 2809},
+   "records": 2809,
+   "truth": {
+    "conversations": 67,
+    "reader": "lab/network/pcap_truth.py 1",
+    "simulated": false,
+    "source_sha256": "33b4bf12053fbefeedc4f0fa0e816635db0ea2c22fa58982035b0dd7111ba324",
+    "status": "read"
+   }
+  }
+ ],
+ "network_truth_simulated": false,
+ "not_gradable_steps": {"no_storyline": 10, "not_a_process_start": 18, "several_conversations": 3},
+ "order_controls": {
+  "direction_evidence_from": ["process_tree"],
+  "in_gate_verdict": true,
+  "per_basis": {
+   "network_flow": {
+    "controls": {
+     "mirror": {"status": "ok", "storylines": {"failed": 0, "not testable": 0, "ok": 1}},
+     "shift_1h": {"status": "ok", "storylines": {"failed": 0, "not testable": 0, "ok": 1}},
+     "swap": {"status": "ok", "storylines": {"failed": 0, "not testable": 0, "ok": 1}}
+    },
+    "direction_correct": {
+     "baseline": {"backwards": 0, "k": 36, "n": 36},
+     "mirror": {"backwards": 36, "k": 0, "n": 36},
+     "shift_1h": {"backwards": 0, "k": 36, "n": 36},
+     "swap": {"backwards": 3, "k": 30, "n": 33}
+    },
+    "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 36, "same_time": 0, "without_time": 0},
+    "note": "NOT evidence for direction: the direction is the time order by construction, so mirror and swap follow it whether or not it is right. An ok here is weak",
+    "storylines": {"FBLAB-N: DNS tunnel": {"mirror": "ok", "shift_1h": "ok", "swap": "ok"}}
+   },
+   "process_tree": {
+    "controls": {
+     "mirror": {"status": "ok", "storylines": {"failed": 0, "not testable": 0, "ok": 4}},
+     "shift_1h": {"status": "ok", "storylines": {"failed": 0, "not testable": 0, "ok": 4}},
+     "swap": {"status": "ok", "storylines": {"failed": 0, "not testable": 0, "ok": 4}}
+    },
+    "direction_correct": {
+     "baseline": {"backwards": 0, "k": 82, "n": 82},
+     "mirror": {"backwards": 0, "k": 4, "n": 82},
+     "shift_1h": {"backwards": 0, "k": 82, "n": 82},
+     "swap": {"backwards": 0, "k": 74, "n": 82}
+    },
+    "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 78, "same_time": 4, "without_time": 0},
+    "note": "a key carries the direction, so mirror and swap can fail here",
+    "storylines": {
+     "FBLAB-S: destruction": {"mirror": "ok", "shift_1h": "ok", "swap": "ok"},
+     "FBLAB-S: document": {"mirror": "ok", "shift_1h": "ok", "swap": "ok"},
+     "FBLAB-S: persistence": {"mirror": "ok", "shift_1h": "ok", "swap": "ok"},
+     "FBLAB-S: takeover": {"mirror": "ok", "shift_1h": "ok", "swap": "ok"}
+    }
+   }
+  },
+  "storylines": {
+   "FBLAB-N1": {
+    "basis": "network_flow",
+    "conflict": {"baseline": 0, "mirror": 0, "shift_1h": 0, "swap": 0},
+    "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+    "direction": {
+     "baseline": {"backwards": 0, "k": 12, "n": 12},
+     "mirror": {"backwards": 12, "k": 0, "n": 12},
+     "shift_1h": {"backwards": 0, "k": 12, "n": 12},
+     "swap": {"backwards": 1, "k": 10, "n": 11}
+    },
+    "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 12, "same_time": 0, "without_time": 0},
+    "precision_recall": {
+     "baseline": {"precision": 1.0, "recall": 1.0},
+     "mirror": {"precision": 1.0, "recall": 1.0},
+     "shift_1h": {"precision": 1.0, "recall": 1.0},
+     "swap": {"precision": 0.9167, "recall": 0.9167}
+    }
+   },
+   "FBLAB-N2": {
+    "basis": "network_flow",
+    "conflict": {"baseline": 0, "mirror": 0, "shift_1h": 0, "swap": 0},
+    "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+    "direction": {
+     "baseline": {"backwards": 0, "k": 12, "n": 12},
+     "mirror": {"backwards": 12, "k": 0, "n": 12},
+     "shift_1h": {"backwards": 0, "k": 12, "n": 12},
+     "swap": {"backwards": 1, "k": 10, "n": 11}
+    },
+    "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 12, "same_time": 0, "without_time": 0},
+    "precision_recall": {
+     "baseline": {"precision": 1.0, "recall": 1.0},
+     "mirror": {"precision": 1.0, "recall": 1.0},
+     "shift_1h": {"precision": 1.0, "recall": 1.0},
+     "swap": {"precision": 0.9167, "recall": 0.9167}
+    }
+   },
+   "FBLAB-N3": {
+    "basis": "network_flow",
+    "conflict": {"baseline": 0, "mirror": 0, "shift_1h": 0, "swap": 0},
+    "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+    "direction": {
+     "baseline": {"backwards": 0, "k": 12, "n": 12},
+     "mirror": {"backwards": 12, "k": 0, "n": 12},
+     "shift_1h": {"backwards": 0, "k": 12, "n": 12},
+     "swap": {"backwards": 1, "k": 10, "n": 11}
+    },
+    "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 12, "same_time": 0, "without_time": 0},
+    "precision_recall": {
+     "baseline": {"precision": 1.0, "recall": 1.0},
+     "mirror": {"precision": 1.0, "recall": 1.0},
+     "shift_1h": {"precision": 1.0, "recall": 1.0},
+     "swap": {"precision": 0.9167, "recall": 0.9167}
+    }
+   },
+   "FBLAB-S1": {
+    "basis": "process_tree",
+    "conflict": {"baseline": 0, "mirror": 16, "shift_1h": 0, "swap": 1},
+    "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+    "direction": {
+     "baseline": {"backwards": 0, "k": 10, "n": 10},
+     "mirror": {"backwards": 0, "k": 2, "n": 10},
+     "shift_1h": {"backwards": 0, "k": 10, "n": 10},
+     "swap": {"backwards": 0, "k": 9, "n": 10}
+    },
+    "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 8, "same_time": 2, "without_time": 0},
+    "precision_recall": {
+     "baseline": {"precision": 1.0, "recall": 1.0},
+     "mirror": {"precision": 1.0, "recall": 1.0},
+     "shift_1h": {"precision": 1.0, "recall": 1.0},
+     "swap": {"precision": 1.0, "recall": 1.0}
+    }
+   },
+   "FBLAB-S2": {
+    "basis": "process_tree",
+    "conflict": {"baseline": 0, "mirror": 20, "shift_1h": 0, "swap": 1},
+    "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+    "direction": {
+     "baseline": {"backwards": 0, "k": 10, "n": 10},
+     "mirror": {"backwards": 0, "k": 0, "n": 10},
+     "shift_1h": {"backwards": 0, "k": 10, "n": 10},
+     "swap": {"backwards": 0, "k": 9, "n": 10}
+    },
+    "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 10, "same_time": 0, "without_time": 0},
+    "precision_recall": {
+     "baseline": {"precision": 1.0, "recall": 1.0},
+     "mirror": {"precision": 1.0, "recall": 1.0},
+     "shift_1h": {"precision": 1.0, "recall": 1.0},
+     "swap": {"precision": 1.0, "recall": 1.0}
+    }
+   },
+   "FBLAB-S3": {
+    "basis": "process_tree",
+    "conflict": {"baseline": 0, "mirror": 22, "shift_1h": 0, "swap": 1},
+    "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+    "direction": {
+     "baseline": {"backwards": 0, "k": 11, "n": 11},
+     "mirror": {"backwards": 0, "k": 0, "n": 11},
+     "shift_1h": {"backwards": 0, "k": 11, "n": 11},
+     "swap": {"backwards": 0, "k": 10, "n": 11}
+    },
+    "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 11, "same_time": 0, "without_time": 0},
+    "precision_recall": {
+     "baseline": {"precision": 1.0, "recall": 1.0},
+     "mirror": {"precision": 1.0, "recall": 1.0},
+     "shift_1h": {"precision": 1.0, "recall": 1.0},
+     "swap": {"precision": 1.0, "recall": 1.0}
+    }
+   },
+   "FBLAB-S4": {
+    "basis": "process_tree",
+    "conflict": {"baseline": 0, "mirror": 20, "shift_1h": 0, "swap": 1},
+    "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+    "direction": {
+     "baseline": {"backwards": 0, "k": 10, "n": 10},
+     "mirror": {"backwards": 0, "k": 0, "n": 10},
+     "shift_1h": {"backwards": 0, "k": 10, "n": 10},
+     "swap": {"backwards": 0, "k": 9, "n": 10}
+    },
+    "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 10, "same_time": 0, "without_time": 0},
+    "precision_recall": {
+     "baseline": {"precision": 1.0, "recall": 1.0},
+     "mirror": {"precision": 1.0, "recall": 1.0},
+     "shift_1h": {"precision": 1.0, "recall": 1.0},
+     "swap": {"precision": 1.0, "recall": 1.0}
+    }
+   },
+   "FBLAB-S5": {
+    "basis": "process_tree",
+    "conflict": {"baseline": 0, "mirror": 16, "shift_1h": 0, "swap": 1},
+    "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+    "direction": {
+     "baseline": {"backwards": 0, "k": 10, "n": 10},
+     "mirror": {"backwards": 0, "k": 2, "n": 10},
+     "shift_1h": {"backwards": 0, "k": 10, "n": 10},
+     "swap": {"backwards": 0, "k": 9, "n": 10}
+    },
+    "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 8, "same_time": 2, "without_time": 0},
+    "precision_recall": {
+     "baseline": {"precision": 1.0, "recall": 1.0},
+     "mirror": {"precision": 1.0, "recall": 1.0},
+     "shift_1h": {"precision": 1.0, "recall": 1.0},
+     "swap": {"precision": 1.0, "recall": 1.0}
+    }
+   },
+   "FBLAB-S6": {
+    "basis": "process_tree",
+    "conflict": {"baseline": 0, "mirror": 20, "shift_1h": 0, "swap": 1},
+    "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+    "direction": {
+     "baseline": {"backwards": 0, "k": 10, "n": 10},
+     "mirror": {"backwards": 0, "k": 0, "n": 10},
+     "shift_1h": {"backwards": 0, "k": 10, "n": 10},
+     "swap": {"backwards": 0, "k": 9, "n": 10}
+    },
+    "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 10, "same_time": 0, "without_time": 0},
+    "precision_recall": {
+     "baseline": {"precision": 1.0, "recall": 1.0},
+     "mirror": {"precision": 1.0, "recall": 1.0},
+     "shift_1h": {"precision": 1.0, "recall": 1.0},
+     "swap": {"precision": 1.0, "recall": 1.0}
+    }
+   },
+   "FBLAB-S7": {
+    "basis": "process_tree",
+    "conflict": {"baseline": 0, "mirror": 22, "shift_1h": 0, "swap": 1},
+    "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+    "direction": {
+     "baseline": {"backwards": 0, "k": 11, "n": 11},
+     "mirror": {"backwards": 0, "k": 0, "n": 11},
+     "shift_1h": {"backwards": 0, "k": 11, "n": 11},
+     "swap": {"backwards": 0, "k": 10, "n": 11}
+    },
+    "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 11, "same_time": 0, "without_time": 0},
+    "precision_recall": {
+     "baseline": {"precision": 1.0, "recall": 1.0},
+     "mirror": {"precision": 1.0, "recall": 1.0},
+     "shift_1h": {"precision": 1.0, "recall": 1.0},
+     "swap": {"precision": 1.0, "recall": 1.0}
+    }
+   },
+   "FBLAB-S8": {
+    "basis": "process_tree",
+    "conflict": {"baseline": 0, "mirror": 20, "shift_1h": 0, "swap": 1},
+    "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+    "direction": {
+     "baseline": {"backwards": 0, "k": 10, "n": 10},
+     "mirror": {"backwards": 0, "k": 0, "n": 10},
+     "shift_1h": {"backwards": 0, "k": 10, "n": 10},
+     "swap": {"backwards": 0, "k": 9, "n": 10}
+    },
+    "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 10, "same_time": 0, "without_time": 0},
+    "precision_recall": {
+     "baseline": {"precision": 1.0, "recall": 1.0},
+     "mirror": {"precision": 1.0, "recall": 1.0},
+     "shift_1h": {"precision": 1.0, "recall": 1.0},
+     "swap": {"precision": 1.0, "recall": 1.0}
+    }
+   }
+  }
+ },
+ "other_captures": [
+  {
+   "basis": "process_tree",
+   "capture": "run-20261225-071040",
+   "result": {
+    "counted_storylines": {"FBLAB-S: destruction": 22, "FBLAB-S: document": 20, "FBLAB-S: persistence": 20, "FBLAB-S: takeover": 20},
+    "gate": {
+     "bases_below_min": [],
+     "claimable_bases": ["process_tree"],
+     "failures": [],
+     "key_shuffle": null,
+     "max_storyline_share": 0.2683,
+     "order_controls_not_testable": ["mirror on network_flow: 1 of 1 storylines", "swap on network_flow: 1 of 1 storylines", "shift_1h on network_flow: 1 of 1 storylines"],
+     "reasons": ["bases with >= 15 gradable links: 1 < 2"],
+     "verdict": "insufficient_n"
+    },
+    "kit_plan_sha256": "2c432cf2a75744da859bb5d9a71aa74ac2eddafa037a7a8208cd7f9239919239",
+    "label": "real recording, own lab, not independent",
+    "network_captures": [],
+    "network_truth_simulated": false,
+    "not_gradable_steps": {"no_storyline": 10, "not_a_process_start": 18},
+    "order_controls": {
+     "direction_evidence_from": ["process_tree"],
+     "in_gate_verdict": true,
+     "per_basis": {
+      "network_flow": {
+       "controls": {
+        "mirror": {"status": "not testable", "storylines": {"failed": 0, "not testable": 1, "ok": 0}},
+        "shift_1h": {"status": "not testable", "storylines": {"failed": 0, "not testable": 1, "ok": 0}},
+        "swap": {"status": "not testable", "storylines": {"failed": 0, "not testable": 1, "ok": 0}}
+       },
+       "direction_correct": {
+        "baseline": {"backwards": 0, "k": 0, "n": 0},
+        "mirror": {"backwards": 0, "k": 0, "n": 0},
+        "shift_1h": {"backwards": 0, "k": 0, "n": 0},
+        "swap": {"backwards": 0, "k": 0, "n": 0}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 0, "same_time": 0, "without_time": 0},
+       "note": "NOT evidence for direction: the direction is the time order by construction, so mirror and swap follow it whether or not it is right. An ok here is weak",
+       "storylines": {"FBLAB-N: DNS tunnel": {"mirror": "not testable", "shift_1h": "not testable", "swap": "not testable"}}
+      },
+      "process_tree": {
+       "controls": {
+        "mirror": {"status": "ok", "storylines": {"failed": 0, "not testable": 0, "ok": 4}},
+        "shift_1h": {"status": "ok", "storylines": {"failed": 0, "not testable": 0, "ok": 4}},
+        "swap": {"status": "ok", "storylines": {"failed": 0, "not testable": 0, "ok": 4}}
+       },
+       "direction_correct": {
+        "baseline": {"backwards": 0, "k": 82, "n": 82},
+        "mirror": {"backwards": 0, "k": 4, "n": 82},
+        "shift_1h": {"backwards": 0, "k": 82, "n": 82},
+        "swap": {"backwards": 0, "k": 74, "n": 82}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 78, "same_time": 4, "without_time": 0},
+       "note": "a key carries the direction, so mirror and swap can fail here",
+       "storylines": {
+        "FBLAB-S: destruction": {"mirror": "ok", "shift_1h": "ok", "swap": "ok"},
+        "FBLAB-S: document": {"mirror": "ok", "shift_1h": "ok", "swap": "ok"},
+        "FBLAB-S: persistence": {"mirror": "ok", "shift_1h": "ok", "swap": "ok"},
+        "FBLAB-S: takeover": {"mirror": "ok", "shift_1h": "ok", "swap": "ok"}
+       }
+      }
+     },
+     "storylines": {
+      "FBLAB-S1": {
+       "basis": "process_tree",
+       "conflict": {"baseline": 0, "mirror": 16, "shift_1h": 0, "swap": 1},
+       "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+       "direction": {
+        "baseline": {"backwards": 0, "k": 10, "n": 10},
+        "mirror": {"backwards": 0, "k": 2, "n": 10},
+        "shift_1h": {"backwards": 0, "k": 10, "n": 10},
+        "swap": {"backwards": 0, "k": 9, "n": 10}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 8, "same_time": 2, "without_time": 0},
+       "precision_recall": {
+        "baseline": {"precision": 1.0, "recall": 1.0},
+        "mirror": {"precision": 1.0, "recall": 1.0},
+        "shift_1h": {"precision": 1.0, "recall": 1.0},
+        "swap": {"precision": 1.0, "recall": 1.0}
+       }
+      },
+      "FBLAB-S2": {
+       "basis": "process_tree",
+       "conflict": {"baseline": 0, "mirror": 20, "shift_1h": 0, "swap": 1},
+       "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+       "direction": {
+        "baseline": {"backwards": 0, "k": 10, "n": 10},
+        "mirror": {"backwards": 0, "k": 0, "n": 10},
+        "shift_1h": {"backwards": 0, "k": 10, "n": 10},
+        "swap": {"backwards": 0, "k": 9, "n": 10}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 10, "same_time": 0, "without_time": 0},
+       "precision_recall": {
+        "baseline": {"precision": 1.0, "recall": 1.0},
+        "mirror": {"precision": 1.0, "recall": 1.0},
+        "shift_1h": {"precision": 1.0, "recall": 1.0},
+        "swap": {"precision": 1.0, "recall": 1.0}
+       }
+      },
+      "FBLAB-S3": {
+       "basis": "process_tree",
+       "conflict": {"baseline": 0, "mirror": 22, "shift_1h": 0, "swap": 1},
+       "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+       "direction": {
+        "baseline": {"backwards": 0, "k": 11, "n": 11},
+        "mirror": {"backwards": 0, "k": 0, "n": 11},
+        "shift_1h": {"backwards": 0, "k": 11, "n": 11},
+        "swap": {"backwards": 0, "k": 10, "n": 11}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 11, "same_time": 0, "without_time": 0},
+       "precision_recall": {
+        "baseline": {"precision": 1.0, "recall": 1.0},
+        "mirror": {"precision": 1.0, "recall": 1.0},
+        "shift_1h": {"precision": 1.0, "recall": 1.0},
+        "swap": {"precision": 1.0, "recall": 1.0}
+       }
+      },
+      "FBLAB-S4": {
+       "basis": "process_tree",
+       "conflict": {"baseline": 0, "mirror": 20, "shift_1h": 0, "swap": 1},
+       "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+       "direction": {
+        "baseline": {"backwards": 0, "k": 10, "n": 10},
+        "mirror": {"backwards": 0, "k": 0, "n": 10},
+        "shift_1h": {"backwards": 0, "k": 10, "n": 10},
+        "swap": {"backwards": 0, "k": 9, "n": 10}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 10, "same_time": 0, "without_time": 0},
+       "precision_recall": {
+        "baseline": {"precision": 1.0, "recall": 1.0},
+        "mirror": {"precision": 1.0, "recall": 1.0},
+        "shift_1h": {"precision": 1.0, "recall": 1.0},
+        "swap": {"precision": 1.0, "recall": 1.0}
+       }
+      },
+      "FBLAB-S5": {
+       "basis": "process_tree",
+       "conflict": {"baseline": 0, "mirror": 16, "shift_1h": 0, "swap": 1},
+       "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+       "direction": {
+        "baseline": {"backwards": 0, "k": 10, "n": 10},
+        "mirror": {"backwards": 0, "k": 2, "n": 10},
+        "shift_1h": {"backwards": 0, "k": 10, "n": 10},
+        "swap": {"backwards": 0, "k": 9, "n": 10}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 8, "same_time": 2, "without_time": 0},
+       "precision_recall": {
+        "baseline": {"precision": 1.0, "recall": 1.0},
+        "mirror": {"precision": 1.0, "recall": 1.0},
+        "shift_1h": {"precision": 1.0, "recall": 1.0},
+        "swap": {"precision": 1.0, "recall": 1.0}
+       }
+      },
+      "FBLAB-S6": {
+       "basis": "process_tree",
+       "conflict": {"baseline": 0, "mirror": 20, "shift_1h": 0, "swap": 1},
+       "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+       "direction": {
+        "baseline": {"backwards": 0, "k": 10, "n": 10},
+        "mirror": {"backwards": 0, "k": 0, "n": 10},
+        "shift_1h": {"backwards": 0, "k": 10, "n": 10},
+        "swap": {"backwards": 0, "k": 9, "n": 10}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 10, "same_time": 0, "without_time": 0},
+       "precision_recall": {
+        "baseline": {"precision": 1.0, "recall": 1.0},
+        "mirror": {"precision": 1.0, "recall": 1.0},
+        "shift_1h": {"precision": 1.0, "recall": 1.0},
+        "swap": {"precision": 1.0, "recall": 1.0}
+       }
+      },
+      "FBLAB-S7": {
+       "basis": "process_tree",
+       "conflict": {"baseline": 0, "mirror": 22, "shift_1h": 0, "swap": 1},
+       "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+       "direction": {
+        "baseline": {"backwards": 0, "k": 11, "n": 11},
+        "mirror": {"backwards": 0, "k": 0, "n": 11},
+        "shift_1h": {"backwards": 0, "k": 11, "n": 11},
+        "swap": {"backwards": 0, "k": 10, "n": 11}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 11, "same_time": 0, "without_time": 0},
+       "precision_recall": {
+        "baseline": {"precision": 1.0, "recall": 1.0},
+        "mirror": {"precision": 1.0, "recall": 1.0},
+        "shift_1h": {"precision": 1.0, "recall": 1.0},
+        "swap": {"precision": 1.0, "recall": 1.0}
+       }
+      },
+      "FBLAB-S8": {
+       "basis": "process_tree",
+       "conflict": {"baseline": 0, "mirror": 20, "shift_1h": 0, "swap": 1},
+       "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+       "direction": {
+        "baseline": {"backwards": 0, "k": 10, "n": 10},
+        "mirror": {"backwards": 0, "k": 0, "n": 10},
+        "shift_1h": {"backwards": 0, "k": 10, "n": 10},
+        "swap": {"backwards": 0, "k": 9, "n": 10}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 10, "same_time": 0, "without_time": 0},
+       "precision_recall": {
+        "baseline": {"precision": 1.0, "recall": 1.0},
+        "mirror": {"precision": 1.0, "recall": 1.0},
+        "shift_1h": {"precision": 1.0, "recall": 1.0},
+        "swap": {"precision": 1.0, "recall": 1.0}
+       }
+      }
+     }
+    },
+    "outside": {"correct_not_counted": 1, "wrong_links": 0},
+    "planned_links": {"network_flow": {"gradable": 0, "planned": 36}, "process_tree": {"gradable": 82, "planned": 82}},
+    "pooled": {
+     "coverage": {"k": 110, "n": 222, "value": 0.4955, "wilson95": [0.4304, 0.5608]},
+     "direction_accuracy": {"k": 82, "n": 82, "value": 1.0, "wilson95": [0.9552, 1.0]},
+     "matched": 82,
+     "n_gradable": 82,
+     "n_predicted": 82,
+     "per_basis": {
+      "process_tree": {
+       "directed": 82,
+       "direction_accuracy": {"k": 82, "n": 82, "value": 1.0, "wilson95": [0.9552, 1.0]},
+       "gradable": 82,
+       "matched": 82,
+       "precision": {"k": 82, "n": 82, "value": 1.0, "wilson95": [0.9552, 1.0]},
+       "predicted": 82,
+       "recall": {"k": 82, "n": 82, "value": 1.0, "wilson95": [0.9552, 1.0]}
+      }
+     },
+     "precision": {"k": 82, "n": 82, "value": 1.0, "wilson95": [0.9552, 1.0]},
+     "recall": {"k": 82, "n": 82, "value": 1.0, "wilson95": [0.9552, 1.0]}
+    },
+    "process_captures": [
+     {
+      "bad_lines": 0,
+      "capture": "run-20261225-071040",
+      "checksums_ok": true,
+      "computer_names": 1,
+      "event_counts": {
+       "Microsoft-Windows-Sysmon/Operational|1": 1449,
+       "Microsoft-Windows-Sysmon/Operational|11": 127,
+       "Microsoft-Windows-Sysmon/Operational|3": 10,
+       "Microsoft-Windows-Sysmon/Operational|5": 1454,
+       "Security|4624": 10,
+       "Security|4625": 9,
+       "Security|4634": 3,
+       "Security|4648": 3,
+       "Security|4672": 8,
+       "Security|4688": 1450,
+       "Security|4689": 1455,
+       "Security|4720": 3,
+       "Security|4722": 1,
+       "Security|4724": 1,
+       "Security|4726": 3,
+       "Security|4728": 3,
+       "Security|4729": 3,
+       "Security|4732": 4,
+       "Security|4733": 4,
+       "Security|4738": 3,
+       "Security|4798": 9,
+       "Security|4799": 23,
+       "System|10016": 1,
+       "System|16": 2,
+       "System|7023": 1,
+       "System|7045": 8
+      },
+      "files": {
+       "auditpol.txt": "826263448b5bdf409bec584f33ed386255f7c46b721a8a96f274f005eab4d371",
+       "capture.log": "34bd891eb6d88c6b2d00702d0af4103abaafbfd71099df9d20cf86625db398de",
+       "environment.json": "9e33e898b3149052f27a91577390c47fda8f5cdccd82855c76008f72dcc159ab",
+       "fluentbit.stderr.txt": "b75de320f97fe355b474352eb7c6dae8278096287735591b06487d82bfcb7c28",
+       "records.ndjson": "23e815d0d72dcb82bfd40f4cad26d2245a74e8e11820059b16380320fc46382a",
+       "sequence-manifest.json": "c8b42a90b7e13d5a8405d84724cdeb6fd30c0e936f4ad460daca8aa0bcd663f3",
+       "sysmon-install.txt": "1860cf2e915e883146efbd018ac33a45b6f007c32e3d7aa4bb479d5b3c3d41c1",
+       "workload.json": "bd53795e92997db94b03fd6e4b038fed29a4ad5879037ad7c50c09af4064c1c5"
+      },
+      "machine": "machine-1",
+      "records": 6047
+     }
+    ],
+    "schema": "fengarde.storyline-gate/1",
+    "storylines": {
+     "FBLAB-S1": {
+      "counted_as": "FBLAB-S: takeover",
+      "coverage": {"k": 11, "n": 22, "value": 0.5, "wilson95": [0.3072, 0.6928]},
+      "direction_accuracy": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "matched": 10,
+      "n_gradable": 10,
+      "n_predicted": 10,
+      "per_basis": {"process_tree": {"directed": 10, "gradable": 10, "matched": 10, "predicted": 10}},
+      "precision": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "recall": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "unmapped": 0
+     },
+     "FBLAB-S2": {
+      "counted_as": "FBLAB-S: document",
+      "coverage": {"k": 12, "n": 24, "value": 0.5, "wilson95": [0.3143, 0.6857]},
+      "direction_accuracy": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "matched": 10,
+      "n_gradable": 10,
+      "n_predicted": 10,
+      "per_basis": {"process_tree": {"directed": 10, "gradable": 10, "matched": 10, "predicted": 10}},
+      "precision": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "recall": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "unmapped": 0
+     },
+     "FBLAB-S3": {
+      "counted_as": "FBLAB-S: destruction",
+      "coverage": {"k": 12, "n": 24, "value": 0.5, "wilson95": [0.3143, 0.6857]},
+      "direction_accuracy": {"k": 11, "n": 11, "value": 1.0, "wilson95": [0.7412, 1.0]},
+      "matched": 11,
+      "n_gradable": 11,
+      "n_predicted": 11,
+      "per_basis": {"process_tree": {"directed": 11, "gradable": 11, "matched": 11, "predicted": 11}},
+      "precision": {"k": 11, "n": 11, "value": 1.0, "wilson95": [0.7412, 1.0]},
+      "recall": {"k": 11, "n": 11, "value": 1.0, "wilson95": [0.7412, 1.0]},
+      "unmapped": 0
+     },
+     "FBLAB-S4": {
+      "counted_as": "FBLAB-S: persistence",
+      "coverage": {"k": 11, "n": 22, "value": 0.5, "wilson95": [0.3072, 0.6928]},
+      "direction_accuracy": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "matched": 10,
+      "n_gradable": 10,
+      "n_predicted": 10,
+      "per_basis": {"process_tree": {"directed": 10, "gradable": 10, "matched": 10, "predicted": 10}},
+      "precision": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "recall": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "unmapped": 0
+     },
+     "FBLAB-S5": {
+      "counted_as": "FBLAB-S: takeover",
+      "coverage": {"k": 11, "n": 22, "value": 0.5, "wilson95": [0.3072, 0.6928]},
+      "direction_accuracy": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "matched": 10,
+      "n_gradable": 10,
+      "n_predicted": 10,
+      "per_basis": {"process_tree": {"directed": 10, "gradable": 10, "matched": 10, "predicted": 10}},
+      "precision": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "recall": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "unmapped": 0
+     },
+     "FBLAB-S6": {
+      "counted_as": "FBLAB-S: document",
+      "coverage": {"k": 12, "n": 24, "value": 0.5, "wilson95": [0.3143, 0.6857]},
+      "direction_accuracy": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "matched": 10,
+      "n_gradable": 10,
+      "n_predicted": 10,
+      "per_basis": {"process_tree": {"directed": 10, "gradable": 10, "matched": 10, "predicted": 10}},
+      "precision": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "recall": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "unmapped": 0
+     },
+     "FBLAB-S7": {
+      "counted_as": "FBLAB-S: destruction",
+      "coverage": {"k": 12, "n": 24, "value": 0.5, "wilson95": [0.3143, 0.6857]},
+      "direction_accuracy": {"k": 11, "n": 11, "value": 1.0, "wilson95": [0.7412, 1.0]},
+      "matched": 11,
+      "n_gradable": 11,
+      "n_predicted": 11,
+      "per_basis": {"process_tree": {"directed": 11, "gradable": 11, "matched": 11, "predicted": 11}},
+      "precision": {"k": 11, "n": 11, "value": 1.0, "wilson95": [0.7412, 1.0]},
+      "recall": {"k": 11, "n": 11, "value": 1.0, "wilson95": [0.7412, 1.0]},
+      "unmapped": 0
+     },
+     "FBLAB-S8": {
+      "counted_as": "FBLAB-S: persistence",
+      "coverage": {"k": 11, "n": 22, "value": 0.5, "wilson95": [0.3072, 0.6928]},
+      "direction_accuracy": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "matched": 10,
+      "n_gradable": 10,
+      "n_predicted": 10,
+      "per_basis": {"process_tree": {"directed": 10, "gradable": 10, "matched": 10, "predicted": 10}},
+      "precision": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "recall": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "unmapped": 0
+     }
+    }
+   }
+  },
+  {
+   "basis": "process_tree",
+   "capture": "run-20261225-075329",
+   "result": {
+    "counted_storylines": {"FBLAB-S: destruction": 22, "FBLAB-S: document": 20, "FBLAB-S: persistence": 20, "FBLAB-S: takeover": 20},
+    "gate": {
+     "bases_below_min": [],
+     "claimable_bases": ["process_tree"],
+     "failures": [],
+     "key_shuffle": null,
+     "max_storyline_share": 0.2683,
+     "order_controls_not_testable": ["mirror on network_flow: 1 of 1 storylines", "swap on network_flow: 1 of 1 storylines", "shift_1h on network_flow: 1 of 1 storylines"],
+     "reasons": ["bases with >= 15 gradable links: 1 < 2"],
+     "verdict": "insufficient_n"
+    },
+    "kit_plan_sha256": "2c432cf2a75744da859bb5d9a71aa74ac2eddafa037a7a8208cd7f9239919239",
+    "label": "real recording, own lab, not independent",
+    "network_captures": [],
+    "network_truth_simulated": false,
+    "not_gradable_steps": {"no_storyline": 10, "not_a_process_start": 18},
+    "order_controls": {
+     "direction_evidence_from": ["process_tree"],
+     "in_gate_verdict": true,
+     "per_basis": {
+      "network_flow": {
+       "controls": {
+        "mirror": {"status": "not testable", "storylines": {"failed": 0, "not testable": 1, "ok": 0}},
+        "shift_1h": {"status": "not testable", "storylines": {"failed": 0, "not testable": 1, "ok": 0}},
+        "swap": {"status": "not testable", "storylines": {"failed": 0, "not testable": 1, "ok": 0}}
+       },
+       "direction_correct": {
+        "baseline": {"backwards": 0, "k": 0, "n": 0},
+        "mirror": {"backwards": 0, "k": 0, "n": 0},
+        "shift_1h": {"backwards": 0, "k": 0, "n": 0},
+        "swap": {"backwards": 0, "k": 0, "n": 0}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 0, "same_time": 0, "without_time": 0},
+       "note": "NOT evidence for direction: the direction is the time order by construction, so mirror and swap follow it whether or not it is right. An ok here is weak",
+       "storylines": {"FBLAB-N: DNS tunnel": {"mirror": "not testable", "shift_1h": "not testable", "swap": "not testable"}}
+      },
+      "process_tree": {
+       "controls": {
+        "mirror": {"status": "ok", "storylines": {"failed": 0, "not testable": 0, "ok": 4}},
+        "shift_1h": {"status": "ok", "storylines": {"failed": 0, "not testable": 0, "ok": 4}},
+        "swap": {"status": "ok", "storylines": {"failed": 0, "not testable": 0, "ok": 4}}
+       },
+       "direction_correct": {
+        "baseline": {"backwards": 0, "k": 82, "n": 82},
+        "mirror": {"backwards": 0, "k": 4, "n": 82},
+        "shift_1h": {"backwards": 0, "k": 82, "n": 82},
+        "swap": {"backwards": 0, "k": 74, "n": 82}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 78, "same_time": 4, "without_time": 0},
+       "note": "a key carries the direction, so mirror and swap can fail here",
+       "storylines": {
+        "FBLAB-S: destruction": {"mirror": "ok", "shift_1h": "ok", "swap": "ok"},
+        "FBLAB-S: document": {"mirror": "ok", "shift_1h": "ok", "swap": "ok"},
+        "FBLAB-S: persistence": {"mirror": "ok", "shift_1h": "ok", "swap": "ok"},
+        "FBLAB-S: takeover": {"mirror": "ok", "shift_1h": "ok", "swap": "ok"}
+       }
+      }
+     },
+     "storylines": {
+      "FBLAB-S1": {
+       "basis": "process_tree",
+       "conflict": {"baseline": 0, "mirror": 16, "shift_1h": 0, "swap": 1},
+       "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+       "direction": {
+        "baseline": {"backwards": 0, "k": 10, "n": 10},
+        "mirror": {"backwards": 0, "k": 2, "n": 10},
+        "shift_1h": {"backwards": 0, "k": 10, "n": 10},
+        "swap": {"backwards": 0, "k": 9, "n": 10}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 8, "same_time": 2, "without_time": 0},
+       "precision_recall": {
+        "baseline": {"precision": 1.0, "recall": 1.0},
+        "mirror": {"precision": 1.0, "recall": 1.0},
+        "shift_1h": {"precision": 1.0, "recall": 1.0},
+        "swap": {"precision": 1.0, "recall": 1.0}
+       }
+      },
+      "FBLAB-S2": {
+       "basis": "process_tree",
+       "conflict": {"baseline": 0, "mirror": 20, "shift_1h": 0, "swap": 1},
+       "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+       "direction": {
+        "baseline": {"backwards": 0, "k": 10, "n": 10},
+        "mirror": {"backwards": 0, "k": 0, "n": 10},
+        "shift_1h": {"backwards": 0, "k": 10, "n": 10},
+        "swap": {"backwards": 0, "k": 9, "n": 10}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 10, "same_time": 0, "without_time": 0},
+       "precision_recall": {
+        "baseline": {"precision": 1.0, "recall": 1.0},
+        "mirror": {"precision": 1.0, "recall": 1.0},
+        "shift_1h": {"precision": 1.0, "recall": 1.0},
+        "swap": {"precision": 1.0, "recall": 1.0}
+       }
+      },
+      "FBLAB-S3": {
+       "basis": "process_tree",
+       "conflict": {"baseline": 0, "mirror": 22, "shift_1h": 0, "swap": 1},
+       "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+       "direction": {
+        "baseline": {"backwards": 0, "k": 11, "n": 11},
+        "mirror": {"backwards": 0, "k": 0, "n": 11},
+        "shift_1h": {"backwards": 0, "k": 11, "n": 11},
+        "swap": {"backwards": 0, "k": 10, "n": 11}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 11, "same_time": 0, "without_time": 0},
+       "precision_recall": {
+        "baseline": {"precision": 1.0, "recall": 1.0},
+        "mirror": {"precision": 1.0, "recall": 1.0},
+        "shift_1h": {"precision": 1.0, "recall": 1.0},
+        "swap": {"precision": 1.0, "recall": 1.0}
+       }
+      },
+      "FBLAB-S4": {
+       "basis": "process_tree",
+       "conflict": {"baseline": 0, "mirror": 20, "shift_1h": 0, "swap": 1},
+       "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+       "direction": {
+        "baseline": {"backwards": 0, "k": 10, "n": 10},
+        "mirror": {"backwards": 0, "k": 0, "n": 10},
+        "shift_1h": {"backwards": 0, "k": 10, "n": 10},
+        "swap": {"backwards": 0, "k": 9, "n": 10}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 10, "same_time": 0, "without_time": 0},
+       "precision_recall": {
+        "baseline": {"precision": 1.0, "recall": 1.0},
+        "mirror": {"precision": 1.0, "recall": 1.0},
+        "shift_1h": {"precision": 1.0, "recall": 1.0},
+        "swap": {"precision": 1.0, "recall": 1.0}
+       }
+      },
+      "FBLAB-S5": {
+       "basis": "process_tree",
+       "conflict": {"baseline": 0, "mirror": 16, "shift_1h": 0, "swap": 1},
+       "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+       "direction": {
+        "baseline": {"backwards": 0, "k": 10, "n": 10},
+        "mirror": {"backwards": 0, "k": 2, "n": 10},
+        "shift_1h": {"backwards": 0, "k": 10, "n": 10},
+        "swap": {"backwards": 0, "k": 9, "n": 10}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 8, "same_time": 2, "without_time": 0},
+       "precision_recall": {
+        "baseline": {"precision": 1.0, "recall": 1.0},
+        "mirror": {"precision": 1.0, "recall": 1.0},
+        "shift_1h": {"precision": 1.0, "recall": 1.0},
+        "swap": {"precision": 1.0, "recall": 1.0}
+       }
+      },
+      "FBLAB-S6": {
+       "basis": "process_tree",
+       "conflict": {"baseline": 0, "mirror": 20, "shift_1h": 0, "swap": 1},
+       "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+       "direction": {
+        "baseline": {"backwards": 0, "k": 10, "n": 10},
+        "mirror": {"backwards": 0, "k": 0, "n": 10},
+        "shift_1h": {"backwards": 0, "k": 10, "n": 10},
+        "swap": {"backwards": 0, "k": 9, "n": 10}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 10, "same_time": 0, "without_time": 0},
+       "precision_recall": {
+        "baseline": {"precision": 1.0, "recall": 1.0},
+        "mirror": {"precision": 1.0, "recall": 1.0},
+        "shift_1h": {"precision": 1.0, "recall": 1.0},
+        "swap": {"precision": 1.0, "recall": 1.0}
+       }
+      },
+      "FBLAB-S7": {
+       "basis": "process_tree",
+       "conflict": {"baseline": 0, "mirror": 22, "shift_1h": 0, "swap": 1},
+       "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+       "direction": {
+        "baseline": {"backwards": 0, "k": 11, "n": 11},
+        "mirror": {"backwards": 0, "k": 0, "n": 11},
+        "shift_1h": {"backwards": 0, "k": 11, "n": 11},
+        "swap": {"backwards": 0, "k": 10, "n": 11}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 11, "same_time": 0, "without_time": 0},
+       "precision_recall": {
+        "baseline": {"precision": 1.0, "recall": 1.0},
+        "mirror": {"precision": 1.0, "recall": 1.0},
+        "shift_1h": {"precision": 1.0, "recall": 1.0},
+        "swap": {"precision": 1.0, "recall": 1.0}
+       }
+      },
+      "FBLAB-S8": {
+       "basis": "process_tree",
+       "conflict": {"baseline": 0, "mirror": 20, "shift_1h": 0, "swap": 1},
+       "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+       "direction": {
+        "baseline": {"backwards": 0, "k": 10, "n": 10},
+        "mirror": {"backwards": 0, "k": 0, "n": 10},
+        "shift_1h": {"backwards": 0, "k": 10, "n": 10},
+        "swap": {"backwards": 0, "k": 9, "n": 10}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 10, "same_time": 0, "without_time": 0},
+       "precision_recall": {
+        "baseline": {"precision": 1.0, "recall": 1.0},
+        "mirror": {"precision": 1.0, "recall": 1.0},
+        "shift_1h": {"precision": 1.0, "recall": 1.0},
+        "swap": {"precision": 1.0, "recall": 1.0}
+       }
+      }
+     }
+    },
+    "outside": {"correct_not_counted": 1, "wrong_links": 0},
+    "planned_links": {"network_flow": {"gradable": 0, "planned": 36}, "process_tree": {"gradable": 82, "planned": 82}},
+    "pooled": {
+     "coverage": {"k": 110, "n": 222, "value": 0.4955, "wilson95": [0.4304, 0.5608]},
+     "direction_accuracy": {"k": 82, "n": 82, "value": 1.0, "wilson95": [0.9552, 1.0]},
+     "matched": 82,
+     "n_gradable": 82,
+     "n_predicted": 82,
+     "per_basis": {
+      "process_tree": {
+       "directed": 82,
+       "direction_accuracy": {"k": 82, "n": 82, "value": 1.0, "wilson95": [0.9552, 1.0]},
+       "gradable": 82,
+       "matched": 82,
+       "precision": {"k": 82, "n": 82, "value": 1.0, "wilson95": [0.9552, 1.0]},
+       "predicted": 82,
+       "recall": {"k": 82, "n": 82, "value": 1.0, "wilson95": [0.9552, 1.0]}
+      }
+     },
+     "precision": {"k": 82, "n": 82, "value": 1.0, "wilson95": [0.9552, 1.0]},
+     "recall": {"k": 82, "n": 82, "value": 1.0, "wilson95": [0.9552, 1.0]}
+    },
+    "process_captures": [
+     {
+      "bad_lines": 0,
+      "capture": "run-20261225-075329",
+      "checksums_ok": true,
+      "computer_names": 1,
+      "event_counts": {
+       "Microsoft-Windows-Sysmon/Operational|1": 1448,
+       "Microsoft-Windows-Sysmon/Operational|11": 127,
+       "Microsoft-Windows-Sysmon/Operational|3": 9,
+       "Microsoft-Windows-Sysmon/Operational|5": 1452,
+       "Security|4624": 10,
+       "Security|4625": 9,
+       "Security|4634": 3,
+       "Security|4648": 3,
+       "Security|4672": 8,
+       "Security|4688": 1449,
+       "Security|4720": 3,
+       "Security|4722": 1,
+       "Security|4724": 1,
+       "Security|4726": 3,
+       "Security|4728": 3,
+       "Security|4729": 3,
+       "Security|4732": 4,
+       "Security|4733": 4,
+       "Security|4738": 3,
+       "Security|4798": 9,
+       "Security|4799": 23,
+       "System|10016": 1,
+       "System|16": 3,
+       "System|7023": 1,
+       "System|7045": 8
+      },
+      "files": {
+       "auditpol.txt": "6512f7a1afaf99f8980eed8a6f347ab82cf29f87dcc8182be1dc9e6e283186b2",
+       "capture.log": "e0639fcd2c87eb2164e6fe8f19d4c65adde0e6160d695224c0de46d8c240acf5",
+       "environment.json": "61d4d9e8004b05c4c5dab7fcc2ec460c011e071109249abe3e62a132d9f02609",
+       "fluentbit.stderr.txt": "95c5e6e22268c0744202e7789f83dcd7a67eda251e7b50fc1fa0c21254d80fb5",
+       "records.ndjson": "9a751e3a362425d2ff365f60c87f23a77446edbe4b83c455ef68c784170320e4",
+       "sequence-manifest.json": "40c97da6a6e646e728a030191758716c10e557ecfaaffe5774620bf988aa1d5e",
+       "sysmon-install.txt": "1860cf2e915e883146efbd018ac33a45b6f007c32e3d7aa4bb479d5b3c3d41c1",
+       "workload.json": "c4a44bfae557283f96dbd37cd48472e6d8ef8ddf23c0d600527423cc1d0c6c44"
+      },
+      "machine": "machine-1",
+      "records": 4588
+     }
+    ],
+    "schema": "fengarde.storyline-gate/1",
+    "storylines": {
+     "FBLAB-S1": {
+      "counted_as": "FBLAB-S: takeover",
+      "coverage": {"k": 11, "n": 22, "value": 0.5, "wilson95": [0.3072, 0.6928]},
+      "direction_accuracy": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "matched": 10,
+      "n_gradable": 10,
+      "n_predicted": 10,
+      "per_basis": {"process_tree": {"directed": 10, "gradable": 10, "matched": 10, "predicted": 10}},
+      "precision": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "recall": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "unmapped": 0
+     },
+     "FBLAB-S2": {
+      "counted_as": "FBLAB-S: document",
+      "coverage": {"k": 12, "n": 24, "value": 0.5, "wilson95": [0.3143, 0.6857]},
+      "direction_accuracy": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "matched": 10,
+      "n_gradable": 10,
+      "n_predicted": 10,
+      "per_basis": {"process_tree": {"directed": 10, "gradable": 10, "matched": 10, "predicted": 10}},
+      "precision": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "recall": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "unmapped": 0
+     },
+     "FBLAB-S3": {
+      "counted_as": "FBLAB-S: destruction",
+      "coverage": {"k": 12, "n": 24, "value": 0.5, "wilson95": [0.3143, 0.6857]},
+      "direction_accuracy": {"k": 11, "n": 11, "value": 1.0, "wilson95": [0.7412, 1.0]},
+      "matched": 11,
+      "n_gradable": 11,
+      "n_predicted": 11,
+      "per_basis": {"process_tree": {"directed": 11, "gradable": 11, "matched": 11, "predicted": 11}},
+      "precision": {"k": 11, "n": 11, "value": 1.0, "wilson95": [0.7412, 1.0]},
+      "recall": {"k": 11, "n": 11, "value": 1.0, "wilson95": [0.7412, 1.0]},
+      "unmapped": 0
+     },
+     "FBLAB-S4": {
+      "counted_as": "FBLAB-S: persistence",
+      "coverage": {"k": 11, "n": 22, "value": 0.5, "wilson95": [0.3072, 0.6928]},
+      "direction_accuracy": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "matched": 10,
+      "n_gradable": 10,
+      "n_predicted": 10,
+      "per_basis": {"process_tree": {"directed": 10, "gradable": 10, "matched": 10, "predicted": 10}},
+      "precision": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "recall": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "unmapped": 0
+     },
+     "FBLAB-S5": {
+      "counted_as": "FBLAB-S: takeover",
+      "coverage": {"k": 11, "n": 22, "value": 0.5, "wilson95": [0.3072, 0.6928]},
+      "direction_accuracy": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "matched": 10,
+      "n_gradable": 10,
+      "n_predicted": 10,
+      "per_basis": {"process_tree": {"directed": 10, "gradable": 10, "matched": 10, "predicted": 10}},
+      "precision": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "recall": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "unmapped": 0
+     },
+     "FBLAB-S6": {
+      "counted_as": "FBLAB-S: document",
+      "coverage": {"k": 12, "n": 24, "value": 0.5, "wilson95": [0.3143, 0.6857]},
+      "direction_accuracy": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "matched": 10,
+      "n_gradable": 10,
+      "n_predicted": 10,
+      "per_basis": {"process_tree": {"directed": 10, "gradable": 10, "matched": 10, "predicted": 10}},
+      "precision": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "recall": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "unmapped": 0
+     },
+     "FBLAB-S7": {
+      "counted_as": "FBLAB-S: destruction",
+      "coverage": {"k": 12, "n": 24, "value": 0.5, "wilson95": [0.3143, 0.6857]},
+      "direction_accuracy": {"k": 11, "n": 11, "value": 1.0, "wilson95": [0.7412, 1.0]},
+      "matched": 11,
+      "n_gradable": 11,
+      "n_predicted": 11,
+      "per_basis": {"process_tree": {"directed": 11, "gradable": 11, "matched": 11, "predicted": 11}},
+      "precision": {"k": 11, "n": 11, "value": 1.0, "wilson95": [0.7412, 1.0]},
+      "recall": {"k": 11, "n": 11, "value": 1.0, "wilson95": [0.7412, 1.0]},
+      "unmapped": 0
+     },
+     "FBLAB-S8": {
+      "counted_as": "FBLAB-S: persistence",
+      "coverage": {"k": 11, "n": 22, "value": 0.5, "wilson95": [0.3072, 0.6928]},
+      "direction_accuracy": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "matched": 10,
+      "n_gradable": 10,
+      "n_predicted": 10,
+      "per_basis": {"process_tree": {"directed": 10, "gradable": 10, "matched": 10, "predicted": 10}},
+      "precision": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "recall": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+      "unmapped": 0
+     }
+    }
+   }
+  },
+  {
+   "basis": "network_flow",
+   "capture": "20261224T191917Z-capture-suricata",
+   "result": {
+    "counted_storylines": {"FBLAB-N: DNS tunnel": 36},
+    "gate": {
+     "bases_below_min": [],
+     "claimable_bases": ["network_flow"],
+     "failures": [],
+     "key_shuffle": null,
+     "max_storyline_share": 1.0,
+     "order_controls_not_testable": ["mirror on process_tree: 4 of 4 storylines", "swap on process_tree: 4 of 4 storylines", "shift_1h on process_tree: 4 of 4 storylines"],
+     "reasons": ["gradable links 36 < 40", "storylines contributing 1 < 4", "bases with >= 15 gradable links: 1 < 2", "largest storyline share 1.000 > 0.4"],
+     "verdict": "insufficient_n"
+    },
+    "kit_plan_sha256": "2c432cf2a75744da859bb5d9a71aa74ac2eddafa037a7a8208cd7f9239919239",
+    "label": "real recording, own cloud lab, not independent",
+    "network_captures": [
+     {
+      "bad_lines": 0,
+      "capture": "20261224T191917Z-capture-suricata",
+      "checksums_ok": true,
+      "files": {
+       "conn.log": "eb049211c3fab01545d4cca23ab2a6b10cd3723f7d6bc63aa1e7a0f8be321a87",
+       "eve.json": "e87f70b6bedc654c255f805e6734b938f265ed7d3c64c128ad94a8080cfacf79",
+       "network-truth.json": "ce52c7b4223ac0bdabc1a9924d6b18a3622af2e79348452174bdd7fb6fd74066"
+      },
+      "pipeline": {"normalized": 5506, "not_normalized": 1},
+      "records": 5507,
+      "truth": {
+       "conversations": 67,
+       "reader": "lab/network/pcap_truth.py 1",
+       "simulated": false,
+       "source_sha256": "33b4bf12053fbefeedc4f0fa0e816635db0ea2c22fa58982035b0dd7111ba324",
+       "status": "read"
+      }
+     }
+    ],
+    "network_truth_simulated": false,
+    "not_gradable_steps": {"several_conversations": 3},
+    "order_controls": {
+     "direction_evidence_from": [],
+     "in_gate_verdict": true,
+     "per_basis": {
+      "network_flow": {
+       "controls": {
+        "mirror": {"status": "ok", "storylines": {"failed": 0, "not testable": 0, "ok": 1}},
+        "shift_1h": {"status": "ok", "storylines": {"failed": 0, "not testable": 0, "ok": 1}},
+        "swap": {"status": "ok", "storylines": {"failed": 0, "not testable": 0, "ok": 1}}
+       },
+       "direction_correct": {
+        "baseline": {"backwards": 0, "k": 36, "n": 36},
+        "mirror": {"backwards": 36, "k": 0, "n": 36},
+        "shift_1h": {"backwards": 0, "k": 36, "n": 36},
+        "swap": {"backwards": 3, "k": 30, "n": 33}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 36, "same_time": 0, "without_time": 0},
+       "note": "NOT evidence for direction: the direction is the time order by construction, so mirror and swap follow it whether or not it is right. An ok here is weak",
+       "storylines": {"FBLAB-N: DNS tunnel": {"mirror": "ok", "shift_1h": "ok", "swap": "ok"}}
+      },
+      "process_tree": {
+       "controls": {
+        "mirror": {"status": "not testable", "storylines": {"failed": 0, "not testable": 4, "ok": 0}},
+        "shift_1h": {"status": "not testable", "storylines": {"failed": 0, "not testable": 4, "ok": 0}},
+        "swap": {"status": "not testable", "storylines": {"failed": 0, "not testable": 4, "ok": 0}}
+       },
+       "direction_correct": {
+        "baseline": {"backwards": 0, "k": 0, "n": 0},
+        "mirror": {"backwards": 0, "k": 0, "n": 0},
+        "shift_1h": {"backwards": 0, "k": 0, "n": 0},
+        "swap": {"backwards": 0, "k": 0, "n": 0}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 0, "same_time": 0, "without_time": 0},
+       "note": "a key carries the direction, so mirror and swap can fail here",
+       "storylines": {
+        "FBLAB-S: destruction": {"mirror": "not testable", "shift_1h": "not testable", "swap": "not testable"},
+        "FBLAB-S: document": {"mirror": "not testable", "shift_1h": "not testable", "swap": "not testable"},
+        "FBLAB-S: persistence": {"mirror": "not testable", "shift_1h": "not testable", "swap": "not testable"},
+        "FBLAB-S: takeover": {"mirror": "not testable", "shift_1h": "not testable", "swap": "not testable"}
+       }
+      }
+     },
+     "storylines": {
+      "FBLAB-N1": {
+       "basis": "network_flow",
+       "conflict": {"baseline": 0, "mirror": 0, "shift_1h": 0, "swap": 0},
+       "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+       "direction": {
+        "baseline": {"backwards": 0, "k": 12, "n": 12},
+        "mirror": {"backwards": 12, "k": 0, "n": 12},
+        "shift_1h": {"backwards": 0, "k": 12, "n": 12},
+        "swap": {"backwards": 1, "k": 10, "n": 11}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 12, "same_time": 0, "without_time": 0},
+       "precision_recall": {
+        "baseline": {"precision": 1.0, "recall": 1.0},
+        "mirror": {"precision": 1.0, "recall": 1.0},
+        "shift_1h": {"precision": 1.0, "recall": 1.0},
+        "swap": {"precision": 0.9167, "recall": 0.9167}
+       }
+      },
+      "FBLAB-N2": {
+       "basis": "network_flow",
+       "conflict": {"baseline": 0, "mirror": 0, "shift_1h": 0, "swap": 0},
+       "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+       "direction": {
+        "baseline": {"backwards": 0, "k": 12, "n": 12},
+        "mirror": {"backwards": 12, "k": 0, "n": 12},
+        "shift_1h": {"backwards": 0, "k": 12, "n": 12},
+        "swap": {"backwards": 1, "k": 10, "n": 11}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 12, "same_time": 0, "without_time": 0},
+       "precision_recall": {
+        "baseline": {"precision": 1.0, "recall": 1.0},
+        "mirror": {"precision": 1.0, "recall": 1.0},
+        "shift_1h": {"precision": 1.0, "recall": 1.0},
+        "swap": {"precision": 0.9167, "recall": 0.9167}
+       }
+      },
+      "FBLAB-N3": {
+       "basis": "network_flow",
+       "conflict": {"baseline": 0, "mirror": 0, "shift_1h": 0, "swap": 0},
+       "controls": {"mirror": {"status": "ok"}, "shift_1h": {"status": "ok"}, "swap": {"status": "ok"}},
+       "direction": {
+        "baseline": {"backwards": 0, "k": 12, "n": 12},
+        "mirror": {"backwards": 12, "k": 0, "n": 12},
+        "shift_1h": {"backwards": 0, "k": 12, "n": 12},
+        "swap": {"backwards": 1, "k": 10, "n": 11}
+       },
+       "gradable_pairs": {"against_truth_order": 0, "in_truth_order": 12, "same_time": 0, "without_time": 0},
+       "precision_recall": {
+        "baseline": {"precision": 1.0, "recall": 1.0},
+        "mirror": {"precision": 1.0, "recall": 1.0},
+        "shift_1h": {"precision": 1.0, "recall": 1.0},
+        "swap": {"precision": 0.9167, "recall": 0.9167}
+       }
+      }
+     }
+    },
+    "outside": {"correct_not_counted": 0, "wrong_links": 0},
+    "planned_links": {"network_flow": {"gradable": 36, "planned": 36}, "process_tree": {"gradable": 0, "planned": 82}},
+    "pooled": {
+     "coverage": {"k": 222, "n": 222, "value": 1.0, "wilson95": [0.983, 1.0]},
+     "direction_accuracy": {"k": 36, "n": 36, "value": 1.0, "wilson95": [0.9036, 1.0]},
+     "matched": 36,
+     "n_gradable": 36,
+     "n_predicted": 36,
+     "per_basis": {
+      "network_flow": {
+       "directed": 36,
+       "direction_accuracy": {"k": 36, "n": 36, "value": 1.0, "wilson95": [0.9036, 1.0]},
+       "gradable": 36,
+       "matched": 36,
+       "precision": {"k": 36, "n": 36, "value": 1.0, "wilson95": [0.9036, 1.0]},
+       "predicted": 36,
+       "recall": {"k": 36, "n": 36, "value": 1.0, "wilson95": [0.9036, 1.0]}
+      }
+     },
+     "precision": {"k": 36, "n": 36, "value": 1.0, "wilson95": [0.9036, 1.0]},
+     "recall": {"k": 36, "n": 36, "value": 1.0, "wilson95": [0.9036, 1.0]}
+    },
+    "process_captures": [],
+    "schema": "fengarde.storyline-gate/1",
+    "storylines": {
+     "FBLAB-N1": {
+      "counted_as": "FBLAB-N: DNS tunnel",
+      "coverage": {"k": 72, "n": 72, "value": 1.0, "wilson95": [0.9493, 1.0]},
+      "direction_accuracy": {"k": 12, "n": 12, "value": 1.0, "wilson95": [0.7575, 1.0]},
+      "matched": 12,
+      "n_gradable": 12,
+      "n_predicted": 12,
+      "per_basis": {"network_flow": {"directed": 12, "gradable": 12, "matched": 12, "predicted": 12}},
+      "precision": {"k": 12, "n": 12, "value": 1.0, "wilson95": [0.7575, 1.0]},
+      "recall": {"k": 12, "n": 12, "value": 1.0, "wilson95": [0.7575, 1.0]},
+      "unmapped": 0
+     },
+     "FBLAB-N2": {
+      "counted_as": "FBLAB-N: DNS tunnel",
+      "coverage": {"k": 72, "n": 72, "value": 1.0, "wilson95": [0.9493, 1.0]},
+      "direction_accuracy": {"k": 12, "n": 12, "value": 1.0, "wilson95": [0.7575, 1.0]},
+      "matched": 12,
+      "n_gradable": 12,
+      "n_predicted": 12,
+      "per_basis": {"network_flow": {"directed": 12, "gradable": 12, "matched": 12, "predicted": 12}},
+      "precision": {"k": 12, "n": 12, "value": 1.0, "wilson95": [0.7575, 1.0]},
+      "recall": {"k": 12, "n": 12, "value": 1.0, "wilson95": [0.7575, 1.0]},
+      "unmapped": 0
+     },
+     "FBLAB-N3": {
+      "counted_as": "FBLAB-N: DNS tunnel",
+      "coverage": {"k": 72, "n": 72, "value": 1.0, "wilson95": [0.9493, 1.0]},
+      "direction_accuracy": {"k": 12, "n": 12, "value": 1.0, "wilson95": [0.7575, 1.0]},
+      "matched": 12,
+      "n_gradable": 12,
+      "n_predicted": 12,
+      "per_basis": {"network_flow": {"directed": 12, "gradable": 12, "matched": 12, "predicted": 12}},
+      "precision": {"k": 12, "n": 12, "value": 1.0, "wilson95": [0.7575, 1.0]},
+      "recall": {"k": 12, "n": 12, "value": 1.0, "wilson95": [0.7575, 1.0]},
+      "unmapped": 0
+     }
+    }
+   }
+  }
+ ],
+ "outside": {"correct_not_counted": 1, "wrong_links": 0},
+ "planned_links": {"network_flow": {"gradable": 36, "planned": 36}, "process_tree": {"gradable": 82, "planned": 82}},
+ "pooled": {
+  "coverage": {"k": 332, "n": 444, "value": 0.7477, "wilson95": [0.7053, 0.7859]},
+  "direction_accuracy": {"k": 118, "n": 118, "value": 1.0, "wilson95": [0.9685, 1.0]},
+  "matched": 118,
+  "n_gradable": 118,
+  "n_predicted": 118,
+  "per_basis": {
+   "network_flow": {
+    "directed": 36,
+    "direction_accuracy": {"k": 36, "n": 36, "value": 1.0, "wilson95": [0.9036, 1.0]},
+    "gradable": 36,
+    "matched": 36,
+    "precision": {"k": 36, "n": 36, "value": 1.0, "wilson95": [0.9036, 1.0]},
+    "predicted": 36,
+    "recall": {"k": 36, "n": 36, "value": 1.0, "wilson95": [0.9036, 1.0]}
+   },
+   "process_tree": {
+    "directed": 82,
+    "direction_accuracy": {"k": 82, "n": 82, "value": 1.0, "wilson95": [0.9552, 1.0]},
+    "gradable": 82,
+    "matched": 82,
+    "precision": {"k": 82, "n": 82, "value": 1.0, "wilson95": [0.9552, 1.0]},
+    "predicted": 82,
+    "recall": {"k": 82, "n": 82, "value": 1.0, "wilson95": [0.9552, 1.0]}
+   }
+  },
+  "precision": {"k": 118, "n": 118, "value": 1.0, "wilson95": [0.9685, 1.0]},
+  "recall": {"k": 118, "n": 118, "value": 1.0, "wilson95": [0.9685, 1.0]}
+ },
+ "process_captures": [
+  {
+   "bad_lines": 0,
+   "capture": "run-20261225-073552",
+   "checksums_ok": true,
+   "computer_names": 1,
+   "event_counts": {
+    "Microsoft-Windows-Sysmon/Operational|1": 1448,
+    "Microsoft-Windows-Sysmon/Operational|11": 126,
+    "Microsoft-Windows-Sysmon/Operational|3": 9,
+    "Microsoft-Windows-Sysmon/Operational|5": 1449,
+    "Security|4624": 10,
+    "Security|4625": 9,
+    "Security|4634": 3,
+    "Security|4648": 3,
+    "Security|4672": 8,
+    "Security|4688": 1446,
+    "Security|4689": 1448,
+    "Security|4720": 3,
+    "Security|4722": 1,
+    "Security|4724": 1,
+    "Security|4726": 3,
+    "Security|4728": 3,
+    "Security|4729": 3,
+    "Security|4732": 4,
+    "Security|4733": 4,
+    "Security|4738": 3,
+    "Security|4798": 9,
+    "Security|4799": 23,
+    "System|10016": 1,
+    "System|16": 2,
+    "System|7023": 1,
+    "System|7045": 8
+   },
+   "files": {
+    "auditpol.txt": "826263448b5bdf409bec584f33ed386255f7c46b721a8a96f274f005eab4d371",
+    "capture.log": "a20226a2f358e06ea227f8d1ccdc25adc9f24e4e38f30273b0ac73a027c886ba",
+    "environment.json": "6eec6cb9747410a721fa5e75a8cd5822d5a3bb4b8ad2793a5003ea325728d9bf",
+    "fluentbit.stderr.txt": "54d8ffafd671ab3eb47d3634452ea782c55969904d4b3e52e377dde8ee31c699",
+    "records.ndjson": "63a35070b7ef0b2214b2cec6d8a0d80b73255ba4ed461635910e0212f9408730",
+    "sequence-manifest.json": "3d94f1fd1a3b724cc66f17cf13f582d5eeb61311b8a602b627c9febd1507e1b2",
+    "sysmon-install.txt": "1860cf2e915e883146efbd018ac33a45b6f007c32e3d7aa4bb479d5b3c3d41c1",
+    "workload.json": "3daea8250adab2c5feb1fe8730f669e195a52098558a2d35066aa104d06145ca"
+   },
+   "machine": "machine-1",
+   "records": 6028
+  }
+ ],
+ "schema": "fengarde.storyline-gate/1",
+ "storylines": {
+  "FBLAB-N1": {
+   "counted_as": "FBLAB-N: DNS tunnel",
+   "coverage": {"k": 72, "n": 72, "value": 1.0, "wilson95": [0.9493, 1.0]},
+   "direction_accuracy": {"k": 12, "n": 12, "value": 1.0, "wilson95": [0.7575, 1.0]},
+   "matched": 12,
+   "n_gradable": 12,
+   "n_predicted": 12,
+   "per_basis": {"network_flow": {"directed": 12, "gradable": 12, "matched": 12, "predicted": 12}},
+   "precision": {"k": 12, "n": 12, "value": 1.0, "wilson95": [0.7575, 1.0]},
+   "recall": {"k": 12, "n": 12, "value": 1.0, "wilson95": [0.7575, 1.0]},
+   "unmapped": 0
+  },
+  "FBLAB-N2": {
+   "counted_as": "FBLAB-N: DNS tunnel",
+   "coverage": {"k": 72, "n": 72, "value": 1.0, "wilson95": [0.9493, 1.0]},
+   "direction_accuracy": {"k": 12, "n": 12, "value": 1.0, "wilson95": [0.7575, 1.0]},
+   "matched": 12,
+   "n_gradable": 12,
+   "n_predicted": 12,
+   "per_basis": {"network_flow": {"directed": 12, "gradable": 12, "matched": 12, "predicted": 12}},
+   "precision": {"k": 12, "n": 12, "value": 1.0, "wilson95": [0.7575, 1.0]},
+   "recall": {"k": 12, "n": 12, "value": 1.0, "wilson95": [0.7575, 1.0]},
+   "unmapped": 0
+  },
+  "FBLAB-N3": {
+   "counted_as": "FBLAB-N: DNS tunnel",
+   "coverage": {"k": 72, "n": 72, "value": 1.0, "wilson95": [0.9493, 1.0]},
+   "direction_accuracy": {"k": 12, "n": 12, "value": 1.0, "wilson95": [0.7575, 1.0]},
+   "matched": 12,
+   "n_gradable": 12,
+   "n_predicted": 12,
+   "per_basis": {"network_flow": {"directed": 12, "gradable": 12, "matched": 12, "predicted": 12}},
+   "precision": {"k": 12, "n": 12, "value": 1.0, "wilson95": [0.7575, 1.0]},
+   "recall": {"k": 12, "n": 12, "value": 1.0, "wilson95": [0.7575, 1.0]},
+   "unmapped": 0
+  },
+  "FBLAB-S1": {
+   "counted_as": "FBLAB-S: takeover",
+   "coverage": {"k": 11, "n": 22, "value": 0.5, "wilson95": [0.3072, 0.6928]},
+   "direction_accuracy": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+   "matched": 10,
+   "n_gradable": 10,
+   "n_predicted": 10,
+   "per_basis": {"process_tree": {"directed": 10, "gradable": 10, "matched": 10, "predicted": 10}},
+   "precision": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+   "recall": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+   "unmapped": 0
+  },
+  "FBLAB-S2": {
+   "counted_as": "FBLAB-S: document",
+   "coverage": {"k": 12, "n": 24, "value": 0.5, "wilson95": [0.3143, 0.6857]},
+   "direction_accuracy": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+   "matched": 10,
+   "n_gradable": 10,
+   "n_predicted": 10,
+   "per_basis": {"process_tree": {"directed": 10, "gradable": 10, "matched": 10, "predicted": 10}},
+   "precision": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+   "recall": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+   "unmapped": 0
+  },
+  "FBLAB-S3": {
+   "counted_as": "FBLAB-S: destruction",
+   "coverage": {"k": 12, "n": 24, "value": 0.5, "wilson95": [0.3143, 0.6857]},
+   "direction_accuracy": {"k": 11, "n": 11, "value": 1.0, "wilson95": [0.7412, 1.0]},
+   "matched": 11,
+   "n_gradable": 11,
+   "n_predicted": 11,
+   "per_basis": {"process_tree": {"directed": 11, "gradable": 11, "matched": 11, "predicted": 11}},
+   "precision": {"k": 11, "n": 11, "value": 1.0, "wilson95": [0.7412, 1.0]},
+   "recall": {"k": 11, "n": 11, "value": 1.0, "wilson95": [0.7412, 1.0]},
+   "unmapped": 0
+  },
+  "FBLAB-S4": {
+   "counted_as": "FBLAB-S: persistence",
+   "coverage": {"k": 11, "n": 22, "value": 0.5, "wilson95": [0.3072, 0.6928]},
+   "direction_accuracy": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+   "matched": 10,
+   "n_gradable": 10,
+   "n_predicted": 10,
+   "per_basis": {"process_tree": {"directed": 10, "gradable": 10, "matched": 10, "predicted": 10}},
+   "precision": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+   "recall": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+   "unmapped": 0
+  },
+  "FBLAB-S5": {
+   "counted_as": "FBLAB-S: takeover",
+   "coverage": {"k": 11, "n": 22, "value": 0.5, "wilson95": [0.3072, 0.6928]},
+   "direction_accuracy": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+   "matched": 10,
+   "n_gradable": 10,
+   "n_predicted": 10,
+   "per_basis": {"process_tree": {"directed": 10, "gradable": 10, "matched": 10, "predicted": 10}},
+   "precision": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+   "recall": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+   "unmapped": 0
+  },
+  "FBLAB-S6": {
+   "counted_as": "FBLAB-S: document",
+   "coverage": {"k": 12, "n": 24, "value": 0.5, "wilson95": [0.3143, 0.6857]},
+   "direction_accuracy": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+   "matched": 10,
+   "n_gradable": 10,
+   "n_predicted": 10,
+   "per_basis": {"process_tree": {"directed": 10, "gradable": 10, "matched": 10, "predicted": 10}},
+   "precision": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+   "recall": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+   "unmapped": 0
+  },
+  "FBLAB-S7": {
+   "counted_as": "FBLAB-S: destruction",
+   "coverage": {"k": 12, "n": 24, "value": 0.5, "wilson95": [0.3143, 0.6857]},
+   "direction_accuracy": {"k": 11, "n": 11, "value": 1.0, "wilson95": [0.7412, 1.0]},
+   "matched": 11,
+   "n_gradable": 11,
+   "n_predicted": 11,
+   "per_basis": {"process_tree": {"directed": 11, "gradable": 11, "matched": 11, "predicted": 11}},
+   "precision": {"k": 11, "n": 11, "value": 1.0, "wilson95": [0.7412, 1.0]},
+   "recall": {"k": 11, "n": 11, "value": 1.0, "wilson95": [0.7412, 1.0]},
+   "unmapped": 0
+  },
+  "FBLAB-S8": {
+   "counted_as": "FBLAB-S: persistence",
+   "coverage": {"k": 11, "n": 22, "value": 0.5, "wilson95": [0.3072, 0.6928]},
+   "direction_accuracy": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+   "matched": 10,
+   "n_gradable": 10,
+   "n_predicted": 10,
+   "per_basis": {"process_tree": {"directed": 10, "gradable": 10, "matched": 10, "predicted": 10}},
+   "precision": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+   "recall": {"k": 10, "n": 10, "value": 1.0, "wilson95": [0.7225, 1.0]},
+   "unmapped": 0
+  }
+ }
+}

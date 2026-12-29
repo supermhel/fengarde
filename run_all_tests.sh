@@ -37,6 +37,7 @@ echo "== Phase 0: contract validator =="; LAST_HEADER="== Phase 0: contract vali
 $PY tools/validate_contract.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_validate_contract.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_homelab_compose.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_indexer_waits_for_setup.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== S6: OCSF profile (metadata.version 1.10.0, declared class/activity pairs, deviations recomputed from captions, doc wording) =="; LAST_HEADER="== S6: OCSF profile =="
 $PY tools/test_ocsf_profile.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -399,6 +400,14 @@ echo "== ws10 signed tail: a crash at every call =="; LAST_HEADER="== ws10 signe
 $PY services/ws10-sealer/test_tail_crash.py --part steps || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 signed tail: disk errors and random runs =="; LAST_HEADER="== ws10 signed tail: disk errors and random runs =="
 $PY services/ws10-sealer/test_tail_crash.py --part errors || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 second copy of the tail records: what a start does (ADR-013 Amendment 4) =="; LAST_HEADER="== ws10 second copy: starts =="
+$PY services/ws10-sealer/test_copy_start.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 second copy: a crash or an error at the calls to both places (all ways: nightly-sealer.yml) =="; LAST_HEADER="== ws10 second copy: a crash at every call =="
+$PY services/ws10-sealer/test_copy_run.py --part crashes || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 second copy: it fails, hangs or is slow while running (random runs: nightly-sealer.yml) =="; LAST_HEADER="== ws10 second copy: failures while running =="
+$PY services/ws10-sealer/test_copy_run.py --part failures || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 second copy: set-up, stop, and accepting a log that lacks entries =="; LAST_HEADER="== ws10 second copy: commands =="
+$PY services/ws10-sealer/test_copy_command.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== shared tenant allow-list (FENGARDE_TENANTS, allowed-tenants.txt, default + TENANT_ID; refusals; reload) =="; LAST_HEADER="== shared tenant allow-list =="
 $PY services/shared/test_tenant_allowlist.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws3 + ws4 tenant allow-list: unlisted tenants dead-lettered before scoring or indexing; off without a list; reload; requeue; bounded under made-up ids =="; LAST_HEADER="== ws3 + ws4 tenant allow-list =="
@@ -668,6 +677,8 @@ echo "== PR #153 review: AD 4625 edge cases =="; LAST_HEADER="== AD 4625 edges =
 $PY services/ws2-normalization/parsers/test_ad_4625_edges.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== Windows 4648 explicit-credential logon =="; LAST_HEADER="== Windows 4648 =="
 $PY services/ws2-normalization/parsers/test_windows_4648.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== Cisco ASA: outcome and addresses by message number =="; LAST_HEADER="== ASA message numbers =="
+$PY services/ws2-normalization/parsers/test_asa_message_numbers.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== fuzz findings (2026-10-20): parser bugs found by the repaired atheris harnesses =="; LAST_HEADER="== fuzz findings =="
 $PY services/ws2-normalization/parsers/test_fuzz_findings.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -912,6 +923,14 @@ fi
 echo
 echo "== Console demo: docs/console matches its recorded build of services/ws7-dashboard/app (no silent drift) =="; LAST_HEADER="== Console demo: docs/console matches its recorded build of services/ws7-dashboard/app (no silent drift) =="
 $PY tools/test_check_console_build.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+
+echo
+echo "== Console without the demo: the normal build carries no recorded data and none of the demo's code =="; LAST_HEADER="== Console without the demo: the normal build carries no recorded data and none of the demo's code =="
+$PY tools/test_console_without_demo.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+
+echo
+echo "== Console readable build: source maps for developers, none in what ships =="; LAST_HEADER="== Console readable build: source maps for developers, none in what ships =="
+$PY tools/test_console_readable_build.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 fi  # tier: fast
 
 # == AI-to-OT twin (WP-1-A..F): PLC sim, attack chain, degradation rig, FPR ==

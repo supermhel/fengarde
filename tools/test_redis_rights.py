@@ -554,6 +554,15 @@ def test_generated_files() -> None:
                 check("~*" not in line and "+@" not in line and "allkeys" not in line, f"too wide: {line[:60]}")
 
 
+def test_documented_commands_name_a_user() -> None:
+    """With a password the user `default` is off: `redis-cli -a "$REDIS_PASSWORD"` alone is refused."""
+    for path in [ROOT / "README.md", *sorted(ROOT.glob("docs/guides/*.md")), *sorted(ROOT.glob("services/*/INTERFACE.md"))]:
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if re.search(r"redis-cli\b", line) and re.search(r"-a \S*REDIS_PASSWORD|REDISCLI_AUTH=", line):
+                check("--user" in line or line.lstrip().startswith("REDISCLI_AUTH="),    # ask() sets the user in the line before
+                      f"{path.relative_to(ROOT)}:{n}: a Redis command with a password and without --user")
+
+
 def _compose(name: str) -> dict:
     import yaml     # here, because the live test takes its lists from this file and runs where PyYAML may be missing
     loader = type("L", (yaml.SafeLoader,), {"yaml_multi_constructors": {"!": lambda ld, _s, n: (
@@ -612,7 +621,7 @@ def test_compose_gives_each_service_its_own_user() -> None:
 
 TESTS = (test_bus_commands, test_other_key_commands, test_topics, test_shared_code_names_no_topic,
          test_user_files_say_what_is_written_here, test_redis_loads_the_scripts, test_groups_match_the_contract,
-         test_every_key_a_service_opens_is_granted, test_key_prefixes,
+         test_every_key_a_service_opens_is_granted, test_key_prefixes, test_documented_commands_name_a_user,
          test_generated_files, test_compose_gives_each_service_its_own_user)
 
 

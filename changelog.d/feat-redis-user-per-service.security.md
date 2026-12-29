@@ -11,7 +11,8 @@
     fails when the code uses a topic, group or Redis command without a right, or a right is no longer used.
     `tools/test_redis_rights_live.py` tries every command as every user on a real Redis server (it skips without one); `make ha-verify` does so on the HA stack.
   - No service may send Redis a Lua script. `infra/redis-scripts.sh` loads the project's own ones beside every Redis
-    node and brings them back after a restart.
+    node and brings them back after a restart. The Redis containers now run with `init: true`, which clears its finished
+    helper processes away.
   - A missing password, one under 16 characters, or one that two users share, stops the start of Redis. `FENGARDE_PROFILE=prod` refuses a service
     without its own user, and `check_open_surfaces.py` has the new row `redis-users`.
   - `make rotate-hardened` renews all of these passwords.
