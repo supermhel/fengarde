@@ -12,7 +12,7 @@ Mapping (Contract A / ocsf-classes.md):
     every other eventName        -> 6003 API Activity, activity_id from a
         verb-prefix heuristic on eventName (Create/Put/Run->1, Describe/Get/
         List->2, Update/Modify/Attach->3, Delete/Terminate/Remove->4,
-        default 2).
+        anything else 99 Other with the eventName as activity_name).
 
 ``unmapped.cloud.identity_type``/``mfa_used`` carry userIdentity.type and
 additionalEventData.MFAUsed straight through -- consumed by
@@ -32,7 +32,7 @@ _CLASS_API = 6003
 
 _PREFIX_TO_ACTIVITY = [
     (("Create", "Put", "Run", "Add", "Register"), 1, "write"),
-    (("Describe", "Get", "List", "Head"), 2, "read"),
+    (("Describe", "Get", "List", "Head", "BatchGet", "Lookup", "Query", "Scan", "Search"), 2, "read"),
     (("Update", "Modify", "Attach", "Set"), 3, "modify"),
     (("Delete", "Terminate", "Remove", "Detach"), 4, "destroy"),
 ]
@@ -42,7 +42,7 @@ def _classify_api(event_name: str):
     for prefixes, activity_id, category in _PREFIX_TO_ACTIVITY:
         if event_name.startswith(prefixes):
             return activity_id, SEV_BY_CATEGORY[category]
-    return 2, SEV_BY_CATEGORY["read"]
+    return 99, SEV_BY_CATEGORY["read"]
 
 
 class CloudTrailParser(Parser):
@@ -87,6 +87,7 @@ class CloudTrailParser(Parser):
             message=f"CloudTrail {event_name} ({rec.get('eventSource', '?')})",
             meta=meta,
             sector=self.resolve_sector(meta),
+            activity_name=event_name if activity_id == 99 else None,
         )
 
         name = self._actor_name(user_identity)

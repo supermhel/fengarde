@@ -12,7 +12,8 @@ Mapping (Contract A / ocsf-classes.md):
         activity 1 Logon / 4 Failure.
     every other Operation -> 6003 API Activity, activity from the cmdlet verb
         (New/Add/Enable -> 1 Create, Get/Search -> 2 Read, Set/Update/
-        Disable -> 3 Update, Remove -> 4 Delete, default 2 Read).
+        Disable -> 3 Update, Remove -> 4 Delete, anything else -> 99 Other with the
+        Operation as activity_name).
 
 Mailbox-rule operations (New-/Set-InboxRule, Set-Mailbox forwarding) carry the
 rule's effect under ``unmapped.m365.inbox_rule``: where it forwards to,
@@ -40,7 +41,7 @@ _MAX_PARAM_CHARS = 512
 
 _VERB_TO_ACTIVITY = (
     (("New-", "Add-", "Enable-"), 1, "write"),
-    (("Get-", "Search-"), 2, "read"),
+    (("Get-", "Search-", "MailItemsAccessed", "FileAccessed", "FilePreviewed", "FileDownloaded"), 2, "read"),
     (("Set-", "Update-", "Disable-"), 3, "modify"),
     (("Remove-",), 4, "destroy"),
 )
@@ -153,7 +154,7 @@ class M365AuditParser(Parser):
             severity_id = SEV_INFO if status == "Success" else SEV_HIGH
         else:
             class_uid, status = _CLASS_API, "Success"
-            activity_id, severity_id = 2, SEV_BY_CATEGORY["read"]
+            activity_id, severity_id = 99, SEV_BY_CATEGORY["read"]
             for prefixes, act, category in _VERB_TO_ACTIVITY:
                 if op.startswith(prefixes):
                     activity_id, severity_id = act, SEV_BY_CATEGORY[category]
@@ -174,6 +175,7 @@ class M365AuditParser(Parser):
             message=f"M365 {op} ({safe_str(rec.get('Workload')) or 'Exchange'})",
             meta=meta,
             sector=self.resolve_sector(meta),
+            activity_name=op if activity_id == 99 else None,
         )
         if user:
             event["actor"] = {"user": {"name": user}}

@@ -15,7 +15,8 @@ Mapping (Contract A / ocsf-classes.md): the extension's well-known keys decide
 the class --
   - ``suser``/``duser`` present (an identity acted) -> 3002 Authentication,
     activity 1 Logon / 4 Failure per ``outcome``.
-  - otherwise -> 4001 Network Activity, activity 6 Deny / 7 Accept per ``act``.
+  - otherwise -> 4001 Network Activity per ``act``: activity 6 Deny / 7 Accept, 99 Other for an action that is
+    neither (``activity_name`` is the ``act``), 0 Unknown when the record states none.
 This is a coarse, documented heuristic (real CEF deployments vary the
 extension keys they populate), not a full per-vendor CEF dictionary.
 """
@@ -33,6 +34,7 @@ _CLASS_AUTH = 3002
 _CLASS_NET = 4001
 
 _DENY_TOKENS = frozenset({"blocked", "denied", "deny", "drop", "dropped", "reject", "rejected"})
+_ACCEPT_TOKENS = frozenset({"accept", "accepted", "allow", "allowed", "pass", "passed", "permit", "permitted"})
 
 
 def _parse_extension(ext: str) -> dict:
@@ -77,6 +79,7 @@ class CefParser(Parser):
         suser, duser = extension.get("suser"), extension.get("duser")
 
         status = None
+        activity_name = None
         if suser or duser:
             outcome = status_from_outcome(extension, keys=("outcome", "act"))
             activity_id = 1 if outcome == "Success" else 4
@@ -85,7 +88,13 @@ class CefParser(Parser):
             status = outcome
         else:
             act = str(extension.get("act") or "").strip().lower()
-            activity_id = 6 if act in _DENY_TOKENS else 7
+            if act in _DENY_TOKENS:
+                activity_id = 6
+            elif act in _ACCEPT_TOKENS:
+                activity_id = 7
+            else:
+                activity_id = 99 if act else 0
+                activity_name = act
             severity_id = SEV_HIGH if activity_id == 6 else SEV_INFO
             class_uid = _CLASS_NET
 
@@ -99,6 +108,7 @@ class CefParser(Parser):
             message=f"{vendor}/{product} {name}",
             meta=meta,
             sector=self.resolve_sector(meta),
+            activity_name=activity_name,
         )
         src_ip = valid_ip(src_ip)
         if src_ip:

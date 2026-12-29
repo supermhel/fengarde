@@ -48,7 +48,15 @@ detection:
     # contracts/allowlists/non_geographic_country_codes.yml.
     src_endpoint.location.country:
       not_in: non_geographic_country_codes
-  condition: auth_success
+  # An OPC UA certificate check that passed is no logon (activity 99), but it shows where the user's client is.
+  opcua_certificate_accepted:
+    class_uid: 3002
+    activity_id: 99
+    status: Success
+    siem.source_type: opcua_audit
+    src_endpoint.location.country:
+      not_in: non_geographic_country_codes
+  condition: auth_success or opcua_certificate_accepted
 fields:
   - actor.user.name
   - src_endpoint.ip

@@ -102,13 +102,18 @@ class TestOpcUaAuditParser(unittest.TestCase):
         self.assertFalse(event["unmapped"]["ot"]["is_config_node"])
         self.assertEqual(event["severity_id"], 3)  # SEV_MEDIUM
 
-    def test_method_call_is_api_activity_create(self):
+    def test_method_call_is_api_activity_other(self):
         event = PARSER.parse(_raw({
             "eventType": "AuditUpdateMethodEventType", "clientUserId": "engineer01",
             "nodeId": "ns=2;s=Line3.ResetAlarm", "status": True,
         }))
         self.assertEqual(event["class_uid"], 6003)
-        self.assertEqual(event["activity_id"], 1)
+        self.assertEqual((event["activity_id"], event["activity_name"]), (99, "AuditUpdateMethodEventType"))
+
+    def test_a_passed_certificate_check_is_no_logon(self):
+        event = PARSER.parse(_raw({"eventType": "AuditCertificateEventType", "clientUserId": "op", "status": True}))
+        self.assertEqual((event["class_uid"], event["activity_id"], event["status"], event["activity_name"]),
+                         (3002, 99, "Success", "AuditCertificateEventType"))
 
     def test_unknown_event_type_returns_none(self):
         self.assertIsNone(PARSER.parse(_raw({"eventType": "SomeOtherEventType"})))

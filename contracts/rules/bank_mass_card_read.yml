@@ -4,7 +4,9 @@ status: stable
 description: >
   One database object/table receiving 20+ SELECT/query operations within 300
   seconds (OCSF Datastore Activity, class 6005, activity 1 Query), scoped to
-  the bank sector. A proxy for mass cardholder-data enumeration -- the
+  the bank sector. An operation the parser does not recognise (99), such as a
+  stored procedure or a cursor FETCH, and a record that states none (0) count
+  too: either can read the table. A proxy for mass cardholder-data enumeration -- the
   PCI-DSS headline scenario this repo's bank vertical exists for -- not a
   precise "read N distinct PANs" signal (this repo's OCSF profile doesn't
   carry per-row/per-column read detail, only which database object was
@@ -27,7 +29,7 @@ logsource:
 detection:
   query:
     class_uid: 6005
-    activity_id: 1
+    activity_id: {in: [0, 1, 99]}
     siem.sector: bank
   condition: query
 fields:

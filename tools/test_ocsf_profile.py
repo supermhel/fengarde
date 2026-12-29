@@ -52,17 +52,17 @@ _FAILURES: list = []
 _DEV_HEADER = "## FENGARDE mapping deviations"
 _MISMATCH_HEADER = "## Per-source mismatches"
 _GAPS_HEADER = "## Attribute-level gaps"
-_MISMATCH_ROW = re.compile(r"^\|\s*`(\d{4}/\d{1,2})`\s*\|\s*`(\w+)`\s*\|", re.M)
+_MISMATCH_ROW = re.compile(r"^\|\s*`(\d{1,4}/\d{1,2})`\s*\|\s*`(\w+)`\s*\|", re.M)
 _LIST_HEADER = "## Common activity_id values"
-_LIST_CLASS = re.compile(r"^[A-Z][A-Za-z /]*\((\d{4})\):", re.M)
+_LIST_CLASS = re.compile(r"^[A-Z][A-Za-z /]*\((\d{1,4})\):", re.M)
 _LIST_ACTIVITY = re.compile(r"`(\d{1,2})` (?=[A-Z])")
-_TABLE_CLASS = re.compile(r"^\| \d \([A-Za-z]+\)\s*\|\s*(\d{4})\s*\|", re.M)
+_TABLE_CLASS = re.compile(r"^\| \d \([A-Za-z]+\)\s*\|\s*(\d{1,4})\s*\|", re.M)
 _RESERVED = "reserved: no parser emits it"
 WS2 = ROOT / "services" / "ws2-normalization"
 #: Pairs the parsers give and contracts/ocsf-profile.json does not declare. The contract folder is frozen, so the gap is
 #: named here; the check fails once the profile declares the pair, and the entry then goes.
 PROFILE_GAPS = {"3003/3": "Password Change (siemens_netsyslog, ruggedcom_ros): the profile has no such activity"}
-_PAIR = re.compile(r"`(\d{4})/(\d{1,2}|\*)`")
+_PAIR = re.compile(r"`(\d{1,4})/(\d{1,2}|\*)`")
 
 
 def _check(name: str, ok: bool, detail: str = "") -> None:
@@ -305,7 +305,7 @@ def test_deviations() -> None:
            dev == expected, f"now {sorted(dev)}")
     mism = declared_mismatches(PROFILE)
     _check("(c) the per-source mismatch table lists exactly the profile's source_mismatches",
-           bool(mism) and documented_mismatches(md) == mism,
+           documented_mismatches(md) == mism,
            f"profile {sorted(mism)}, doc {sorted(documented_mismatches(md))}")
     declared = {f"{c}/{a}" for c, v in PROFILE["classes"].items() for a in v["activities"]}
     _check("(c) every source mismatch names a declared pair", {pr for pr, _ in mism} <= declared)
@@ -347,9 +347,10 @@ def test_negative(events: list) -> None:
     p2["classes"]["3002"]["activities"]["4"]["fengarde"] = "Service Ticket Request"
     _check("(e) the deviation set comes from the captions: renaming 3002/4 to the upstream caption drops it",
            "3002/4" not in deviations(p2))
-    cut = "\n".join(line for line in md.split("\n") if "`opcua_audit`" not in line)
-    _check("(e) NEGATIVE: a mismatch table that lost the opcua_audit row no longer matches",
-           documented_mismatches(cut) != declared_mismatches(PROFILE))
+    head = "| Pair | Source | What the source means | OCSF 1.10.0 at this id |\n|------|--------|-----------------------|------------------------|\n"
+    extra = md.replace(head, head + "| `6003/1` | `opcua_audit` | An OPC UA method call | Create |\n")
+    _check("(e) NEGATIVE: a mismatch row that the profile does not declare no longer matches",
+           extra != md and documented_mismatches(extra) != declared_mismatches(PROFILE))
 
 
 def main() -> int:

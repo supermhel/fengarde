@@ -1,6 +1,6 @@
 """Inventory-diff event parser.
 
-v0.5 M7 Track Y: emits a synthetic OCSF Network Activity open event when the
+v0.5 M7 Track Y: emits an OCSF Device Inventory Info event (5001, activity 2 Collect) when the
 inventory worker observes a previously unknown MAC/device on the OT segment.
 This is intentionally minimal: the inventory worker owns the actual diff logic;
 this parser only normalizes its notification into the shape the WS-4 engine
@@ -22,8 +22,8 @@ from .timeutil import to_epoch_ms
 from shared.ocsf import valid_ip, valid_mac, safe_str
 
 
-_CLASS_NETWORK = 4001   # Network Activity
-_ACTIVITY_OPEN = 1      # OCSF Network Activity: Open
+_CLASS_INVENTORY = 5001   # Device Inventory Info
+_ACTIVITY_COLLECT = 2     # Collect: found by a sweep, not reported by the device itself
 
 
 class InventoryDiffParser(Parser):
@@ -63,8 +63,8 @@ class InventoryDiffParser(Parser):
 
         message = f"New device {mac} ({device_type or 'unknown'}) on {ip}"
         event = self.base_event(
-            class_uid=_CLASS_NETWORK,
-            activity_id=_ACTIVITY_OPEN,
+            class_uid=_CLASS_INVENTORY,
+            activity_id=_ACTIVITY_COLLECT,
             severity_id=severity_id,
             time_ms=self._time_ms(rec, meta),
             ingest_id=meta.get("ingest_id"),
@@ -79,6 +79,8 @@ class InventoryDiffParser(Parser):
             event["src_endpoint"]["mac"] = mac
         if hostname:
             event["src_endpoint"]["hostname"] = hostname
+        # OCSF 5001 requires device. src_endpoint stays: the rule, the partition key and WS-6 read it.
+        event["device"] = {"type_id": 0, "ip": ip, **({"hostname": hostname} if hostname else {})}
         event["unmapped"] = {
             "ot": {
                 "sector": sector or "",

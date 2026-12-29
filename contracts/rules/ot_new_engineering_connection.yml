@@ -4,7 +4,7 @@ status: stable
 description: >
   2+ DISTINCT source IPs opened an OPC UA session against the same PLC/server
   within a 10-minute window (OCSF Authentication, class 3002, activity 1
-  Logon). A single PLC is normally engineered from one or two known
+  Logon), or passed its certificate check there (activity 99 with status Success). A single PLC is normally engineered from one or two known
   workstations; concurrent multi-source traffic to a control-system node is
   worth an analyst's attention -- could be a genuine new authorized engineer
   joining, or someone reaching the PLC from an unexpected host.
@@ -26,7 +26,12 @@ detection:
     activity_id: 1
     status: Success
     siem.source_type: opcua_audit
-  condition: ot_session
+  ot_certificate_accepted:
+    class_uid: 3002
+    activity_id: 99
+    status: Success
+    siem.source_type: opcua_audit
+  condition: ot_session or ot_certificate_accepted
 fields:
   - src_endpoint.ip
   - actor.user.name

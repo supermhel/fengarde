@@ -40,9 +40,9 @@ class TestGenericSyslogParser(unittest.TestCase):
         event = PARSER.parse(raw)
         self.assertIsNotNone(event, "parser returned None for a valid RFC 3164 line")
 
-        self.assertEqual(event["class_uid"], 1002)
-        self.assertEqual(event["activity_id"], 1)
-        self.assertEqual(event["type_uid"], 100201)
+        self.assertEqual((event["class_uid"], event["category_uid"]), (0, 0))  # Base Event: the line does not say what kind
+        self.assertEqual(event["activity_id"], 0)
+        self.assertEqual(event["type_uid"], 0)
         self.assertEqual(event["src_endpoint"]["hostname"], "db01")
         self.assertEqual(event["actor"]["process"]["name"], "crond")
         self.assertEqual(event["actor"]["process"]["pid"], 2154)

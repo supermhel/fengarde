@@ -61,6 +61,10 @@ SEV_BY_CATEGORY = {
 # siem.sector enum (Contract A ocsf-event.schema.json). An override outside this
 # set would otherwise reach the schema's enum check unvalidated and fail the
 # WHOLE event (dead-letter) instead of falling back to the parser's own sector.
+#: Longest ``activity_name``. It comes from the source's text and is indexed as one term; OpenSearch refuses a document
+#: with a term over 32,766 bytes.
+_MAX_ACTIVITY_NAME = 64
+
 _VALID_SECTORS = frozenset({"bank", "datacenter", "common"})
 
 
@@ -183,6 +187,7 @@ class Parser:
         message: Optional[str] = None,
         meta: Optional[dict] = None,
         sector: Optional[str] = None,
+        activity_name: Optional[str] = None,
     ) -> dict:
         """Build the common OCSF scaffold with a derived ``type_uid``.
 
@@ -196,6 +201,9 @@ class Parser:
         Absent (older producers, direct-construction test fixtures) falls back
         to a fresh trace_id and the deployment's default tenant -- never blocks
         normalization on a missing envelope field.
+
+        ``activity_name`` is the source's own word for what happened. OCSF wants it with activity 99 (Other); it is
+        cut to ``_MAX_ACTIVITY_NAME`` characters.
         """
         category_uid = class_uid // 1000  # floored, per Contract A
         meta = meta or {}
@@ -226,6 +234,8 @@ class Parser:
             event["status"] = status
         if message is not None:
             event["message"] = message
+        if activity_name:
+            event["activity_name"] = activity_name[:_MAX_ACTIVITY_NAME]
         return event
 
     @staticmethod

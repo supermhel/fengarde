@@ -21,11 +21,12 @@ real OPC UA server validates the shape later.
 
 Mapping (Contract A / ocsf-classes.md):
     Session/activate/certificate audit events -> 3002 Authentication
-        (activity 1 Logon / 2 Logoff, per the event's action; 99 Other for a rejected certificate or a
-         refused CreateSession: no user is known there, so neither is a failed logon)
+        (activity 1 Logon / 2 Logoff, per the event's action; 99 Other for every certificate check, which is no
+         logon whether it passed or not, and for a refused CreateSession, where no user is known yet)
     Write/method-call audit events            -> 6003 API Activity
-        (activity 3 Update for a value write, 1 Create for a method call
-         that provisions something new -- see _classify_api)
+        (activity 3 Update for a value write, 99 Other for a method call:
+         the record does not say what the method did)
+    With 99 the activity_name is the audit event type.
 
 Raw bus payload ``raw`` is one JSON audit-log record, e.g.::
 
@@ -116,8 +117,8 @@ class OpcUaAuditParser(Parser):
         else:
             activity_id = 1
             severity_id = SEV_INFO if status_ok else SEV_HIGH
-        if not status_ok and (event_type in _CERT_EVENTS or event_type == "AuditCreateSessionEventType"):
-            # Other, not a failed logon. A server writes both events for one rejected certificate (OPC 10000-4, 6.5.6),
+        if event_type in _CERT_EVENTS or (not status_ok and event_type == "AuditCreateSessionEventType"):
+            # Other: a certificate check is not a logon, and a refused one no failed logon. A server writes both events for one rejected certificate (OPC 10000-4, 6.5.6),
             # often an expired one that is retried. CreateSession has no user yet (its name is always
             # "System/CreateSession"); a wrong password fails at ActivateSession.
             activity_id = 99
@@ -136,6 +137,7 @@ class OpcUaAuditParser(Parser):
             message=message,
             meta=meta,
             sector=self.resolve_sector(meta),
+            activity_name=event_type if activity_id == 99 else None,
         )
         if client_ip:
             event["src_endpoint"] = {"ip": client_ip}
@@ -152,7 +154,7 @@ class OpcUaAuditParser(Parser):
         node_id = _pick(rec, "nodeId", "targetNodeId") or ""
         status_ok = _status_ok(rec)
 
-        activity_id = 1 if event_type in _METHOD_EVENTS else 3  # Create : Update
+        activity_id = 99 if event_type in _METHOD_EVENTS else 3  # Other : Update
         is_config = any(marker.lower() in str(node_id).lower() for marker in _CONFIG_NODE_MARKERS)
         severity_id = SEV_HIGH if is_config else SEV_MEDIUM
 
@@ -168,6 +170,7 @@ class OpcUaAuditParser(Parser):
             message=message,
             meta=meta,
             sector=self.resolve_sector(meta),
+            activity_name=event_type if activity_id == 99 else None,
         )
         event["api"] = {"operation": event_type}
         if client_ip:

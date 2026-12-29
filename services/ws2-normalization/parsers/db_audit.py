@@ -12,7 +12,8 @@ timestamp}. A vendor-specific parser can be split out later without touching
 this one (per-source isolation, `docs/guides/adding-a-parser.md`).
 
 Activity_id mapping (Contract A / ocsf-classes.md, Datastore Activity):
-    1 Query, 2 Write, 3 Update, 4 Delete, 5 Privileged Op
+    1 Query, 2 Write, 3 Update, 4 Delete, 5 Privileged Op, 99 Other (any other operation; activity_name is its first
+    word), 0 Unknown (no operation stated)
 
 Pure changes of STRUCTURE are not privileged ops. When ``operation`` carries the whole statement and EVERY statement in
 it fully matches the small grammar below, it is stored as 3 Update (medium), or as 4 Delete (critical) if a column is
@@ -74,7 +75,7 @@ _OP_MAP: list[tuple[str, tuple[int, int]]] = [
     # Write
     ("insert", (2, SEV_BY_CATEGORY["write"])),
     ("write", (2, SEV_BY_CATEGORY["write"])),
-    # Read (catch-all -- checked LAST so privilege ops can't hide behind reads)
+    # Read (checked LAST so privilege ops can't hide behind reads)
     ("select", (1, SEV_BY_CATEGORY["read"])),
     ("query", (1, SEV_BY_CATEGORY["read"])),
 ]
@@ -545,7 +546,7 @@ class DbAuditParser(Parser):
         # FIX 11: operation can be a non-string (int/list/dict) out of a
         # structured JSON record -- str() guards against .lower() crashing.
         operation = str(rec.get("operation") or "").strip().lower()
-        activity_id, severity_id = 1, SEV_INFO
+        activity_id, severity_id = (99 if operation else 0), SEV_INFO
         read = _by_statement(operation)
         if read:
             activity_id, severity_id = read
@@ -562,7 +563,7 @@ class DbAuditParser(Parser):
         src_ip = rec.get("ipAddress") or rec.get("ip") or meta.get("ip")
 
         verb = {1: "queried", 2: "wrote to", 3: "updated", 4: "deleted",
-               5: "ran a privileged op on"}[activity_id]
+               5: "ran a privileged op on"}.get(activity_id, "acted on")
         message = f"{rec.get('operation') or 'DB op'}: {user or '?'} {verb} " \
                   f"{db_object or 'database'}"
         if len(operation) > _MAX_READ or _too_long_to_tell(operation):
@@ -579,6 +580,7 @@ class DbAuditParser(Parser):
             message=message,
             meta=meta,
             sector=self.resolve_sector(meta),
+            activity_name=str(rec.get("operation")).split()[0] if activity_id == 99 else None,
         )
 
         src_ip = valid_ip(src_ip)

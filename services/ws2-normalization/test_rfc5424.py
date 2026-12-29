@@ -148,7 +148,7 @@ class TestParsers(unittest.TestCase):
         msg = "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/bin/ls"
         ev = normalize(line("\ufeff" + msg, pri="86", app="sudo", procid="812", msgid="ID1", sd='[a k="v"]'))
         self.assertEqual(validate(ev), [])
-        self.assertEqual((ev["class_uid"], ev["message"], ev["time"], ev["severity_id"]), (1002, msg, TS_MS, 1))
+        self.assertEqual((ev["class_uid"], ev["message"], ev["time"], ev["severity_id"]), (0, msg, TS_MS, 1))
         self.assertEqual(ev["actor"], {"process": {"name": "sudo", "pid": 812}})
         self.assertEqual(ev["src_endpoint"]["hostname"], "web01")
         self.assertEqual(ev["unmapped"]["syslog"],

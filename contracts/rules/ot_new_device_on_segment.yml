@@ -10,8 +10,8 @@ id: 7f8091a2-b3c4-4d53-9e6f-1a2b3c4d5e6f
 status: stable
 description: >
   An inventory-diff worker observed a previously unknown MAC/device appear on
-  the OT segment.  The worker is expected to emit an OCSF Network Activity open
-  event (`class_uid` 4001, `activity_id` 1) annotated with
+  the OT segment.  The parser emits an OCSF Device Inventory Info event
+  (`class_uid` 5001, `activity_id` 2 Collect) annotated with
   `siem.source_type=inventory_diff`, `siem.sector=datacenter`,
   `unmapped.ot.sector=ot` and `unmapped.ot.device_type` from the asset
   inventory.  This rule is a coarse, single-shot watch: one unknown OT device
@@ -22,15 +22,22 @@ description: >
   the task.
 level: high
 logsource:
-  category: network_activity
+  category: device_inventory_info
 detection:
   ot_new_device:
+    class_uid: 5001
+    activity_id: 2
+    siem.source_type: inventory_diff
+    siem.sector: datacenter
+    unmapped.ot.sector: ot
+  # The same event as WS-2 wrote it before the class was corrected. One may still wait on the bus during an update.
+  ot_new_device_before:
     class_uid: 4001
     activity_id: 1
     siem.source_type: inventory_diff
     siem.sector: datacenter
     unmapped.ot.sector: ot
-  condition: ot_new_device
+  condition: ot_new_device or ot_new_device_before
 fields:
   - src_endpoint.ip
   - src_endpoint.mac

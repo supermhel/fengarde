@@ -270,7 +270,7 @@ class TestDbAuditParser(unittest.TestCase):
         for op, activity in (("SELECT * FROM user_roles " + " " * 500 + "OFFSET 10", 1),   # not the words
                              ("INSERT INTO t VALUES " + "(1)," * db_audit._MAX_READ, 2),
                              ("ALTER TABLE t " + "ADD a int, " * 300 + "ADD b int", 5),
-                             ("CREATE TABLE t (" + "a int, " * 400 + "b int)", 1)):
+                             ("CREATE TABLE t (" + "a int, " * 400 + "b int)", 99)):
             with self.subTest(op=op[:40]):
                 self.assertEqual(_detect(op)[0]["activity_id"], activity)
         with mock.patch.object(db_audit, "_statements", side_effect=AssertionError("read")):
@@ -512,7 +512,8 @@ class TestDbAuditParser(unittest.TestCase):
     def test_data_access_and_drops_are_classified_as_before(self):
         for op, activity in (("SELECT * FROM cards", 1), ("INSERT INTO t VALUES (1)", 2),
                              ("UPDATE t SET role = 'admin'", 3), ("DELETE FROM t", 4), ("DROP TABLE t", 4),
-                             ("DROP INDEX ix", 4), ("CREATE TABLE copy AS SELECT * FROM cards", 1), ("", 1)):
+                             ("DROP INDEX ix", 4), ("CREATE TABLE copy AS SELECT * FROM cards", 1), ("", 0),
+                             ("CALL settle()", 99), ("FETCH 10 FROM c", 99)):
             with self.subTest(op=op):
                 self.assertEqual(_detect(op)[0]["activity_id"], activity)
 

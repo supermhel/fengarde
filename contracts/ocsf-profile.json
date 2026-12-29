@@ -10,6 +10,16 @@
     }
   },
   "classes": {
+    "0": {
+      "fengarde_name": "Base Event",
+      "upstream_name": "Base Event",
+      "upstream_equivalent_uid": 0,
+      "upstream_equivalent_note": "as recorded in the WP0 mapping table; not re-read from the 1.10.0 event file",
+      "upstream_activities": {"0": "Unknown", "99": "Other"},
+      "activities": {
+        "0": {"fengarde": "Unknown", "emitted_by": "generic_syslog (every line)"}
+      }
+    },
     "1001": {
       "fengarde_name": "File System Activity",
       "upstream_name": "File System Activity",
@@ -26,7 +36,7 @@
       "upstream_equivalent_note": "process events are Process Activity (1007) upstream: 1 Launch, 2 Terminate, 3 Open, 4 Inject, 5 Set User ID",
       "upstream_activities": {"1": "Load", "2": "Unload"},
       "activities": {
-        "1": {"fengarde": "Launch", "emitted_by": "sysmon EID 1, windows_eventlog 4688, generic_syslog (every line)"},
+        "1": {"fengarde": "Launch", "emitted_by": "sysmon EID 1, windows_eventlog 4688"},
         "2": {"fengarde": "Privilege Use", "emitted_by": "windows_eventlog 4672"},
         "3": {"fengarde": "Service Install / Terminate", "emitted_by": "windows_eventlog 4697 / 7045 (service install), sysmon EID 5 and windows_eventlog 4689 (process terminated); two meanings share type_uid 100203"},
         "4": {"fengarde": "Log Cleared", "emitted_by": "windows_eventlog 1102 / 104"},
@@ -44,7 +54,7 @@
         "2": {"fengarde": "Logoff", "emitted_by": "active_directory, linux_ssh, n8n_audit, opcua_audit, windows_eventlog"},
         "3": {"fengarde": "Authentication Ticket", "emitted_by": "active_directory 4768"},
         "4": {"fengarde": "Failure", "emitted_by": "active_directory 4625 / 4771, cef, linux_ssh, m365_audit (upstream, a failed logon is activity 1 with status_id 2)"},
-        "99": {"fengarde": "Other", "emitted_by": "opcua_audit (a rejected certificate or a refused CreateSession); ruggedcom_ros and siemens_netsyslog lockout (activity_name Lockout); neither is a logon"}
+        "99": {"fengarde": "Other", "emitted_by": "opcua_audit (a certificate check, passed or not, or a refused CreateSession); ruggedcom_ros and siemens_netsyslog lockout (activity_name Lockout); neither is a logon"}
       }
     },
     "3003": {
@@ -65,13 +75,14 @@
       "fengarde_name": "Network Activity",
       "upstream_name": "Network Activity",
       "upstream_equivalent_uid": 4001,
-      "upstream_activities": {"1": "Open", "2": "Close", "3": "Reset", "4": "Fail", "5": "Refuse", "6": "Traffic", "7": "Listen", "99": "Other"},
+      "upstream_activities": {"0": "Unknown", "1": "Open", "2": "Close", "3": "Reset", "4": "Fail", "5": "Refuse", "6": "Traffic", "7": "Listen", "99": "Other"},
       "activities": {
-        "1": {"fengarde": "Open", "emitted_by": "inventory_diff (a new device seen on the network; see source_mismatches)"},
+        "0": {"fengarde": "Unknown", "emitted_by": "cef without an action"},
+        "1": {"fengarde": "Open", "emitted_by": "sysmon EID 3"},
         "2": {"fengarde": "Close", "emitted_by": "suricata_eve flow, zeek_json conn.log"},
         "6": {"fengarde": "Deny / Traffic", "emitted_by": "cisco_asa and cef deny (Deny), modbus_anomaly every frame (Traffic)"},
-        "7": {"fengarde": "Accept", "emitted_by": "cisco_asa, cef, sysmon EID 3"},
-        "99": {"fengarde": "Other", "emitted_by": "suricata_eve alert / modbus / dnp3, zeek_json notice / modbus"}
+        "7": {"fengarde": "Accept", "emitted_by": "cisco_asa, cef with a stated accept"},
+        "99": {"fengarde": "Other", "emitted_by": "suricata_eve alert / modbus / dnp3, zeek_json notice / modbus, cef with an action that is neither an accept nor a deny"}
       }
     },
     "4002": {
@@ -95,6 +106,16 @@
         "2": {"fengarde": "Receive", "emitted_by": "mail_gateway inbound"}
       }
     },
+    "5001": {
+      "fengarde_name": "Device Inventory Info",
+      "upstream_name": "Device Inventory Info",
+      "upstream_equivalent_uid": 5001,
+      "upstream_equivalent_note": "caption and activities as recorded in the WP0 mapping table; not re-read from the 1.10.0 event file",
+      "upstream_activities": {"1": "Log", "2": "Collect"},
+      "activities": {
+        "2": {"fengarde": "Collect", "emitted_by": "inventory_diff (a device found by a sweep)"}
+      }
+    },
     "5019": {
       "fengarde_name": "Device Config State Change",
       "upstream_name": "Device Config State Change",
@@ -109,30 +130,31 @@
       "fengarde_name": "API Activity",
       "upstream_name": "API Activity",
       "upstream_equivalent_uid": 6003,
-      "upstream_activities": {"1": "Create", "2": "Read", "3": "Update", "4": "Delete", "5": "List"},
+      "upstream_activities": {"0": "Unknown", "1": "Create", "2": "Read", "3": "Update", "4": "Delete", "5": "List", "99": "Other"},
       "activities": {
-        "1": {"fengarde": "Create", "emitted_by": "cloudtrail, k8s_audit, m365_audit, mcp_agent, n8n_audit, opcua_audit (an OPC UA method call; see source_mismatches), vmware_vsphere"},
+        "0": {"fengarde": "Unknown", "emitted_by": "vmware_vsphere without an operation"},
+        "1": {"fengarde": "Create", "emitted_by": "cloudtrail, k8s_audit, m365_audit, mcp_agent, n8n_audit, vmware_vsphere"},
         "2": {"fengarde": "Read", "emitted_by": "cloudtrail, k8s_audit, m365_audit, mcp_agent, n8n_audit, vmware_vsphere"},
         "3": {"fengarde": "Update", "emitted_by": "cloudtrail, k8s_audit, m365_audit, mcp_agent, n8n_audit, opcua_audit, vmware_vsphere"},
-        "4": {"fengarde": "Delete", "emitted_by": "cloudtrail, k8s_audit, m365_audit, mcp_agent, n8n_audit, vmware_vsphere"}
+        "4": {"fengarde": "Delete", "emitted_by": "cloudtrail, k8s_audit, m365_audit, mcp_agent, n8n_audit, vmware_vsphere"},
+        "99": {"fengarde": "Other", "emitted_by": "cloudtrail, m365_audit, mcp_agent, n8n_audit, vmware_vsphere for an operation the parser does not know; opcua_audit method call"}
       }
     },
     "6005": {
       "fengarde_name": "Datastore Activity",
       "upstream_name": "Datastore Activity",
       "upstream_equivalent_uid": 6005,
-      "upstream_activities": {"1": "Read", "2": "Update", "3": "Connect", "4": "Query", "5": "Write", "6": "Create", "7": "Delete", "8": "List", "9": "Encrypt", "10": "Decrypt"},
+      "upstream_activities": {"0": "Unknown", "1": "Read", "2": "Update", "3": "Connect", "4": "Query", "5": "Write", "6": "Create", "7": "Delete", "8": "List", "9": "Encrypt", "10": "Decrypt", "99": "Other"},
       "activities": {
-        "1": {"fengarde": "Query", "emitted_by": "db_audit select / query and the default"},
+        "0": {"fengarde": "Unknown", "emitted_by": "db_audit without an operation"},
+        "1": {"fengarde": "Query", "emitted_by": "db_audit select / query"},
         "2": {"fengarde": "Write", "emitted_by": "db_audit insert / write"},
         "3": {"fengarde": "Update", "emitted_by": "db_audit update, and a change of structure (add or rename a column, create a table or index)"},
         "4": {"fengarde": "Delete", "emitted_by": "db_audit drop / delete, and ALTER TABLE ... DROP COLUMN"},
-        "5": {"fengarde": "Privileged Op", "emitted_by": "db_audit create user / grant / revoke / set role / alter not read as a plain change of structure"}
+        "5": {"fengarde": "Privileged Op", "emitted_by": "db_audit create user / grant / revoke / set role / alter not read as a plain change of structure"},
+        "99": {"fengarde": "Other", "emitted_by": "db_audit, an operation the parser does not know"}
       }
     }
   },
-  "source_mismatches": [
-    {"pair": "6003/1", "source": "opcua_audit", "meaning": "an OPC UA method call", "upstream": "Create: a resource was created"},
-    {"pair": "4001/1", "source": "inventory_diff", "meaning": "a new device seen on the network", "upstream": "Open: a network connection was opened"}
-  ]
+  "source_mismatches": []
 }

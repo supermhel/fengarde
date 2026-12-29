@@ -46,9 +46,9 @@ class TestInventoryDiffParser(unittest.TestCase):
         event = PARSER.parse(_raw(_OT_DEVICE))
         self.assertIsNotNone(event)
         self.assertEqual(validate(event), [])
-        self.assertEqual(event["class_uid"], 4001)
-        self.assertEqual(event["activity_id"], 1)
-        self.assertEqual(event["type_uid"], 4001 * 100 + 1)
+        self.assertEqual((event["class_uid"], event["activity_id"]), (5001, 2))
+        self.assertEqual(event["device"]["ip"], event["src_endpoint"]["ip"])  # OCSF 5001 requires device
+        self.assertEqual(event["type_uid"], 500102)
         self.assertEqual(event["src_endpoint"]["mac"], "AA:BB:CC:DD:EE:FF")
         self.assertEqual(event["src_endpoint"]["ip"], "10.20.0.77")
         self.assertEqual(event["unmapped"]["ot"]["sector"], "ot")

@@ -10,7 +10,7 @@ combined; same shape in Splunk attack_data). This parser closes the Sysmon
 event types with a clean fit in Contract A's restricted OCSF profile:
 
     EventID 1  (ProcessCreate)     -> 1002 Kernel/Process,   activity 1 (Launch)
-    EventID 3  (NetworkConnect)    -> 4001 Network Activity, activity 7 (Accept)
+    EventID 3  (NetworkConnect)    -> 4001 Network Activity, activity 1 (Open)
     EventID 5  (ProcessTerminate)  -> 1002 Kernel/Process,   activity 3 (Terminate)
                                        -- added 2026-09-10; a clean sibling to
                                        Launch (activity 1) and windows_eventlog's
@@ -147,10 +147,9 @@ def _trusted_lsass_caller(image: str) -> bool:
     return path in _LSASS_TRUSTED_SOURCES or (path.startswith(_DEFENDER_PLATFORM)
                                                and path.endswith(chr(92) + "msmpeng.exe"))
 
-# Network Activity (4001): 6=Deny, 7=Accept, per ocsf-classes.md / cisco_asa.py's
-# existing convention. Sysmon EventID 3 only fires on an ESTABLISHED connection
-# (the OS already accepted it), so this is always 7/Accept, never 6/Deny.
-_ACT_NET_ACCEPT = 7
+# Network Activity (4001): Sysmon EventID 3 says that a process made a connection. That is 1=Open; 6=Deny and 7=Accept
+# are a firewall's verdict, which Sysmon does not give.
+_ACT_NET_OPEN = 1
 
 # File System Activity (1001): this parser is the FIRST producer, so no prior
 # convention to match -- 1=Create mirrors Account Change's own "1 Create".
@@ -158,7 +157,7 @@ _ACT_FILE_CREATE = 1
 
 _EVENT_MAP = {
     1: (_CLS_PROC, _ACT_PROC_LAUNCH, SEV_INFO, "Process created"),
-    3: (_CLS_NET, _ACT_NET_ACCEPT, SEV_INFO, "Network connection"),
+    3: (_CLS_NET, _ACT_NET_OPEN, SEV_INFO, "Network connection"),
     5: (_CLS_PROC, _ACT_PROC_TERMINATE, SEV_INFO, "Process terminated"),
     10: (_CLS_PROC, _ACT_PROC_ACCESS, SEV_MEDIUM, "Process accessed"),
     11: (_CLS_FILE, _ACT_FILE_CREATE, SEV_MEDIUM, "File created"),

@@ -70,7 +70,7 @@ class TestTextQuotedByAnotherProgram(unittest.TestCase):
                         if source_type == "linux_ssh" and "nginx" not in raw and "input " not in raw:
                             continue  # with a declared type the tag may stand behind another one, see below
                         event = read(raw, source_type)
-                        self.assertEqual((kind(event), event["class_uid"]), ("generic_syslog", 1002))
+                        self.assertEqual((kind(event), event["class_uid"]), ("generic_syslog", 0))
 
     def test_behind_a_relays_header(self):
         # generic_syslog does not read a second header, so only the routing is checked here

@@ -15,9 +15,9 @@ Vendor field-name variance is tolerated via a small alias map (`_pick`) --
 this is a log parser, not an MCP client; it never talks to a live MCP server.
 
 Activity_id mapping (Contract A / ocsf-classes.md, API Activity):
-    2 Read (default -- most tool calls query/inspect)
-    1 Create, 3 Update, 4 Delete -- inferred from a write/mutate keyword in
-    the tool name (mirrors db_audit.py's operation-keyword approach)
+    1 Create, 2 Read, 3 Update, 4 Delete -- inferred from a verb in the tool
+    name (mirrors db_audit.py's operation-keyword approach)
+    99 Other -- the name says none of these; it is the activity_name
 
 Detection substrate (v0.4 Track P1 rule pack): the ENGINE only does equality/
 comparison/allowlist matching (no substring "contains" operator, per
@@ -77,6 +77,9 @@ SOURCE_SENSOR = "mcp_agent"  # siem.key_scope.sensor for the ADR-012 agent_sessi
 # "output" don't.
 _WRITE_KEYWORDS = ("write", "create", "insert")
 _WRITE_TOKENS = ("put", "add")
+# Checked last and only as whole tokens: a name with any other verb of ours is not a read.
+_READ_TOKENS = ("read", "get", "list", "ls", "cat", "search", "find", "query", "select", "fetch", "describe", "show",
+                "view", "head", "stat", "lookup", "grep", "glob", "browse")
 _UPDATE_KEYWORDS = ("update", "edit", "modify", "patch", "rename")
 # N1 (2026-07-30 audit): "delete"/"remove"/"drop" are long enough that plain
 # substring containment is low-risk, but the 2-char "rm" matched inside many
@@ -351,7 +354,7 @@ class McpAgentParser(Parser):
         args_text = args_full[:_MAX_ARGS_CHARS]
 
         time_ms = self._time_ms(rec, meta)
-        verb = {1: "created via", 2: "called (read)", 3: "updated via", 4: "deleted via"}[activity_id]
+        verb = {1: "created via", 2: "called (read)", 3: "updated via", 4: "deleted via", 99: "called via"}[activity_id]
         message = f"MCP tool {tool} {verb} agent {agent or session or '?'}"
 
         event = self.base_event(
@@ -365,6 +368,7 @@ class McpAgentParser(Parser):
             message=message,
             meta=meta,
             sector=self.resolve_sector(meta),
+            activity_name=str(tool) if activity_id == 99 else None,
         )
         event["api"] = {"operation": str(tool),
                         "request": {"data": args_text}}
@@ -456,7 +460,9 @@ class McpAgentParser(Parser):
         # FIX L3: short write verbs matched as standalone tokens (not substring).
         if any(tok in _tokenize(tool) for tok in _WRITE_TOKENS):
             return 1, SEV_MEDIUM
-        return 2, SEV_INFO  # default: Read
+        if any(tok in _tokenize(tool) for tok in _READ_TOKENS):
+            return 2, SEV_INFO
+        return 99, SEV_INFO  # a tool with an unknown effect is not a proven read
 
     @staticmethod
     def _args_text(arguments) -> str:

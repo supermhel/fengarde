@@ -17,6 +17,7 @@ The contract validator rejects any event where this does not hold.
 
 | category_uid | class_uid | Class name              | Used for                                   |
 |--------------|-----------|-------------------------|--------------------------------------------|
+| 0 (Uncategorized) | 0    | Base Event              | a plain syslog line: it does not say what kind of thing happened (2026-12-25) |
 | 1 (System)   | 1001      | File System Activity    | auditd file access, config changes         |
 | 1 (System)   | 1002      | Kernel / Process        | process exec, privilege use                |
 | 3 (IAM)      | 3002      | Authentication          | login success/failure, AD/LDAP/RADIUS      |
@@ -24,26 +25,32 @@ The contract validator rejects any event where this does not hold.
 | 4 (Network)  | 4001      | Network Activity        | NetFlow/IPFIX flows, firewall accept/deny  |
 | 4 (Network)  | 4002      | DNS Activity            | DNS query logs, Suricata / Zeek DNS records |
 | 4 (Network)  | 4009      | Email Activity          | secure-email-gateway message log (2026-10-14) |
+| 5 (Discovery) | 5001     | Device Inventory Info   | a device found by an inventory sweep (2026-12-25) |
 | 5 (Discovery) | 5019     | Device Config State Change | a device setting changed (Siemens network devices, 2026-12-24) |
 | 6 (App)      | 6003      | API Activity            | hypervisor API, k8s API, REST              |
 | 6 (App)      | 6005      | Datastore Activity      | DB query/audit (Oracle, DB2, Postgres)     |
 
 ## Common activity_id values
 
+With `99` Other, `activity_name` holds the source's own word, cut to 64 characters. `0` Unknown means that the record
+states no action at all.
+
+Base Event (0): `0` Unknown. `class_uid`, `category_uid` and `type_uid` are then 0: a real value, not a missing one
 File System Activity (1001): `1` Create (sysmon EID 11)
 Kernel / Process (1002): `1` Launch, `2` Privilege Use, `3` Service Install (windows_eventlog) / Terminate (sysmon EID 5, windows_eventlog 4689),
 `4` Log Cleared, `5` Process Access, `6` Script (PowerShell 4104/4103/800). Project-local ids, not OCSF's Process Activity ids;
 `3` is shared by two meanings, so a rule on activity 3 must also select a field only one of them sets (as
 win_service_installed_suspicious_path does with `unmapped.service.suspicious_path`).
-Authentication (3002): `1` Logon, `2` Logoff, `3` Auth Ticket, `4` Failure, `99` Other (not a logon: a rejected OPC UA
-certificate or a refused OPC UA CreateSession, or with `activity_name` Lockout an account or login service locked after too many failures)
+Authentication (3002): `1` Logon, `2` Logoff, `3` Auth Ticket, `4` Failure, `99` Other (not a logon: an OPC UA certificate
+check, passed or not, or a refused OPC UA CreateSession, or with `activity_name` Lockout an account or login service locked after too many failures)
 Account Change (3003): `1` Create, `2` Enable, `3` Password Change (siemens_netsyslog, ruggedcom_ros), `4` Delete, `5` Privilege Grant, `6` Directory Object Modified (5136, 2026-10-20)
-Network Activity (4001): `1` Open (a new device on the network), `2` Close (a finished flow), `6` Deny (firewall) / Traffic (Modbus frames), `7` Accept, `99` Other (sensor alerts)
+Network Activity (4001): `0` Unknown (a CEF record without an action), `1` Open (Sysmon EID 3), `2` Close (a finished flow), `6` Deny (firewall) / Traffic (Modbus frames), `7` Accept, `99` Other (sensor alerts, and a CEF action that is neither an accept nor a deny)
 DNS Activity (4002): `1` Query, `2` Response
 Email Activity (4009): `1` Send, `2` Receive, `3` Scan (reserved: no parser emits it)
+Device Inventory Info (5001): `2` Collect
 Device Config State Change (5019): `1` Log
-API Activity (6003): `1` Create, `2` Read, `3` Update, `4` Delete
-Datastore (6005): `1` Query, `2` Write, `3` Update, `4` Delete, `5` Privileged Op
+API Activity (6003): `0` Unknown, `1` Create, `2` Read, `3` Update, `4` Delete, `99` Other (an operation the parser does not know, an OPC UA method call)
+Datastore (6005): `0` Unknown, `1` Query, `2` Write, `3` Update, `4` Delete, `5` Privileged Op, `99` Other (an operation the parser does not know)
 
 ## FENGARDE mapping deviations
 
@@ -83,13 +90,12 @@ Base event: OCSF 1.10.0 recommends `status_id`. FENGARDE does not emit it; the o
 
 The caption check above compares one caption per id. Where one source uses an id for something other than its
 upstream meaning while other sources use it as upstream does, the captions match and the check cannot see it.
-These are recorded as `source_mismatches` in `ocsf-profile.json`; `tools/test_ocsf_profile.py` fails when this
+None is known since 2026-12-25: an OPC UA method call was `6003/1` and is `6003/99`, a new device was `4001/1` and is
+`5001/2`. A new one is recorded as `source_mismatches` in `ocsf-profile.json`; `tools/test_ocsf_profile.py` fails when this
 table and that list differ.
 
 | Pair | Source | What the source means | OCSF 1.10.0 at this id |
 |------|--------|-----------------------|------------------------|
-| `6003/1` | `opcua_audit` | An OPC UA method call | Create: a resource was created |
-| `4001/1` | `inventory_diff` | A new device seen on the network | Open: a network connection was opened |
 
 ## Attribute-level gaps
 
@@ -107,11 +113,13 @@ That measurement predates `siemens_netsyslog` and `ruggedcom_ros`. Re-measured o
 sources, same schema): **0 of 1245 pass**, 971 events miss a required attribute (the two new sources add one 3002
 event each without `user`). The proposed class and activity per event kind is in
 [the WP0 table](../docs/design/proposals/2026-12-ocsf-conformance/wp0-mapping.md),
-accepted by the owner on 2026-12-23; the rebuild follows after the next release.
+accepted by the owner on 2026-12-23; the rebuild follows after the next release. Its rows 10, 11, 21, 27, 29, 30, 42, 50,
+58, 61, 63, 89 and 97 (records that stated something the line does not say) are done; `status_id` and the `action_id`
+of a firewall verdict are not.
 
 ## Path to conformance
 
-Not started; the plan is S6b (PR #282). Move process events to class 1007 with the upstream activity ids, move the
+Not started, apart from the rows named above; the plan is S6b (PR #282). Move process events to class 1007 with the upstream activity ids, move the
 other deviating classes and activities and the per-source mismatches to their upstream ids, emit `status_id`,
 define or move the undefined attributes (`siem` as a declared extension, owner decision D1; `metadata.schema_version`,
 `metadata.original_format`), fill the missing required attributes, declare the profiles in use, and change the rules,

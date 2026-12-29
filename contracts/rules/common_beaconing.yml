@@ -2,8 +2,10 @@ title: Regular-interval outbound connections from one source (beaconing)
 id: f6071829-a3b4-4c53-9d6e-7f8091a2b526
 status: stable
 description: >
-  One source IP made 20+ accepted outbound connections (OCSF Network Activity,
-  class 4001, activity 7 Accept) within an hour at a REGULAR interval
+  One source IP made 20+ outbound connections that were not denied (OCSF
+  Network Activity, class 4001: activity 7 Accept from a firewall, activity 0
+  or 99 from a CEF device that states no verdict, activity 1 Open from
+  Sysmon) within an hour at a REGULAR interval
   (coefficient of variation of inter-arrival times <= 0.25) -- the classic
   C2-beacon shape. This is a coarse proxy, not a robust beacon detector: it
   is trivially evaded by an attacker adding random jitter to their callback
@@ -27,7 +29,16 @@ detection:
   outbound_accept:
     class_uid: 4001
     activity_id: 7
-  condition: outbound_accept
+  # A CEF record without a stated accept or deny. Left out, a device that writes no `act` could never raise this rule.
+  outbound_no_verdict:
+    class_uid: 4001
+    activity_id: {in: [0, 99]}
+    siem.source_type: cef
+  outbound_endpoint:
+    class_uid: 4001
+    activity_id: 1
+    siem.source_type: sysmon
+  condition: outbound_accept or outbound_no_verdict or outbound_endpoint
 fields:
   - src_endpoint.ip
   - dst_endpoint.ip

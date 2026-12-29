@@ -74,8 +74,8 @@ class TestFix11NonStringOperation(unittest.TestCase):
 
     def test_db_audit_int_operation_no_crash(self):
         event = DB.parse(_raw({"operation": 5, "user": "x"}))
-        self.assertIsNotNone(event)  # falls through to default (read/info)
-        self.assertEqual(event["activity_id"], 1)
+        self.assertIsNotNone(event)
+        self.assertEqual((event["activity_id"], event["activity_name"]), (99, "5"))
         self.assertEqual(validate(event), [])
 
     def test_vmware_int_operation_no_crash(self):
@@ -150,19 +150,19 @@ class TestFixL3McpShortWords(unittest.TestCase):
     def test_compute_not_create(self):
         event = MCP.parse(_raw({"tool": "compute", "arguments": {}}))
         self.assertIsNotNone(event)
-        self.assertEqual(event["activity_id"], 2)
+        self.assertEqual(event["activity_id"], 99)
 
     def test_output_not_create(self):
         event = MCP.parse(_raw({"tool": "output", "arguments": {}}))
-        self.assertEqual(event["activity_id"], 2)
+        self.assertEqual(event["activity_id"], 99)
 
     def test_status_not_create(self):
         event = MCP.parse(_raw({"tool": "status", "arguments": {}}))
-        self.assertEqual(event["activity_id"], 2)
+        self.assertEqual(event["activity_id"], 99)
 
     def test_output_file_not_create(self):
         event = MCP.parse(_raw({"tool": "output_file", "arguments": {}}))
-        self.assertEqual(event["activity_id"], 2)
+        self.assertEqual(event["activity_id"], 99)
 
     def test_put_object_still_create(self):
         event = MCP.parse(_raw({"tool": "put_object", "arguments": {}}))

@@ -3,7 +3,8 @@
 Maps vCenter task/event operations to API Activity activity_ids
 (Contract A / ocsf-classes.md):
 
-    1 Create, 2 Read, 3 Update, 4 Delete
+    1 Create, 2 Read, 3 Update, 4 Delete, 99 Other (any other operation, named in activity_name),
+    0 Unknown (no operation stated)
 
 Raw bus payload ``raw`` is a vCenter event dict, e.g.::
 
@@ -84,7 +85,7 @@ class VmwareVsphereParser(Parser):
 
         # FIX 11: operation can be a non-string out of a structured record.
         operation = str(rec.get("operation") or "").strip().lower()
-        activity_id, severity_id = 2, SEV_INFO
+        activity_id, severity_id = (99 if operation else 0), SEV_INFO
         for kw, (aid, sev) in _OP_MAP:
             if kw in operation:
                 activity_id, severity_id = aid, sev
@@ -96,7 +97,7 @@ class VmwareVsphereParser(Parser):
         src_ip = valid_ip(rec.get("ipAddress") or meta.get("ip"))
         src_host = safe_str(rec.get("host"))
 
-        verb = {1: "created", 2: "read", 3: "updated", 4: "deleted"}[activity_id]
+        verb = {1: "created", 2: "read", 3: "updated", 4: "deleted"}.get(activity_id, "acted on")
         message = f"{rec.get('operation') or 'API op'}: {vm or '?'} {verb} by {user or '?'}"
 
         event = self.base_event(
@@ -110,6 +111,7 @@ class VmwareVsphereParser(Parser):
             message=message,
             meta=meta,
             sector=self.resolve_sector(meta),
+            activity_name=str(rec.get("operation")).strip() if activity_id == 99 else None,
         )
 
         if src_ip or src_host:

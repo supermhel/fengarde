@@ -9,7 +9,8 @@ naming (`workflow.created`, `workflow.updated`, `workflow.activated`,
 
 Mapping (Contract A / ocsf-classes.md):
     workflow.*/webhook.*/credentials.* -> 6003 API Activity
-        (activity 1 Create, 2 Read, 3 Update per event-type verb)
+        (activity 1 Create, 2 Read, 3 Update, 4 Delete per event-type verb;
+         any other verb 99 Other with the event type as activity_name)
     user login/logout                 -> 3002 Authentication
 
 Raw bus payload ``raw`` is one JSON audit event, e.g.::
@@ -110,7 +111,7 @@ class N8nAuditParser(Parser):
 
     def _api_event(self, event_type, user, src_ip, time_ms, rec, meta) -> Optional[dict]:
         verb = str(event_type).rsplit(".", 1)[-1].lower()
-        activity_id, severity_id = _VERB_MAP.get(verb, (2, SEV_INFO))
+        activity_id, severity_id = _VERB_MAP.get(verb, (99, SEV_INFO))
 
         workflow_id = _pick(rec, "workflowId", "workflow_id")
         webhook_path = _pick(rec, "path", "webhookPath")
@@ -127,6 +128,7 @@ class N8nAuditParser(Parser):
             message=message,
             meta=meta,
             sector=self.resolve_sector(meta),
+            activity_name=event_type if activity_id == 99 else None,
         )
         event["api"] = {"operation": str(event_type)}
         if src_ip:

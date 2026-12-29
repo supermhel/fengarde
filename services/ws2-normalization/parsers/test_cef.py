@@ -59,6 +59,15 @@ class TestCefParser(unittest.TestCase):
         event = PARSER.parse(_raw(line))
         self.assertEqual(event["activity_id"], 7)
 
+    def test_only_a_stated_accept_is_an_accept(self):
+        for ext, activity, name in ((" act=accept", 7, None), (" act=Permitted", 7, None), (" act=quarantine", 99, "quarantine"),
+                                    (" act=client-rst", 99, "client-rst"), (" act=" + "x" * 40_000, 99, "x" * 64),
+                                    (" act=", 0, None), ("", 0, None)):
+            with self.subTest(ext=ext[:30]):
+                event = PARSER.parse(_raw("CEF:0|Acme|Firewall|1.0|201|Traffic|1|src=10.0.0.5 dst=10.0.0.10" + ext))
+                self.assertEqual((event["activity_id"], event.get("activity_name")), (activity, name))
+                self.assertEqual(validate(event), [])
+
     def test_blocked_auth_attempt_is_failure_not_success(self):
         """Regression for M1: a CEF line carrying an identity (suser/duser)
         with act=blocked used to fall through status_from_outcome's default

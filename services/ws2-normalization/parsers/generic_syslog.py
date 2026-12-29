@@ -1,4 +1,4 @@
-"""Generic syslog parser: RFC 3164 and RFC 5424 syslog lines -> OCSF Kernel/Process (1002).
+"""Generic syslog parser: RFC 3164 and RFC 5424 syslog lines -> OCSF Base Event (0).
 
 Handles syslog lines that don't match any product-specific parser.
 Supports the two common forms:
@@ -20,10 +20,8 @@ receipt, or next year when that date is at most one day ahead of receipt. The li
 that it is older: one from more than a year ago gets a date near receipt, and one from last year that is more than half
 a year old gets this year's date, which is then still to come.
 
-class_uid 1002 (Kernel / Process) is used — it covers "process exec,
-privilege use" and is the closest match for arbitrary system-level syslog
-messages that do not belong to a more-specific OCSF class.  activity_id 1
-(generic first-in-class activity) is used for all events from this parser.
+class_uid 0 (Base Event) with activity_id 0 (Unknown), so type_uid 0, is used for all events from this parser: the
+line says that something was logged, not what kind of thing. 0 is a real value here, not a missing one.
 
 Syslog PRI severity -> OCSF severity_id mapping:
   0 Emergency  -> 6 Fatal
@@ -54,8 +52,8 @@ from .timeutil import to_epoch_ms
 _MAX_PAST_MS = 7 * 86_400_000
 _MAX_FUTURE_MS = 86_400_000
 
-_CLASS = 1002       # Kernel / Process
-_ACTIVITY = 1       # generic open/create (first-in-class)
+_CLASS = 0          # Base Event
+_ACTIVITY = 0       # Unknown
 
 # Syslog PRI field: <NN>
 _PRI = re.compile(r"^<(?P<pri>\d{1,3})>")

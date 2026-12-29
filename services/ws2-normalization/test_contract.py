@@ -39,7 +39,7 @@ def check(c, m):
 
 # class_uid -> category_uid, written down here and not derived: base_event() derives it, so a wrong rule there would
 # otherwise agree with itself.
-_CATEGORY = {1001: 1, 1002: 1, 3002: 3, 3003: 3, 4001: 4, 4002: 4, 4009: 4, 5019: 5, 6003: 6, 6005: 6}
+_CATEGORY = {0: 0, 1001: 1, 1002: 1, 3002: 3, 3003: 3, 4001: 4, 4002: 4, 4009: 4, 5001: 5, 5019: 5, 6003: 6, 6005: 6}
 
 
 def ids(event):
@@ -309,10 +309,10 @@ def run_ruggedcom_ros():
 
 # RFC 5424 headers (parsers/rfc5424.py); the detailed cases are in test_rfc5424.py
 _HDR_5424 = "<38>1 2026-12-23T10:00:00.123456Z web01 "
-# (source_type, [category, class, activity], line). generic_syslog's 1002/1 is a known fault, see mocks/class_samples.json
+# (source_type, [category, class, activity], line).
 _RFC5424_SAMPLES = [
     ("linux_ssh", [3, 3002, 4], _HDR_5424 + "sshd 2154 - - Failed password for root from 203.0.113.5 port 51000 ssh2"),
-    ("generic_syslog", [1, 1002, 1], _HDR_5424 + "sudo - - - alice : USER=root ; COMMAND=/bin/ls"),
+    ("generic_syslog", [0, 0, 0], _HDR_5424 + "sudo - - - alice : USER=root ; COMMAND=/bin/ls"),
     ("cef", [3, 3002, 4], _HDR_5424 + "- - - - CEF:0|Acme|FW|1|100|Login failed|5|src=203.0.113.5 suser=bob outcome=failure"),
 ]
 

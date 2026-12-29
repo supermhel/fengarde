@@ -75,7 +75,7 @@ class TestSysmonParser(unittest.TestCase):
         event = PARSER.parse(_raw(REC_NETWORK))
         self.assertIsNotNone(event)
         self.assertEqual(event["class_uid"], 4001)
-        self.assertEqual(event["activity_id"], 7)  # Accept, per ocsf-classes.md
+        self.assertEqual(event["activity_id"], 1)  # Open; Accept (7) is a firewall's verdict
         self.assertEqual(event["src_endpoint"]["ip"], "10.0.1.15")
         self.assertEqual(event["src_endpoint"]["port"], 51000)
         self.assertEqual(event["src_endpoint"]["hostname"], "wks-jdoe")

@@ -15,6 +15,7 @@ _CATEGORY = {
     4001: "network",
     4002: "web_dns",
     4009: "email",
+    5001: "inventory",
     5019: "configuration",
     6003: "api",
     6005: "datastore",

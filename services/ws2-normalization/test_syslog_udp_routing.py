@@ -2,7 +2,7 @@
 
 Regression for the bug where WS-2 treated that WS-1 label as an authoritative
 product claim, so content detection never ran for live syslog: forwarded sshd
-auth logs normalized as generic Kernel/Process (1002) events and the SSH
+auth logs normalized as generic syslog events and the SSH
 brute-force rule never fired; %ASA- and CEF lines dead-lettered.
 
 Payloads are built with WS-1's real ``build_raw_event`` so the test pins the
@@ -104,7 +104,7 @@ class TestGenericSyslogLabelRouting(unittest.TestCase):
     def test_4_plain_rfc3164_stays_generic(self):
         event = self._normalize(_udp(PLAIN_SYSLOG))
         self.assertEqual(event["siem"]["source_type"], "generic_syslog")
-        self.assertEqual(event["class_uid"], 1002)
+        self.assertEqual(event["class_uid"], 0)
 
     def test_4b_sniff_hit_the_parser_declines_stays_generic(self):
         # linux_ssh does not model "Connection closed"; before this fix the UDP
