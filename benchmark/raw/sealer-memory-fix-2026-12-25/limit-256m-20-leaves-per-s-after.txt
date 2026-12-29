@@ -1,0 +1,15 @@
+start {'VmRSS': 37, 'RssAnon': 19, 'RssFile': 17}
+100000 {'VmRSS': 62, 'RssAnon': 45, 'RssFile': 17} checkpoints 50 full gc runs 0 dedupe 100000 10s  ('highest total', {'VmRSS': 113, 'RssAnon': 45, 'RssFile': 67}, 'highest anonymous', 46) map.bin MB 57
+200000 {'VmRSS': 70, 'RssAnon': 53, 'RssFile': 17} checkpoints 100 full gc runs 0 dedupe 100000 21s  ('highest total', {'VmRSS': 181, 'RssAnon': 54, 'RssFile': 126}, 'highest anonymous', 54) map.bin MB 129
+300000 {'VmRSS': 70, 'RssAnon': 53, 'RssFile': 17} checkpoints 150 full gc runs 0 dedupe 100000 32s  ('highest total', {'VmRSS': 233, 'RssAnon': 54, 'RssFile': 179}, 'highest anonymous', 55) map.bin MB 207
+400000 {'VmRSS': 71, 'RssAnon': 53, 'RssFile': 17} checkpoints 200 full gc runs 0 dedupe 100000 48s  ('highest total', {'VmRSS': 236, 'RssAnon': 54, 'RssFile': 181}, 'highest anonymous', 55) map.bin MB 289
+500000 {'VmRSS': 75, 'RssAnon': 58, 'RssFile': 17} checkpoints 250 full gc runs 0 dedupe 100000 73s  ('highest total', {'VmRSS': 236, 'RssAnon': 54, 'RssFile': 181}, 'highest anonymous', 59) map.bin MB 374
+600000 {'VmRSS': 75, 'RssAnon': 58, 'RssFile': 17} checkpoints 300 full gc runs 0 dedupe 100000 109s  ('highest total', {'VmRSS': 236, 'RssAnon': 54, 'RssFile': 181}, 'highest anonymous', 59) map.bin MB 461
+700000 {'VmRSS': 75, 'RssAnon': 58, 'RssFile': 17} checkpoints 350 full gc runs 0 dedupe 100000 151s  ('highest total', {'VmRSS': 236, 'RssAnon': 54, 'RssFile': 181}, 'highest anonymous', 59) map.bin MB 550
+800000 {'VmRSS': 75, 'RssAnon': 58, 'RssFile': 17} checkpoints 400 full gc runs 0 dedupe 100000 199s  ('highest total', {'VmRSS': 236, 'RssAnon': 54, 'RssFile': 181}, 'highest anonymous', 59) map.bin MB 640
+900000 {'VmRSS': 75, 'RssAnon': 58, 'RssFile': 17} checkpoints 450 full gc runs 0 dedupe 100000 243s  ('highest total', {'VmRSS': 236, 'RssAnon': 54, 'RssFile': 181}, 'highest anonymous', 59) map.bin MB 732
+1000000 {'VmRSS': 86, 'RssAnon': 69, 'RssFile': 17} checkpoints 500 full gc runs 0 dedupe 100000 287s  ('highest total', {'VmRSS': 236, 'RssAnon': 54, 'RssFile': 181}, 'highest anonymous', 69) map.bin MB 825
+peak ['244680']
+gc freed 0 {'VmRSS': 86, 'RssAnon': 69, 'RssFile': 17}
+after malloc_trim {'VmRSS': 67, 'RssAnon': 50, 'RssFile': 17}
+exit 0 (137 = killed)

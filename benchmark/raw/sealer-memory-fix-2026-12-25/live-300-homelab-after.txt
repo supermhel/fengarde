@@ -1,0 +1,57 @@
+image=sha256:0bf8a22aba9b57644c7c47e7c4412b2c0016ed51abb9fc5b81e5bb268981df28 limit=268435456 restart=unless-stopped
+load starts 1798196431 2026-12-25T11:00:31Z
+[ramp] rates=[] step=60s
+[drain] {"backlog_msgs_at_stop": null, "drain_seconds": 4.0}
+[soak] 300 eps for 25.0 min
+[soak] {"offered_eps": 300, "minutes": 25.0, "events_sent": 450030, "window_s": 1488.1, "produced_eps": 300.0, "ws2_normalize_eps": 300.0, "ws4_detect_eps": 300.0, "ws3_index_msgs_per_s": 829.3, "os_events_docs_per_s": 300.1, "os_alert_docs_per_s": 1.3, "os_index_ops_per_s": 1266.9, "lag_start": 79, "lag_end": 82, "raw_lag_end": 0, "norm_lag_end": 1, "os_heap_pct_max": 76, "os_heap_used_mb_max": 784, "os_index_failed_end": 150128, "os_write_rejected_end": null, "redis_mem_mb_max": 480.4, "redis_ops_per_s_mean": 15109, "redis_ops_per_s_max": 19000, "redis_slowlog_len_end": 37, "container_cpu_pct": {"redis": {"mean": 42.3, "max": 160.9}, "opensearch": {"mean": 42.8, "max": 146.6}, "ws2-normalization": {"mean": 13.8, "max": 27.0}, "ws3-indexer": {"mean": 52.6, "max": 67.3}, "ws4-detection": {"mean": 32.6, "max": 54.3}, "ws5-ai": {"mean": 0.8, "max": 14.0}, "ws8-correlation": {"mean": 13.8, "max": 29.0}, "ws9-resolver": {"mean": 14.8, "max": 29.2}}, "post_drain_seconds": 4.0}
+[done] wrote benchmark/raw/sealer-memory-fix-2026-12-25/live-300-homelab-after.json
+harness done 1798197939 2026-12-25T11:25:39Z
+seal.leaves: name cg-seal consumers 1 pending 0 last-delivered-id 1798197935873-1 entries-read 956932 lag 0  at 1798197939 2026-12-25T11:25:39Z
+/fgloadtest-opensearch-1 restarts=0 oom=false status=running exit=0 limit=3221225472
+/fgloadtest-provision-1 restarts=0 oom=false status=exited exit=0 limit=0
+/fgloadtest-redis-1 restarts=0 oom=false status=running exit=0 limit=1073741824
+/fgloadtest-ws10-seal-init-1 restarts=0 oom=false status=exited exit=0 limit=0
+/fgloadtest-ws10-seal-keygen-1 restarts=0 oom=false status=exited exit=0 limit=0
+/fgloadtest-ws10-sealer-1 restarts=0 oom=false status=running exit=0 limit=268435456
+/fgloadtest-ws2-normalization-1 restarts=0 oom=false status=running exit=0 limit=536870912
+/fgloadtest-ws3-indexer-1 restarts=0 oom=false status=running exit=0 limit=805306368
+/fgloadtest-ws3-indexer-init-1 restarts=0 oom=false status=exited exit=0 limit=0
+/fgloadtest-ws4-detection-1 restarts=0 oom=false status=running exit=0 limit=805306368
+/fgloadtest-ws4-detection-2 restarts=0 oom=false status=running exit=0 limit=805306368
+/fgloadtest-ws4-detection-3 restarts=0 oom=false status=running exit=0 limit=805306368
+/fgloadtest-ws5-ai-1 restarts=0 oom=false status=running exit=0 limit=536870912
+/fgloadtest-ws8-correlation-1 restarts=0 oom=false status=running exit=0 limit=536870912
+/fgloadtest-ws9-resolver-1 restarts=0 oom=false status=running exit=0 limit=536870912
+/siem-demo-profile-mark restarts=0 oom=false status=exited exit=0 limit=0
+fgloadtest-ws4-detection-2 28.32MiB / 768MiB
+fgloadtest-ws4-detection-3 28.77MiB / 768MiB
+fgloadtest-ws10-sealer-1 117.8MiB / 256MiB
+fgloadtest-ws3-indexer-1 66.75MiB / 768MiB
+fgloadtest-ws4-detection-1 28.3MiB / 768MiB
+fgloadtest-ws2-normalization-1 32.34MiB / 512MiB
+fgloadtest-ws9-resolver-1 137.4MiB / 512MiB
+fgloadtest-ws5-ai-1 27.75MiB / 512MiB
+fgloadtest-ws8-correlation-1 37.93MiB / 512MiB
+fgloadtest-redis-1 245.4MiB / 1GiB
+fgloadtest-opensearch-1 1.711GiB / 3GiB
+{"service": "ws10-sealer", "topics": {"seal.leaves": {"acked": 956932}}, "extra": {"seal.leaves.waiting_s": 0, "seal.catchup.waiting_s": 0, "seal.leaves.deadletter_depth": 0, "seal.catchup.deadletter_depth": 0, "map_bytes": 294935094, "leaves_appended": 956932, "duplicates_suppressed": 0, "invalid_deadlettered": 0, "unsealable_deadlettered": 0, "receipts_published": 224653, "checkpoints_written": 80, "checkpoints_published": 80, "poison_reopens": 0, "reopen_errors": 0, "tenant_errors": 0, "unknown_tenant_deadlettered": 0, "verify_runs": 0, "verify_failures": 0, "verify_errors": 0, "nodes_rebuild_reopens": 0, "tenant_list_errors": 0, "requeued_leaves": 0, "catchup_accepted": 0, "catchup_duplicate": 0, "catchup_gap": 0, "catchup_refused": 0, "catchup_invalid": 0, "catchup_no_log": 0, "tail_cut_leaves": 0, "tenants": 1, "leaves_total": 956932, "leaves_pending_checkpoint": 0, "fatal": false, "store": "local", "warning": "local, not write-once: detects changes made through OpenSearch, not by the host admin", "ingesting": true, "vouching": true, "tenants_unvouched": 0, "tenants_awaiting_reopen": 0, "verify_progress_leaves": 0, "verify_total_leaves": 0, "last_full_verify_ms": 0, "tenants_allowed": 1, "tenant_list_stale": 0, "tenant_list_unsaved": 0, "verify_backoff_s": 0.0}}
+{"ts": "2026-12-25T10:59:38Z", "level": "info", "service": "ws10-sealer", "trace_id": "-", "msg": "sealer started", "key_id": "5386614037951556", "store": "local", "warning": "local, not write-once: detects changes made through OpenSearch, not by the host admin", "tenants": 0, "awaiting_full_verify"
+{"ts": "2026-12-25T10:59:38Z", "level": "info", "service": "ws10-sealer", "trace_id": "-", "msg": "every log verified in full", "tenants": 0}
+{"ts": "2026-12-25T10:59:38Z", "level": "info", "service": "ws10-sealer", "trace_id": "-", "msg": "serving", "topics": ["seal.leaves", "seal.catchup"], "health_port": 8010, "max_redeliveries": 9223372036854775807}
+ Container fgloadtest-ws3-indexer-run-b2f0cec791d1 Creating 
+ Container fgloadtest-ws3-indexer-run-b2f0cec791d1 Created 
+{
+ "default": {
+  "leaves": 956932,
+  "input lines": 956932,
+  "inputs that do not match their leaf": 0,
+  "leaves sealed twice": 0,
+  "last checkpoint covers": 956932,
+  "its root recomputed": true,
+  "torn files": [],
+  "halted": false
+ }
+}
+stored documents: {'event sealed': 450030, 'alert sealed': 1945}
+check exit 0
+LIVE-DONE

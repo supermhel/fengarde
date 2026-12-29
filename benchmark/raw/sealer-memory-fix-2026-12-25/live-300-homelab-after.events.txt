@@ -1,0 +1,2 @@
+1798198021 fgloadtest-ws3-indexer-run-b2f0cec791d1 start <no value>
+1798198045 fgloadtest-ws3-indexer-run-b2f0cec791d1 die 0
