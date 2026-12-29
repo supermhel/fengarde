@@ -2,8 +2,6 @@
 // console (services/ws7-dashboard/templates/default.conf.template). No mocks:
 // an unreachable backend yields `ok:false` and the views say so.
 
-import { DEMO } from "../demo/flag";
-
 export type Level = "critical" | "high" | "medium" | "low" | "info" | string;
 
 export interface Mitre { tactic?: string; technique?: string; tactics?: string[]; techniques?: string[] }
@@ -141,7 +139,7 @@ function headers(extra: Record<string, string> = {}): Record<string, string> {
 }
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<Result<T>> {
-  if (DEMO) return (await import("../demo/adapter")).demoCall(path, init) as Promise<Result<T>>;
+  if (import.meta.env.VITE_DEMO === "1") return (await import("../demo/adapter")).demoCall(path, init) as Promise<Result<T>>;
   try {
     const r = await fetch(path, {
       credentials: "same-origin", ...init,

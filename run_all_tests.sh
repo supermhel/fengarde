@@ -910,6 +910,10 @@ echo "== Console demo: docs/console matches its recorded build of services/ws7-d
 $PY tools/test_check_console_build.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
 echo
+echo "== Console without the demo: the normal build carries no recorded data and none of the demo's code =="; LAST_HEADER="== Console without the demo: the normal build carries no recorded data and none of the demo's code =="
+$PY tools/test_console_without_demo.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+
+echo
 echo "== Console readable build: source maps for developers, none in what ships =="; LAST_HEADER="== Console readable build: source maps for developers, none in what ships =="
 $PY tools/test_console_readable_build.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 fi  # tier: fast
