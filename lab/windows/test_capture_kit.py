@@ -279,8 +279,8 @@ class Sim:
             "NewProcessName": image, "ProcessId": hex(parent["pid"]), "ParentProcessName": parent["image"],
             "CommandLine": cmd, "TokenElevationType": "%%1936"}))
         self._emit(t_ms + 3, self._sys(1, t_ms + 3, {
-            "ProcessGuid": p["guid"], "ProcessId": str(p["pid"]), "Image": image, "CommandLine": cmd,
-            "User": f"{self.host}\\fbadmin", "ParentProcessGuid": parent["guid"], "ParentProcessId": str(parent["pid"]),
+            "ProcessGuid": p["guid"], "ProcessId": p["pid"], "Image": image, "CommandLine": cmd,
+            "User": f"{self.host}\\fbadmin", "ParentProcessGuid": parent["guid"], "ParentProcessId": parent["pid"],
             "ParentImage": parent["image"]}))
         return p
 
@@ -288,7 +288,7 @@ class Sim:
         if self.exit_audit:
             self._emit(t_ms, self._sec(4689, t_ms, {"SubjectUserName": "fbadmin", "ProcessId": hex(p["pid"]),
                                                     "ProcessName": p["image"], "Status": "0x0"}))
-        self._emit(t_ms + 2, self._sys(5, t_ms + 2, {"ProcessGuid": p["guid"], "ProcessId": str(p["pid"]),
+        self._emit(t_ms + 2, self._sys(5, t_ms + 2, {"ProcessGuid": p["guid"], "ProcessId": p["pid"],
                                                      "Image": p["image"]}))
         self.free.append(p["pid"])
 
@@ -447,7 +447,7 @@ def build_capture(folder: Path, host: str, *, exit_audit: bool = True, warmup_s:
             if x in last:
                 min_gap = t - last[x] if min_gap is None else min(min_gap, t - last[x])
             last[x] = t
-        chain, parent, kind = [], churn_parent, None
+        chain, parent = [], churn_parent
         for k, img in enumerate(imgs):
             rest = " ".join(f"/d /c {x}" for x in imgs[k + 1:])
             cmd = (f'"{img}" {rest}'.rstrip() if k == 0 else f"{img} {rest}".rstrip())
@@ -505,6 +505,21 @@ foreach ($f in $args) { $t = $null; $e = $null
 if ($bad) { exit 1 }
 """
 
+# The workload's own Wait-Clock with a Start-Sleep that always wakes 14 ms early, as Windows did in the first recording.
+PS_WAIT = r"""
+param([string]$Workload)
+$t = $null; $e = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($Workload, [ref]$t, [ref]$e)
+$fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+    $n.Name -eq 'Wait-Clock' }, $true)
+. ([scriptblock]::Create($fn.Extent.Text))
+$clock = [pscustomobject]@{ ElapsedMilliseconds = 1000 }; $script:naps = 0
+function Start-Sleep([int]$Milliseconds) { $script:naps++; $clock.ElapsedMilliseconds += [Math]::Max(1, $Milliseconds - 14) }
+Wait-Clock $clock 4200; $a = $clock.ElapsedMilliseconds; $n = $script:naps
+Wait-Clock $clock 100
+"$a $n $($script:naps - $n)"
+"""
+
 PS_CHECKS = r"""
 param([string]$Kit, [string]$Records, [string]$Workload, [string]$Tmp, [int]$Audit)
 $lab = $Tmp; $work = Join-Path $Tmp 'work'; $rec = Join-Path $Tmp 'out'; $outD = Join-Path $Tmp 'o'
@@ -513,7 +528,8 @@ $cfgDir = $Kit; $labUser = 'fblabuser'; $ExitAudit = [bool]$Audit
 $f = Read-CaptureRecords $Records ''
 $wl = Get-Content -LiteralPath $Workload -Raw | ConvertFrom-Json
 $found = Get-CaptureFindings $f $wl
-[ordered]@{ problems = @($problems); storylines = $found.storylines; swap_shapes = $found.swap_shapes; deep_chains = $found.deep_chains; churn_records = $f.churn
+[ordered]@{ problems = @($problems); storylines = $found.storylines; swap_shapes = $found.swap_shapes; deep_chains = $found.deep_chains
+  churn_records = $f.churn
   offset = $found.workload_start_after_first_security_record_s } | ConvertTo-Json -Depth 6
 """
 
@@ -681,6 +697,18 @@ def storyline_of(records: list, audit: dict) -> dict:
     return out
 
 
+def test_wait_clock(tmp: Path, ps):
+    """The first recording (2026-12-25) restarted a copy after 3186 ms, because one Start-Sleep ended early."""
+    if ps is None:
+        print("SKIP: no PowerShell on PATH: Wait-Clock was not run")
+        return
+    (tmp / "wait.ps1").write_text(PS_WAIT, encoding="utf-8")
+    r = ps_run(ps, ["-File", str(tmp / "wait.ps1"), "-Workload", str(HERE / "fblab-workload.ps1")])
+    at, naps, late = (r.stdout.split() + ["0", "0", "0"])[:3]
+    check(int(at) >= 4200 and int(naps) > 1, f"a sleep that ends early is repeated until the pause is over ({r.stdout!r})")
+    check(r.returncode == 0 and late == "0", f"no sleep when the pause is already over ({r.stdout!r} {r.stderr[-300:]!r})")
+
+
 def test_plan_pacing(tmp: Path):
     """The FULL plan (not graded: too slow for the fast tier) fits its own time box at the simulated unit duration."""
     _folder, wl = build_capture(tmp / "full", "KITHOST-F")
@@ -835,6 +863,31 @@ def test_kit_checks(tmp: Path, ps):
     gone, gone_wl = build_capture(tmp / "neg-gone", "KITHOST-A", holder_exits=True, churn_units=10)
     out = ps_checks(ps, tmp, gone, gone_wl, True)
     check(any("holder exited" in p for p in out["problems"]), "NEGATIVE: a holder that exits in the capture is flagged")
+    reused = copy_with_moved_starts(full, tmp / "neg-reused", ("FBLAB-S1 storyline root", "FBLAB-K1-nolog"))
+    out = ps_checks(ps, tmp, reused, full_wl, True)
+    for want in ("storyline FBLAB-S1:", "deep chain FBLAB-K1:"):
+        check(any(p.startswith(want) for p in out["problems"]),
+              f"NEGATIVE: {want} a start of the same process number and program at another time does not count")
+
+
+def copy_with_moved_starts(src: Path, dst: Path, needles: tuple) -> Path:
+    """The capture with one 4688 per needle moved two minutes later: the planned start is missing, and the only start
+    with its process number and program is another one in time."""
+    dst.mkdir(parents=True, exist_ok=True)
+    lines, left = [], list(needles)
+    for line in (src / "records.ndjson").read_text(encoding="utf-8").splitlines():
+        cut = line.index(": [") + 2
+        ts, rec = json.loads(line[cut:])
+        cmd = str((rec.get("EventData") or {}).get("CommandLine") or "")
+        hit = next((n for n in left if rec.get("EventID") == 4688 and n in cmd), None)
+        if hit:
+            left.remove(hit)
+            at = datetime.strptime(rec["TimeCreated"], "%Y-%m-%d %H:%M:%S %z") + timedelta(minutes=2)
+            rec["TimeCreated"] = at.strftime("%Y-%m-%d %H:%M:%S %z")
+        lines.append(line[:cut] + json.dumps([ts, rec]))
+    check(not left, f"the capture has a 4688 for each of {needles} (missing: {left})")
+    (dst / "records.ndjson").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    return dst
 
 
 def test_can_say_no(tmp: Path, ps):
@@ -876,6 +929,7 @@ if __name__ == "__main__":
     test_powershell(ps)
     with tempfile.TemporaryDirectory() as d:
         tmp = Path(d)
+        test_wait_clock(tmp, ps)
         test_plan_pacing(tmp)
         test_captures(tmp, ps)
         test_kit_checks(tmp, ps)
