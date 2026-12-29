@@ -312,13 +312,13 @@ def test_redis_users() -> None:
                   "the shared password must not stay the operator's")
             check(text.startswith("# mine\nFOO='a b'\nREDIS_PASSWORD=") and "\nBAR=2\n" in text, "other lines stay")
 
-            lines = [f"{n}={new[n]}" for n in names]
-            path.write_text("\n".join(lines).replace(new["REDIS_WS5_PASSWORD"], new["REDIS_WS4_PASSWORD"])
-                            .replace(f"REDIS_WS8_PASSWORD={new['REDIS_WS8_PASSWORD']}", "REDIS_WS8_PASSWORD=") + "\n",
-                            encoding="utf-8")
+            # Fixed dummy values, not the generated ones: two users share one, one has none, the rest are good.
+            given = {n: "" if n == "REDIS_WS8_PASSWORD" else "x" * 32 if n in ("REDIS_WS4_PASSWORD", "REDIS_WS5_PASSWORD")
+                     else f"{i:032d}" for i, n in enumerate(names)}
+            path.write_text("".join(f"{n}={v}\n" for n, v in given.items()), encoding="utf-8")
             rc, msg, again = run(path)                                              # one shared, one empty
             check(rc == 0 and len(set(again.values())) == len(names) and all(again.values()), "shared and empty ones are replaced")
-            check(again["REDIS_PASSWORD"] == new["REDIS_PASSWORD"] and again["REDIS_WS1_PASSWORD"] == new["REDIS_WS1_PASSWORD"],
+            check(again["REDIS_PASSWORD"] == given["REDIS_PASSWORD"] and again["REDIS_WS1_PASSWORD"] == given["REDIS_WS1_PASSWORD"],
                   "good ones stay")
 
             path.write_text("REDIS_PASSWORD=a\nREDIS_PASSWORD=b\n", encoding="utf-8")
