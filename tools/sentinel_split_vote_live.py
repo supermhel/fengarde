@@ -119,7 +119,8 @@ def main() -> int:
     failed = False
     try:
         for i, name in enumerate(loads):
-            job = "while :; do :; done" if i < a.load else "while :; do dd if=/dev/zero of=/f bs=4k count=2000 oflag=dsync 2>/dev/null; done"
+            job = ("while :; do :; done" if i < a.load
+                   else "while :; do dd if=/dev/zero of=/f bs=4k count=2000 oflag=dsync 2>/dev/null; done")
             sh("docker", "run", "-d", "--rm", "--name", name, "redis:7-alpine", "sh", "-c", job)
         with open(a.out, "a", encoding="utf-8") as out:
             for n in range(a.kills * len(values)):
@@ -136,7 +137,8 @@ def main() -> int:
                 if a.stop:
                     sh("docker", "stop", "-t", "2", ha_promotion.SENTINELS[a.stop - 1])
                 time.sleep(2 + random.random())  # a kill at a random point of the 1 s ping period
-                row = {"n": n + 1, "label": a.label, "load": a.load, "late_ms": late, "stopped": a.stop, "killed": master, **one_kill(master)}
+                row = {"n": n + 1, "label": a.label, "load": a.load, "late_ms": late, "stopped": a.stop,
+                       "killed": master, **one_kill(master)}
                 sh("docker", "start", master)
                 rows.append(row)
                 out.write(json.dumps(row) + "\n")

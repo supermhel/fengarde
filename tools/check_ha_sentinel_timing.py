@@ -62,7 +62,8 @@ def self_test() -> None:
     entry = "sentinel down-after-milliseconds ${MASTER_NAME} ${REDIS_SENTINEL_DOWN_AFTER_MS:-5000}\n"
     guide = "docker exec siem-sentinel-ha-3 redis-cli -p 26379 sentinel set mymaster down-after-milliseconds 7000\n"
     assert problems(ha(None, None, 7000), entry, guide) == []
-    for text, e, g in ((ha(None, None, None), entry, guide), (ha(None, None, 5500), entry, guide), (ha(None, 6000, 8000), entry, guide),
+    for text, e, g in ((ha(None, None, None), entry, guide), (ha(None, None, 5500), entry, guide),
+                       (ha(None, 6000, 8000), entry, guide),
                        (ha(None, None, 7500), entry, guide), (ha(None, 7000), entry, guide), (ha(None, None, 7000), entry, ""),
                        (ha(None, None, 7000), entry.replace("5000", "6000"), guide), (ha(None, None, 7000), "", guide)):
         assert problems(text, e, g), (text, e, g)
