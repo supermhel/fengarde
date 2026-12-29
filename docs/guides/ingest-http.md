@@ -30,18 +30,18 @@ Authorization: Bearer <FENGARDE_INGEST_TOKEN>
 * Per-source rate limiting `INGEST_HTTP_MAX_EVENTS_PER_SEC` (default 2000/s,
   same token-bucket machinery as the syslog listener, keyed by device label or
   client IP; under a per-sender token by sender and label) →
-  `429` when any record was shed, with two exceptions: `503` if records were dropped too, and `202` if the bus is down and
-  the others were spooled. Look at `rate_limited` in every answer.
+  `429` when any record was shed, also when others were taken or spooled (`503` if records were dropped too). **Resend the
+  whole batch then**, with the key it had from the first try on (Idempotent redelivery, below).
 * When the bus is down: records are spooled with the same
   `collectors/spool.py` machinery as syslog if `INGEST_HTTP_SPOOL_PATH` is set
-  → `202` (accepted for later delivery); without a spool → `503` (dropped,
+  → `202` (accepted for later delivery; `429` if a part was rate limited); without a spool → `503` (dropped,
   counted).
   A failed produce marks the bus down for 3 s: the rest of the batch and following
   batches in that window go straight to the spool (no per-event client timeout, so
   a large batch still answers `202` promptly); the drain thread probes recovery.
   If the bus fails in the middle of a batch, the answer is `200`: `accepted` counts the records already on the bus,
   `spooled` those that follow later. **Neither needs a resend.** That holds as long as the spool had room (else `503`, and
-  `dropped` counts the lost ones) and nothing was rate limited (`rate_limited`).
+  `dropped` counts the lost ones) and nothing was rate limited (else `429`).
   A `http-json-spool-drain` thread replays the spool into the bus every 5 s
   once it accepts events again. Replay is **at-least-once**: a hard crash can
   re-send up to 500 already-delivered events (same `ingest_id`, so WS-3 stores
@@ -141,6 +141,10 @@ stored twice. **If it had none, every resend of the whole batch stores the taken
 key:** six records, of which three were taken, became nine (`test_http_batch_answer.py`). The answer does not say which
 records were taken.
 
+**After a 429, wait and resend the whole batch.** Only a key sent from the first try on keeps the records that were already on the bus or
+spooled from being stored twice. A batch with more records than the limit allows per second can be cut again at every resend: send
+smaller ones.
+
 **The key must be new for each batch** and stay the same only for the resends of that batch. A fixed header in a shipper's configuration
 gives the same id to a record that comes again with the same content at the same place in a later batch, and only one of them is stored.
 
@@ -207,7 +211,7 @@ gives the same id to a record that comes again with the same content at the same
 | Status | When | Body |
 |---|---|---|
 | 200 | processed; what the bus did not take any more is spooled | the counts below, + `note` if records are spooled |
-| 202 | bus down, nothing reached the bus, records are spooled. Look at `rate_limited` too: those are not taken | the counts, + `note` |
+| 202 | bus down, nothing reached the bus, every well-formed record is spooled | the counts, + `note` |
 | 400 | unknown source_type/format, conflicting query+header, bad body | `error` |
 | 422 | text-line source_type and a record with no usable line: none, a journald/Docker object the adapters cannot rewrite, an embedded line feed in `message`/`raw`/`line`, or over 64 KiB (nothing of the request is produced) | `error`, `errors` (the first 20 records, with the reason) |
 | 401 | missing/wrong bearer token | `error` |
@@ -215,7 +219,7 @@ gives the same id to a record that comes again with the same content at the same
 | 404 | wrong path | `error` |
 | 405 | non-POST method | `error` |
 | 413 | body over `INGEST_HTTP_MAX_BODY_BYTES` | `error` |
-| 429 | per-source rate limit shed records | the counts, + `note` if a part was taken |
+| 429 | per-source rate limit shed records, whatever happened to the others, and nothing was dropped | the counts, + `note` if a part was taken |
 | 503 | bus down and no spool or a full one (records dropped) | the counts, `error`, + `note` if a part was taken |
 | 503 | server busy, nothing was read | `error` |
 
@@ -232,7 +236,8 @@ gives the same id to a record that comes again with the same content at the same
 | `rate_limited` | not taken: over the rate limit | yes, later: the whole batch, the same way |
 
 New since 2026-12-25: `received` and `dropped` everywhere, `spooled` on 200, 429 and 503 (before: only on 202), `rate_limited` on 200, 202 and
-503 (before: only on 429). Status codes and the older fields are as before.
+503 (before: only on 429). The older fields are as before. One status code changed: a batch that was partly spooled and partly rate limited, with
+nothing on the bus, answered 202 and now answers 429.
 
 ## Verified against the compose stack
 

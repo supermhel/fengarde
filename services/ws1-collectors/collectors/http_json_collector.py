@@ -104,8 +104,8 @@ batch):
   * bus down + spool configured        -> 202 "accepted for later delivery"
   * bus down + no spool                -> 503, dropped records counted
 
-Response status precedence: 503 (any dropped) > 202 (all spooled) > 429
-(any rate-limited) > 200.  The body always carries the per-request counts:
+Response status precedence: 503 (any dropped) > 429 (any rate-limited) > 202
+(spooled, nothing on the bus) > 200.  The body always carries the per-request counts:
 ``accepted`` (on the bus), ``spooled`` (delivered later), ``skipped``,
 ``dropped`` and ``rate_limited`` add up to ``received``.  A batch that is
 partly on the bus and partly spooled answers 200.
@@ -1186,20 +1186,21 @@ class _IngestHandler(BaseHTTPRequestHandler):
         }
         if note := _batch_note(payload, idem_key is not None):
             payload["note"] = note
-        # Status precedence: 503 (dropped) > 202 (all spooled) > 429 > 200.
+        # Status precedence: 503 (dropped) > 429 (rate-limited) > 202 (spooled, nothing on the bus) > 200. A 2xx tells
+        # a sender to forget the batch, so none is sent while records of it were not taken.
         if counts["dropped"] > 0:
             c.bump("requests_failed")
             self._send_json(503, {**payload,
                                   "error": "bus unavailable and no spool; "
                                            "records dropped"})
             return
-        if counts["spooled"] > 0 and counts["accepted"] == 0:
-            c.bump("requests_accepted")
-            self._send_json(202, payload)
-            return
         if counts["rate_limited"] > 0:
             c.bump("requests_limited")
             self._send_json(429, payload)
+            return
+        if counts["spooled"] > 0 and counts["accepted"] == 0:
+            c.bump("requests_accepted")
+            self._send_json(202, payload)
             return
         c.bump("requests_ok")
         self._send_json(200, payload)

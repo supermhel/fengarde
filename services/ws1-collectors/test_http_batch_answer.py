@@ -4,7 +4,9 @@
   2. the bus fails in the middle of a batch and the spool is on: still 200, and the answer says how many lines are spooled
   3. a partial 503 or 429 says what a resend does: safe with the key of the first try; without a key every resend stores
      the taken records again, also one that now sends a key (measured here: 6 records become 9)
-  4. status codes and the fields that were there before are unchanged
+  4. a batch with rate-limited records is never answered as accepted: 429, also when the others were spooled; 503 stays
+     503 when records were dropped, 202 stays 202 when every record was spooled
+  5. the fields that were there before are unchanged
 
 Zero-infra (memory bus, ephemeral loopback port). Run: python services/ws1-collectors/test_http_batch_answer.py
 """
@@ -14,6 +16,7 @@ import http.client
 import json
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -90,7 +93,7 @@ def numbers(body):
 
 
 def main() -> int:
-    # 1. + 4. everything taken: as before, plus the zeros; no note
+    # 1. + 5. everything taken: as before, plus the zeros; no note
     [(st, body)] = answer(BreakingBus(99), (batch(3, bad=1), None, None))
     adds_up("all taken", body, 4)
     check(st == 200 and numbers(body) == (3, 0, 1, 0, 0) and "note" not in body, f"all taken: {st} {body}")
@@ -113,13 +116,43 @@ def main() -> int:
         check(st == 202 and numbers(body) == (0, 3, 0, 0, 0)
               and body.get("note", "").startswith("accepted for later delivery (bus down)"), f"all spooled: {st} {body}")
 
-        # spooled and rate-limited: still 202, but not silent about the records that were not taken
-        spool = BoundedSpool(str(Path(td) / "c.jsonl"), max_bytes=1 << 20)
-        [(st, body)] = answer(BreakingBus(0), (batch(50), None, None), spool=spool, max_events_per_sec=1)
-        adds_up("spooled and rate-limited", body, 50)
-        check(st == 202 and body.get("spooled", 0) >= 1 and body.get("rate_limited", 0) >= 1
+        # 4. spooled and rate-limited, nothing on the bus: 429, a 202 would hide the records that were not taken
+        for n, key in enumerate((None, "k0")):
+            spool = BoundedSpool(str(Path(td) / f"c{n}.jsonl"), max_bytes=1 << 20)
+            [(st, body)] = answer(BreakingBus(0), (batch(50), key, None), spool=spool, max_events_per_sec=1)
+            adds_up("spooled and rate-limited", body, 50)
+            check(st == 429 and body["accepted"] == 0 and body.get("spooled", 0) >= 1 and body.get("rate_limited", 0) >= 1
+                  and ("unchanged with the same key" in body.get("note", "")) == bool(key),
+                  f"spooled and rate-limited, key={key}: {st} {body}")
+            # the bus is back, the spool drains, the whole batch comes again: doubled without a key, not with one
+            bus = BreakingBus(99)
+            c = HttpJsonCollector(bus, ingest_token=TOKEN, host="127.0.0.1", port=0, spool=spool, spool_drain_interval_s=0.05)
+            c.start()
+            try:
+                st2, _ = post(c.port, batch(50), key)
+                t0 = time.time()
+                while spool.pending_count() and time.time() - t0 < 5:
+                    time.sleep(0.02)
+            finally:
+                c.stop()
+            want = 50 if key else 50 + body["spooled"]
+            check(st2 == 200 and len(set(bus.ids)) == want,
+                  f"resend after the 429, key={key}: {st2}, {len(set(bus.ids))} ids instead of {want}")
+
+        # dropped, spooled and rate-limited: 503 comes first, as before
+        spool = BoundedSpool(str(Path(td) / "e.jsonl"), max_bytes=900)
+        [(st, body)] = answer(BreakingBus(0), (batch(50), None, None), spool=spool, max_events_per_sec=10)
+        adds_up("dropped, spooled and rate-limited", body, 50)
+        check(st == 503 and min(body.get(p, 0) for p in ("spooled", "dropped", "rate_limited")) >= 1
+              and "partial accept" in body.get("note", ""), f"dropped, spooled and rate-limited: {st} {body}")
+
+        # on the bus, spooled and rate-limited: 429 as before
+        spool = BoundedSpool(str(Path(td) / "f.jsonl"), max_bytes=1 << 20)
+        [(st, body)] = answer(BreakingBus(2), (batch(50), None, None), spool=spool, max_events_per_sec=10)
+        adds_up("on the bus, spooled and rate-limited", body, 50)
+        check(st == 429 and min(body.get(p, 0) for p in ("accepted", "spooled", "rate_limited")) >= 1
               and "partial accept" in body.get("note", ""),
-              f"spooled and rate-limited: {st} {body}")
+              f"on the bus, spooled and rate-limited: {st} {body}")
 
         # the spool is full after a few: 503, and the spooled ones are counted as taken
         spool = BoundedSpool(str(Path(td) / "d.jsonl"), max_bytes=900)
