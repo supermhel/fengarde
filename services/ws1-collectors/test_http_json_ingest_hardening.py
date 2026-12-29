@@ -147,7 +147,8 @@ def status_codes() -> None:
         c.stop()
     check(not real("192.0.2.1") and not real("::ffff:192.0.2.1") and real("127.0.0.1") and real("::1"), "_is_loopback")
 
-    # outcome of a batch: dropped > rate-limited > all spooled > ok (pull request 428); no record of the text-type batch reaches a dead bus
+    # outcome of a batch: dropped > rate-limited > all spooled > ok (pull request 428);
+    # no record of the text-type batch reaches a dead bus
     from collectors.spool import BoundedSpool
     with tempfile.TemporaryDirectory() as tmp:
         for want, what, bus, kw, path, body in (

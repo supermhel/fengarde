@@ -1011,9 +1011,37 @@ an in-memory store); evidence sealing (the harness does not start it); more than
 paced rate; Windows, Sysmon or real logs (three synthetic sources, so most rules are skipped
 by the `class_uid` prefilter); the laptop with 60 rules.
 
-**Claim.** The row `perf-zero-infra` in `docs/claims.yml` rests on this section since 2026-12-24.
+**Claim.** The row `perf-zero-infra` in `docs/claims.yml` rested on this section from 2026-12-24 to 2026-12-29; now on 10b.
 Its exit had asked for an idle host. The owner accepted "idle inside the guest" for it that day;
 the claim names the shared cloud machine and says that the physical host is unknown.
+
+### 10b. The same on the code of 2026-12-29
+
+Two full runs of the same command on commit `46840886` (60 rules, clean checkout apart from the recorder itself), because the code
+had changed since `d44b158`. The virtual machine was **another one**: `Intel(R) Xeon(R) Processor @ 2.30GHz`, 4 vCPU, 15.7 GiB, kernel
+6.18.44-fc-v5796, Python 3.13.18; the physical host is unknown again. So that the machine and the code can be told apart, both
+builds then ran in turn on it: eight processes each per row, the harness's own workers with 20,000 events.
+
+| Realistic mix | 2026-12-24, `d44b158`, run 1 / run 2 | 2026-12-29, `46840886`, run 1 / run 2 | In turn on the new machine: `d44b158` | `46840886` | Difference in turn |
+|---|---|---|---|---|---|
+| WS-2 normalize, events/s | 13,315 / 12,816 | 19,829 / 19,094 | 16,998 | 15,351 | -10% |
+| WS-4 detect, events/s | 12,891 / 14,243 | 22,813 / 23,585 | 18,183 | 20,524 | +13% |
+| End to end, unpaced, events/s | 5,241 / 4,744 | 6,342 / 6,292 | 6,367 | 6,177 | -3% |
+| Peak memory, MB | 98.0 / 97.8 | 100.9 / 100.8 | 98.2 | 101.1 | +2.9 MB |
+
+* **The machine is faster, not the code.** The old build does better here as well. In turn, the new one normalizes about 10% slower. The
+  other two differences are no finding: the ranges overlap almost whole, and one build's eight values spread by a factor of 1.5.
+* **Memory: the old limit of 100 MB no longer holds.** The peak rose by about 3 MB. Almost all of it is loaded at the start: WS-3 now
+  loads its OpenSearch module, and with it Python's HTTP and TLS libraries, also when the store is in memory. In a throwaway copy
+  without that import the peak was 99.1 to 99.2 MB (tried out, output not kept; not part of the code).
+* **Slower parsing:** mostly SSH lines, where the parser now checks which program wrote a line (seen with a scratch script, output not kept).
+* **Paced:** the realistic mix held 2,000 events/s in all 6 repeats; the alert-heavy mix in 4 of 6 (in none of 6 on 2026-12-24).
+* **Idle inside the guest** in the minute before and after each run: at most 0.2% busy. During the runs steal was at most 0.25% of the 4 vCPU
+  in a 5-second sample, and no other process used more than 0.03 cores.
+* The medians of one day differ by up to a quarter (normalize: 19,829, 19,094 and 15,351). The claim takes the lowest.
+
+Raw files: `raw/cloud-2026-12-29-zero-infra/` (`run1.json`, `run2.json`, their `.host.jsonl` from `record.py`, `compare.txt` from
+`compare.sh`). The runs wrote to a temporary directory, as the first line of each host file shows, and were copied unchanged.
 
 ## 11. Live stack with 60 rules and evidence sealing, on a shared cloud machine (2026-12-24)
 
@@ -1501,8 +1529,8 @@ Not known: why 500 events/s varies that much; whether one WS-4 replica holds mor
 * **Measured on a shared cloud machine (section 10).** Without Docker only: one
   Python process on a 4-vCPU virtual machine, with 60 rules, run twice. Idle inside
   the guest before and after each run; the physical host cannot be seen. Not a
-  server, and it says nothing about the live stack. This is the evidence behind the
-  claim `perf-zero-infra`.
+  server, and it says nothing about the live stack. Repeated 2026-12-29 on newer code
+  and another such machine (10b): the evidence behind the claim `perf-zero-infra`.
 * **Measured on a shared cloud machine, live stack (section 11).** 4 vCPU for the stack and the
   load generator, 60 rules, evidence sealing on. With the sealer (WS-10), and
   OpenSearch without its memory lock, 100 events/s held for 12 minutes and 500 did not: WS-3 stored 467 a second and

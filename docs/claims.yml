@@ -1892,10 +1892,10 @@ claims:
 # ------------------------------------------------------------------ Performance
 - id: perf-zero-infra
   area: performance
-  claim: "Zero-infra throughput (one process in memory, without Docker, Redis or OpenSearch, evidence sealing off, synthetic realistic mix), 60 rules, one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown: ~12,800 ev/s normalize, ~12,800 ev/s detect (the slower median of each stage), 2,000 ev/s end to end for 10 s (the highest rate offered), <100 MB for 20,000 events."
+  claim: "Zero-infra throughput (one process in memory, without Docker, Redis or OpenSearch, evidence sealing off, synthetic realistic mix), 60 rules, one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown: ~15,300 ev/s normalize, ~20,500 ev/s detect (the slowest median of each stage), 2,000 ev/s end to end for 10 s (the highest rate offered), about 101 MB of memory at most for 20,000 events."
   source: docs/guides/sizing.md
   anchor: "Performance: zero-infra"
-  quote: "measured 2026-12-24 with 60 rules on one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown; without Docker, Redis or OpenSearch, evidence sealing off"
+  quote: "measured 2026-12-29 with 60 rules on one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown; without Docker, Redis or OpenSearch, evidence sealing off"
   table_rows: 6
   status: PASS
   runs_in: manual
@@ -1903,21 +1903,26 @@ claims:
     - path: tools/test_measured_figures.py
       cmd: python tools/test_measured_figures.py
     - path: benchmark/loadtest.md
-    - path: benchmark/raw/zero-infra-2026-12-24-cloud.json
-    - path: benchmark/raw/zero-infra-2026-12-24-cloud.host.jsonl
-    - path: benchmark/raw/zero-infra-2026-12-24-cloud-run2.json
-    - path: benchmark/raw/zero-infra-2026-12-24-cloud-run2.host.jsonl
+    - path: benchmark/raw/cloud-2026-12-29-zero-infra/run1.json
+    - path: benchmark/raw/cloud-2026-12-29-zero-infra/run1.host.jsonl
+    - path: benchmark/raw/cloud-2026-12-29-zero-infra/run2.json
+    - path: benchmark/raw/cloud-2026-12-29-zero-infra/run2.host.jsonl
+    - path: benchmark/raw/cloud-2026-12-29-zero-infra/compare.txt
     - path: tools/fengarde_loadtest.py
       cmd: python tools/fengarde_loadtest.py --repeat 3 --max-events 20000
   note: >-
-    Measured 2026-12-24 at commit d44b158 with 60 rules, two full runs one hour apart on one boot of the machine
-    (benchmark/loadtest.md section 10). Realistic mix, median of 3 repeats, run 1 / run 2: normalize 13,315 / 12,816
-    events/s, detect 12,891 / 14,243, peak memory 98.0 / 97.8 MB; 2,000 events/s held in all 6 repeats.
-    The claim takes the slower median of each stage, rounded down (normalize from run 2, detect from run 1).
+    Measured again 2026-12-29 at commit 46840886 with 60 rules, two full runs one after the other (benchmark/loadtest.md section 10b).
+    Realistic mix, median of 3 repeats, run 1 / run 2: normalize 19,829 / 19,094 events/s, detect 22,813 / 23,585; 2,000 events/s held in
+    all 6 repeats. Eight single processes right after them had medians of 15,351 and 20,524. The claim takes the slowest median, rounded down.
+    Old and new value: until 2026-12-29 this row said ~12,800 normalize, ~12,800 detect and under 100 MB, from two runs of 2026-12-24 at
+    commit d44b158 (section 10; peak 98.0 / 97.8 MB). The higher rates come from another, faster cloud machine, not from the code: both builds
+    in turn on the new one gave normalize 16,998 for d44b158 and 15,351 for 46840886, about 10% slower, and end to end about the same.
+    The limit of 100 MB no longer holds: 100.9 / 100.8 MB in the runs, 101.1 in turn against 98.2 for d44b158. Nearly all of the
+    difference is code loaded at the start (WS-3 loads its OpenSearch module also with the memory store), not data.
     Owner decision 2026-12-24: "idle inside the guest" is accepted for this row; the claim names the shared cloud
-    machine and the unknown physical host. Inside the guest it was idle: at most 0.3% busy on average in the minute before
-    and after each run, CPU steal at most 1.31% of the 4 vCPU during them. Run 2 also sampled every other process;
-    run 1 has no samples per process, only totals at its end.
+    machine and the unknown physical host. Inside the guest it was idle: at most 0.2% busy in the minute before
+    and after each run, CPU steal at most 0.25% of the 4 vCPU during them, and no other process above 0.03 cores
+    (sampled by record.py beside the raw files, which started the recorded command).
     Evidence sealing was off: the harness does not start it, while the stack has it on by default since 2026-12-15.
     Its cost is not measured here.
     Not known: how busy the physical host was, what server hardware does, whether a paced rate holds for longer than
@@ -1928,9 +1933,9 @@ claims:
     tools/check_counts.py ties the rule count in the claim to the raw file and, while the row is PASS, to the
     repo. It compares the number of rules, not their content.
   recorded:
-    date: "2026-12-24"
-    cmd: "python tools/fengarde_loadtest.py --repeat 3 --max-events 20000 --out benchmark/raw/zero-infra-2026-12-24-cloud.json"
-    output: benchmark/raw/zero-infra-2026-12-24-cloud.json
+    date: "2026-12-29"
+    cmd: "python tools/fengarde_loadtest.py --repeat 3 --max-events 20000 --out run1.json"
+    output: benchmark/raw/cloud-2026-12-29-zero-infra/run1.json
   why_manual: >-
     The numbers are wall-clock throughput of one machine, so they depend on that machine and on its load; a
     shared CI runner or a busy gate host measures something else. The gate runs the harness's own tests
@@ -1963,6 +1968,7 @@ claims:
     - path: benchmark/raw/cloud-2026-12-25-dfacdb69/hold100-ws2x1-ws4x3-sealer.host.jsonl
     - path: benchmark/raw/cloud-2026-12-25-dfacdb69/capacity.sh
     - path: benchmark/raw/cloud-2026-12-28-rule-cost/rule_cost.txt
+    - path: benchmark/raw/cloud-2026-12-29-sealer-cost/compare.txt
     - path: docs/reports/demo-and-speed-2026-12-24-cloud.md
     - path: benchmark/raw/cloud-2026-12-24-d5206c32/hold100-ws2x1-ws4x3-sealer.json
     - path: benchmark/raw/cloud-2026-12-24-d5206c32/hold500-ws2x2-ws4x3-sealer.json
@@ -2001,7 +2007,12 @@ claims:
     of a process took WS-2 60 to 67 us of CPU per event before and 61 to 68 after, WS-4 123 to 136 before and 122 to 132 after, with the
     same rule matches (benchmark/raw/cloud-2026-12-28-rule-cost/). Repeated on 2026-12-29 with main c055a3c3, which also rewrote the
     cisco_asa parser (pull request 425; about a fifth of the harness's events are ASA lines): WS-2 46 to 52 us before and 47 to 57
-    after, WS-4 92 to 117 and 91 to 114, same rule matches. The live stack was not run on these changes.
+    after, WS-4 92 to 117 and 91 to 114, same rule matches.
+    Pull request 407 changed WS-10 after these runs (a second copy of its newest record, off by default). Compared without Docker on 2026-12-29
+    with the copy off, main c055a3c3 before it and 46840886 with it in turn, five times each: sealing 200,000 leaves took 13.1 to 14.6 s of CPU
+    before and 13.4 to 14.0 after, verifying 100,000 leaves 3.3 to 4.6 s before and 4.0 to 4.4 after, with the same peak memory while
+    sealing, 186 MB (benchmark/raw/cloud-2026-12-29-sealer-cost/). The cost with the copy on was not measured here. Pull request 427
+    changed how WS-3's web interface reads ids in a path, not how it stores. The live stack was not run on these changes.
     Not known: the spread over more runs or days, server hardware,
     an idle physical host, runs longer than 12 minutes, the highest rate that holds for 12 minutes between 100 and 500 events/s.
   recorded:
@@ -2015,7 +2026,7 @@ claims:
     Capacity envelope workflow runs the same harness on a GitHub runner, another machine (row
     perf-ci-envelope). Path: a CI job on a reserved, idle reference host that runs the soak and fails below
     a stated bound.
-  exit: "PASS holds only while the figures are measured on the current rule set with evidence sealing on, on a host that is idle at least inside the guest, and the table and prose of docs/guides/sizing.md agree with them; otherwise -> INSUFFICIENT, also when WS-2, WS-3, WS-4, WS-8 or the bus change in a way that can move them and nothing is measured again. A re-run on a comparable machine that does not hold 100 events/s for 12 minutes -> FAIL. A run on server hardware or a reserved host gets its own figures and names its machine."
+  exit: "PASS holds only while the figures are measured on the current rule set with evidence sealing on, on a host that is idle at least inside the guest, and the table and prose of docs/guides/sizing.md agree with them; otherwise -> INSUFFICIENT, also when WS-2, WS-3, WS-4, WS-8, WS-10 or the bus change in a way that can move them and nothing is measured again. A re-run on a comparable machine that does not hold 100 events/s for 12 minutes -> FAIL. A run on server hardware or a reserved host gets its own figures and names its machine."
 
 # ------------------------------------------------------- claims outside README.md
 - id: page-rule-count
@@ -3173,6 +3184,7 @@ claims:
     - path: benchmark/raw/cloud-2026-12-25-capacity/ramp300-ws4x3-run2.json
     - path: benchmark/raw/cloud-2026-12-25-capacity/capacity.sh
     - path: benchmark/raw/cloud-2026-12-28-rule-cost/rule_cost.txt
+    - path: benchmark/raw/cloud-2026-12-29-sealer-cost/compare.txt
     - path: benchmark/raw/cloud-2026-12-25-dfacdb69/hold100-ws2x1-ws4x3-sealer.json
     - path: benchmark/raw/cloud-2026-12-24-d5206c32/hold100-ws2x1-ws4x3-sealer.json
     - path: benchmark/raw/cloud-2026-12-24-d5206c32/hold500-ws2x2-ws4x3-sealer.json
@@ -3197,10 +3209,15 @@ claims:
     of a process took WS-2 60 to 67 us of CPU per event before and 61 to 68 after, WS-4 123 to 136 before and 122 to 132 after, with the
     same rule matches (benchmark/raw/cloud-2026-12-28-rule-cost/). Repeated on 2026-12-29 with main c055a3c3, which also rewrote the
     cisco_asa parser (pull request 425; about a fifth of the harness's events are ASA lines): WS-2 46 to 52 us before and 47 to 57
-    after, WS-4 92 to 117 and 91 to 114, same rule matches. The live stack was not run on these changes.
+    after, WS-4 92 to 117 and 91 to 114, same rule matches.
+    Pull request 407 changed WS-10 after these runs (a second copy of its newest record, off by default). Compared without Docker on 2026-12-29
+    with the copy off, main c055a3c3 before it and 46840886 with it in turn, five times each: sealing 200,000 leaves took 13.1 to 14.6 s of CPU
+    before and 13.4 to 14.0 after, verifying 100,000 leaves 3.3 to 4.6 s before and 4.0 to 4.4 after, with the same peak memory while
+    sealing, 186 MB (benchmark/raw/cloud-2026-12-29-sealer-cost/). The cost with the copy on was not measured here. Pull request 427
+    changed how WS-3's web interface reads ids in a path, not how it stores. The live stack was not run on these changes.
     Not known: longer runs, other
     days or machines, server hardware, more than 150 events/s with one replica.
-  exit: "PASS holds only while the figures are measured on the current rule set with evidence sealing on and the table agrees with them, together with perf-live; otherwise -> INSUFFICIENT, also when WS-2, WS-3, WS-4, WS-8 or the bus change in a way that can move them and nothing is measured again. A re-run on a comparable machine in which one of the held rows does not hold -> FAIL."
+  exit: "PASS holds only while the figures are measured on the current rule set with evidence sealing on and the table agrees with them, together with perf-live; otherwise -> INSUFFICIENT, also when WS-2, WS-3, WS-4, WS-8, WS-10 or the bus change in a way that can move them and nothing is measured again. A re-run on a comparable machine in which one of the held rows does not hold -> FAIL."
 
 - id: sealer-verify-time
   area: evidence
@@ -3232,6 +3249,8 @@ claims:
       cmd: python services/ws10-sealer/test_tile_store.py --bench-docs 100000
     - path: docs/guides/sizing.md
     - path: benchmark/raw/sealer-verify-2026-12-24-cloud.txt
+    - path: benchmark/raw/cloud-2026-12-29-sealer-cost/compare.txt
+    - path: benchmark/raw/cloud-2026-12-29-sealer-cost/verify_again.txt
     - path: tools/test_claim_guards.py
       cmd: python tools/test_claim_guards.py
   recorded:
@@ -3239,8 +3258,8 @@ claims:
     cmd: "python3 services/ws10-sealer/test_tile_store.py --bench-docs N, six times per row, three times with --cold, once with a million leaves"
     output: benchmark/raw/sealer-verify-2026-12-24-cloud.txt
   why_manual: "Times on a shared CI runner say nothing about this machine, and a million leaves take minutes. The gate compares the table with the recorded output."
-  note: "INSUFFICIENT until the evening of 2026-12-24: the first series had no raw output, no million leaves and no cold cache. The second one has them and was slower, so the table shows it and names the first. A gate test compares each range of the table with the raw output. One shared machine, with other load on it; one run at a million leaves, and none with a cold cache there. The test signer is used, no network or OpenSearch."
-  exit: "A change to the sealer's verify, or a run on server hardware, needs a new recorded run. The table and the raw output differ -> the gate fails."
+  note: "INSUFFICIENT until the evening of 2026-12-24: the first series had no raw output, no million leaves and no cold cache. The second one has them and was slower, so the table shows it and names the first. A gate test compares each range of the table with the raw output. One shared machine, with other load on it; one run at a million leaves, and none with a cold cache there. The test signer is used, no network or OpenSearch. Pull request 407 changed WS-10 after this run (a second copy of its newest record, off by default; the open and the verify share the changed files). Compared on 2026-12-29 on another shared machine, main c055a3c3 before it and 46840886 with it in turn: verifying 100,000 leaves took 3.3 to 4.6 s of CPU before and 4.0 to 4.4 after with 10,000 leaves per checkpoint (five runs each), and 2.8 to 4.2 before and after with 1,200 (13 each). No cost change seen; the table keeps the slower figures of 2026-12-24."
+  exit: "A change to the sealer's open or verify needs a recorded before and after comparison, as pull request 407 got on 2026-12-29, and a new recorded run if the cost moved. A run on server hardware gets its own recorded run. The table and the raw output differ -> the gate fails."
 
 - id: ops-bucket-age
   area: pipeline-core

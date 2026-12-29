@@ -107,20 +107,20 @@ above and nothing more:
   the second is inflated by the lagging WS-8 consumer group holding streams
   back). Where WS-3 seals and no sealer (WS-10) reads, `seal.leaves` is kept: 626 MB after
   12 min at 500/s (§11).
-- Pipeline services: peak RSS stays under ~100 MB per process at 20,000
-  events in the zero-infra runs (loadtest §1).
+- Pipeline services: one process with all stages in memory peaked at about 101 MB at 20,000
+  events in the zero-infra runs of 2026-12-29 (loadtest §10b); 98 MB on 2026-12-24.
 
 ## Performance summary
 
 This section was the README's Performance section until 2026-12-16, when the README was
 shortened; the wording is unchanged except the laptop-scale paragraph, corrected
-2026-12-23, and what was measured 2026-12-24 on a shared cloud machine with the current 60
-rules: the zero-infra table (replaced) and the live stack (first row and prose below). The figures in it are the ones register rows `perf-zero-infra`,
+2026-12-23, and what was measured on shared cloud machines with the current 60 rules: the
+zero-infra table (2026-12-29, replaced) and the live stack (2026-12-24 and 25, first row and prose below). The figures in it are the ones register rows `perf-zero-infra`,
 `perf-live` and `perf-ci-envelope` in [CLAIMS.md](../CLAIMS.md) quote from here.
 
-Two machines. The zero-infra table: a shared cloud machine (virtual, Intel Xeon 2.10 GHz,
-4 vCPU, 15.7 GiB, Linux), 2026-12-24. The live-stack table: its first row is from the same kind
-of cloud machine, the same day; all others from one laptop (Intel i5-8365U,
+Three machines. The zero-infra table: a shared cloud machine (virtual, Intel Xeon 2.30 GHz,
+4 vCPU, 15.7 GiB, Linux), 2026-12-29. The live-stack table: its first row is from shared cloud
+machines with 4 vCPU of an Intel Xeon at 2.10 GHz, 2026-12-24 and 25; all others from one laptop (Intel i5-8365U,
 4C/8T, 15 GB, Windows 11, Docker Desktop 8 vCPU / 7.9 GB), shared with other running
 Docker projects, from 2026-10-28 on. Do not compare one table with the other.
 Full method, tables, raw outputs and limits: **[`benchmark/loadtest.md`](../../benchmark/loadtest.md)**.
@@ -130,23 +130,28 @@ python tools/fengarde_loadtest.py --repeat 3 --max-events 20000   # zero-infra, 
 python tools/fengarde_bench.py --events 20000 --mixed             # older one-shot batch baseline
 ```
 
-| Zero-infra (measured 2026-12-24 with 60 rules on one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown; without Docker, Redis or OpenSearch, evidence sealing off; in memory, synthetic realistic mix, median of 3, two runs) | Run 1 / run 2 |
+| Zero-infra (measured 2026-12-29 with 60 rules on one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown; without Docker, Redis or OpenSearch, evidence sealing off; in memory, synthetic realistic mix, median of 3, two runs) | Run 1 / run 2, then the median of eight single processes |
 |---|---|
-| WS-2 normalize, events/s (p50 / p95 per event) | ~12,800 (slower median): 13,315 / 12,816 (0.07 ms / 0.10-0.11 ms) |
-| WS-4 detect, events/s (p50 / p95 per event) | ~12,800 (slower median): 12,891 / 14,243 (0.04 ms / 0.13 ms) |
-| End to end, paced: highest rate sustained | 2,000 events/s for 10 s in both runs, the highest rate offered (p50 0.4 ms, p95 1.15 / 1.47 ms) |
-| End to end, unpaced ceiling | 5,241 / 4,744 events/s (range of all six repeats 4,481-6,266) |
-| Alert-heavy stress mix (~1.3 alerts per event), unpaced ceiling | 1,645 / 1,600 events/s |
-| Peak resident memory, 20,000 events | <100 MB: 98.0 / 97.8 MB |
+| WS-2 normalize, events/s (p50 / p95 per event) | ~15,300 (slowest median): 19,829 / 19,094, then 15,351 (0.05 ms / 0.07-0.08 ms) |
+| WS-4 detect, events/s (p50 / p95 per event) | ~20,500 (slowest median): 22,813 / 23,585, then 20,524 (0.02 ms / 0.07-0.08 ms) |
+| End to end, paced: highest rate sustained | 2,000 events/s for 10 s in both runs, the highest rate offered (p50 0.3 ms, p95 0.68 / 0.62 ms) |
+| End to end, unpaced ceiling | 6,342 / 6,292 events/s (range of all six repeats 5,160-7,872), then 6,177 |
+| Alert-heavy stress mix (~1.3 alerts per event), unpaced ceiling | 2,128 / 2,953 events/s |
+| Peak resident memory, 20,000 events | about 101 MB: 100.9 / 100.8 MB, then 101.1 MB |
 
-The ~ figures are the slower median of each stage, rounded down.
+The ~ figures are the slowest of the three medians of each stage, rounded down. The eight single
+processes ran right after the two runs, in turn with the build of 2026-12-24 (loadtest section 10b).
+**The figures of 2026-12-24 stood here before** (~12,800 normalize, ~12,800 detect, under 100 MB). The
+higher rates come from another, faster machine, not from the code: side by side, normalize is about
+10% slower than on 2026-12-24 and end to end about the same. The memory limit is no longer kept: 98.2 MB
+then, 101.1 MB now on the same machine.
 These are CPU-bound single-process ceilings for this shared cloud machine (no Docker, Redis or
 OpenSearch), not a server figure and not a live-stack rate. Evidence sealing was off: the
 harness does not start it, while the stack has it on by default since 2026-12-15, and its cost
 was not measured here. "Idle inside the guest" is all that can be checked there: how busy the
 physical host was is unknown.
 
-The figures that stood here before (~2,100 normalize, ~4,500 detect, 500 events/s sustained)
+The figures of the time before (~2,100 normalize, ~4,500 detect, 500 events/s sustained)
 were measured 2026-10-28 on the laptop with 46 rules. They stay in loadtest section 1 as an
 older measurement. The difference between the two is not a speed-up of FENGARDE: the machine,
 the operating system, the Python build and the load differ, and so does the rule set. The

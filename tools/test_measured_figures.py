@@ -8,7 +8,7 @@ the guarded passages, one at a time, and wants a failure for each.
 
   perf-live, perf-measured-capacity  both speed tables of docs/guides/sizing.md, the sentences around them, the tables
                                      of benchmark/loadtest.md sections 11g, 11j and 11k, reproduce.md
-  perf-zero-infra                    the zero-infra table of docs/guides/sizing.md
+  perf-zero-infra                    the zero-infra table of docs/guides/sizing.md and benchmark/loadtest.md section 10b
   homelab-outage-buffer              the table of docs/guides/homelab.md, and Redis' limit in the compose file
   visit-counter-cookies              no cookie, no outgoing connection, how long that was watched, the pinned version
 
@@ -20,6 +20,7 @@ import functools
 import json
 import math
 import re
+import statistics
 import subprocess
 import sys
 from pathlib import Path
@@ -221,6 +222,15 @@ def current_stack_speed_is_the_recorded_one(docs: Docs) -> None:
          f"held 100 events/s for 12 minutes with three detection replicas and one WS-2, in all {n100} runs, and did not hold 500 "
          f"with two WS-2 in any of {n500} runs ({stored500} stored a second)")
     tested = [c for _, c, _ in HOLD100]
+    # the sealer's memory in sizing.md: the runs of 11g and the first of 11k, and the one more run at 500
+    runs100, runs500 = [HOLD100[0], HOLD100[2]], HOLD500[:1] + HOLD500[2:5]
+    ends = {rate: sorted({mb(n, "end") for _, _, n in runs}) for rate, runs in ((100, runs100), (500, runs500))}
+    samples = (RAW / f"{HOLD500[1][2]}.ws10-memory.tsv").read_text(encoding="utf-8").splitlines()[1:]
+    more = [int(ln.split("\t")[2]) for ln in samples]
+    highest = sorted(set(more))
+    assert {mb(n, "start") for _, _, n in runs100 + runs500} == {"46"} and len(ends[100]) == 1, ends
+    says("sizing.md, sealer memory", docs[SIZING], f"grew from 46 to {ends[100][0]} MB at 100 events/s and from 46 to "
+         f"{ends[500][0]}-{ends[500][-1]} MB at 500", f"in one more run at 500 it fell from {highest[-2]} MB, or {highest[-1]} during a checkpoint, to {more[-1]}")
     says("perf-live", claim(docs, "perf-live"), "with one WS-2 held 100 events/s for 12 minutes in all "
          f"{n100} runs (commits {', '.join(tested[:-1])} and {tested[-1]})",
          f"500 events/s did not hold with two WS-2 ({stored500} stored per second in {n500} runs",
@@ -341,8 +351,21 @@ def laptop_speed_is_the_recorded_one(docs: Docs) -> None:
 
 @case
 def zero_infra_speed_is_the_recorded_one(docs: Docs) -> None:
-    """perf-zero-infra: the table of sizing.md and the four figures of the claim, from the two recorded runs."""
+    """perf-zero-infra: the table of sizing.md, the four figures of the claim and loadtest section 10b, from the two recorded
+    runs and the comparison with the build before, made right after them on the same machine."""
     files = [raw(n) for n in ZERO_INFRA]
+    compared: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for ln in (RAW / ZERO_INFRA_COMPARED).read_text(encoding="utf-8").splitlines():
+        if not ln.startswith("#"):
+            tree, row = ln.split(" ", 1)
+            compared.setdefault((json.loads(row)["scenario"], tree), []).append(json.loads(row))
+    assert len(compared) == 6 and all(len(rows) == 8 for rows in compared.values()), "not eight processes each"
+
+    def alone(scenario: str, tree: str = "46840886") -> float:
+        return statistics.median(r.get("events_per_s") or r["achieved_eps"] for r in compared[scenario, tree])
+
+    def top_mb(tree: str) -> float:
+        return float(max(r["peak_rss_mb"] for rows in (compared[s, tree] for s in ("stage-ws2", "stage-ws4", "e2e")) for r in rows))
 
     def pick(scenario: str, profile: str, key: str, run: int) -> list[float]:
         rows = [r for r in files[run]["runs"] if r["profile"] == profile and scenario in (r["scenario"], str(r.get("offered_eps")))]
@@ -354,7 +377,7 @@ def zero_infra_speed_is_the_recorded_one(docs: Docs) -> None:
         return f"{a} / {b}"
 
     def slower(scenario: str) -> int:
-        return int(min(pick(scenario, "realistic", "events_per_s", i)[1] for i in (0, 1)) // 100 * 100)
+        return int(min(alone(scenario), *(pick(scenario, "realistic", "events_per_s", i)[1] for i in (0, 1))) // 100 * 100)
     want: list[list[str]] = []
     paced = [r for f in files for r in f["runs"] if r["profile"] == "realistic" and r.get("offered_eps") == 2000]
     assert len(paced) == 6 and all(r["sustained"] and r["dropped"] == 0 for r in paced), "2,000 events/s did not hold everywhere"
@@ -364,25 +387,44 @@ def zero_infra_speed_is_the_recorded_one(docs: Docs) -> None:
         got = [f"{math.floor(pick(scenario, 'realistic', key, i)[1] * 10**digits + 0.5) / 10**digits:.{digits}f}" for i in (0, 1)]
         return got[0] if got[0] == got[1] else "-".join(sorted(got))
     peaks = [max(r["peak_rss_mb"] for r in f["runs"] if r["profile"] == "realistic") for f in files]
+    most = max(*peaks, top_mb("46840886"))
     p95 = [pick("2000", "realistic", "p95_ms", i)[1] for i in (0, 1)]
     for stage, label in (("stage-ws2", "WS-2 normalize"), ("stage-ws4", "WS-4 detect")):
-        want.append([f"{label}, events/s (p50 / p95 per event)", f"~{slower(stage):,} (slower median): {pair(stage, 'events_per_s')} "
+        want.append([f"{label}, events/s (p50 / p95 per event)",
+                     f"~{slower(stage):,} (slowest median): {pair(stage, 'events_per_s')}, "
+                     f"then {whole(alone(stage))} "
                      f"({ms(stage, 'p50_ms', 2)} ms / {ms(stage, 'p95_ms', 2)} ms)"])
         says("perf-zero-infra", claim(docs, "perf-zero-infra"), f"~{slower(stage):,} ev/s {label.split()[1]}")
     want += [["End to end, paced: highest rate sustained", "2,000 events/s for 10 s in both runs, the highest rate offered "
               f"(p50 {ms('2000', 'p50_ms', 1)} ms, p95 {p95[0]:.2f} / {p95[1]:.2f} ms)"],
              ["End to end, unpaced ceiling",
-              f"{pair('max', 'achieved_eps')} events/s (range of all six repeats {whole(min(top))}-{whole(max(top))})"],
+              f"{pair('max', 'achieved_eps')} events/s (range of all six repeats {whole(min(top))}-{whole(max(top))}), "
+              f"then {whole(alone('e2e'))}"],
              ["Alert-heavy stress mix (~1.3 alerts per event), unpaced ceiling",
               f"{pair('max', 'achieved_eps', 'alert-heavy')} events/s"],
-             ["Peak resident memory, 20,000 events", f"<100 MB: {peaks[0]:.1f} / {peaks[1]:.1f} MB"]]
-    assert max(peaks) < 100
+             ["Peak resident memory, 20,000 events", f"about {most:.0f} MB: {peaks[0]:.1f} / {peaks[1]:.1f} MB, "
+              f"then {top_mb('46840886'):.1f} MB"]]
     same_table("sizing.md, zero-infra", table(docs, SIZING, "Zero-infra (measured"), want)
     says("perf-zero-infra", claim(docs, "perf-zero-infra"),
-         "2,000 ev/s end to end for 10 s (the highest rate offered), <100 MB for 20,000 events")
+         f"2,000 ev/s end to end for 10 s (the highest rate offered), about {most:.0f} MB of memory at most for 20,000 events")
+    before = [raw(n) for n in ZERO_INFRA_BEFORE]
+    rows10b = []
+    for stage, label, key in (("stage-ws2", "WS-2 normalize, events/s", "events_per_s"),
+                              ("stage-ws4", "WS-4 detect, events/s", "events_per_s"),
+                              ("max", "End to end, unpaced, events/s", "achieved_eps")):
+        was = [whole(sorted(r[key] for r in f["runs"] if r["profile"] == "realistic"
+                            and stage in (r["scenario"], r.get("offered_eps")))[1]) for f in before]
+        old, new = (alone("e2e" if stage == "max" else stage, t) for t in ("d44b158", "46840886"))
+        rows10b.append([label, " / ".join(was), pair(stage, key), whole(old), whole(new), f"{(new / old - 1) * 100:+.0f}%"])
+    was_mb = [max(r["peak_rss_mb"] for r in f["runs"] if r["profile"] == "realistic") for f in before]
+    rows10b.append(["Peak memory, MB", f"{was_mb[0]:.1f} / {was_mb[1]:.1f}", f"{peaks[0]:.1f} / {peaks[1]:.1f}",
+                    f"{top_mb('d44b158'):.1f}", f"{top_mb('46840886'):.1f}", f"{top_mb('46840886') - top_mb('d44b158'):+.1f} MB"])
+    same_table("loadtest.md, 10b", table(docs, LOADTEST, "Realistic mix", after="### 10b."), rows10b)
 
 
-ZERO_INFRA = ("zero-infra-2026-12-24-cloud", "zero-infra-2026-12-24-cloud-run2")
+ZERO_INFRA = ("cloud-2026-12-29-zero-infra/run1", "cloud-2026-12-29-zero-infra/run2")
+ZERO_INFRA_COMPARED = "cloud-2026-12-29-zero-infra/compare.txt"
+ZERO_INFRA_BEFORE = ("zero-infra-2026-12-24-cloud", "zero-infra-2026-12-24-cloud-run2")
 
 
 # --- how long the homelab profile's Redis lasts while OpenSearch is down ----------------------------------------------
@@ -477,6 +519,7 @@ def visit_counter_sets_no_cookie_and_calls_nobody(docs: Docs) -> None:
 # (file, header the table starts with, text before it, rows that are checked); every number in them must be guarded.
 GUARDED = [(SIZING, "Configuration", "", slice(None)), (SIZING, "Live stack (Redis streams", "", slice(None)),
            (SIZING, "Zero-infra (measured", "", slice(None)), (HOMELAB, "Events per second", "", slice(None)),
+           (LOADTEST, "Realistic mix", "### 10b.", slice(None)),
            (LOADTEST, "| Run 1", "### 11j.", slice(None)), (LOADTEST, "| Run 1", "### 11k.", slice(None)),
            (LOADTEST, "Run (12 minutes)", "### 11g.", slice(None)), (LOADTEST, "Offered ev/s", "### 11j.", slice(None)),
            (LOADTEST, "Run (12 minutes)", "### 11k.", slice(None)), (LOADTEST, "Offered ev/s", "### 11k.", slice(None))]
@@ -484,6 +527,8 @@ SENTENCES = [(CLAIMS, "- id: perf-live\n", "  source:"), (CLAIMS, "- id: perf-ze
              (REPRODUCE, "sealing held 100 events/s", "OpenSearch without its memory lock"),
              (CLAIMS, "- id: homelab-outage-buffer\n", "  source:"), (CLAIMS, "- id: visit-counter-cookies\n", "  source:"),
              (CLAIMS, "- id: perf-measured-capacity\n", "  source:"),
+             (SIZING, " grew from 46 to", " (loadtest section 11g and the first run of 11k)"),
+             (SIZING, "in one more run at 500 it fell", ". What is bounded is"),
              (COMPOSE, "exec redis-server --appendonly yes", "--maxmemory-policy")]
 FREE = {"4", "60"}  # "4-vCPU", "60 rules": tools/check_counts.py and the raw files' machine, not a measured figure
 
