@@ -111,18 +111,44 @@ program's tag never does, because a client can choose it. The rules:
   is therefore dated one or two hours ahead, and `siem.clock_skew_ms` shows it (it is set above 5 minutes). Before, its
   `linux_ssh` events had the time of receipt and were right to the second. Let such hosts send a date with a zone
   (rsyslog: `RSYSLOG_SyslogProtocol23Format`), or run their syslog daemon in UTC. FENGARDE has no zone setting per sender.
+  In the console the events of a host east of UTC stand on top of the list until their time has come, and the chart
+  leaves them out until then; those of a host west of UTC look hours old. Alerts are not affected. The query below
+  finds such hosts.
 - **Whole seconds.** The first form has no fractions, so such an event can stand up to a second before one that a source
   with milliseconds logged earlier in the same second.
 - **A zone in letters** other than `UTC`, `GMT` or `Z` (`CEST`, `IST`) has no single meaning: time of receipt.
 - **No date, or one that does not exist** (30 February, hour 29): time of receipt.
-- **More than 7 days before or 1 day after receipt:** time of receipt, and the distance is in `siem.clock_skew_ms`. A
-  backlog of up to 7 days keeps its dates, an older one does not. A line without a year that is more than a year old
-  can still get a wrong date, when its day falls into those 8 days.
+- **More than 7 days before or 1 day after receipt:** the next date of the line is tried (CEF can hold several). Without
+  a good one it is the time of receipt, and the distance is in `siem.clock_skew_ms`. A backlog of up to 7 days keeps its
+  dates, an older one does not. A line without a year that is more than a year old can still get a wrong date, when its
+  day falls into those 8 days.
 
 **A wrong or false clock moves no event out of a detection window.** The date is the sender's claim, so WS-4 counts
-these events at their time of receipt, as before, in every window and for "outside office hours". Only the date shown, the order in a timeline and the index follow the
-line. A backlog is counted when it arrives; to replay old logs by their own dates, set
-`FENGARDE_WINDOW_TIME_SOURCE=event` on the WS-4 that handles them.
+these events at their time of receipt, as before, in every window and for "outside office hours". Only the date of the
+event and its index follow the line. An alert is dated by the time of receipt too (WS-4 and WS-5), so a burst whose
+senders disagree about the time stays one alert, dated today, and an incident starts there. A backlog is counted when it
+arrives; to replay old logs by their own dates, set `FENGARDE_WINDOW_TIME_SOURCE=event` on the WS-4 and WS-5 that handle
+them.
+
+**Find the hosts whose clock or zone is off** (Dashboards, Dev Tools):
+
+```
+GET events-*/_search
+{
+  "size": 0,
+  "query": {"exists": {"field": "siem.clock_skew_ms"}},
+  "aggs": {"source": {"terms": {"field": "siem.source_type"}, "aggs": {
+    "off": {"histogram": {"field": "siem.clock_skew_ms", "interval": 3600000, "offset": 1800000, "min_doc_count": 1}, "aggs": {
+      "device": {"terms": {"field": "dst_endpoint.hostname"}},
+      "examples": {"top_hits": {"size": 3, "_source": ["message", "siem.clock_skew_ms"]}}}}}}}
+}
+```
+
+Each group holds the events that are off by about the same number of hours: `key` 1800000 is one hour ahead, 5400000 two
+hours ahead, -5400000 one hour behind. A group that keeps growing is a time zone or a wrong clock, a single batch behind
+is a backlog. For the two Siemens types `device` names the host (for `dns_query` it is the name asked for). The stored
+events of `linux_ssh`, `dns_query` and `cef` do not name their sender: take the account, address and time from
+`examples` and look which host logged them.
 
 Tested with synthetic lines (`services/ws2-normalization/test_date_in_the_line.py`). The form of dnsmasq and the absence
 of a date in sshd's own text come from their source code. The CEF forms come from the ArcSight standard as quoted by

@@ -132,7 +132,8 @@
   event with `siem.time_from_line` (dated by the text of its line: `linux_ssh`, `cef`, `dns_query`, `siemens_netsyslog`,
   `ruggedcom_ros`) is counted at its receipt time under `clamp`, however near the two are, in periodicity rules and for `outside_hours` too,
   without `siem.time_clamped`; `event` uses its line's date. An unknown
-  value falls back to `clamp`. The alert-id bucket follows the same clock. See
+  value falls back to `clamp`. The alert-id bucket follows the same clock. The `time` of an alert about such an event is
+  its receipt time as well (WS-5's alerts too), except under `event`: set the variable on WS-4 and WS-5 alike. See
   `contracts/identity-aliases.md`.
 - `FENGARDE_WINDOW_MAX_SKEW_SECONDS` (default `600`) — global cap of the clamp limit above; an
   invalid or negative value falls back to 600 with a warning.
@@ -143,7 +144,7 @@
   batch (an agent reconnecting after being offline, a shipper flush) is clamped to its receipt time, so records
   that were minutes apart can land in one window and form a burst (false positive); set
   `FENGARDE_WINDOW_TIME_SOURCE=event` on the WS-4 that handles such data. `infra/docker-compose.yml` passes
-  `FENGARDE_WINDOW_TIME_SOURCE` and `FENGARDE_WINDOW_MAX_SKEW_SECONDS` through to ws4-detection; it does NOT pass
+  `FENGARDE_WINDOW_TIME_SOURCE` (also to ws5-ai) and `FENGARDE_WINDOW_MAX_SKEW_SECONDS` through to ws4-detection; it does NOT pass
   `FENGARDE_IDENTITY_ALIASES` (the alias file must be baked into `contracts/` or mounted AND the variable set on
   ws4, ws8 and ws9). (b) The alert id of a CLAMPED event is bucketed on the receipt time, so re-shipping old logs
   (new receipt time) can create a new alert id; byte-identical redelivery is stable. (c) The clamp is silently off

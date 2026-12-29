@@ -223,8 +223,19 @@ class TestCef(LineCase):
                    "2026-12-31T23:59:41")
 
     def test_far_off(self):
-        event = self.received(self.line("rt=1000000000000 src=203.0.113.5"), self.RECEIVED, "cef")
+        event = self.received(self.line("rt=1000000000000 src=203.0.113.5", header=""), self.RECEIVED, "cef")
         self.assertEqual(event["siem"]["clock_skew_ms"], 1_000_000_000_000 - ms(self.RECEIVED))
+
+    def test_a_far_off_date_leaves_the_place_to_the_next(self):
+        good, far, farther = ms(self.RECEIVED) - 2000, 1_000_000_000_000, 4_000_000_000_000
+        for fields in (f"end={far} rt={good}", f"end={farther} rt={good}", f"end={far} rt={farther} start={good}"):
+            event = self.dated(self.line(f"{fields} src=203.0.113.5"), self.RECEIVED, "cef",
+                               datetime.fromtimestamp(good / 1000, timezone.utc))
+            self.assertNotIn("clock_skew_ms", event["siem"], fields)
+        self.dated(self.line(f"end={far} src=203.0.113.5"), self.RECEIVED, "cef", "2027-01-01T00:00:01")  # the header's
+        # none is good: the time of receipt, and the distance of the date that came first
+        event = self.received(self.line(f"end={far} rt={farther} src=203.0.113.5", header=""), self.RECEIVED, "cef")
+        self.assertEqual(event["siem"]["clock_skew_ms"], far - ms(self.RECEIVED))
 
 
 class TestCost(unittest.TestCase):

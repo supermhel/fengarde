@@ -1,9 +1,10 @@
 """The date that stands in a text line, as an event time (shared by linux_ssh, cef, dns_query, siemens_netsyslog and
 ruggedcom_ros; not a parser itself).
 
-:func:`line_time` takes the date texts a line offers, best first, and the record's ``meta``. The first text that is a
-date decides. Forms: epoch milliseconds, ISO 8601, and the syslog date ``[weekday] Mmm d [yyyy] hh:mm:ss[.fff] [zone]``
-with English month names (also with the year first or last, or the day before the month).
+:func:`line_time` takes the date texts a line offers, best first, and the record's ``meta``. The first text that is
+a date near the time of receipt decides. Forms: epoch milliseconds, ISO 8601, and the syslog date ``[weekday] Mmm d
+[yyyy] hh:mm:ss[.fff] [zone]`` with English month names (also with the year first or last, or the day before the
+month).
 
 The rules are those of ``generic_syslog``, not new ones:
 
@@ -11,9 +12,10 @@ The rules are those of ``generic_syslog``, not new ones:
 * No zone: read as UTC. ``UTC``, ``GMT``, ``Z`` and numeric offsets count. A zone in other letters ("CEST", "IST") has
   no single meaning, so such a date is not read.
 * A date that does not exist (30 February, hour 29): not a date.
-* More than ``_MAX_PAST_MS`` before or ``_MAX_FUTURE_MS`` after receipt: the time of receipt, and the distance in
-  ``siem.clock_skew_ms``. WS-3 names the index after the event time, so a sender must not pick any date. Here the limit
-  holds for the date without a year too: one so far off may as well belong to another year.
+* More than ``_MAX_PAST_MS`` before or ``_MAX_FUTURE_MS`` after receipt: the next text; without a good one the time
+  of receipt, and the distance in ``siem.clock_skew_ms``. WS-3 names the index after the event time, so a sender
+  must not pick any date. Here the limit holds for the date without a year too: one so far off may as well belong to
+  another year.
 * No date: the time of receipt.
 
 An event dated by its line gets ``siem.time_from_line``. The date is the sender's claim, so by default WS-4 counts such
@@ -97,16 +99,19 @@ def read_date(text: str, received_ms: int) -> Optional[int]:
 
 
 def line_time(texts: Iterable[Optional[str]], meta: dict) -> LineTime:
-    """The event time of a line that offers the date ``texts`` (best first; None and unreadable ones are skipped)."""
+    """The event time of a line that offers the date ``texts`` (best first; None, unreadable ones and
+    ones too far from receipt are skipped)."""
     received = receipt_ms(meta)
+    far_off = None
     for text in texts:
         ms = read_date(text, received) if text else None
         if ms is None or ms <= 0:
             continue
         if received != NO_TIME and not -_MAX_PAST_MS <= ms - received <= _MAX_FUTURE_MS:
-            return LineTime(received, False, ms - received)
+            far_off = ms - received if far_off is None else far_off     # a later date may be good
+            continue
         return LineTime(ms, True, None)
-    return LineTime(received, False, None)
+    return LineTime(received, False, far_off)
 
 
 def mark(event: dict, when: LineTime) -> dict:

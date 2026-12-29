@@ -20,7 +20,8 @@ This is a coarse, documented heuristic (real CEF deployments vary the
 extension keys they populate), not a full per-vendor CEF dictionary.
 
 Event time (``line_time``): the extension's ``end``, else ``rt``, else ``start``, else the date of the syslog header,
-else ``meta.received_at``. CEF allows milliseconds since 1970 and ``MMM dd [yyyy] HH:mm:ss[.SSS] [zzz]``.
+else ``meta.received_at``; one too far from receipt is passed over. CEF allows milliseconds since
+1970 and ``MMM dd [yyyy] HH:mm:ss[.SSS] [zzz]``.
 """
 from __future__ import annotations
 
