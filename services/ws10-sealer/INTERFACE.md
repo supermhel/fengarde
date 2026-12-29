@@ -521,9 +521,9 @@ file sets no limit; there Redis grows until the host runs out of memory. Calcula
 container's 1 GiB), and give the sealer 4 GiB of memory before it starts: `docs/guides/homelab.md`, Redis memory cap, has the steps.
 
 ```sh
-docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" CONFIG SET maxmemory 900mb'
-docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" XINFO GROUPS seal.leaves'     # done at lag 0, pending 0
-docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" INFO memory' | grep used_memory_human
+docker compose <your -f files> exec redis sh -c 'redis-cli --user admin -a "$REDIS_PASSWORD" CONFIG SET maxmemory 900mb'
+docker compose <your -f files> exec redis sh -c 'redis-cli --user admin -a "$REDIS_PASSWORD" XINFO GROUPS seal.leaves'     # done at lag 0, pending 0
+docker compose <your -f files> exec redis sh -c 'redis-cli --user admin -a "$REDIS_PASSWORD" INFO memory' | grep used_memory_human
 ```
 
 **A higher limit alone works in steps.** Finished messages make room only when WS-3 trims the streams, every 5 minutes

@@ -275,6 +275,67 @@ def test_failures_keep_nothing() -> None:
               "an existing (pre-planted) file is refused and left as it was")
 
 
+def test_redis_users() -> None:
+    """--redis-users: one password per Redis user in any env file, nothing else touched, nothing printed."""
+    import contextlib
+    import io
+
+    names = [name for _user, name in he.redis_rights.USERS]
+
+    def run(path: Path) -> tuple[int, str, dict[str, str]]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            rc = he.main(["--redis-users", str(path)])
+        pairs = [p for p in map(he._env_value, path.read_text(encoding="utf-8").splitlines()) if p]
+        check(len(pairs) == len(dict(pairs)), "a name twice in the file")
+        values = dict(pairs)
+        check(not any(v and len(v) > 8 and v in out.getvalue() for v in values.values()), "a value was printed")
+        return rc, out.getvalue(), values
+
+    was = os.environ.pop("REDIS_PASSWORD", None)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / ".env"
+            rc, _msg, new = run(path)                                               # no file yet
+            check(rc == 0 and set(new) == set(names) and len(set(new.values())) == len(names), "a new file with all users")
+            check(all(len(v) == 32 for v in new.values()), "length")
+            if os.name == "posix":
+                check(path.stat().st_mode & 0o777 == 0o600, "owner-only")
+            before = path.read_bytes()
+            rc, msg, _new = run(path)
+            check(rc == 0 and "nothing changed" in msg and path.read_bytes() == before, "a second run changes nothing")
+
+            path.write_text("# mine\nFOO='a b'\nREDIS_PASSWORD=the-old-shared-one-123\nBAR=2\n", encoding="utf-8")
+            rc, msg, new = run(path)                                                # an installation from before
+            text = path.read_text(encoding="utf-8")
+            check(rc == 0 and new["REDIS_PASSWORD"] != "the-old-shared-one-123" and set(names) <= set(new),
+                  "the shared password must not stay the operator's")
+            check(text.startswith("# mine\nFOO='a b'\nREDIS_PASSWORD=") and "\nBAR=2\n" in text, "other lines stay")
+
+            lines = [f"{n}={new[n]}" for n in names]
+            path.write_text("\n".join(lines).replace(new["REDIS_WS5_PASSWORD"], new["REDIS_WS4_PASSWORD"])
+                            .replace(f"REDIS_WS8_PASSWORD={new['REDIS_WS8_PASSWORD']}", "REDIS_WS8_PASSWORD=") + "\n",
+                            encoding="utf-8")
+            rc, msg, again = run(path)                                              # one shared, one empty
+            check(rc == 0 and len(set(again.values())) == len(names) and all(again.values()), "shared and empty ones are replaced")
+            check(again["REDIS_PASSWORD"] == new["REDIS_PASSWORD"] and again["REDIS_WS1_PASSWORD"] == new["REDIS_WS1_PASSWORD"],
+                  "good ones stay")
+
+            path.write_text("REDIS_PASSWORD=a\nREDIS_PASSWORD=b\n", encoding="utf-8")
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                check(he.main(["--redis-users", str(path)]) == 1 and "more than once" in err.getvalue(), "an unclear file is refused")
+            check(path.read_text(encoding="utf-8") == "REDIS_PASSWORD=a\nREDIS_PASSWORD=b\n", "and not changed")
+
+            os.environ["REDIS_PASSWORD"] = "from-the-shell-0123"
+            path.unlink()
+            _rc, msg, _new = run(path)
+            check("Your shell sets REDIS_PASSWORD" in msg and "from-the-shell" not in msg, "a shell variable wins: say so")
+    finally:
+        os.environ.pop("REDIS_PASSWORD", None)
+        if was is not None:
+            os.environ["REDIS_PASSWORD"] = was
+
+
 def test_real_windows() -> None:
     if os.name != "nt":
         print("  (skip: the real Win32 path runs on Windows only; CI job env-file-acl-windows)")
@@ -315,7 +376,7 @@ def test_real_windows() -> None:
 if __name__ == "__main__":
     for fn in (test_no_value_looks_like_an_option, test_sddl_problem, test_written_through_the_checked_handle,
                test_refused_access_list_keeps_nothing, test_swapped_file_is_caught, test_discard_spares_a_swapped_file,
-               test_failures_keep_nothing, test_real_windows):
+               test_failures_keep_nothing, test_redis_users, test_real_windows):
         fn()
     if FAILS:
         print("[FAIL] hardened_env:", *FAILS, sep="\n  - ")
