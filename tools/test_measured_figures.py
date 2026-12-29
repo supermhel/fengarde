@@ -224,13 +224,15 @@ def current_stack_speed_is_the_recorded_one(docs: Docs) -> None:
     tested = [c for _, c, _ in HOLD100]
     # the sealer's memory in sizing.md: the runs of 11g and the first of 11k, and the one more run at 500
     runs100, runs500 = [HOLD100[0], HOLD100[2]], HOLD500[:1] + HOLD500[2:5]
-    ends = {rate: sorted({mb(n, "end") for _, _, n in runs}) for rate, runs in ((100, runs100), (500, runs500))}
+    ends = {rate: sorted({mb(n, "end") for _, _, n in runs})
+            for rate, runs in ((100, runs100), (500, runs500))}
     samples = (RAW / f"{HOLD500[1][2]}.ws10-memory.tsv").read_text(encoding="utf-8").splitlines()[1:]
     more = [int(ln.split("\t")[2]) for ln in samples]
     highest = sorted(set(more))
     assert {mb(n, "start") for _, _, n in runs100 + runs500} == {"46"} and len(ends[100]) == 1, ends
     says("sizing.md, sealer memory", docs[SIZING], f"grew from 46 to {ends[100][0]} MB at 100 events/s and from 46 to "
-         f"{ends[500][0]}-{ends[500][-1]} MB at 500", f"in one more run at 500 it fell from {highest[-2]} MB, or {highest[-1]} during a checkpoint, to {more[-1]}")
+         f"{ends[500][0]}-{ends[500][-1]} MB at 500", f"in one more run at 500 it fell from {highest[-2]} MB, "
+         f"or {highest[-1]} during a checkpoint, to {more[-1]}")
     says("perf-live", claim(docs, "perf-live"), "with one WS-2 held 100 events/s for 12 minutes in all "
          f"{n100} runs (commits {', '.join(tested[:-1])} and {tested[-1]})",
          f"500 events/s did not hold with two WS-2 ({stored500} stored per second in {n500} runs",
