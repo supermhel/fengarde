@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { OcsfEvent } from "../data/api";
 import { E } from "./events.i18n";
-import { formatQuery, matchEvent, parseQuery, toggleToken } from "./Events";
+import { classOf, formatQuery, matchEvent, parseQuery, toggleToken } from "./Events";
 
 const ev: OcsfEvent = {
   time: 1, class_uid: 3002, status: "Failure", message: "Failed password for root from 10.0.0.5 port 22",
@@ -26,6 +26,15 @@ describe("parseQuery", () => {
   it("round-trips through formatQuery", () => {
     const q = 'status:Failure class:"Network Activity" root';
     expect(formatQuery(parseQuery(q))).toBe(q);
+  });
+});
+
+describe("classOf", () => {
+  it("names class 0 only for an event that says it, and shows an unnamed class as its number", () => {
+    expect(classOf({ ...ev, class_uid: 0 })).toBe("Base Event");
+    expect(classOf({ ...ev, class_uid: undefined })).toBe("");
+    expect(classOf({ ...ev, class_uid: 5001 })).toBe("Device Inventory Info");
+    expect(classOf({ ...ev, class_uid: 1234 })).toBe("1234");
   });
 });
 

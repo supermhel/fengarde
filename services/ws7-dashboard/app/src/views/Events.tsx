@@ -8,6 +8,7 @@ import { E } from "./events.i18n";
 
 const CLASS: Record<number, string> = {
   3002: "Authentication", 4001: "Network Activity", 4003: "DNS Activity", 6003: "API Activity",
+  0: "Base Event", 5001: "Device Inventory Info",
   1007: "Process Activity", 3001: "Account Change", 2004: "Detection Finding",
 };
 const N = 48;
@@ -17,7 +18,7 @@ export const FIELDS = ["source", "ip", "status", "class", "actor"] as const;
 export type Field = (typeof FIELDS)[number];
 export type Query = { tokens: { field: Field; value: string }[]; text: string[] };
 
-export const classOf = (e: OcsfEvent): string => CLASS[e.class_uid ?? 0] ?? (e.class_uid != null ? String(e.class_uid) : "");
+export const classOf = (e: OcsfEvent): string => (e.class_uid == null ? "" : CLASS[e.class_uid] ?? String(e.class_uid));
 
 // field:value | field:"quoted value" | "phrase" | word. Unclosed quotes are accepted while typing.
 const TOKEN = /(\w+):(?:"([^"]*)"?|(\S*))|"([^"]*)"?|(\S+)/g;

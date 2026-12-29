@@ -37,9 +37,9 @@ def rule_by_id(rules, rid):
 
 
 def _ot_event(*, source_type="inventory_diff", sector="datacenter",
-              ot_sector="ot", device_type="plc", activity_id=1):
+              ot_sector="ot", device_type="plc", class_uid=5001, activity_id=2):
     return {
-        "class_uid": 4001,
+        "class_uid": class_uid,
         "activity_id": activity_id,
         "time": 1_751_500_000_000,
         "src_endpoint": {"ip": "10.20.0.77", "mac": "AA:BB:CC:DD:EE:FF"},
@@ -92,10 +92,15 @@ def run():
     check(rule.evaluate(other_source) is False,
           "a different source_type must not match")
 
-    # A non-open network activity (activity_id 6 Traffic) must not match.
+    # Another activity than Collect must not match.
     traffic_event = _ot_event(activity_id=6)
     check(rule.evaluate(traffic_event) is False,
-          "a non-Open Network Activity event must not match")
+          "an activity other than Collect must not match")
+
+    # The form WS-2 wrote before 2026-12-29 can still wait on the bus during an update.
+    check(rule.evaluate(_ot_event(class_uid=4001, activity_id=1)) is True, "the older form (4001/1) must fire")
+    for mixed in ((5001, 1), (4001, 2)):
+        check(rule.evaluate(_ot_event(class_uid=mixed[0], activity_id=mixed[1])) is False, f"{mixed} must not fire")
 
     # An empty device_type should still fire because the rule only keys on
     # source_type/sector/OT-sector and activity, not on device_type.

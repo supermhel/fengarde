@@ -82,9 +82,11 @@ class TestTextQuotedByAnotherProgram(unittest.TestCase):
     def test_a_firewall_line_keeps_its_own_finding(self):
         for name, text in QUOTED.items():
             if name != "cisco_asa":
-                event = read(f"<164>{AT} fw01 : %ASA-6-113015: AAA user authentication Rejected : user = {text}")
-                self.assertEqual((kind(event), event["class_uid"], event["activity_id"]), ("cisco_asa", 4001, 7), name)
-                self.assertNotIn("src_endpoint", event, name)
+                for finding, activity in (("113015: AAA user authentication Rejected", 6),
+                                          ("113012: AAA user authentication Successful", 7)):
+                    event = read(f"<164>{AT} fw01 : %ASA-6-{finding} : user = {text}")
+                    self.assertEqual((kind(event), event["class_uid"], event["activity_id"]), ("cisco_asa", 4001, activity), name)
+                    self.assertNotIn("src_endpoint", event, name)
 
     def test_a_dns_line_keeps_its_own_source(self):
         for name, text in QUOTED.items():

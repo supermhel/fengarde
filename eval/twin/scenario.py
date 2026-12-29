@@ -765,7 +765,7 @@ def selfcheck(seed: int = 7) -> int:
         status = "PARSED" if e.parsed else ("GAP" if e.gap else "DROPPED")
         print(
             f"  #{e.event_id} {e.step:<22} src={e.source_type:<15} "
-            f"parser={e.parser or '-':<12} type_uid={e.type_uid or '-':<8} "
+            f"parser={e.parser or '-':<12} type_uid={'-' if e.type_uid is None else e.type_uid:<8} "
             f"{status}"
         )
         if e.parsed and e.errors:
@@ -796,7 +796,7 @@ def selfcheck(seed: int = 7) -> int:
         if e.step in ("agent_mcp_tool_call", "credential_use"):
             print(
                 f"  #{e.event_id} {e.step:<22} src={e.source_type:<15} "
-                f"parser={e.parser or '-':<12} type_uid={e.type_uid or '-':<8} "
+                f"parser={e.parser or '-':<12} type_uid={'-' if e.type_uid is None else e.type_uid:<8} "
                 f"{'DROPPED' if not e.parsed else 'parsed':<8} "
                 f"errors={e.errors[0] if e.errors else ''}"
             )

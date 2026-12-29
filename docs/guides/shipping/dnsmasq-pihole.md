@@ -10,6 +10,8 @@ Parser: `dns_query` (class 4002). Path: syslog TCP 5515 (or UDP 5514), declared 
 shape makes the WS-2 text sniff select `dns_query`. dnsmasq logs queries only with `log-queries`; Pi-hole writes
 `/var/log/pihole/pihole.log` (path is the usual default, **verify on your install**).
 
+> Class of an ordinary line: the dated runs below say 1002. Since 2026-12-29 WS-2 writes class 0 (Base Event).
+
 The example host `192.0.2.10` is a placeholder: see [Reaching ws1 from another host](README.md#reaching-ws1-from-another-host) (published address change + firewall) before pointing a remote shipper at it.
 
 ## Vector

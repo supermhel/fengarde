@@ -5,8 +5,10 @@ For each registered parser:
   * assert it validates against Contract A (shared.ocsf.validate == []),
   * assert the derived type_uid invariant holds,
   * assert category, class, activity and sector match values written down by hand.
-Every kind of record a parser knows has a sample in mocks/class_samples.json with its expected category, class and
-activity (run_class_samples). A parser's known wrong class is marked there, with the reason.
+mocks/class_samples.json has one sample per kind of record a parser knows, with its expected category, class and
+activity (run_class_samples). A parser's known wrong class is marked there, with the reason. For parsers that keep
+their kinds in a table, run_tables_have_samples proves that every entry has a sample. Not seen: a new kind of record in
+a parser without such a table that no test contains.
 Also runs the full bus loop and checks normalized.events output.
 """
 from __future__ import annotations
@@ -359,11 +361,49 @@ def run_class_samples():
         check(class_problem(got, sample), f"class_problem lets {got} pass for {sample}")
 
 
+def table_gaps(samples):
+    """Entries of the parsers' own tables that no sample shows: event numbers, words and sentences."""
+    from parsers import active_directory, db_audit, mcp_agent, siemens_netsyslog, sysmon, vmware_vsphere, windows_eventlog
+    raws = {}
+    for s in samples:
+        raws.setdefault(s["source_type"], []).append(s["raw"])
+    gaps = [f"{name} event {n}" for name, module in (("sysmon", sysmon), ("windows_eventlog", windows_eventlog),
+                                                     ("active_directory", active_directory))
+            for n in sorted(set(module._EVENT_MAP) - {r["EventID"] for r in raws.get(name, [])})]
+    # a word counts only where it decides: it is the first entry of the table that the sample contains
+    for name, module in (("db_audit", db_audit), ("vmware_vsphere", vmware_vsphere)):
+        words = [w for w, _ids in module._OP_MAP]
+        shown = {next((w for w in words if w in r["operation"].lower()), None)
+                 for r in raws.get(name, []) if "operation" in r}
+        gaps += [f"{name} word {w!r}" for w in words if w not in shown]
+    tools = [r["tool"].lower() for r in raws.get("mcp_agent", [])]
+    gaps += [f"mcp_agent word {w!r}" for w in (*mcp_agent._DELETE_KEYWORDS, *mcp_agent._UPDATE_KEYWORDS,
+                                               *mcp_agent._WRITE_KEYWORDS) if not any(w in t for t in tools)]
+    gaps += [f"mcp_agent word {w!r}" for w in (*mcp_agent._WRITE_TOKENS, mcp_agent._RM_TOKEN)
+             if not any(w in mcp_agent._tokenize(t) for t in tools)]
+    lines = [r.split(": ", 1)[-1] for r in raws.get("siemens_netsyslog", [])]
+    shown = {next((row[0] for row in siemens_netsyslog._SCALANCE if row[1].fullmatch(t)), None) for t in lines}
+    return gaps + [f"siemens_netsyslog sentence {row[0]}" for row in siemens_netsyslog._SCALANCE if row[0] not in shown]
+
+
+def run_tables_have_samples():
+    samples = json.loads((HERE / "mocks" / "class_samples.json").read_text(encoding="utf-8"))["samples"]
+    check(not table_gaps(samples), f"no sample in mocks/class_samples.json for {table_gaps(samples)}")
+    # each kind of table is really compared: without its sample, the entry is named
+    for source, kind, gap in (("sysmon", None, "sysmon event 11"), ("db_audit", "revoke", "db_audit word 'revoke'"),
+                              ("vmware_vsphere", "VM.Remove", "vmware_vsphere word 'remove'"),
+                              ("mcp_agent", "put_file", "mcp_agent word 'put'"),
+                              ("siemens_netsyslog", "SCALANCE local logoff", "siemens_netsyslog sentence logoff_local")):
+        left = [s for s in samples if not (s["source_type"] == source and kind in (None, s["kind"]))]
+        check(len(left) < len(samples) and gap in table_gaps(left), f"table_gaps does not name {gap!r}")
+
+
 def main():
     run()
     run_ruggedcom_ros()
     run_rfc5424()
     run_class_samples()
+    run_tables_have_samples()
     if FAILS:
         print(f"[FAIL] WS-2: {len(FAILS)} problem(s)")
         for f in FAILS:

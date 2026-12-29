@@ -14,7 +14,7 @@ This drives the whole chain for real:
       -> WS-6 bus_consumer -> InventoryStore.upsert_with_diff() detects a
          first-ever MAC for the tenant
       -> republished onto raw.events as an inventory_diff notification
-      -> WS-2's InventoryDiffParser normalizes it to OCSF (class_uid 4001)
+      -> WS-2's InventoryDiffParser normalizes it to OCSF (class_uid 5001)
       -> WS-4's ot_new_device_on_segment rule fires
       -> WS-3 indexes the alert
 

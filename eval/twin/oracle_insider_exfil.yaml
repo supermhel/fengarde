@@ -24,8 +24,8 @@ provenance:
   rules_read: 
     common_after_hours_admin: "86e9e88065420ea32c6cd361466709802d0583515ae6c22296a474ffe23df529"
     bank_db_priv_esc: "a07f43c40654dc106a8ea7f255f72b170b5e9a02665ccc1ac2b14d0499d1e02f"
-    bank_mass_card_read: "b8b570808d3fb1ebe4055809c316ed9b39a07113523d3d95cc93e1f522ef0383"
-    common_beaconing: "b83ae4d66ca4e8634540c5efeb8d35f21b595d2e4426793d76eb4115a7dd8b5e"
+    bank_mass_card_read: "cc1a0784ae01641daa14cd0299e687426bc56b07a7ea1c797d37496cb9daa268"   # re-read + re-pinned 2026-12-29: selects a read by its new values 0 and 99 too; the same records count
+    common_beaconing: "65750c8fb6cadf1ab8b1cadae4a7bae45fbcda2b52fbdbd99949545631cd7b3a"   # re-read + re-pinned 2026-12-29: selects a Sysmon connection (activity 1) and a CEF record without a verdict (0, 99) by their new values; the same records count
 
 expected_sequence:
   - elevated_in_hours
@@ -107,7 +107,7 @@ detection_points:
   exfil_upload:
     step: exfil_upload
     role: "22 uploads to one external address at IRREGULAR intervals"
-    expected_event_source: "sysmon EventID 3 (class 4001, activity 7)"
+    expected_event_source: "sysmon EventID 3 (class 4001, activity 1 Open)"
     expected_rules: []
     must_not_fire:
       - "f6071829-a3b4-4c53-9d6e-7f8091a2b526"           # over the 20-event count, far over the 0.25 CV bound

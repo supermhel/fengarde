@@ -40,7 +40,7 @@ provenance:
     win_lsass_access_suspicious: "02de7077b3428d4da203017261de603dc47bc14b919bbe3cb9474df0454aa1e9"
     win_service_created_cmdline: "3e6c7ba1dd4c8a9ef190c25952a92c2534f91c535e6a26f094eea3ab3d1bddf5"
     win_service_installed_suspicious_path: "49515e362fc28a1cd35e55611f9116d735a1608040c24d8df0b6ca65bc4f7100"
-    common_beaconing: "b83ae4d66ca4e8634540c5efeb8d35f21b595d2e4426793d76eb4115a7dd8b5e"
+    common_beaconing: "65750c8fb6cadf1ab8b1cadae4a7bae45fbcda2b52fbdbd99949545631cd7b3a"   # re-read + re-pinned 2026-12-29: selects a Sysmon connection (activity 1) and a CEF record without a verdict (0, 99) by their new values; the same records count
     win_event_log_cleared_cmdline: "dccea56d6d175feda9afa3d1c2d8ff1088ab2aa2cc6d05dc0e2a57b2ec649eb7"
     win_audit_log_cleared: "385255313468f912449ed7144d6533882a13ab07ff300f6759bc03ac418158e4"
     win_shadow_copy_deleted: "f8f1b55bbc71f3ab378a6dca8644d6e2692ce970c0d8da1644eab17f80ef82d2"
@@ -134,7 +134,7 @@ detection_points:
   c2_beacon:
     step: c2_beacon
     role: "20+ accepted outbound connections from one source at a regular interval"
-    expected_event_source: "sysmon EventID 3 (class 4001, activity 7)"
+    expected_event_source: "sysmon EventID 3 (class 4001, activity 1 Open)"
     expected_rules:
       - {rule_id: "f6071829-a3b4-4c53-9d6e-7f8091a2b526", title: "Regular-interval outbound connections from one source (beaconing)", level: medium, role: command and control (T1071)}
     gap: {no_rule_exists: false}

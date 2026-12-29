@@ -8,6 +8,8 @@
 Parser: `generic_syslog` for ordinary container output; `linux_ssh` when the container line is an sshd line (via the text sniff).
 A container's application logs are **not** parsed by an app-specific parser, only as generic syslog text.
 
+> Class of an ordinary line: the dated runs below say 1002. Since 2026-12-29 WS-2 writes class 0 (Base Event).
+
 ## Fluent Bit -> HTTP (adapter `docker-json`)
 
 The example host `192.0.2.10` is a placeholder: see [Reaching ws1 from another host](README.md#reaching-ws1-from-another-host) (published address change + firewall) before pointing a remote shipper at it.

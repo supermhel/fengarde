@@ -103,7 +103,7 @@ counts a skipped job as passing for a required check, so requiring it costs thos
 
 ## Nightly checks
 
-Neither workflow is a required check: a red run is a finding under the policy above.
+No nightly workflow is a required check: a red run is a finding under the policy above.
 
 - **Rule health** (`nightly-eval.yml`, `tools/rule_health_check.py`): every rule WS-4 loads, default-off rules
   included, is replayed with real parser output through `Detector.process`. A companion rule is replayed without
@@ -125,8 +125,21 @@ Neither workflow is a required check: a red run is a finding under the policy ab
   id. `fetch_corpora.py` fails on a missing pin and on a checkout that is not the pinned commit. To move a pin on,
   change it there and publish the new numbers in the same change.
 
-`tools/test_nightly_checks.py` (in the gate) checks that all three can go red. The ratchet's `trend-diff`
+- **The sealer's second copy** (`nightly-sealer.yml`, `services/ws10-sealer/test_copy_run.py` and
+  `test_copy_command.py`): the gate stops WS-10 in one way at each call to the copy and at every second call to the
+  store. The nightly stops it in every way at every call, and compares 600 random runs with a model. Their seed is the
+  date, and the job prints it. A failed check turns the job red. It runs on one file system of a Linux runner, never on
+  a real second drive.
+
+`tools/test_nightly_checks.py` (in the gate) checks that all of these can go red. The ratchet's `trend-diff`
 subcommand still exits 0 on a difference; no workflow calls it now.
+
+## Monthly check
+
+- **Age of the CI tool locks** (`tool-lock-age.yml`, `tools/check_lock_markers.py --age`): red when the last
+  `--upgrade` of `.github/ci-requirements/` is more than 30 days old, with the command to run. Not a required check.
+  `tools/test_check_lock_markers.py` (in the gate) shows with fixed dates that day 30 passes and day 31 fails. It
+  trusts the date in `uv-markers.lst`; a date edited by hand goes unnoticed. The job itself has not run on GitHub yet.
 
 ## Found, not yet fixed
 

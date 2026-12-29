@@ -44,10 +44,10 @@ provenance:
   pipeline_run_before_authoring: false
   basis: "rule description/detection/siem blocks and parser docstrings only"
   rules_read:
-    common_beaconing: "b83ae4d66ca4e8634540c5efeb8d35f21b595d2e4426793d76eb4115a7dd8b5e"   # re-read + re-pinned 2026-10-14 (Q15: threshold 6 -> 20)
+    common_beaconing: "65750c8fb6cadf1ab8b1cadae4a7bae45fbcda2b52fbdbd99949545631cd7b3a"   # re-read + re-pinned 2026-12-29: selects a Sysmon connection (activity 1) and a CEF record without a verdict (0, 99) by their new values; the same records count
     common_bruteforce: "328238076a23d9ecdd0ea5b6869e935cca2ce9885dce663770fb8f68377a9e24"
     common_bruteforce_by_account: "b6490f0cad4505be402ac2ef0091b34715450f3b523e3198d883980bd7699955"
-    common_impossible_travel: "10385cf60b19c0d186499f25c119f1e60a7247e41f9b6f36ce7821786e0cb27c"   # re-read + re-pinned 2026-10-20: status stable -> experimental only (logic unchanged)
+    common_impossible_travel: "d22eafeb74c2746f34ecfae1a8625d8b812c912b73ed1f246657ecf3e9993691"   # re-read + re-pinned 2026-12-29: an accepted OPC UA certificate is selected by its new activity 99 too; the same records count
     common_password_spray: "d8881614437852f577db6edfd09059b2968b0611c841e21ac3249d10f51fb657"
     # 2026-10-20: the two rules below were written AFTER this oracle, by the same author, to close two declared gaps.
     # They are therefore NOT independent evidence of detection quality; the pins stop silent edits only.
@@ -107,7 +107,7 @@ detection_points:
   c2_beacon:
     step: c2_beacon
     role: "20+ outbound connections at a regular interval from the infected workstation"
-    expected_event_source: "sysmon EventID 3 (class 4001, activity 7)"
+    expected_event_source: "sysmon EventID 3 (class 4001, activity 1 Open)"
     expected_rules:
       - {rule_id: "f6071829-a3b4-4c53-9d6e-7f8091a2b526", title: "Regular-interval outbound connections from one source (beaconing)", level: medium, role: command-and-control detection}
     gap: {no_rule_exists: false}

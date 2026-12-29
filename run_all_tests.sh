@@ -37,6 +37,7 @@ echo "== Phase 0: contract validator =="; LAST_HEADER="== Phase 0: contract vali
 $PY tools/validate_contract.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_validate_contract.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_homelab_compose.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_indexer_waits_for_setup.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== S6: OCSF profile (metadata.version 1.10.0, declared class/activity pairs, deviations recomputed from captions, doc wording) =="; LAST_HEADER="== S6: OCSF profile =="
 $PY tools/test_ocsf_profile.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -103,6 +104,7 @@ $PY tools/test_alert_fp_report.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"
 echo
 echo "== WP-2.2 labelling lane: export->label->scrub->publish refusal + eval/real per-rule precision =="; LAST_HEADER="== WP-2.2 labelling lane =="
 $PY tools/test_alert_labeller.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_label_words.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== RD1 lab sandbox kit: wsb isolation, sandbox-only guard, no network or host access (static) =="; LAST_HEADER="== RD1 lab sandbox kit =="
 $PY tools/test_lab_sandbox.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -191,6 +193,8 @@ echo "== ws8 shared correlator state: tactics/scores/members survive a restart a
 $PY services/ws8-correlation/test_shared_state.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws8 track bounds: entries and calls per alert stay flat past the member cap; redelivery, late alerts and two interleaved replicas give the same incident =="; LAST_HEADER="== ws8 track bounds =="
 $PY services/ws8-correlation/test_track_bounds.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws8 member records: every alert that leaves an incident is recorded before it leaves (crash, second replica, replay, old tracks) =="; LAST_HEADER="== ws8 member records =="
+$PY services/ws8-correlation/test_member_records.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
 echo "== ws8 timeline (owner decision WS-8 B, 2026-10-14): read-side time order of an incident's member alerts =="; LAST_HEADER="== ws8 timeline (owner decision WS-8 B, 2026-10-14): read-side time order of an incident's member alerts =="
 $PY services/ws8-correlation/test_timeline.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -200,6 +204,8 @@ $PY services/ws8-correlation/test_it_ot_chain.py || { fail=1; FAILED="${FAILED} 
 echo
 echo "== ws3 WS-8 wiring: incident routing (day-stable across growth), storage list_incidents, OpenSearch wire format =="; LAST_HEADER="== ws3 WS-8 wiring: incident routing (day-stable across growth), storage list_incidents, OpenSearch wire format =="
 $PY services/ws3-indexer/test_ws8_incidents_routing.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws3 incident members: records stored once, never over an incident, per tenant, kept on the bus until read =="; LAST_HEADER="== ws3 incident members =="
+$PY services/ws3-indexer/test_incident_members.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 
 echo
 echo "== ws3 v0.3 (C1): triage API (persistence, tolerant defaults, malformed input) =="; LAST_HEADER="== ws3 v0.3 (C1): triage API (persistence, tolerant defaults, malformed input) =="
@@ -225,6 +231,9 @@ $PY services/ws3-indexer/test_evidence_package.py || { fail=1; FAILED="${FAILED}
 echo
 echo "== Phase 5 (2026-09-04): entity/causal-graph/evidence read path =="; LAST_HEADER="== Phase 5 (2026-09-04): entity/causal-graph/evidence read path =="
 $PY services/ws3-indexer/test_phase5_read_path.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== ws3: an id in a path may hold any character (slash, percent, dot segment, UTF-8) =="; LAST_HEADER="== ws3: an id in a path may hold any character (slash, percent, dot segment, UTF-8) =="
+$PY services/ws3-indexer/test_ids_in_path.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ADR-012 WP 9: graph route names the hashed keys behind each link (response-only) =="; LAST_HEADER="== ADR-012 WP 9: graph route names the hashed keys behind each link (response-only) =="
 $PY services/ws3-indexer/test_graph_links.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -394,6 +403,14 @@ echo "== ws10 signed tail: a crash at every call =="; LAST_HEADER="== ws10 signe
 $PY services/ws10-sealer/test_tail_crash.py --part steps || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 signed tail: disk errors and random runs =="; LAST_HEADER="== ws10 signed tail: disk errors and random runs =="
 $PY services/ws10-sealer/test_tail_crash.py --part errors || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 second copy of the tail records: what a start does (ADR-013 Amendment 4) =="; LAST_HEADER="== ws10 second copy: starts =="
+$PY services/ws10-sealer/test_copy_start.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 second copy: a crash or an error at the calls to both places (all ways: nightly-sealer.yml) =="; LAST_HEADER="== ws10 second copy: a crash at every call =="
+$PY services/ws10-sealer/test_copy_run.py --part crashes || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 second copy: it fails, hangs or is slow while running (random runs: nightly-sealer.yml) =="; LAST_HEADER="== ws10 second copy: failures while running =="
+$PY services/ws10-sealer/test_copy_run.py --part failures || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 second copy: set-up, stop, and accepting a log that lacks entries =="; LAST_HEADER="== ws10 second copy: commands =="
+$PY services/ws10-sealer/test_copy_command.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== shared tenant allow-list (FENGARDE_TENANTS, allowed-tenants.txt, default + TENANT_ID; refusals; reload) =="; LAST_HEADER="== shared tenant allow-list =="
 $PY services/shared/test_tenant_allowlist.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws3 + ws4 tenant allow-list: unlisted tenants dead-lettered before scoring or indexing; off without a list; reload; requeue; bounded under made-up ids =="; LAST_HEADER="== ws3 + ws4 tenant allow-list =="
@@ -485,6 +502,9 @@ $PY services/ws4-detection/test_engine_hardening.py || { fail=1; FAILED="${FAILE
 echo
 echo "== ws4 P1-1 (2026-07-21 audit): non-stateful alert_key tenant isolation =="; LAST_HEADER="== ws4 P1-1 (2026-07-21 audit): non-stateful alert_key tenant isolation =="
 $PY services/ws4-detection/test_p1_1_alert_key_tenant.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== ws2+ws4 (2026-12-29): the corrected OCSF class and activity values lose no alert, also across an update =="; LAST_HEADER="== ws2+ws4 (2026-12-29): the corrected OCSF class and activity values lose no alert, also across an update =="
+$PY services/ws4-detection/test_corrected_activities.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ws4 stateful alert_id: a group over 128 chars is hashed, shorter ids unchanged (review of #340, M1) =="; LAST_HEADER="== ws4 stateful alert_id: a group over 128 chars is hashed, shorter ids unchanged (review of #340, M1) =="
 $PY services/ws4-detection/test_alert_id_long_group.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -663,6 +683,8 @@ echo "== PR #153 review: AD 4625 edge cases =="; LAST_HEADER="== AD 4625 edges =
 $PY services/ws2-normalization/parsers/test_ad_4625_edges.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== Windows 4648 explicit-credential logon =="; LAST_HEADER="== Windows 4648 =="
 $PY services/ws2-normalization/parsers/test_windows_4648.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== Cisco ASA: outcome and addresses by message number =="; LAST_HEADER="== ASA message numbers =="
+$PY services/ws2-normalization/parsers/test_asa_message_numbers.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== fuzz findings (2026-10-20): parser bugs found by the repaired atheris harnesses =="; LAST_HEADER="== fuzz findings =="
 $PY services/ws2-normalization/parsers/test_fuzz_findings.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -719,6 +741,7 @@ $PY services/ws1-collectors/test_syslog_tcp_hardening.py || { fail=1; FAILED="${
 echo "== ws1 HTTP/JSON ingest (WP-1.1): auth, 400/413/429, malformed-line skip, idempotent redelivery, spool fallback =="; LAST_HEADER="== ws1 HTTP/JSON ingest (WP-1.1): auth, 400/413/429, malformed-line skip, idempotent redelivery, spool fallback =="
 $PY services/ws1-collectors/test_http_json_ingest.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws1-collectors/test_http_json_ingest_hardening.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY services/ws1-collectors/test_http_batch_answer.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws1-collectors/test_http_json_ingest_source_identity.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws1-collectors/test_seed_switch.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -784,6 +807,12 @@ $PY tools/test_ha_recovery.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== HA Redis node entrypoint: a restarted node keeps the role Sentinel gave it =="; LAST_HEADER="== HA Redis node entrypoint =="
 $PY tools/test_redis_node_entrypoint.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== Redis users: every topic, group and command in the code has a right, every right is used =="; LAST_HEADER="== Redis users: rights table =="
+$PY tools/test_redis_rights.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== Redis users on a real redis-server: refused exactly what the table does not grant (skips without one) =="; LAST_HEADER="== Redis users: real server =="
+$PY tools/test_redis_rights_live.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== demo console AI-to-OT fixture (real WS-2/4/5/8/9/3 on the twin chain; not stale) =="; LAST_HEADER="== demo console AI-to-OT fixture (real WS-2/4/5/8/9/3 on the twin chain; not stale) =="
 $PY tools/test_build_ai_ot_fixtures.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -901,6 +930,14 @@ fi
 echo
 echo "== Console demo: docs/console matches its recorded build of services/ws7-dashboard/app (no silent drift) =="; LAST_HEADER="== Console demo: docs/console matches its recorded build of services/ws7-dashboard/app (no silent drift) =="
 $PY tools/test_check_console_build.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+
+echo
+echo "== Console without the demo: the normal build carries no recorded data and none of the demo's code =="; LAST_HEADER="== Console without the demo: the normal build carries no recorded data and none of the demo's code =="
+$PY tools/test_console_without_demo.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+
+echo
+echo "== Console readable build: source maps for developers, none in what ships =="; LAST_HEADER="== Console readable build: source maps for developers, none in what ships =="
+$PY tools/test_console_readable_build.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 fi  # tier: fast
 
 # == AI-to-OT twin (WP-1-A..F): PLC sim, attack chain, degradation rig, FPR ==

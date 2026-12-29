@@ -44,7 +44,7 @@ win_service_installed_suspicious_path does with `unmapped.service.suspicious_pat
 Authentication (3002): `1` Logon, `2` Logoff, `3` Auth Ticket, `4` Failure, `99` Other (not a logon: an OPC UA certificate
 check, passed or not, or a refused OPC UA CreateSession, or with `activity_name` Lockout an account or login service locked after too many failures)
 Account Change (3003): `1` Create, `2` Enable, `3` Password Change (siemens_netsyslog, ruggedcom_ros), `4` Delete, `5` Privilege Grant, `6` Directory Object Modified (5136, 2026-10-20)
-Network Activity (4001): `0` Unknown (a CEF record without an action), `1` Open (Sysmon EID 3), `2` Close (a finished flow), `6` Deny (firewall) / Traffic (Modbus frames), `7` Accept, `99` Other (sensor alerts, and a CEF action that is neither an accept nor a deny)
+Network Activity (4001): `0` Unknown (an ASA message without a known outcome, a CEF record without an action), `1` Open (Sysmon EID 3), `2` Close (a finished flow), `6` Deny (firewall) / Traffic (Modbus frames), `7` Accept, `99` Other (sensor alerts, and a CEF action that is neither an accept nor a deny)
 DNS Activity (4002): `1` Query, `2` Response
 Email Activity (4009): `1` Send, `2` Receive, `3` Scan (reserved: no parser emits it)
 Device Inventory Info (5001): `2` Collect
@@ -67,7 +67,7 @@ Whole classes (every activity in the class carries the FENGARDE meaning, not the
 | Pair | FENGARDE meaning | OCSF 1.10.0 at this id | Where upstream files the FENGARDE meaning |
 |------|------------------|------------------------|-------------------------------------------|
 | `1002/*` | Kernel / Process: Launch, Privilege Use, Service Install / Terminate, Log Cleared, Process Access, Script | Kernel Extension Activity (Load, Unload) | Process Activity, class 1007 |
-| `3003/*` | Account Change: Create, Enable, Delete, Privilege Grant, Directory Object Modified | Authorize Session | Account Change, class 3001 (deprecated since 1.9.0 in favour of User Management, 3007) |
+| `3003/*` | Account Change: Create, Enable, Password Change, Delete, Privilege Grant, Directory Object Modified | Authorize Session | Account Change, class 3001 (deprecated since 1.9.0 in favour of User Management, 3007) |
 | `4002/*` | DNS Activity: Query, Response | HTTP Activity | DNS Activity, class 4003 |
 
 Single activities in classes that otherwise match upstream:

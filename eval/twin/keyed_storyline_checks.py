@@ -98,7 +98,7 @@ def run(name: str, extra=None) -> int:
           f"{[(e.step, e.errors[:1]) for e in parsed if not e.parsed][:3]}")
     check("real parsers: both sysmon and windows_eventlog (and only real parsers) ran",
           {e.parser for e in parsed} >= {"sysmon", "windows_eventlog"})
-    check("real parsers: type_uid derived on every event", all(e.type_uid for e in parsed))
+    check("real parsers: type_uid derived on every event", all(e.type_uid is not None for e in parsed))
 
     # ---- keys in the raw records --------------------------------------------------------------
     sys_recs = [p["raw"] for _, p in a if p["source_type"] == "sysmon"]

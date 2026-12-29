@@ -61,15 +61,15 @@ CASES = [
     ("linux-sshd-session.journald.json", "linux-auth.md", "generic_syslog",
      "fluentbit-journald", "linux_ssh", 3002, None),
     ("linux-sshd.vector.syslog.txt", "linux-auth.md", "generic_syslog", None, "linux_ssh", 3002, None),
-    ("docker-n8n.fluentbit.json", "docker.md", "generic_syslog", "docker-json", "generic_syslog", 1002, docker_json.FIXTURE),
+    ("docker-n8n.fluentbit.json", "docker.md", "generic_syslog", "docker-json", "generic_syslog", 0, docker_json.FIXTURE),
     ("docker-sshd.fluentbit.json", "docker.md", "generic_syslog", "docker-json", "linux_ssh", 3002, docker_json.SSH_FIXTURE),
-    ("docker-n8n.vector.syslog.txt", "docker.md", "generic_syslog", None, "generic_syslog", 1002, None),
+    ("docker-n8n.vector.syslog.txt", "docker.md", "generic_syslog", None, "generic_syslog", 0, None),
     ("dnsmasq.syslog.txt", "dnsmasq-pihole.md", "generic_syslog", None, "dns_query", 4002, None),
     ("dnsmasq.fluentbit-wrapped.syslog.txt", "dnsmasq-pihole.md", "generic_syslog", None, "dns_query", 4002, None),
     ("n8n-audit.json", "n8n.md", "n8n_audit", None, "n8n_audit", 6003, None),
     ("proxmox-sshd.syslog.txt", "network-gear.md", "generic_syslog", None, "linux_ssh", 3002, None),
     ("opnsense-sshd.syslog.txt", "network-gear.md", "generic_syslog", None, "linux_ssh", 3002, None),
-    ("pfsense-filterlog.syslog.txt", "network-gear.md", "generic_syslog", None, "generic_syslog", 1002, None),
+    ("pfsense-filterlog.syslog.txt", "network-gear.md", "generic_syslog", None, "generic_syslog", 0, None),
 ]
 
 

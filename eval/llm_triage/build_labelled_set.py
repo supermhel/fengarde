@@ -108,6 +108,17 @@ POST_SNAPSHOT_STEPS = frozenset({("twin-cloud_iam_abuse", "console_stuffing")})
 # the new string. Dropping this pin means regenerating and re-running run_eval.py and variants.py for every model.
 # test_llm_triage_eval.py fails if the live version or the pinned value stops matching this comment.
 FROZEN_OCSF_VERSION = "1.1.0"
+
+# 2026-12-29: some parsers wrote a class or activity that said more than the record does; they were corrected
+# (changelog.d/fix-ocsf-activity-values.*). The models were measured on the old values, so the STORED payload keeps
+# them. (source_type, class, activity) now -> (category, class, activity) as measured. Detection runs on the corrected
+# event. Consequence, stated plainly: the models have no committed measurement on the corrected values. Dropping this
+# pin means regenerating and re-running run_eval.py and variants.py for every model.
+MEASURED_ACTIVITIES = {
+    ("inventory_diff", 5001, 2): (4, 4001, 1),
+    ("mcp_agent", 6003, 99): (6, 6003, 2),
+    ("sysmon", 4001, 1): (4, 4001, 7),
+}
 _EVAL_TENANT = "llm-eval"
 _FROZEN_TENANTS: list = []  # one temp tenants dir per process, created on first use
 
@@ -152,8 +163,23 @@ def _pin_version(event: dict) -> dict:
     return event
 
 
+def _pin_activity(event: dict) -> dict:
+    """Write a corrected class and activity as the models were shown it (see MEASURED_ACTIVITIES)."""
+    source = event.get("siem", {}).get("source_type")
+    old = MEASURED_ACTIVITIES.get((source, event.get("class_uid"), event.get("activity_id")))
+    if old:
+        event["category_uid"], event["class_uid"], event["activity_id"] = old
+        event["type_uid"] = old[1] * 100 + old[2]
+        event.pop("activity_name", None)
+        event.pop("device", None)
+        if source == "mcp_agent":
+            event["message"] = event["message"].replace(" called via agent ", " called (read) agent ", 1)
+    return event
+
+
 def _project_frozen(event: dict) -> dict:
-    """Return a deep copy of `event` without the POST_SNAPSHOT_FIELDS (empty parents pruned), version pinned."""
+    """Return a deep copy of `event` without the POST_SNAPSHOT_FIELDS (empty parents pruned), version and activity
+    as measured."""
     out = copy.deepcopy(event)
     for path in POST_SNAPSHOT_FIELDS:
         parts = path.split(".")
@@ -168,7 +194,7 @@ def _project_frozen(event: dict) -> dict:
             for depth in range(len(parts) - 1, 0, -1):  # prune parents the removal emptied
                 if not chain[depth]:
                     chain[depth - 1].pop(parts[depth - 1], None)
-    return _pin_version(out)
+    return _pin_activity(_pin_version(out))
 
 
 def _run(items, group: str, label: str, source: str, cases: list, excluded: list):

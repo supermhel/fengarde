@@ -105,6 +105,7 @@ LIMITS = (
 # Static OCSF map (contracts/ocsf-classes.md; the repo uses 4002 for DNS and proxy/WAF logs).
 _CATEGORY_CLASSES = {
     "authentication": {3002},
+    "device_inventory_info": {5001, 4001},   # 4001: the class a new device had before 2026-12-29, still read by the rule
     "account_change": {3003},
     "network_activity": {4001, 4002},
     "application_activity": {6003},

@@ -43,6 +43,17 @@ MANIFEST = json.loads((HERE / "MANIFEST.json").read_text(encoding="utf-8"))
 ACCEPTED_DRIFT = {
     "event.metadata.version": "moves with every release of the event contract",
 }
+# 2026-12-29: class and activity now say only what the record says (changelog.d/fix-ocsf-activity-values.*). The rules,
+# scores and tiers of these cases are unchanged; only the fields named here differ from what the models were shown.
+_CORRECTED = {
+    ("u010", "u106"): ("a Sysmon connection is Open, not Accept", ("activity_id", "type_uid")),
+    ("u020", "u100"): ("a new device is Device Inventory Info, not an opened connection",
+                       ("activity_id", "type_uid", "category_uid", "class_uid")),
+    ("u015", "u031", "u036", "u044", "u050", "u063", "u074", "u077", "u084", "u101", "u102", "u109"): (
+        "a tool with an unknown effect is Other, not Read", ("activity_id", "type_uid", "message")),
+}
+ACCEPTED_DRIFT.update({f"{case}:event.{field}": why for cases, (why, fields) in _CORRECTED.items()
+                       for case in cases for field in fields})
 
 
 class Frozen(unittest.TestCase):

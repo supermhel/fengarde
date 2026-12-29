@@ -8,6 +8,8 @@
 Parser: `linux_ssh` (class 3002 Authentication). Both paths below declare `generic_syslog`; the sshd identifier makes the
 WS-2 text sniff hand the line to `linux_ssh`.
 
+> Class of an ordinary line: the dated runs below say 1002. Since 2026-12-29 WS-2 writes class 0 (Base Event).
+
 ## Fluent Bit -> HTTP (journald, adapter `fluentbit-journald`)
 
 Ingest path: `POST http://<ws1>:8554/v1/ingest?source_type=<type>&format=ndjson` with
