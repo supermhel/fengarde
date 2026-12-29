@@ -137,13 +137,17 @@ retries before upgrading ws1.
 
 **Send the key from the first try on.** A 429 or 503 can come back after part of the batch was already taken (`accepted`
 plus `spooled`; a `note` says so). If the first try had the key, resend the whole batch unchanged with the same key: nothing is
-stored twice. **If it had none, every resend of the whole batch stores the taken records again, also one that now sends a
+stored twice, with one exception: a record that is dated by its arrival (such as `linux_ssh`) and is resent after midnight UTC goes into
+the next day's index as well (from the code, not run). **If it had none, every resend of the whole batch stores the taken records again, also one that now sends a
 key:** six records, of which three were taken, became nine (`test_http_batch_answer.py`). The answer does not say which
 records were taken.
 
 **After a 429, wait and resend the whole batch.** Only a key sent from the first try on keeps the records that were already on the bus or
-spooled from being stored twice. A batch with more records than the limit allows per second can be cut again at every resend: send
-smaller ones.
+spooled from being stored twice.
+
+**A batch must hold fewer records than the limit allows per second, or it never finishes.** Only its first records are taken each
+time, so the rest never arrives, and without a key the first ones are stored again at every resend. In a test with 25 records and a limit of 10,
+Vector wrote 58 spool lines in 30 seconds that held only 10 different records.
 
 **The key must be new for each batch** and stay the same only for the resends of that batch. A fixed header in a shipper's configuration
 gives the same id to a record that comes again with the same content at the same place in a later batch, and only one of them is stored.
