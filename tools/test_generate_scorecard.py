@@ -652,8 +652,9 @@ def test_per_technique_math() -> None:
           f"ot_opcua_sabotage wrong: {den['ot_opcua_sabotage']}")
     # P1 storylines 6-9 (2026-10-14): non-gap steps / declared steps, from the oracles
     # (ransomware 5 -> 6 non-gap steps on 2026-11-21: win_shadow_copy_deleted closed the inhibit_recovery gap)
+    # (cloud_iam_abuse 2 -> 3 on 2026-12-25: cloud_logging_turned_off closed the log_tampering gap)
     for s, want in (("ransomware", (6, 9)), ("insider_exfil", (2, 7)),
-                    ("cloud_iam_abuse", (2, 8)), ("supply_chain_ci", (5, 6)),
+                    ("cloud_iam_abuse", (3, 8)), ("supply_chain_ci", (5, 6)),
                     ("win_credential_theft", (5, 5)), ("network_credential_abuse", (3, 3)),
                     # 2026-11-19: the five process-tree-keyed storylines (every step raises an alert)
                     ("endpoint_macro_c2", (11, 11)), ("excel_loader_domain_abuse", (12, 12)),
