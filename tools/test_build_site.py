@@ -207,6 +207,14 @@ def claims_page_area_table_matches_the_register():
 
 
 @case
+def claims_page_area_table_box_is_reachable_by_keyboard():
+    # whether it scrolls, and whether any page is wider than the screen, needs a browser: tools/console_e2e/pages.mjs
+    page = (ROOT / "docs/claims/index.html").read_text(encoding="utf-8")
+    assert '<div class="area-tally-wrap" tabindex="0" role="region" aria-labelledby="areasH">' in page
+    assert page.count(' id="areasH"') == 1, "the box has no name: its heading is gone"
+
+
+@case
 def claim_moved_to_another_area_makes_site_stale():
     t = make_tree()
     edit(t, "docs/claims.yml", "  area: entity-resolution\n", "  area: correlation\n")

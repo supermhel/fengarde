@@ -15,12 +15,13 @@ environment) and walks every surface SECURITY.md names. Each line says one of:
 
 Rendering uses `docker compose config --format json` when the docker CLI is present (no
 container is started), else a built-in renderer that models what these files use: list/map
-`environment` merged by key, `!override`, `!reset`, and `${VAR}`, `${VAR:-default}`,
-`${VAR:?error}` interpolation. A missing required secret in the hardened profile is a render
+`environment` merged by key (a name without a value takes the caller's value), `!override`,
+`!reset`, and `${VAR}`, `${VAR:-default}`, `${VAR:?error}` interpolation. A missing required secret in the hardened profile is a render
 error (exit 2), the same refusal compose gives.
 
 This reads configuration, not a running stack: it says what a fresh install of these files
-exposes, not what is listening right now.
+exposes, not what is listening right now. It reads the repository's own compose files only, not
+an override file an operator adds with another `-f`.
 
 Exit codes: 0 rendered (and, with --strict, nothing OPEN); 1 --strict and at least one OPEN;
 2 the stack could not be rendered (missing required variable, bad file, docker error).
@@ -231,6 +232,27 @@ def _env_map(value: object) -> dict[str, str]:
     return out
 
 
+def _pass_through(node: object, env: dict[str, str]) -> object:
+    """Compose's pass-through in one `environment`: `- NAME` or `NAME:` without a value takes NAME from the caller's
+    environment ("" when it is unset there; a container then has no NAME, which every check here reads the same)."""
+    if isinstance(node, _Tag):
+        return _Tag(node.kind, _pass_through(node.value, env))
+    if isinstance(node, dict):
+        return {k: env.get(str(k), "") if v is None else v for k, v in node.items()}
+    if isinstance(node, list):
+        return [i if "=" in str(i) else f"{i}={env.get(str(i), '')}" for i in node]
+    return node
+
+
+def _service_env(node: object, env: dict[str, str]) -> object:
+    """One service with its `environment` passed through; before the merge, as an unset name still hides the base's."""
+    if isinstance(node, _Tag):
+        return _Tag(node.kind, _service_env(node.value, env))
+    if isinstance(node, dict) and "environment" in node:
+        return {**node, "environment": _pass_through(node["environment"], env)}
+    return node
+
+
 def _deps_map(value: object) -> dict[str, dict]:
     """depends_on as {service: {condition: ...}}: compose accepts a list or a map."""
     if isinstance(value, dict):
@@ -287,6 +309,8 @@ def render_yaml(files: list[Path], env: dict[str, str], profiles: set[str]) -> d
         except (OSError, yaml.YAMLError) as exc:
             raise RenderError(f"{path.name}: {exc}") from exc
         doc = _interp_tree(doc, env)
+        if isinstance(doc, dict) and isinstance(doc.get("services"), dict):
+            doc["services"] = {n: _service_env(s, env) for n, s in doc["services"].items()}
         merged = _merge(merged, doc) if merged else _untag(doc)  # type: ignore[assignment]
     services = {}
     for name, svc in (merged.get("services") or {}).items():
@@ -702,9 +726,13 @@ def evaluate(cfg: dict) -> list[Finding]:
     # 5b. HTTP ingest (WP-1.1): bearer token, or the listener stays off
     if "ws1-collectors" in svcs:
         ws1 = _env(cfg, "ws1-collectors")
-        if ws1.get("FENGARDE_INGEST_TOKEN"):
+        if ws1.get("FENGARDE_INGEST_DEV_LOOPBACK") and ws1.get("FENGARDE_PROFILE", "").strip().lower() == "prod":
+            # Not a way in (the prod gate refuses any value, a token next to it or not): --strict stops it here first.
+            add("OPEN", "http-ingest-auth", "2", "FENGARDE_INGEST_DEV_LOOPBACK is set under FENGARDE_PROFILE=prod: "
+                "ws1 WILL EXIT at start (status 1); remove it")
+        elif ws1.get("FENGARDE_INGEST_TOKEN"):
             add("CLOSED", "http-ingest-auth", "2", "HTTP ingest requires the bearer token")
-        elif ws1.get("FENGARDE_INGEST_DEV_LOOPBACK", "").strip().lower() in ("1", "true", "yes"):
+        elif ws1.get("FENGARDE_INGEST_DEV_LOOPBACK"):  # ws1's own rule: any non-empty value is on, "0" too
             add("OPEN", "http-ingest-auth", "2", "FENGARDE_INGEST_DEV_LOOPBACK: HTTP ingest takes posts without a token")
         else:
             add("INFO", "http-ingest-auth", "2", "no ingest token: the HTTP ingest listener refuses to start (fails closed)")
