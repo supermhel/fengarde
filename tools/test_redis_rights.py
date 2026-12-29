@@ -536,6 +536,8 @@ def test_redis_loads_the_scripts() -> None:
             command = str(body.get("command", ""))
             if "redis-users.sh" in command:
                 check("{ sh /redis-scripts.sh & } &&" in command, f"{file}: {svc} does not load the scripts")
+                own = body if "init" in body or file != "docker-compose.homelab.yml" else _compose("docker-compose.yml")[svc]
+                check(own.get("init") is True, f"{file}: {svc} needs init: true, or finished processes of redis-scripts.sh pile up")
 
 
 def test_generated_files() -> None:

@@ -24,6 +24,9 @@ services:
   redis:
     image: redis:7-alpine
     container_name: siem-bus
+    # Redis would be process 1, which clears finished processes away only while it saves or syncs. redis-scripts.sh leaves
+    # one behind every few seconds (busybox timeout); init clears them.
+    init: true
     depends_on: { demo-profile-mark: { condition: service_completed_successfully } }
     ports: ["127.0.0.1:6379:6379"]
     # v0.4 Track S3: REDIS_PASSWORD is opt-in. Unset (default) = no auth, same

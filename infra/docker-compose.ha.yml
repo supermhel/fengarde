@@ -68,6 +68,9 @@ services:
   redis-1:
     image: redis:7-alpine
     container_name: siem-bus-ha-1
+    # Redis would be process 1, which clears finished processes away only while it saves or syncs. redis-scripts.sh leaves
+    # one behind every few seconds (busybox timeout); init clears them.
+    init: true
     profiles: [ha]
     restart: unless-stopped
     command: >
@@ -142,6 +145,7 @@ services:
   redis-2:
     image: redis:7-alpine
     container_name: siem-bus-ha-2
+    init: true   # as redis-1
     profiles: [ha]
     restart: unless-stopped
     command: >
@@ -176,6 +180,7 @@ services:
   redis-3:
     image: redis:7-alpine
     container_name: siem-bus-ha-3
+    init: true   # as redis-1
     profiles: [ha]
     restart: unless-stopped
     command: >

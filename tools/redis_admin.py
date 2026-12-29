@@ -44,7 +44,7 @@ if not high(last) then return 'nothing to repair: the last id of the stream is '
 if call('EXISTS', copy) == 1 then call('DEL', copy) end     -- only then: after any write a full Redis no longer says no
 call('XGROUP', 'CREATE', copy, 'x', '0', 'MKSTREAM')
 call('XGROUP', 'DESTROY', copy, 'x')
-local floor, from, moved = '0-0', '-', {}
+local floor, from, moved, ids = '0-0', '-', {}, {}
 while true do
   local page = call('XRANGE', key, from, '+', 'COUNT', 500)
   for _, e in ipairs(page) do
@@ -53,6 +53,7 @@ while true do
     else
       call('XADD', copy, e[1], unpack(e[2]))
       floor = e[1]
+      ids[#ids + 1] = e[1]
     end
   end
   if #page < 500 then break end
@@ -69,7 +70,9 @@ local back = 0
 for _, g in ipairs(groups) do
   local name, seen = field(g, 'name'), field(g, 'last-delivered-id')
   if high(seen) then seen, back = floor, back + 1 end
-  call('XGROUP', 'CREATE', copy, name, seen)
+  local read = 0        -- how many entries the group has had: without it Redis cannot say how many are left (XINFO lag)
+  while read < #ids and later(ids[read + 1], seen) == seen do read = read + 1 end
+  call('XGROUP', 'CREATE', copy, name, seen, 'ENTRIESREAD', read)
   from = '-'
   while true do
     local page = call('XPENDING', key, name, from, '+', 500)

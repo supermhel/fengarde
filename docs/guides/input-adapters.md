@@ -108,9 +108,9 @@ $ curl -sS -X POST 'http://127.0.0.1:8554/v1/ingest?source_type=windows_eventlog
   (same for fluentbit-winevtlog -> windows_eventlog,
    fluentbit-journald -> generic_syslog, docker-json -> generic_syslog)
 
-# with a Redis password: docker exec siem-bus sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user admin ...'
-$ docker exec siem-bus redis-cli xlen normalized.events   ->  5 (1 pre-existing + 4 new)
-$ docker exec siem-bus redis-cli xrange normalized.events - + | grep -o '"source_type": "[a-z_]*"'
+# without a Redis password: docker exec siem-bus redis-cli ...
+$ docker exec siem-bus sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user admin xlen normalized.events'   ->  5 (1 pre-existing + 4 new)
+$ docker exec siem-bus sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user admin xrange normalized.events - +' | grep -o '"source_type": "[a-z_]*"'
   "source_type": "windows_eventlog"   # winlogbeat 4624 logon  -> class 3002, actor jdoe
   "source_type": "sysmon"             # fluent-bit winevtlog Sysmon capture -> routed by ProviderName
   "source_type": "linux_ssh"          # journald sshd failure    -> RFC 3164 rebuild + text-sniff

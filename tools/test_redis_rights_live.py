@@ -356,6 +356,10 @@ def a_stream_at_its_last_id(port: int, env: dict[str, str]) -> None:
     said = admin.eval(redis_admin.REPAIR_LUA, 2, "alerts", redis_admin.REPAIR_COPY)
     check(str(said).startswith("repaired: 3 entries"), f"repair said {said!r}")
     ws4.produce("alerts", "k", {"n": 5})
+    lags = {g["name"]: g["lag"] for g in admin.xinfo_groups("alerts")}
+    check(lags == {"cg-correlate": 4, "cg-entity": 5}, f"after the repair Redis counts {lags} entries left to read")
+    lag = bus("ws3-indexer").lag("alerts")
+    check(lag == 4 + unread + 1, f"after the repair lag() says {lag}")
     check(ws8.pending_count("alerts", "cg-correlate") == unread + 1, "what a group has read and not acknowledged was lost")
     late8 = [m.payload["n"] for m in ws8.consume("alerts", group="cg-correlate", block_ms=1)]
     all9 = [m.payload["n"] for m in ws9.consume("alerts", group="cg-entity", block_ms=1)]
