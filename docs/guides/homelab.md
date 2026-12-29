@@ -247,11 +247,12 @@ automatically by index-name pattern:
 | `entities-*.*.*`, `incident-graphs-*.*.*` | `*-365d` | 365 days (records still updated are moved first, see [sizing.md](sizing.md)) |
 
 ISM attaches a policy when an index is **created**, so an index created before `provision` finished would never expire. The
-override therefore makes `ws3-indexer` (the only service that creates indexes) wait for `provision` to exit successfully
-(`depends_on: provision: condition: service_completed_successfully`; `provision` is one-shot and exits 0 when done). Observed on
+base file therefore makes `ws3-indexer` (the only service that creates indexes) wait for `provision` to exit successfully
+(`depends_on: provision: condition: service_completed_successfully`; `provision` is one-shot and exits 0 when done). Until
+v0.13.0 only this override did so. Observed on
 a throwaway stack: provision finished 09:37:21.48, ws3-indexer started 09:37:22.71, and the `reports-*` index it created was
 managed by `reports-365d`. If `provision` fails, `ws3-indexer` does not start: read `docker compose ... logs provision`.
-Indexes created by an earlier base-stack start can predate the policies; check with
+Indexes created by a base-stack start with v0.13.0 or older can predate the policies; check with
 `curl localhost:9200/_plugins/_ism/explain/<index>`.
 
 Seen in the walkthrough below: a new `events-common-YYYY.MM.DD` index was managed by `events-common-90d` right away. To
