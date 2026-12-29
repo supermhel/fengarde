@@ -352,7 +352,5 @@ only in `infra/.env`.
 
 `docker update` cannot take the memory limit back while more is in use; recreating the container can.
 
-One finding for the owner, not described here.
-
 **Not proven:** the whole recipe with 4 GiB from the start; that every event of these two runs was stored and sealed (not compared); other machines,
-larger logs. The two runs of the indexer that the guide quotes are another session's.
+larger logs. The two runs of the indexer that the guide quotes are in [another report](live-claims-2026-12-25-cloud.md).

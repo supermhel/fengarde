@@ -294,7 +294,7 @@ aside what lies past the signed tail record, and refuses the log if it holds les
 writing `HALT` failed too, nothing on disk stops a restart: stop the service (`docker compose stop
 ws10-sealer`) and do the same check before starting it again.
 
-**Capacity.** Memory no longer grows with the log (the tile store, `tile_store.py`).
+**Capacity.** In normal running, memory no longer grows with the log (the tile store, `tile_store.py`).
 - **Per tenant in memory:** the tree's frontier (at most 64 hashes), the last checkpoint and one file offset per
   256 checkpoints (the one part that still grows: about 100 KB a year at one checkpoint a minute). The dedupe map takes about 200 bytes per remembered leaf, up to `SEAL_DEDUPE_WINDOW`: about
   19 MiB per active tenant at the default.
@@ -521,15 +521,15 @@ file sets no limit; there Redis grows until the host runs out of memory. Calcula
 container's 1 GiB), and give the sealer 4 GiB of memory before it starts: `docs/guides/homelab.md`, Redis memory cap, has the steps.
 
 ```sh
-docker compose exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" CONFIG SET maxmemory 900mb'
-docker compose exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" XINFO GROUPS seal.leaves'     # done at lag 0, pending 0
-docker compose exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" INFO memory' | grep used_memory_human
+docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" CONFIG SET maxmemory 900mb'
+docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" XINFO GROUPS seal.leaves'     # done at lag 0, pending 0
+docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" INFO memory' | grep used_memory_human
 ```
 
 **A higher limit alone works in steps.** Finished messages make room only when WS-3 trims the streams, every 5 minutes
 (`STREAM_REAP_INTERVAL_S`). In between, new events and receipts can use up the new room, and then nothing moves until the next trim.
 Set the old limit (`768mb`) again only when `used_memory_human` is well below it. Stopping the senders is no
-substitute: if nothing is left to trim, the sealer does not get going again.
+substitute: if nothing is left to trim, the sealer does not get going again (not run; this follows from how the clean-up works).
 
 The message after `refusing to start:` (exit 2) begins with one of these, and says at its end what helps:
 

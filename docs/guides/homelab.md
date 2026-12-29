@@ -17,9 +17,10 @@ From the source history, checked 2026-11-07: the `!override` tag first appears i
 stack on a throwaway run (2026-11-06, `docker stats --no-stream`, no data ingested): about **2.0 GiB**, of which OpenSearch
 1.6 GiB, OpenSearch Dashboards 0.17 GiB, each Python service 10-30 MiB, Redis 6 MiB. The evidence sealer (`ws10-sealer`,
 256 MiB) is on here, as in the base file: WS-3 feeds it one leaf per stored event or alert version (ADR-013 WP-3; an
-event's normalized and scored copies are two). It keeps its tree and checkpoints on disk, so its memory stays flat
-however long it runs: about 20 MiB per tenant for its dedupe window (`services/ws10-sealer/INTERFACE.md`, Capacity;
-measured with `tracemalloc` in `test_tile_store.py`). What grows is the `seal-log` volume, roughly 550 to 900 bytes per leaf as measured
+event's normalized and scored copies are two). It keeps its tree and checkpoints on disk, so in normal running its memory does not
+grow with the log: about 20 MiB per tenant for its dedupe window (`services/ws10-sealer/INTERFACE.md`, Capacity;
+measured with `tracemalloc` in `test_tile_store.py`). **The full check after a large backlog can need far more:** up to 3.2 GiB were
+seen (Redis memory cap, below). What grows is the `seal-log` volume, roughly 550 to 900 bytes per leaf as measured
 at 100,000 leaves (about 1 GB a day or more at 10 events/s **[estimate]**), and the time it needs to vouch after a start:
 it takes leaves at once, but signs no checkpoint until a background verify has re-read every leaf and recomputed the
 per-document map, about 240 s of CPU per million leaves at 100,000 leaves on a development laptop, more for a larger log
@@ -209,7 +210,8 @@ until the container is OOM-killed. With it, Redis stays up and **refuses writes 
 Tested on a throwaway Redis started from this override, filled with 100 KB stream entries: at the cap `XADD` returned
 `OOM command not allowed when used memory > 'maxmemory'` (1993 of 9000 attempts refused, memory stopped at 767.9 MiB),
 `XREADGROUP`, `XACK` and `XTRIM` still worked, trimming freed the memory (12 MiB), and writes succeeded again. The container
-was not killed. What the services do on that error is from reading the code, **not run**: ws1's syslog and HTTP paths treat
+was not killed. What the services do on that error was run for syslog (below); for HTTP it is from reading the code, **not
+run**: ws1's syslog and HTTP paths treat
 any bus write error like an outage (spool the line if a spool is on, else count it dropped / answer HTTP 503 so the shipper
 retries); downstream services leave the message unacked, retry every 30 s at most, and count no redelivery for it. The cap is a
 safety net, not capacity planning: if you hit it, find the stalled consumer (`docker compose ... logs`) and put that right
@@ -220,17 +222,21 @@ are still trimmed), so act on it at once. Caveat found while testing: one large 
 checks before a script starts); FENGARDE's scripts are small.
 
 **When OpenSearch is down**, events and alerts wait in Redis until it is back, so the cap decides how long that can last. Each
-event waits twice (normalized and scored), about 1.6 KB together for the short events of the test suite, more for long log
-lines. Calculated from that, not measured on a running installation:
+event waits twice (normalized and scored). The columns are the JSON of both copies together: 1.7 KB is a syslog line with about
+245 characters of text, 4 KB one with about 1,400. Redis needs 1.9 KB and 4.5 KB for them, and up to five minutes of raw lines
+on top. The 50 per second row was measured on a running homelab stack, the other two are calculated from the same runs
+([report](../reports/live-claims-2026-12-25-cloud.md)); events that raise alerts need more:
 
 | Events per second | 1.7 KB per event | 4 KB per event |
 |---|---|---|
-| 1 | 5 days | 2 days |
-| 5 | 26 hours | 11 hours |
-| 50 | 2.6 hours | 1.1 hours |
+| 1 | 4.9 days | 2 days |
+| 5 | 23 hours | 9.8 hours |
+| 50 | 2.3 hours | 57 minutes |
 
 After that Redis refuses writes, the services before the indexer wait as well, and ws1 writes new lines to its spools (on in
-this profile, 64 MiB each). Lines that no longer fit there are lost and counted for syslog; HTTP senders get a 503. You see
+this profile, 64 MiB each: about 128,000 of the short lines, 40,000 of the long ones). Lines that no longer fit there are lost
+and counted for syslog (`events_dropped` on ws1's `/metrics`; in five runs exactly the lines counted there were missing
+afterwards, no others); HTTP senders get a 503 (not run). You see
 the outage on `ws3-indexer`: `/ready` answers 503, `/metrics` shows `<topic>.waiting_s`, and the log has an error line every
 minute.
 
@@ -240,8 +246,8 @@ goes to the dead letters after 30 to 60 minutes in which others got through, if 
 
 **Plan for about three hours of room, not one.** While OpenSearch catches up after an outage or a busy hour, older messages
 still get through first and a refused one waits longer: 1 to 2.3 hours around a busy hour in our simulations, and up to 3.2
-hours after a two-hour outage (outage included). These are examples, not limits. At 50 events per second the table gives 1.1 to
-2.6 hours, so Redis can be full before such a message is given up; at 5 per second or less there is room. If your row is
+hours after a two-hour outage (outage included). These are examples, not limits. At 50 events per second the table gives about 1 to
+2.3 hours, so Redis can be full before such a message is given up; at 5 per second or less there is room. If your row is
 shorter than three hours, unblock the index soon after `/metrics` shows `<topic>.waiting_s` rising, or send fewer events. A
 lower `BUS_REFUSED_MAX_WAIT_HOURS` (default 1) gives up sooner, but does not shorten an outage or the catch-up; a higher one
 leaves you more time to unblock the index and needs more memory. Two cases have no end at all: if more arrives than OpenSearch
@@ -252,9 +258,11 @@ messages stay. From the dead letters, `tools/dlq_peek.py --requeue` brings the m
 has to write a small sealing record to Redis, which is refused too. Nothing is lost. Do not count
 on it getting through by itself: with almost empty spools one run did in 11 minutes, another had done 3 % after 16. If the
 spools are full, a higher limit alone is not enough: the spools and the
-services before the indexer used up the new room within a minute, and nothing moved any more. So stop those two services, give
+services before the indexer used up the new room within a minute; after that the indexer moved only in short bursts, and later
+not at all for 18 minutes ([report](../reports/live-claims-2026-12-25-cloud.md)). So stop those two services, give
 Redis more room inside the 1 GiB of the container, and let `ws3-indexer` clean up every 5 seconds instead of every 5 minutes.
-Leave ws1 running, it keeps taking lines. Save this as `catch-up.yml`:
+Leave ws1 running, it keeps taking lines; what does not fit into Redis goes to its spools (64 MiB each), and lines that no longer
+fit there are lost and counted. Save this as `catch-up.yml`:
 
 ```yaml
 services:
@@ -271,20 +279,30 @@ docker compose <your -f files> -f catch-up.yml up -d --no-deps ws3-indexer
 Type the `sh -c '...'` with its single quotes: the password is in `infra/.env` and in the container, not in your own shell. Without
 a password the same line works; `redis-cli` then only prints a warning about `AUTH`.
 
-When these two show lag 0 and pending 0 for `cg-index`, start the two services again and go back to the normal settings:
+Now look at these two again and again until both are done:
 
 ```sh
 docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" XINFO GROUPS normalized.events'
 docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" XINFO GROUPS scored.events'
+```
+
+**Only when both show lag 0 and pending 0** for `cg-index`, start the two services again, put the clean-up back to normal and look at
+the memory:
+
+```sh
 docker compose <your -f files> start ws2-normalization ws4-detection
 docker compose <your -f files> up -d --no-deps ws3-indexer
 docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" INFO memory' | grep used_memory_human
+```
+
+**Only when `used_memory_human` is well below 768M** (otherwise Redis refuses writes again at once), put the limit back:
+
+```sh
 docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" CONFIG SET maxmemory 768mb'
 ```
 
-Send the last line only when `used_memory_human` is well below 768M; otherwise Redis refuses writes again at once.
-
-Run twice on 2026-12-25 with Redis full: with an almost empty spool, all steps, done after 5.5 minutes; with a full syslog
+Run twice on 2026-12-25 with Redis full ([report](../reports/live-claims-2026-12-25-cloud.md), "Getting out of a full Redis"): with an almost empty
+spool, all steps, done after 5.5 minutes; with a full syslog
 spool, without the last step, done after 9. Every line ws1 had taken was in OpenSearch afterwards. A restart of the Redis
 container also brings the 768 MB back.
 
@@ -293,30 +311,37 @@ enough: the sealer starts, but cannot write its receipts. Use the same steps, wi
 
 - **Give the sealer 4 GiB of memory before it starts again.** The 256 MiB of this profile are too little to work off a
   backlog of millions of messages. Add this to `catch-up.yml` and name both services in the `up` command
-  (`up -d --no-deps ws10-sealer ws3-indexer`):
+  (`up -d --no-deps ws10-sealer ws3-indexer`). The host, or Docker Desktop's virtual machine, needs 4 GiB free for it:
 
   ```yaml
     ws10-sealer:
       mem_limit: 4g
   ```
 
-- **Watch another line:** you are done when this shows lag 0 and pending 0. With the 5 seconds it falls steadily; with the usual 5 minutes
+- **Watch another line:** the catch-up is done when this shows lag 0 and pending 0. With the 5 seconds it falls steadily; with the usual 5 minutes
   it falls in steps and stands still in between, because the messages the sealer has finished only make room when they are cleaned up.
 
   ```sh
   docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" XINFO GROUPS seal.leaves'
   ```
 
+- **Then look at the sealer's log.** After a start it signs again only when it says `every log verified in full`; "sealer started" again and
+  again means that it is being restarted:
+
+  ```sh
+  docker compose <your -f files> logs ws10-sealer | grep -E "sealer started|every log verified in full" | tail -5
+  ```
+
 - **Leave the sealer its 4 GiB afterwards:** move those lines from `catch-up.yml` into an override file of your own that you always
   use. At every start and once a day the sealer checks its whole log again, and after a large backlog that check needs the memory
   too. Start the other services with the normal settings as above.
 - **Do not count on stopping the senders instead.** It only helps while there is something left to clean up; if there is not, nothing
-  moves.
+  moves (not run; this follows from how the clean-up works).
 
-Run twice on 2026-12-25 on a cloud machine, Redis full with 3.0 million waiting messages of the sealer and lines still coming in: with
-1 GiB for the sealer and all other steps, all messages were through after 11 minutes, but 1 GiB was just too little. Started again
-with 4 GiB on the same log, the sealer had checked it after 4 minutes, used up to 3.2 GiB for that, and signed again. The whole
-recipe with 4 GiB from the start was not run.
+Seen on 2026-12-25 on a cloud machine ([report](../reports/second-copy-live-2026-12-25.md), section 14). Redis was filled with 3.0 million made-up
+messages for the sealer, with no stored document behind them, while about 60 events per second came in. Only one run had all the steps,
+with 1 GiB for the sealer: all messages were through after 11 minutes, but 1 GiB was just too little. Started again with 4 GiB on the same log, the
+sealer had checked it after 4 minutes, used up to 3.2 GiB for that, and signed again. The whole recipe with 4 GiB from the start was not run.
 
 ## Retention
 
