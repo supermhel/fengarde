@@ -158,7 +158,8 @@ _DESTRUCTIVE_COMMAND_PATTERNS = re.compile(
 
 # A bare "DELETE FROM users" or "TRUNCATE users" is catastrophic as SQL and harmless as text ("delete from list",
 # className="truncate block"), so it counts only where SQL is: an argument named like SQL or a command (for a database
-# tool also query, q, input, text or code, and a DELETE in any argument), text handed to a SQL client or an execute() call, or a value that is nothing but statements closed
+# tool also query, q, input, text or code, and a DELETE in any argument), text handed to a SQL client or an execute()
+# call, or a value that is nothing but statements closed
 # with ";". There the statement is read with its comments, string literals and quoted names, so a WHERE counts wherever
 # it stands. `.key` is a property name as often as a file, so it counts only as a path. All of it looks at the argument
 # values, never at their JSON encoding, where a tab before "item.key" reads as "\titem.key".

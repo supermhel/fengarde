@@ -444,7 +444,8 @@ def state_says_no_more_than_its_claim():
             ("reconstructed-synthetic", "Reconstructed process links pass without Sysmon and are never causal", "drops 'synthetic'"),
             ("try-one-minute", "`fengarde-demo`: raw lines to an incident, no Docker", "drops 'draft', 'synthetic'"),
             ("cap-ha", "HA profile, no acked message lost.", "ends with punctuation"),
-            ("perf-live", "Live stack verified at 100 events/s, synthetic mix, without its memory lock, not SIEM-scale", "says 'verified'")):
+            ("perf-live", "Live stack verified at 100 events/s, synthetic mix, without its memory lock, not SIEM-scale",
+             "says 'verified'")):
         t = make_tree()
         set_field(t, rid, "state", state)
         new_ssot(t)
