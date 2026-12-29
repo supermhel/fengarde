@@ -173,6 +173,19 @@ def test_without_shares_it_stays_stuck():
         check(c.empty(100) == -1, "the chain without the shares got through")
 
 
+def test_full_before_the_shares_came():
+    """Updated while Redis was completely full: a higher limit (768 to 900 MB) is all the help it needs."""
+    with small_steps(shares={}):
+        c = Chain()
+        c.search.down = "refused"
+        c.fill()
+    with small_steps():
+        c.search.down = None
+        c.server.maxmemory = MAXMEMORY * 900 // 768
+        check(c.empty() >= 0, "still stuck with a higher limit")
+        c.everything_arrived("updated while full")
+
+
 def test_a_service_in_the_middle_was_down():
     """Every stage: what lies before it fills up to its share, and the stage still has room to write."""
     for name in STAGES:
