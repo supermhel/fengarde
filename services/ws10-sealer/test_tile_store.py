@@ -379,7 +379,7 @@ def test_memory_bounded():
 def test_checkpoint_leaves_nothing_for_the_garbage_collector():
     """A finished checkpoint frees its data at once. Data in a reference cycle waits for a full pass of
     Python's cyclic garbage collector, which looks at the number of objects and not at their size: under
-    load the process then grows by hundreds of megabytes before one comes (benchmark/loadtest.md, 11h)."""
+    load the process then grows by hundreds of megabytes before one comes."""
     clock = [T0]
     with temp_store() as tmp:
         service = svc.SealerService(fresh(Path(tmp)), Bus(), clock=lambda: clock[0])
