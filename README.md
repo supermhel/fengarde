@@ -82,9 +82,13 @@ MITRE-tagged rule fires on its own sample (`eval/attack/fire_check.py`).
   them: Sysmon process trees (ProcessGuid) and Suricata/Zeek flows within one sensor, and only when the sender
   is identified by its own ingest token, never by its address (ADR-012 amendment S2, proposed; or, opt-in, by
   a client certificate ws1 verified itself, gate-tested only). Measured on synthetic, builder-authored data
-  (61 of 61 links; a shuffled-key control collapses it); keyed coverage is 161 of 299 attack alerts (~54%),
-  143 (~48%) with a key ws8 can link (17 of them an agent key the agent declares, never causal); no real
-  capture yet. Everything else is entity- or time-linked, not causal (see SSOT.md).
+  (61 of 61 links; a shuffled-key control collapses it) and, for Sysmon and Zeek, on recordings from our own lab
+  and cloud lab (not independent, made-up attacks, sender token set by the grader): 82 of 82 process links
+  (Sysmon) and 36 of 36 network links (Zeek). Suricata links are drawn too, but no counted real recording backs
+  them. On the recordings 102 of 222 Windows alerts (45.9 %) carry a process key and 222 of 222 Zeek alerts a flow
+  key; on the synthetic data keyed coverage is 161 of 299 attack alerts (~54%), 143 (~48%) with a key ws8 can link
+  (17 of them an agent key the agent declares, never causal). Everything else is entity- or time-linked, not
+  causal (see SSOT.md).
 - **Honest status.** What is proven, what is claimed and what is stubbed is written down in [SSOT.md](SSOT.md)
   and enforced by tests; this README only summarizes it.
 
@@ -157,7 +161,8 @@ register (what else is checked: end of this section). Detection numbers: **[`ben
 **Partial, or tested only so far:**
 
 - [Causal links](docs/guides/capabilities.md#pipeline-and-detection) hold only for Sysmon process trees and Suricata/Zeek flows from an
-  identified sender, proven on synthetic data only. All other links are entity- or time-linked.
+  identified sender. Recordings from our own labs (not independent) back Sysmon and Zeek, not Suricata. All other
+  links are entity- or time-linked.
 - [Evidence sealing](docs/guides/capabilities.md#analyst-workflow) has not run on a live stack, and its log is not write-once.
 - [TLS syslog](docs/guides/capabilities.md#pipeline-and-detection) with client certificates is opt-in and not booted live.
 - The [date-bucket retention delete](docs/guides/capabilities.md#operating-it) has not been exercised.
