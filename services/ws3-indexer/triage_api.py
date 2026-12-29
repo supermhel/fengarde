@@ -110,7 +110,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NoReturn
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 _HERE = Path(__file__).resolve().parent
 for _p in (str(_HERE), str(_HERE.parent)):
@@ -1238,26 +1238,35 @@ class Handler(BaseHTTPRequestHandler):
         return urlparse(self.path).query
 
     def _alert_id_from_path(self, path: str, resource: str = "triage") -> str | None:
-        # /alerts/{alert_id}/{resource}  (resource: "triage" | "report")
-        parts = path.strip("/").split("/")
-        if len(parts) == 3 and parts[0] == "alerts" and parts[2] == resource:
-            return parts[1]
-        return None
+        """The id in /alerts/{alert_id}/{resource} (resource: "triage" | "report")."""
+        return self._id_from_path(path, "alerts", resource)
 
     def _id_from_path(self, path: str, prefix: str, resource: str | None = None) -> str | None:
-        """Generic sibling of _alert_id_from_path (Phase 5, 2026-09-04):
-        /{prefix}/{id} when resource is None, /{prefix}/{id}/{resource}
-        otherwise. Kept separate rather than generalizing
-        _alert_id_from_path itself -- that one's docstring/name is
-        alerts-specific and every existing call site relies on that."""
+        """The id in /{prefix}/{id} when resource is None, in /{prefix}/{id}/{resource} otherwise.
+
+        An id holds what a log's author wrote (an ARN, a user name typed at a login prompt), so it can hold
+        any character. The path is split as it was sent and only then decoded, once: a decoded slash is part
+        of the id and never of the route. No other code decodes an id."""
         parts = path.strip("/").split("/")
-        if resource is None:
-            if len(parts) == 2 and parts[0] == prefix:
-                return parts[1]
+        if len(parts) < 2 or parts[0] != prefix or parts[2:] != ([] if resource is None else [resource]):
             return None
-        if len(parts) == 3 and parts[0] == prefix and parts[2] == resource:
-            return parts[1]
-        return None
+        return self._decoded_id(parts[1])
+
+    def _decoded_id(self, segment: str) -> str:
+        """`segment` decoded; for the segment `-` with an `id` query parameter, that parameter. A query is the
+        only place that keeps an id with a dot segment (`x/../y`): browsers and proxies resolve it in a path,
+        encoded or not."""
+        try:  # http.server reads the request line as latin-1
+            if segment == "-":
+                query = self._query().encode("latin-1").decode("utf-8")
+                given = parse_qs(query, keep_blank_values=True, errors="strict").get("id", [])
+                if len(given) > 1:
+                    raise _BadRequest("more than one id")
+                if given:
+                    return given[0]
+            return unquote(segment.encode("latin-1").decode("utf-8"), errors="strict")
+        except UnicodeError:
+            raise _BadRequest("the id is not valid UTF-8")
 
     # -- M4.2 session helpers (no-ops when RBAC is off) ----------------------
 
