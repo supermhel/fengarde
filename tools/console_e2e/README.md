@@ -44,7 +44,8 @@ FENGARDE_TEST_READONLY_USER=...   FENGARDE_TEST_READONLY_PASSWORD=...
 3. Sign in as `admin` and create one `analyst` and one `read_only` user (Settings view).
 4. Write the six keys above to `infra/.env.local-test`.
 
-Passwords are read in-process and never printed. Environment overrides: `FENGARDE_URL` (default
+Passwords are read in-process and never printed. If `FENGARDE_TEST_ANALYST_PASSWORD` is set in the environment, all six
+keys are read from there and the file is not used. Environment overrides: `FENGARDE_URL` (default
 `http://127.0.0.1:8080`), `FENGARDE_ENV_FILE`, `CHROME_PATH`, `FENGARDE_E2E_OUT`, `FENGARDE_DEMO_URL`,
 `FENGARDE_PAGES_URL`.
 

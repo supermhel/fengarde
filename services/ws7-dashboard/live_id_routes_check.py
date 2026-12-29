@@ -21,7 +21,6 @@ import os
 import secrets
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 from urllib.parse import quote, urlencode
@@ -190,13 +189,10 @@ def main() -> None:
 
 
 def open_in_console(port: int) -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        accounts = Path(tmp) / "accounts"
-        accounts.write_text("".join(f"FENGARDE_TEST_{k}_USER={u}\nFENGARDE_TEST_{k}_PASSWORD={PASSWORD}\n" for k, u in (
-            ("ADMIN", "root_admin"), ("ANALYST", "acme_analyst"), ("READONLY", "acme_reader"))), encoding="utf-8")
-        env = {**os.environ, "FENGARDE_URL": f"http://127.0.0.1:{port}", "FENGARDE_ENV_FILE": str(accounts),
-               "FENGARDE_E2E_IDS": json.dumps(IDS)}
-        rc = subprocess.run(["node", str(HERE.parents[1] / "tools" / "console_e2e" / "ids.mjs")], env=env).returncode
+    env = {**os.environ, "FENGARDE_URL": f"http://127.0.0.1:{port}", "FENGARDE_E2E_IDS": json.dumps(IDS)}
+    for k, u in (("ADMIN", "root_admin"), ("ANALYST", "acme_analyst"), ("READONLY", "acme_reader")):
+        env[f"FENGARDE_TEST_{k}_USER"], env[f"FENGARDE_TEST_{k}_PASSWORD"] = u, PASSWORD
+    rc = subprocess.run(["node", str(HERE.parents[1] / "tools" / "console_e2e" / "ids.mjs")], env=env).returncode
     check(rc == 0, "the console could not open every incident and alert, see above")
 
 
