@@ -1996,7 +1996,9 @@ claims:
     WS-2's cloudtrail and opcua_audit parsers and the selection of seven failed-logon rules changed on main after these runs (pull request
     420), WS-3, WS-8 and the bus did not. Checked without Docker on 2026-12-28 with the harness's events, 15 passes each: the fastest pass
     of a process took WS-2 60 to 67 us of CPU per event before and 61 to 68 after, WS-4 123 to 136 before and 122 to 132 after, with the
-    same rule matches (benchmark/raw/cloud-2026-12-28-rule-cost/). The live stack was not run on that change.
+    same rule matches (benchmark/raw/cloud-2026-12-28-rule-cost/). Repeated on 2026-12-29 with main c055a3c3, which also rewrote the
+    cisco_asa parser (pull request 425; about a fifth of the harness's events are ASA lines): WS-2 46 to 52 us before and 47 to 57
+    after, WS-4 92 to 117 and 91 to 114, same rule matches. The live stack was not run on these changes.
     Not known: the spread over more runs or days, server hardware,
     an idle physical host, runs longer than 12 minutes, the highest rate that holds for 12 minutes between 100 and 500 events/s.
   recorded:
@@ -2745,7 +2747,7 @@ claims:
   claim: "The doc index says which document is current, which is dated and which is historical."
   source: SSOT.md
   anchor: "File | Purpose | Trust level"
-  table_rows: 24
+  table_rows: 25
   quote: "what each file is for, and its trust level"
   status: PASS
   runs_in: gate
@@ -3173,7 +3175,9 @@ claims:
     WS-2's cloudtrail and opcua_audit parsers and the selection of seven failed-logon rules changed on main after these runs (pull request
     420), WS-3, WS-8 and the bus did not. Checked without Docker on 2026-12-28 with the harness's events, 15 passes each: the fastest pass
     of a process took WS-2 60 to 67 us of CPU per event before and 61 to 68 after, WS-4 123 to 136 before and 122 to 132 after, with the
-    same rule matches (benchmark/raw/cloud-2026-12-28-rule-cost/). The live stack was not run on that change.
+    same rule matches (benchmark/raw/cloud-2026-12-28-rule-cost/). Repeated on 2026-12-29 with main c055a3c3, which also rewrote the
+    cisco_asa parser (pull request 425; about a fifth of the harness's events are ASA lines): WS-2 46 to 52 us before and 47 to 57
+    after, WS-4 92 to 117 and 91 to 114, same rule matches. The live stack was not run on these changes.
     Not known: longer runs, other
     days or machines, server hardware, more than 150 events/s with one replica.
   exit: "PASS holds only while the figures are measured on the current rule set with evidence sealing on and the table agrees with them, together with perf-live; otherwise -> INSUFFICIENT, also when WS-2, WS-3, WS-4, WS-8 or the bus change in a way that can move them and nothing is measured again. A re-run on a comparable machine in which one of the held rows does not hold -> FAIL."

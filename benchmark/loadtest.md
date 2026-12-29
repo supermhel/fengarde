@@ -1459,7 +1459,9 @@ memory 12,760 MB.
 
 `main` has since changed two of WS-2's parsers and the selection of seven failed-logon rules (pull request 420). Without Docker the harness's
 events cost WS-2 and WS-4 the same CPU time before and after, with the same rule matches (`raw/cloud-2026-12-28-rule-cost/`, fastest pass of
-each process: WS-2 60 to 67 us per event before and 61 to 68 after, WS-4 123 to 136 and 122 to 132); the live stack was not run on that change.
+each process: WS-2 60 to 67 us per event before and 61 to 68 after, WS-4 123 to 136 and 122 to 132). Pull request 425 then rewrote the Cisco ASA parser, and about a fifth of the events are ASA lines. The same
+check on 2026-12-29 with `main` at `c055a3c3`: WS-2 46 to 52 us before and 47 to 57 after, WS-4 92 to 117 and 91 to 114, same rule matches.
+The live stack was not run on either change.
 
 Not known: why 500 events/s varies that much; whether one WS-4 replica holds more than 150 events/s, whether 300 to 500 hold for longer than
 40 seconds with one WS-2, runs longer than 12 minutes, other machines.
