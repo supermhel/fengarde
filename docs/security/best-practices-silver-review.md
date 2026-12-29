@@ -3,7 +3,7 @@
 A dated self-review of repository commit `d44b1581`, checked by a separate AI session that did not write it, then
 corrected and read again against `main` at `d391b03b`. Read again later: on 2026-12-25 the rows that name
 that date and the two written answers below, on 2026-12-28 `assurance_case` and the list of SHA-1 uses, against `main` at
-`13ac563f`. Dated figures keep the commit they were read at. It is not refreshed automatically, it is not an assessment by OpenSSF or anyone outside the project, and
+`13ac563f`, on 2026-12-29 `build_preserve_debug`, against `main` at `e744acbd`. Dated figures keep the commit they were read at. It is not refreshed automatically, it is not an assessment by OpenSSF or anyone outside the project, and
 **no form was submitted**. The project holds the level **passing** only.
 
 **Result:** of 55 criteria, **33 are met, 16 not met, 1 needs the owner and 5 do not apply**.
@@ -59,7 +59,7 @@ below. They change evidence and next steps, not the status of any criterion.
 | `coding_standards` | MUST | Not met | `CONTRIBUTING.md` says "match the existing style" and names no style guide for Python or TypeScript. | Add a "Coding style" section to `CONTRIBUTING.md` naming the guide per language (for Python: PEP 8 with the exceptions in `pyproject.toml`) and requiring it. |
 | `coding_standards_enforced` | MUST | Not met | CI runs `ruff` (rule sets E and F) on `services/` and `tools/`, not on `eval/`. The console has a type check but no style checker; `black` is configured and not enforced. | After naming the style: add `eval/` to `ruff` and add one linter for the console to CI. |
 | `build_standard_variables` | MUST | N/A | No native binaries are built (Python, TypeScript). | - |
-| `build_preserve_debug` | SHOULD | Needs owner | No native binaries. The Python images ship source files. The console bundle is minified; source maps were not tried. The form's N/A text speaks of projects without a build or installation system, which does not describe this one. | Owner: choose the answer and its justification; or add a source-map build option for the console and test it. |
+| `build_preserve_debug` | SHOULD | Needs owner | No native binaries. The Python images ship source files. The console that ships is minified, without source maps. Developers can build it with readable code and source maps: `make console-readable` ([guide](../guides/console-debugging.md)); `tools/test_console_readable_build.py` makes that build and checks it. The form's N/A text speaks of projects without a build or installation system, which does not describe this one. | Owner: choose the answer and its justification. |
 | `build_non_recursive` | MUST | Met | There is a build system (`Makefile`), and it does not build subdirectories recursively. | - |
 | `build_repeatable` | MUST | Not met | `SECURITY.md` calls the source tarball a deterministic `git archive`. For the console bundle a second build was byte-identical once (`changelog.d/wp-console-rebuild-266.fixed.md`, not repeated here); no CI job repeats it (`tools/check_console_build.py` compares a source stamp). Nothing shows it for the service images. | Build each artifact twice in CI and compare; fix the differences (for images: fixed timestamps). |
 | `installation_common` | MUST | Met | Docker Compose: `make up` / `make down` (`docs/guides/running-the-stack.md`); the demo command installs and uninstalls with `pip` (`pyproject.toml`). | - |
@@ -102,7 +102,7 @@ None of these is counted as met.
 
 | Criterion | Question for the owner |
 |---|---|
-| `build_preserve_debug` | The console is built minified. How should the form question about keeping debug information be answered? |
+| `build_preserve_debug` | The console that ships is minified; `make console-readable` builds it with readable code and source maps. How should the form question about keeping debug information be answered? |
 
 ## Answer for `crypto_weaknesses`
 

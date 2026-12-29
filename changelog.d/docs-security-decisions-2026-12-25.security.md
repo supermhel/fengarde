@@ -12,6 +12,8 @@
   a table of the design principles with the limit of each. The form is not filled in, so whether it accepts the two
   reasons is open. 1 criterion still needs the owner. `dependency_monitoring` names the
   new npm check and says that container images are not scanned. `documentation_roadmap` is met by `ROADMAP.md`.
+- **Threat assessment:** the row on changed records says that sealing and its second copy ran on live stacks, the copy never
+  with a real second drive.
 - New guide `docs/guides/signing-a-release.md`: how the maintainer signs the next release tag with an SSH key on Windows,
   and how a user checks it. No tag is signed yet, and v0.1.0 to v0.13.0 stay unsigned. The commands were tried with
   Git 2.43 on Linux and a throwaway key, not on Windows and not against GitHub.
