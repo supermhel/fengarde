@@ -77,7 +77,7 @@ import sealer as sl  # noqa: E402
 import tail_file  # noqa: E402
 import service as svc  # noqa: E402
 from ed25519_signer import Ed25519Signer, TrustedKeys  # noqa: E402
-from sealer import KeyMap  # noqa: E402
+from sealer import KeyMap, LogStopped  # noqa: E402
 from store_lock import StoreLock, StoreLocked  # noqa: E402
 
 FAILS: list[str] = []
@@ -411,6 +411,26 @@ def reopen_retry_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> Non
           f"a log that is not open is not vouched for ({p.service.health_info()}, {m['tenants_unvouched']})")
     check((first, second, m["verify_backoff_s"]) == ({"gamma": "error"}, {"gamma": "backing-off"}, 5.0),
           f"the verify thread's retry backs off ({first}, {second}, {m['verify_backoff_s']})")
+    # a message does not open the log again while that runs, and after it one does; each failed one makes the wait longer
+    opens: list[str] = []
+    real_open = log_store.TenantLog._open_dir
+
+    def counted(log: log_store.TenantLog) -> None:
+        opens.extend(t for t in ("gamma",) if t == log.tenant_id)
+        real_open(log)
+    with mock.patch.object(log_store.TenantLog, "_open_dir", counted):
+        with read_error():
+            waits = [send(p, "gamma", f"w{i}") for i in range(3)]
+            check(all(isinstance(e, LogStopped) for e in waits) and opens == [] and send(p, "beta", "a") is None,
+                  f"no open of the whole log while the back-off runs, and another tenant is sealed ({waits}, {opens})")
+            opens.clear()
+            p.service._backoff["gamma"] = (5.0, 0.0)
+            waits = [send(p, "gamma", f"w{i}") for i in range(3)]
+            check(all(isinstance(e, LogStopped) for e in waits) and opens == ["gamma"] and p.service._backoff["gamma"][0] == 10.0,
+                  f"one message tries when it has ended, the next ones wait longer ({opens}, {p.service._backoff})")
+        p.service._backoff["gamma"] = (10.0, 0.0)
+        check(send(p, "gamma", "e1") is None and "gamma" not in p.service._backoff and p.service.vouching(),
+              "and a message opens it once the error is gone")
     p.stop()
 
     # --- 21. the verify thread reopens by itself, and the leaves get signed ------
@@ -483,6 +503,7 @@ def reopen_retry_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> Non
             res = p.service.verify_all(reverify_s=60.0, retry_s=5.0)
         check((res, p.service.metrics()["verify_backoff_s"]) == ({"gamma": "error"}, 5.0),
               f"the back-off of an earlier failure is gone ({res}, {p.service.metrics()['verify_backoff_s']})")
+        p.service._backoff["gamma"] = (5.0, 0.0)               # its 5 s are over
         check(send(p, "gamma", doc_id) is None, "a message opens the log again")
 
     # --- 23c. an unverified log dropped between the reads of vouching() ----------

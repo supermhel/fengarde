@@ -118,6 +118,8 @@ PUBLISH_MAX_PER_TICK = 500                # checkpoints per tenant per tick
 UNKNOWN_LOG_PER_MIN = 10                  # error lines a minute for tenants not on the allow-list
 STOPPED_SAY_EVERY_MS = 3_600_000          # an error line for each log that is not sealed
 MAX_HANDED_BACK = 100_000                 # catch-up records per tenant that are known to wait on the bus
+DROPPED_NAMES = 10                        # tenants named in one line about dropped catch-up records
+RETRY_S, MAX_BACKOFF_S = 5.0, 3600.0      # between two tries to open a log that fails: doubling, at most
 UNKNOWN_REASON = "tenant_id is not on the deployment's tenant allow-list"
 
 _log = get_logger("ws10-sealer")
@@ -286,7 +288,9 @@ class SealerService:
         # tenant -> leaf indexes of the catch-up records that were not acked and come again
         self._handed_back: dict[str, set[int]] = {}
         # why catch-up records were dropped -> (time of the last line, records since then)
-        self._dropped_log: dict[str, tuple[int, int]] = {}
+        self._not_noted: set[str] = set()        # tenants with more of them than `MAX_HANDED_BACK`
+        self._stood: dict[str, tuple[int, int, float]] = {}      # see `_gap_may_close`
+        self._dropped_log: dict[str, tuple[int, int, dict[str, tuple[int, int]]]] = {}
         # directory -> (reason, time) of the last line about a log that is not sealed
         self._stopped_said: dict[str, tuple[str, int]] = {}
         if tenants is not None and tenants.stale is not None:
@@ -411,7 +415,14 @@ class SealerService:
                 self._say_stopped()
                 return "halted"
             self._stopped_said.pop(stopped.name, None)
-            _log.info("a log that could not be read is open", tenant=tenant, directory=stopped.name)
+            log = self.sealer.open_log(tenant) if tenant is not None else None
+            if log is None or (log.size == 0 and not log.checkpoints):
+                # With a second copy its record would have halted the log here
+                _log.warn("the directory of a log that could not be read holds no entries now: the tenant's next message "
+                          "goes into a new log. If there was a log, its disk is not mounted or its files are gone",
+                          tenant=tenant, directory=stopped.name)
+            else:
+                _log.info("a log that could not be read is open", tenant=tenant, directory=stopped.name)
             return self._try_reset(tenant) if tenant is not None else "reopened"
 
     def _refused(self, tenant: str, exc: log_store.LogIntegrityError, when: str = "") -> None:
@@ -532,10 +543,20 @@ class SealerService:
         self._unknown_log = (start, lines)
         return None
 
+    def _back_off(self, tenant: str, retry_s: float, max_s: float) -> None:
+        prev = self._backoff.get(tenant, (0.0, 0.0))[0]
+        wait = min(prev * 2, max_s) if prev else min(retry_s, max_s)
+        self._backoff[tenant] = (wait, time.monotonic() + wait)
+
     def _seal_tenant(self, tenant: str, items: list[tuple[int, dict]], copy_waited: list[float]) -> Exception | None:
         with self.lock:
             if self.fatal is not None:
                 return RuntimeError(f"sealer stopped: {self.fatal}")
+            # A message opens a log that waits for its reopen, but not while its back-off runs: the
+            # open reads the whole log, and under this lock everybody else waits for it.
+            reopens = tenant in self.sealer.awaiting_reopen()
+            if reopens and self._backoff.get(tenant, (0.0, 0.0))[1] > time.monotonic():
+                return LogStopped("the log of a tenant, which waits to be opened again")
             try:
                 if tenant not in self._dedupe:
                     self.sealer.tenant(tenant)
@@ -582,6 +603,8 @@ class SealerService:
                 return _waits(exc)
             except Exception as exc:  # noqa: BLE001 -- an append undone by log_store; redelivered
                 self.counters["tenant_errors"] += 1
+                if reopens and self.sealer.open_log(tenant) is None:
+                    self._back_off(tenant, RETRY_S, MAX_BACKOFF_S)
                 _log.error("sealing a batch failed; not acked", tenant=tenant, error=repr(exc))
                 return _waits(exc)
         # The leaves are durable: publish their receipts (outside the lock), once the second copy has the record that
@@ -667,18 +690,19 @@ class SealerService:
                 _log.error("recording catch-up inputs failed; not acked", tenant=tenant, error=repr(exc))
                 err = _waits(exc)
         self._hand_back(tenant, [r["leaf_index"] for r in recs])
+        self._stood.pop(tenant, None)            # nobody could be tried meanwhile
         return [err] * len(recs)
 
     def _caught_up(self, tenant: str, recs: list[dict], statuses: list[str]) -> list[Exception | None]:
         """Count what became of the records. A gap that may close is handed back."""
         frontier = self.sealer.tenant(tenant).index.frontier
-        waiting = self._handed_back.get(tenant, set())
+        waiting = self._handed_back.setdefault(tenant, set())
         for rec, status in zip(recs, statuses):
             if status != "gap":
                 waiting.discard(rec["leaf_index"])
         out: list[Exception | None] = [None] * len(recs)
-        if "gap" in statuses and self._gap_may_close(tenant, frontier):
-            gaps = [i for i, status in enumerate(statuses) if status == "gap"]
+        gaps = [i for i, status in enumerate(statuses) if status == "gap"]
+        if gaps and self._gap_may_close(tenant, frontier, [recs[i]["leaf_index"] for i in gaps]):
             for i in gaps:
                 out[i] = LogStopped("an earlier catch-up record of a tenant")
             self._hand_back(tenant, [recs[i]["leaf_index"] for i in gaps])
@@ -701,28 +725,55 @@ class SealerService:
                       gap=self.counters["catchup_gap"])
         return out
 
-    def _gap_may_close(self, tenant: str, frontier: int) -> bool:
+    def _gap_may_close(self, tenant: str, frontier: int, gaps: list[int]) -> bool:
         """Whether the record that is needed next, `frontier - 1`, can still come: it
         was handed back here, or it may have been read by the last run, whose
-        pending messages are claimed only after a while."""
-        waiting = self._handed_back.get(tenant, ())
-        return (frontier - 1 in waiting or len(waiting) >= MAX_HANDED_BACK
-                or time.monotonic() - self._started_at < self.catchup_settle_s)
+        pending messages are claimed only after a while.
+
+        With more records waiting than are noted, it may be one of the others. The
+        runner tries every waiting message once before it comes back to the first,
+        so when a record that waited since the run stopped growing comes again and
+        the run still stands there, the needed one is not on the bus."""
+        now = time.monotonic()
+        if frontier - 1 in self._handed_back.get(tenant, ()) or now - self._started_at < self.catchup_settle_s:
+            return True
+        if tenant not in self._not_noted:
+            return False
+        at, first, since = self._stood.get(tenant, (-1, -1, 0.0))
+        if at != frontier:
+            self._stood[tenant] = (frontier, gaps[0], now)
+        elif first in gaps and now - since >= self.catchup_settle_s:
+            del self._stood[tenant]
+            self._not_noted.discard(tenant)
+            return False
+        return True
 
     def _hand_back(self, tenant: str, indexes: list[int]) -> None:
         waiting = self._handed_back.setdefault(tenant, set())
-        waiting.update(indexes[:max(0, MAX_HANDED_BACK - len(waiting))])
+        for index in indexes:
+            if len(waiting) >= MAX_HANDED_BACK and index not in waiting:
+                self._not_noted.add(tenant)
+                return
+            waiting.add(index)
 
     def _say_dropped(self, why: str, tenant: str, indexes: list[int]) -> None:
-        """A line for dropped catch-up records, at most one a minute for each reason."""
+        """Note dropped catch-up records, for at most one line a minute for each reason."""
+        at, count, who = self._dropped_log.get(why, (self.clock() - 60_000, 0, {}))
+        if tenant in who or len(who) <= DROPPED_NAMES:           # one more than are named: it shows that there are more
+            low, high = who.get(tenant, (min(indexes), max(indexes)))
+            who[tenant] = (min(low, *indexes), max(high, *indexes))
+        self._dropped_log[why] = (at, count + len(indexes), who)
+        self._say_what_dropped()
+
+    def _say_what_dropped(self) -> None:
         now = self.clock()
-        at, count = self._dropped_log.get(why, (now - 60_000, 0))
-        count += len(indexes)
-        if now - at >= 60_000:
+        for why, (at, count, who) in self._dropped_log.items():
+            if not count or now - at < 60_000:
+                continue
+            names = [f"{ascii(t[:64])} (leaves {low} to {high})" for t, (low, high) in list(who.items())[:DROPPED_NAMES]]
             _log.error("seal.catchup records dropped: their documents keep the WP-4 limits", why=why,
-                       tenant=ascii(tenant[:64]), first_leaf=max(indexes), last_leaf=min(indexes), dropped=count)
-            at, count = now, 0
-        self._dropped_log[why] = (at, count)
+                       tenant=", ".join(names) + (" and others" if len(who) > DROPPED_NAMES else ""), dropped=count)
+            self._dropped_log[why] = (now, 0, {})
 
     # --- checkpoints ----------------------------------------------------------
     def tick(self) -> dict:
@@ -750,6 +801,7 @@ class SealerService:
                            error=str(list_exc))
         with self.lock:
             self._say_stopped()
+            self._say_what_dropped()
             if self.fatal is not None:
                 return out
             res = self.sealer.tick(now)
@@ -931,7 +983,7 @@ class SealerService:
 
     def verify_all(self, *, periodic: bool = False, pause_s: float = 0.0,
                    stop: threading.Event | None = None, reverify_s: float | None = None,
-                   retry_s: float = 5.0, max_backoff_s: float = 3600.0) -> dict[str, str]:
+                   retry_s: float = RETRY_S, max_backoff_s: float = MAX_BACKOFF_S) -> dict[str, str]:
         """`verify_tenant` for every open log, one at a time; stops when the
         service or `stop` is stopped. A log that waits for a reopen, or that could
         not be read at the start (listed by its directory), is opened again
@@ -987,9 +1039,7 @@ class SealerService:
                             self._stop_tenant(tenant, reason)
                 results[tenant] = "halted"
             if results[tenant] == "error":
-                prev = self._backoff.get(tenant, (0.0, 0.0))[0]
-                wait = min(prev * 2, max_backoff_s) if prev else min(retry_s, max_backoff_s)
-                self._backoff[tenant] = (wait, time.monotonic() + wait)
+                self._back_off(tenant, retry_s, max_backoff_s)
             elif results[tenant] in ("ok", "rebuilt", "reopened", "stale"):
                 self._backoff.pop(tenant, None)
             if self.fatal is not None:

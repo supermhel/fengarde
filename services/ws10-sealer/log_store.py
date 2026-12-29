@@ -739,8 +739,9 @@ class TenantLog:
         if name == LEFT_PUBLISHED:
             return re.fullmatch(rb"[0-9]+\n?", data) is not None
         whole = _slots_of(data)
-        if not whole:                            # half a slot: its hash, then the record
-            return re.match(rb"[0-9a-f]{1,64}\Z|[0-9a-f]{64} (\{|\Z)", data) is not None
+        if not whole:                            # half a slot: its hash, then the record, and no end
+            return (len(data) < tail_record.FILE_SIZE and b"\n" not in data
+                    and re.match(rb"[0-9a-f]{1,64}\Z|[0-9a-f]{64} (\{|\Z)", data) is not None)
         for slot in whole:
             try:
                 tail_record.check(slot, self.tenant_id, STORE_KIND, self._verify)
@@ -757,10 +758,12 @@ class TenantLog:
             path = self.dir / name
             try:
                 if not stat.S_ISREG(os.lstat(path).st_mode) or not self._is_leftover(name):
-                    self.strange.append(f"{name}: not what a crash of WS-10 leaves there; kept, and not used")
+                    self.strange.append(f"{name}: not what a crash of WS-10 leaves there, or damaged; kept, and not used")
                     continue
+                whole = name == LEFT_RECORD and _slots_of(_read_left(path, tail_record.FILE_SIZE))
                 os.unlink(path)
-                self.repairs.append(f"{name}: left by a crash, and the log holds all it says; removed")
+                self.repairs.append(f"{name}: left by a crash, " + ("and the log holds all it says; removed" if whole else
+                                                                     "before it was written or used; removed"))
             except FileNotFoundError:
                 continue
             except OSError as exc:

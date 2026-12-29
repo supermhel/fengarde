@@ -575,13 +575,20 @@ def check_more_in_a_leftover(stores: Stores) -> None:
         check(waits(row.after.get("bob", "")) and files_of(d) == before, f"a leftover says more than the log: stopped ({row})")
         only_bob_stopped(w, "a leftover says more")
         w.stop()
-        for name, data in ((f".{TAIL}.new", record(held_now(d), 9, "zoe")), (f".{TAIL}.new", b"something else"),
+        whole = record(more, 9).ljust(tail_record.FILE_SIZE, b"\0")
+        broken_one = whole.replace(b'"seq":9', b'"seq":8')
+        assert broken_one != whole
+        for name, data in ((f".{TAIL}.new", broken_one), (f".{TAIL}.new", broken_one.rstrip(b"\0")),
+                           (f".{TAIL}.new", record(held_now(d), 9, "zoe")), (f".{TAIL}.new", b"something else"),
                            (f".{log_store.TENANT_FILE}.new", b"zoe"), (f".{log_store.NODES}.rebuild", b"x" * 64)):
             w = stores.world(copy)
             put(name, data)(tdir(w.root))
             row = run_start(w)
             check(row.after.get("bob") == "sealed" and (tdir(w.root) / name).read_bytes() == data,
                   f"{name} is not what a crash leaves: not used, kept ({row})")
+            said = w.sealer.tenant("bob")                                         # type: ignore[union-attr]
+            check(any(x.startswith(f"{name}: ") for x in said.strange) and not said.repairs,
+                  f"and said ({said.strange}, {said.repairs})")
             w.stop()
 
 
@@ -620,6 +627,19 @@ def check_read_errors(stores: Stores) -> None:
     w.service._backoff.clear()
     w.service.verify_all()
     only_bob_stopped(w, "damage behind a read error")
+    w.stop()
+    # nothing is there any more at the retry, and no second copy knows better: a new log, and a line that says so
+    w = stores.world(False)
+    with broken(tdir(w.root), errno.EIO):
+        w.start()
+    shutil.rmtree(tdir(w.root))
+    tdir(w.root).mkdir()
+    w.service._backoff.clear()
+    lines: list[str] = []
+    with mock.patch.object(svc._log, "warn", lambda text, **kw: lines.append(f"{text} {kw}")):
+        w.service.verify_all()
+    check(any("holds no entries now" in x and w.sealer is not None and tdir(w.root).name in x for x in lines),
+          f"an empty directory at the retry is said ({lines})")
     w.stop()
     # too many open files say nothing about one log
     w = stores.world(False)
@@ -729,6 +749,33 @@ def check_catchup(tmp: Path) -> None:
     again = [w.service.handle_catchup_batch(b) for b in (recs[:2], recs[2:4], recs[4:])]
     check(again == [[None] * 2, [None] * 2, [None]] and frontier(w) == 0 and w.service.counters["catchup_gap"] == 0,
           f"and all are taken when they come again ({again}, {frontier(w)})")
+    # the first gaps that are handed back are noted too: the later ones wait for them
+    w.stop()
+    w, recs = world("first-gaps", catchup_settle_s=120.0)
+    early = w.service.handle_catchup_batch(recs[2:3])              # inside the time after a start: handed back
+    w.service.catchup_settle_s = 0.0
+    top = w.service.handle_catchup_batch(recs[:2])
+    behind = w.service.handle_catchup_batch(recs[3:])              # needs the one handed back first
+    check(isinstance(early[0], Exception) and top == [None] * 2 and all(isinstance(e, Exception) for e in behind)
+          and w.service.counters["catchup_gap"] == 0, f"the first gap handed back is not forgotten ({early}, {top}, {behind})")
+    again = [w.service.handle_catchup_batch(b) for b in (recs[2:3], recs[3:])]
+    check(again == [[None], [None] * 2] and frontier(w) == 0, f"and nothing is lost ({again}, {frontier(w)})")
+    # more records wait than are noted: none is lost, and one that is really missing does not hold up the rest for ever
+    for missing in (False, True):
+        w.stop()
+        w, recs = world(f"full-{missing}")
+        with mock.patch.object(svc, "MAX_HANDED_BACK", 2):
+            with mock.patch.object(w.sealer, "add_catchup", side_effect=OSError(errno.EIO, "Input/output error")):
+                w.service.handle_catchup_batch(recs[3:])           # these two are noted, and no more
+                w.service.handle_catchup_batch(recs[:3])
+            queue, rounds = recs[1:] if missing else recs[1:] + recs[:1], 0
+            while queue and rounds < 9:                            # as the runner: each waiting message once, then again
+                queue = [m for m in queue if w.service.handle_catchup_batch([m]) != [None]]
+                rounds += 1
+        c = w.service.counters
+        check((queue, frontier(w), c["catchup_gap"]) == (([], 5, 4) if missing else ([], 0, 0)),
+              f"more wait than are noted, missing {missing}: {len(queue)} wait, run at {frontier(w)}, "
+              f"{c['catchup_gap']} counted, {rounds} rounds")
     # a record that really is missing: acked, counted and said, so the queue does not stand still
     w.stop()
     w, recs = world("missing")
@@ -770,6 +817,15 @@ def check_catchup(tmp: Path) -> None:
             w.service.handle_catchup_batch(msgs or recs)
         check(got == [None] * len(got) and w.service.counters.get(counter) == 2 * len(got), f"{name}: counted ({got})")
         check(len(lines) == 1 and ("cat" if msgs else "bob") in lines[0].get("tenant", ""), f"{name}: said once a minute ({lines})")
+        # every tenant is named, also when no further record comes
+        with mock.patch.object(svc._log, "error", lambda text, **kw: lines.append({"text": text, **kw})):
+            for tenant in ("dan", "eve"):
+                w.service._say_dropped(lines[0]["why"], tenant, [7, 5])
+            w.now += 60_000
+            w.service.tick()
+        said = lines[-1].get("tenant", "")
+        check(len(lines) == 2 and "'dan' (leaves 5 to 7)" in said and "eve" in said and sum(x["dropped"] for x in lines) == 2 * len(got) + 4,
+              f"{name}: the next line names all of them ({lines[1:]})")
         w.stop()
 
 
