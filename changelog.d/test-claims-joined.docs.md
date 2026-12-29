@@ -6,3 +6,6 @@
   `benchmark/loadtest.md` sections 11g, 11j and 11k, the outage table of `docs/guides/homelab.md` and what the visit-counter recording shows
   from the committed raw files. Its last case changes every figure in them once and wants a failure each time. It found two wrong
   figures, now corrected: 9.8 instead of 9.9 hours in the outage table, and one sealer memory value taken without mapped files.
+- The tables on harmless failed logons (`docs/guides/running-the-stack.md`) and on the word check of the labelling tool
+  (`docs/guides/labelling.md`) have rows in the claim register. `tools/test_failed_logon_page.py` (new, in the fast gate)
+  tries the first page's numbers, repeats, allowlist example and switched-off rule on the real detector.

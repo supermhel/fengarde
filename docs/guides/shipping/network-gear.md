@@ -112,6 +112,12 @@ SYSLOG_EXTRA_LISTENERS=5516/udp=cisco_asa,5517/tcp=linux_ssh
   (`raw.events.deadletter`, counted as `dropped` in the metrics of ws2). A requeue (`tools/dlq_peek.py --requeue`)
   reads the line under the type it arrived with: it helps after an update that reads the form, not after declaring a
   port, which counts for new lines only.
+- **Cisco ASA messages that FENGARDE does not know.** WS-2 reads outcome and addresses of an `%ASA-` line by its message
+  number (the lists stand in `services/ws2-normalization/parsers/cisco_asa.py`). For any other number the source is the
+  firewall or relay that sent the line, and there is no destination. The line counts as denied only when its text begins
+  with "Deny" or "Denied"; otherwise its outcome is Unknown (activity 0). **Such lines do not count for port scan or
+  sweep alerts, a denial included, and not for beaconing.** Lines about dropped or discarded packets (`710005`, `420002`)
+  keep their addresses, but their outcome is Unknown too, so they do not count either.
 - **Lines that name no program.** A message without a program tag cannot be told from a header: in `user1 sshd[7]: ...`
   the first word is read as the host, and after a timestamp any first word is. If an application sends such lines and
   its text can hold what others typed, give it a port of its own, or let its sender add a tag.

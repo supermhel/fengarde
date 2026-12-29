@@ -6,8 +6,9 @@ reads the one packet file with Zeek and Suricata. Label of every result: **"real
 independent"**. Since 2026-12-24 the recording is planned for a cloud machine (section 9 of the design).
 
 **Status, 2026-12-24: recorded.** The first attempt was complete and counts: 36 of 36 planned links, none wrong
-([report](../../docs/reports/network-recording-2026-12.md)). The gate of ADR-012 still says "not enough data", because
-the Windows half has not been recorded. Three trials passed before it
+([report](../../docs/reports/network-recording-2026-12.md)). Alone it gives "not enough data"; with the Windows
+recording of 2026-12-25 the gate of ADR-012 passes
+([report](../../docs/reports/windows-recording-2026-12-25.md)). Three trials passed before it
 ([report of the first two](../../docs/reports/network-lab-trial-2026-12-24.md)). Docker Desktop on Windows has not run. CI
 still checks only made-up packet files and reads `compose.yml` as text.
 

@@ -204,5 +204,6 @@ asserts the variables reach every gated service.
 a fresh RBAC DB (`migrate()` now serializes on `BEGIN IMMEDIATE`; it used to
 crash losers with "duplicate column name").
 
-The former `config.js` API-key bootstrap is not part of this profile: WP-6.1
-(GH-2) removed it, and the console signs in with a session only.
+The `config.js` route that handed the API key to the browser was not part of
+this work. WP-6.1 removed it later: see [SECURITY.md](../../SECURITY.md#dashboard-session-gate-wp-61-replaces-gap-hunt-r4-52).
+The console signs in with a session only.

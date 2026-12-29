@@ -231,8 +231,8 @@ With only the four edits the full gate still fails. It also asks for:
 
 ## Bonus: see it detect
 
-If your source emits OCSF Authentication failures (`class_uid: 3002`,
-`activity_id: 4`), the bundled brute-force rule
+If your source emits OCSF Authentication failures (`class_uid: 3002` with `status: Failure` and
+`activity_id` 4 or 1; add a sample to `services/ws4-detection/test_failed_logon_sources.py`), the bundled brute-force rule
 (`contracts/rules/common_bruteforce.yml`) will fire on it for free — 10 failures from
 one `src_endpoint.ip` within 60 seconds. That's the same source-agnostic path the
 Linux SSH and Active Directory parsers already light up. The WS-4 detection contract

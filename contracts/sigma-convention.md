@@ -27,7 +27,7 @@ logsource:
 detection:
   sel:
     class_uid: 3002
-    activity_id: 4          # failure
+    activity_id: 4          # failed-logon rules also select activity_id 1 with status: Failure
   condition: sel
 siem:
   sector: common
