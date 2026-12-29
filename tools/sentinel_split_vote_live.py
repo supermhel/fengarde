@@ -41,8 +41,16 @@ def sh(*cmd: str, timeout: int = 60) -> str:
     return (r.stdout + r.stderr).strip()
 
 
+def ask(node: str, *args: str) -> str:
+    """redis-cli inside `node`, with the operator's login; as user `admin` where the stack has one user per service."""
+    return sh("docker", "exec", node, "sh", "-c",
+              'if [ -n "$REDIS_HEALTH_PASSWORD" ]; then set -- --user admin "$@"; fi; '
+              'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --no-auth-warning "$@"', "sh", *args)
+
+
 def sentinel(name: str, *args: str) -> list[str]:
-    return sh("docker", "exec", name, "redis-cli", "-p", "26379", "sentinel", *args).splitlines()
+    # A Sentinel without users answers a login with one line of its own; it is not part of the answer.
+    return [ln for ln in ask(name, "-p", "26379", "sentinel", *args).splitlines() if ln and not ln.startswith("AUTH failed")]
 
 
 def fields(lines: list[str]) -> dict[str, str]:
@@ -67,8 +75,7 @@ def ready(ips: dict[str, str], wait_s: float = 120.0) -> str | None:
         ip = views[0].get("ip")
         if (ip in ips and all(v.get("ip") == ip and v.get("flags") == "master" and v.get("num-slaves") == "2"
                               and v.get("num-other-sentinels") == "2" for v in views)):
-            info = sh("docker", "exec", ips[ip], "sh", "-c",
-                      'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning info replication')
+            info = ask(ips[ip], "info", "replication")
             replicas = [sentinel(s, "replicas", MASTER) for s in ha_promotion.SENTINELS]
             if info.count("state=online") == 2 and not any("down" in line or "disconnected" in line
                                                            for r in replicas for line in r if "slave" in line):

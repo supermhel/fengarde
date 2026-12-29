@@ -23,8 +23,10 @@ GAP_MS = 2000
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GUIDE = "docs/guides/running-the-stack.md"
 DEFAULT = re.compile(r"^sentinel down-after-milliseconds .*\$\{REDIS_SENTINEL_DOWN_AFTER_MS:-(\d+)\}", re.M)
-SET = re.compile(r"^      - REDIS_SENTINEL_DOWN_AFTER_MS=(\S+)")
-GUIDE_SET = re.compile(r"docker exec (siem-sentinel-ha-\d) redis-cli -p 26379 sentinel set mymaster down-after-milliseconds (\d+)")
+SET = re.compile(r"^      (?:- REDIS_SENTINEL_DOWN_AFTER_MS=|REDIS_SENTINEL_DOWN_AFTER_MS: *)(\S+)")  # list or map form
+# `docker exec <node> redis-cli -p 26379 ...` or the guide's `ask <node> -p 26379 ...` (Sentinels with a login)
+GUIDE_SET = re.compile(r"(?:docker exec|ask) (siem-sentinel-ha-\d) (?:redis-cli )?-p 26379 "
+                       r"sentinel set mymaster down-after-milliseconds (\d+)")
 NAME = re.compile(r"^    container_name:\s*(\S+)")
 
 
@@ -62,6 +64,8 @@ def self_test() -> None:
     entry = "sentinel down-after-milliseconds ${MASTER_NAME} ${REDIS_SENTINEL_DOWN_AFTER_MS:-5000}\n"
     guide = "docker exec siem-sentinel-ha-3 redis-cli -p 26379 sentinel set mymaster down-after-milliseconds 7000\n"
     assert problems(ha(None, None, 7000), entry, guide) == []
+    as_map = ha(None, None, 7000).replace("- REDIS_SENTINEL_DOWN_AFTER_MS=", "REDIS_SENTINEL_DOWN_AFTER_MS: ")
+    assert problems(as_map, entry, guide.replace("docker exec siem-sentinel-ha-3 redis-cli", "ask siem-sentinel-ha-3")) == []
     for text, e, g in ((ha(None, None, None), entry, guide), (ha(None, None, 5500), entry, guide),
                        (ha(None, 6000, 8000), entry, guide),
                        (ha(None, None, 7500), entry, guide), (ha(None, 7000), entry, guide), (ha(None, None, 7000), entry, ""),
