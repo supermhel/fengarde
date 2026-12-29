@@ -71,7 +71,7 @@ def clock_names(source: str) -> list:
     """Lines of ``source`` that name a clock function."""
     found = []
     for node in ast.walk(ast.parse(source)):
-        hit = None
+        hit: object = None
         if isinstance(node, ast.ImportFrom) and node.module == "time":
             hit = [a.name for a in node.names if a.name in TIME_ALWAYS | TIME_WITHOUT_ARGUMENT]
         elif isinstance(node, ast.Attribute) and node.attr in DATETIME | TIME_ALWAYS - {"time"} | {"uuid1"}:
@@ -81,7 +81,7 @@ def clock_names(source: str) -> list:
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "strftime":
             hit = "strftime" if isinstance(node.func.value, ast.Name) and node.func.value.id.strip("_") == "time" else None
         if hit:
-            found.append(f"line {node.lineno}: {hit}")
+            found.append(f"line {getattr(node, 'lineno', 0)}: {hit}")
     return found
 
 
