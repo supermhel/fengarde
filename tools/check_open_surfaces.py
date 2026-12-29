@@ -15,12 +15,13 @@ environment) and walks every surface SECURITY.md names. Each line says one of:
 
 Rendering uses `docker compose config --format json` when the docker CLI is present (no
 container is started), else a built-in renderer that models what these files use: list/map
-`environment` merged by key, `!override`, `!reset`, and `${VAR}`, `${VAR:-default}`,
-`${VAR:?error}` interpolation. A missing required secret in the hardened profile is a render
+`environment` merged by key (a name without a value takes the caller's value), `!override`,
+`!reset`, and `${VAR}`, `${VAR:-default}`, `${VAR:?error}` interpolation. A missing required secret in the hardened profile is a render
 error (exit 2), the same refusal compose gives.
 
 This reads configuration, not a running stack: it says what a fresh install of these files
-exposes, not what is listening right now.
+exposes, not what is listening right now. It reads the repository's own compose files only, not
+an override file an operator adds with another `-f`.
 
 Exit codes: 0 rendered (and, with --strict, nothing OPEN); 1 --strict and at least one OPEN;
 2 the stack could not be rendered (missing required variable, bad file, docker error).
@@ -41,6 +42,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hardened_env  # noqa: E402  (the per-sender token rules, shared with the renderer)
+import redis_rights  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 INFRA = ROOT / "infra"
@@ -50,6 +52,8 @@ PROFILES = {
 }
 # ADR-012 S2-M: opt-in overlay (make up-hardened MTLS=1): ws1's client-certificate listeners.
 MTLS_OVERLAY = "docker-compose.mtls.yml"
+# ADR-013 Amendment 4: opt-in overlay (make up-hardened SEAL_COPY=1): the sealer's second copy, in SEAL_COPY_HOST_DIR.
+SEAL_COPY_OVERLAY = "docker-compose.seal-copy.yml"
 # per listener: its label, the settings that turn it on (any one), the ones it then needs, its CRL setting
 # (label, required files, CRL setting, every setting that switches the listener on: ws1's MTLS_SWITCH_ENV /
 # SYSLOG_TLS_SWITCH_ENV, so the check and ws1 agree on when a listener is on and must have its files)
@@ -154,7 +158,7 @@ _Loader.add_constructor("!reset", _tag_constructor("reset"))
 
 
 def interpolate(text: str, env: dict[str, str]) -> str:
-    """Compose-style interpolation: $$ -> $, ${VAR}, ${VAR:-d}, ${VAR-d}, ${VAR:?e}, ${VAR?e}, nested defaults."""
+    """Compose-style interpolation: $$ -> $, ${VAR}, ${VAR:-d}, ${VAR-d}, ${VAR:?e}, ${VAR?e}, ${VAR:+a}, ${VAR+a}, nested."""
     out: list[str] = []
     i = 0
     while i < len(text):
@@ -192,7 +196,7 @@ def interpolate(text: str, env: dict[str, str]) -> str:
 
 
 def _expand(body: str, env: dict[str, str]) -> str:
-    m = re.match(r"([A-Za-z_][A-Za-z0-9_]*)(?:(:?)([-?])(.*))?$", body, flags=re.S)
+    m = re.match(r"([A-Za-z_][A-Za-z0-9_]*)(?:(:?)([-?+])(.*))?$", body, flags=re.S)
     if not m:
         raise RenderError(f"bad variable expression ${{{body}}}")
     name, colon, op, rest = m.groups()
@@ -202,6 +206,8 @@ def _expand(body: str, env: dict[str, str]) -> str:
         return value or ""
     if op == "-":
         return interpolate(rest, env) if missing else value  # type: ignore[return-value]
+    if op == "+":
+        return "" if missing else interpolate(rest, env)  # type: ignore[return-value]
     if missing:
         raise RenderError(f"required variable {name} is missing: {interpolate(rest, env) or 'no message'}")
     return value  # type: ignore[return-value]
@@ -229,6 +235,27 @@ def _env_map(value: object) -> dict[str, str]:
         key, _, val = str(item).partition("=")
         out[key] = val
     return out
+
+
+def _pass_through(node: object, env: dict[str, str]) -> object:
+    """Compose's pass-through in one `environment`: `- NAME` or `NAME:` without a value takes NAME from the caller's
+    environment ("" when it is unset there; a container then has no NAME, which every check here reads the same)."""
+    if isinstance(node, _Tag):
+        return _Tag(node.kind, _pass_through(node.value, env))
+    if isinstance(node, dict):
+        return {k: env.get(str(k), "") if v is None else v for k, v in node.items()}
+    if isinstance(node, list):
+        return [i if "=" in str(i) else f"{i}={env.get(str(i), '')}" for i in node]
+    return node
+
+
+def _service_env(node: object, env: dict[str, str]) -> object:
+    """One service with its `environment` passed through; before the merge, as an unset name still hides the base's."""
+    if isinstance(node, _Tag):
+        return _Tag(node.kind, _service_env(node.value, env))
+    if isinstance(node, dict) and "environment" in node:
+        return {**node, "environment": _pass_through(node["environment"], env)}
+    return node
 
 
 def _deps_map(value: object) -> dict[str, dict]:
@@ -287,6 +314,8 @@ def render_yaml(files: list[Path], env: dict[str, str], profiles: set[str]) -> d
         except (OSError, yaml.YAMLError) as exc:
             raise RenderError(f"{path.name}: {exc}") from exc
         doc = _interp_tree(doc, env)
+        if isinstance(doc, dict) and isinstance(doc.get("services"), dict):
+            doc["services"] = {n: _service_env(s, env) for n, s in doc["services"].items()}
         merged = _merge(merged, doc) if merged else _untag(doc)  # type: ignore[assignment]
     services = {}
     for name, svc in (merged.get("services") or {}).items():
@@ -335,8 +364,8 @@ def read_env_file(path: Path) -> dict[str, str]:
 
 
 def render(profile: str, env: dict[str, str], *, observability: bool = False,
-           renderer: str = "auto", env_file: Path | None = None, mtls: bool = False) -> dict:
-    files = [INFRA / f for f in PROFILES[profile]] + ([INFRA / MTLS_OVERLAY] if mtls else [])
+           renderer: str = "auto", env_file: Path | None = None, mtls: bool = False, seal_copy: bool = False) -> dict:
+    files = [INFRA / f for f in PROFILES[profile] + [MTLS_OVERLAY] * mtls + [SEAL_COPY_OVERLAY] * seal_copy]
     profiles = {"observability"} if observability else set()
     # compose: variables from the process environment win over the --env-file ones
     full_env = {**(read_env_file(env_file) if env_file else {}), **env}
@@ -370,6 +399,23 @@ def _where(p: dict) -> str:
 
 def _env(cfg: dict, service: str) -> dict[str, str]:
     return _env_map((cfg["services"].get(service) or {}).get("environment"))
+
+
+def _shared_redis_logins(cfg: dict) -> list[str]:
+    """Services that log in to Redis without a user of their own or with a password someone else has too, and Redis
+    users that share a password. Names only, never a value."""
+    logins = {s: _env(cfg, s) for s in cfg["services"] if s != "redis" and _env(cfg, s).get("REDIS_URL")}
+    broker = _env(cfg, "redis")
+    owner: dict[str, set[str]] = {}
+    for user, name in redis_rights.USERS:
+        if broker.get(name):
+            owner.setdefault(broker[name], set()).add(user)
+    bad = {u for users in owner.values() if len(users) > 1 for u in users}
+    for service, env in logins.items():
+        user, password = env.get("REDIS_USERNAME", ""), env.get("REDIS_PASSWORD", "")
+        if user != service or owner.get(password) != {user}:
+            bad.add(service)
+    return sorted(bad)
 
 
 def _mounts(svc: dict) -> list[dict]:
@@ -686,6 +732,12 @@ def evaluate(cfg: dict) -> list[Finding]:
     if "redis" in svcs:
         if _env(cfg, "redis").get("REDIS_PASSWORD"):
             add("CLOSED", "redis-auth", "2", "Redis requires AUTH")
+            shared = _shared_redis_logins(cfg)
+            if shared:
+                add("OPEN", "redis-users", "2", f"no own Redis user or a shared Redis password: {', '.join(shared)}. "
+                    "Whoever takes over one of them can act as the others (tools/hardened_env.py --redis-users)")
+            else:
+                add("CLOSED", "redis-users", "2", "each service logs in to Redis as its own user, with its own password")
         else:
             add("OPEN", "redis-auth", "2", "Redis without a password: anyone reaching :6379 reads and injects bus topics")
     if "ws6-inventory" in svcs:
@@ -702,9 +754,13 @@ def evaluate(cfg: dict) -> list[Finding]:
     # 5b. HTTP ingest (WP-1.1): bearer token, or the listener stays off
     if "ws1-collectors" in svcs:
         ws1 = _env(cfg, "ws1-collectors")
-        if ws1.get("FENGARDE_INGEST_TOKEN"):
+        if ws1.get("FENGARDE_INGEST_DEV_LOOPBACK") and ws1.get("FENGARDE_PROFILE", "").strip().lower() == "prod":
+            # Not a way in (the prod gate refuses any value, a token next to it or not): --strict stops it here first.
+            add("OPEN", "http-ingest-auth", "2", "FENGARDE_INGEST_DEV_LOOPBACK is set under FENGARDE_PROFILE=prod: "
+                "ws1 WILL EXIT at start (status 1); remove it")
+        elif ws1.get("FENGARDE_INGEST_TOKEN"):
             add("CLOSED", "http-ingest-auth", "2", "HTTP ingest requires the bearer token")
-        elif ws1.get("FENGARDE_INGEST_DEV_LOOPBACK", "").strip().lower() in ("1", "true", "yes"):
+        elif ws1.get("FENGARDE_INGEST_DEV_LOOPBACK"):  # ws1's own rule: any non-empty value is on, "0" too
             add("OPEN", "http-ingest-auth", "2", "FENGARDE_INGEST_DEV_LOOPBACK: HTTP ingest takes posts without a token")
         else:
             add("INFO", "http-ingest-auth", "2", "no ingest token: the HTTP ingest listener refuses to start (fails closed)")
@@ -858,6 +914,36 @@ def evaluate(cfg: dict) -> list[Finding]:
     return found
 
 
+def missing_binds(cfg: dict) -> list[str]:
+    """Host paths that Docker is told not to create and that are not there. One of them keeps `up` from creating its
+    container, and with it everything that waits for that one: for the volume guard, the whole hardened stack."""
+    out = []
+    for name, svc in (cfg.get("services") or {}).items():
+        for vol in svc.get("volumes") or []:
+            if not isinstance(vol, dict) or vol.get("type") != "bind" or (vol.get("bind") or {}).get("create_host_path"):
+                continue
+            source = str(vol.get("source", ""))
+            try:
+                if os.path.isabs(source):
+                    os.stat(source)
+            except (FileNotFoundError, NotADirectoryError):
+                out.append(f"{source} (mounted into {name})")
+            except OSError:
+                pass                             # this user may not look there; Docker may
+    return out
+
+
+def forgotten_seal_copy(cfg: dict) -> str | None:
+    """The host directory of the sealer's second copy, if the variable names one but ws10-sealer does not get it. The
+    volume guard mounts it whenever the variable is set, so the rendered files say how Compose read it."""
+    services = cfg.get("services") or {}
+    place = next((str(m.get("source")) for m in (services.get(VOLUME_GUARD) or {}).get("volumes") or []
+                  if isinstance(m, dict) and m.get("target") == "/check/seal-copy"), "")
+    if not place or place.endswith("hardened-volume-guard.sh"):      # the file that stands in for it without the variable
+        return None
+    return None if "SEAL_COPY_DIR" in _env(cfg, "ws10-sealer") else place
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="check_open_surfaces", description=__doc__.split("\n\n")[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -866,6 +952,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--observability", action="store_true", help="include the observability profile (Grafana)")
     ap.add_argument("--mtls", action="store_true",
                     help=f"include the client-certificate overlay ({MTLS_OVERLAY}, ADR-012 S2-M)")
+    ap.add_argument("--seal-copy", action="store_true",
+                    help=f"include the overlay of the sealer's second copy ({SEAL_COPY_OVERLAY}, ADR-013 Amendment 4)")
     ap.add_argument("--renderer", choices=("auto", "docker", "yaml"), default="auto")
     ap.add_argument("--strict", action="store_true", help="exit 1 when any surface is OPEN")
     ap.add_argument("--json", action="store_true")
@@ -876,9 +964,19 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         cfg = render(args.profile, dict(os.environ), observability=args.observability,
-                     renderer=args.renderer, env_file=env_file, mtls=args.mtls)
+                     renderer=args.renderer, env_file=env_file, mtls=args.mtls, seal_copy=args.seal_copy)
     except RenderError as exc:
         print(f"check_open_surfaces: cannot render the {args.profile} profile: {exc}", file=sys.stderr)
+        return 2
+    if missing := missing_binds(cfg):
+        print(f"check_open_surfaces: not there on this host: {', '.join(missing)}. Is its drive mounted? Docker is told not to "
+              "create it, and no service of this profile that waits for that container starts without it", file=sys.stderr)
+        return 2
+    if place := forgotten_seal_copy(cfg):
+        print(f"check_open_surfaces: SEAL_COPY_HOST_DIR is set ({place}), so ws10-sealer has a second copy of its records, but "
+              f"--seal-copy is missing. The stack would start without {SEAL_COPY_OVERLAY}, the sealer would refuse to start, and "
+              "Redis would fill up. Use `make up-hardened SEAL_COPY=1` (or --seal-copy here and the overlay in the compose "
+              "command). If the copy is not set up yet, or was stopped with --copy stop, take the variable out", file=sys.stderr)
         return 2
     findings = evaluate(cfg)
     n_open = sum(f.status == "OPEN" for f in findings)
@@ -887,7 +985,7 @@ def main(argv: list[str] | None = None) -> int:
                           "findings": [asdict(f) for f in findings]}, indent=2))
     else:
         label = "DEMO (not for real data)" if args.profile == "demo" else "hardened"
-        files = PROFILES[args.profile] + ([MTLS_OVERLAY] if args.mtls else [])
+        files = PROFILES[args.profile] + [MTLS_OVERLAY] * args.mtls + [SEAL_COPY_OVERLAY] * args.seal_copy
         print(f"FENGARDE open surfaces, {label} profile ({' + '.join(files)})")
         for f in findings:
             print(f"  {f.status:<8} {f.surface:<30} SECURITY.md sec. {f.section:<3} {f.detail}")

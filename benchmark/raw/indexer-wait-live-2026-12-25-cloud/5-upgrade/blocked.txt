@@ -1,0 +1,136 @@
+=== point 5, case blocked, from 311db01e530e5d9273ec660f594cb8086b07a878 to ee1ef94327eb58ecbdaabe74b8c0bd11611ad8e1, 2026-12-25T06:56:58Z
+0
+main: up -d exit 0
+console answers
+06:57:35.304 sent marker=p5blocked-1 events=48 addresses=4
+sent: 12 sshd + 48 DNS from 203.0.113.77, 4 ASA, 2 CEF -> 127.0.0.1:5514
+06:59:08.121 count marker=p5blocked-1 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+06:59:08.189 snap p5blocked-before
+  provision siem-provision: exited started=2026-12-25T06:57:21.463 finished=2026-12-25T06:57:22.716 exit=0 restarts=0 container=35f73e35dd84 created=2026-12-25T06:57:01.985
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T06:57:27.095 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=e8c276d465ac created=2026-12-25T06:57:19.950
+  indexer started after the setup had ended with 0: True
+  seal-receipts-2026.12.25: right {'tenant_id': 'keyword', 'leaf_kind': 'keyword', 'doc_type': 'keyword', 'doc_id': 'keyword', 'sha256': 'keyword', 'leaf_index': 'long', 'tree_size': 'long'}
+  data indices: 8, without a deletion policy: []
+    alerts-2026.12.25 docs=22 created=2026-12-25T06:57:28.584Z uuid=GjolYvKVTIqGpge84qaopA
+    entities-2026.12.25 docs=29 created=2026-12-25T06:57:28.810Z uuid=POont90iTfa1T0bfShm-kg
+    events-common-2026.12.25 docs=128 created=2026-12-25T06:57:28.464Z uuid=BKX47-FHRlOFDBt0qgG8oA
+    incident-graphs-2026.12.25 docs=1 created=2026-12-25T06:57:37.493Z uuid=abFDCBzsT-iRztxCDZC9xA
+    incidents-2026.12.25 docs=1 created=2026-12-25T06:57:37.428Z uuid=D2gXQH5HRhaKEJ-WlqAWtg
+    reports-2026.12.25 docs=0 created=2026-12-25T06:57:27.712Z uuid=MDV4bE_VSXiKEDeHZCPPVg
+    seal-checkpoints-2026.12.25 docs=1 created=2026-12-25T06:58:33.309Z uuid=JDE5TI6-SfWcaD8FlS0O6g
+    seal-receipts-2026.12.25 docs=290 created=2026-12-25T06:57:28.747Z uuid=e3sk0TREQKick-Obobk88Q
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'unverified': 60, 'superseded': 2}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "p5blocked-before", "indexer_after_setup": true, "receipt_types_right": true, "evidence_http": [200], "indices_without_policy": []}
+
+--- 06:59:14 disk limits to 1 %
+{"acknowledged":true,"persistent":{"cluster":{"routing":{"allocation":{"disk":{"watermark":{"low":"1%","flood_stage":"1%","high":"1%"}}}},"info":{"update":{"interval":"10s"}}}},"transient":{}}
+{}
+06:59:40.190 sent marker=p5blocked-2 events=48 addresses=4
+
+--- 06:59:45 guide step 1: note the sealer's volume, down
+sealer's volume: infra_seal-log
+ Network infra_default Removed 
+
+--- 06:59:57 guide step 2: copies and backup.py (the guide's commands, <project> = infra)
+infra_ws3-indexer-data
+infra_inventory-data
+infra_ws1-spool
+ws3 copy: exit 0
+inventory copy: exit 0
+spool copy: exit 0
+volume: infra_seal-log
+copied
+ws3 store holds: 
+[FAIL] backup aborted: --audit-log WORK/stage/ws3/audit.jsonl does not exist -- refusing to create an archive that silently omits the configured store (file renamed, never initialized, or it lives in a Docker volume this host-side script cannot see?)
+
+--- 06:59:59 guide step 3: checkout, up -d --build
+ee1ef94327eb58ecbdaabe74b8c0bd11611ad8e1
+exit 1 after 36 s
+ Container siem-provision Error service "provision" didn't complete successfully: exit 1
+ Container infra-ws3-indexer-1 not started: condition "service_completed_successfully" of service "provision" not met 
+service "provision" didn't complete successfully: exit 1
+infra-ws7-dashboard-1 | running | Up 16 seconds (healthy)
+infra-ws3-indexer-1 | created | Created
+infra-ws4-detection-1 | running | Up 21 seconds (healthy)
+infra-ws1-collectors-1 | running | Up 20 seconds (healthy)
+siem-provision | exited | Exited (1) Less than a second ago
+siem-bus | running | Up 27 seconds (healthy)
+siem-store | running | Up 28 seconds (healthy)
+
+--- 07:00:35 logs provision
+siem-provision  | Waiting for OpenSearch at http://opensearch:9200 ...
+siem-provision  | Installing ISM retention policies ...
+siem-provision  | provision: FAILED: policy events-common-90d: curl: (22) The requested URL returned error: 429
+siem-provision  | {"error":{"root_cause":[{"type":"cluster_block_exception","reason":"index [.opendistro-ism-config] blocked by: [TOO_MANY_REQUESTS/12/disk usage exceeded flood-stage watermark, index has read-only-allow-delete block];"}],"type":"cluster_block_exception","reason":"index [.opendistro-ism-config] blocked by: [TOO_MANY_REQUESTS/12/disk usage exceeded flood-stage watermark, index has read-only-allow-delete block];"},"status":429}
+siem-provision  | provision: ws3-indexer starts only after this job has succeeded. Unless it is already running, no event
+siem-provision  | provision: or alert is stored; they wait on the bus. Fix the cause, then run the same 'up -d' again.
+  GET /                HTTP 200 <!doctype html><html lang="en"><head>  <meta charset="utf-8">  <meta name="viewport" c
+  GET /api/incidents   HTTP 502 <html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</
+  GET /api/dashboard   HTTP 404 <html><head><title>404 Not Found</title></head><body><center><h1>404 Not Found</h1><
+  GET /api/alerts      HTTP 200 {"hits":{"hits":[]},"_fengarde_proxy":"opensearch_unavailable"}
+  GET /api/rules       HTTP 502 <html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</
+  GET /api/ops/ws3     HTTP 500 <html><head><title>500 Internal Server Error</title></head><body><center><h1>500 Int
+07:00:37.107 sent marker=p5blocked-3 events=48 addresses=4
+infra-ws7-dashboard-1 | running | Up About a minute (healthy)
+infra-ws3-indexer-1 | created | Created
+infra-ws4-detection-1 | running | Up About a minute (healthy)
+infra-ws1-collectors-1 | running | Up About a minute (healthy)
+siem-provision | exited | Exited (1) 46 seconds ago
+siem-bus | running | Up About a minute (healthy)
+siem-store | running | Up About a minute (healthy)
+  bus normalized.events: length 240 name cg-index consumers 1 pending 0 last-delivered-id 1798181979279-0 entries-read 176 lag 64
+  bus alerts: length 142 name cg-index consumers 1 pending 0 last-delivered-id 1798181979363-1 entries-read 98 lag 44
+  bus incidents: length 9 name cg-index consumers 1 pending 0 last-delivered-id 1798181857737-0 entries-read 9 lag 0
+  bus seal.receipts: length 214 name cg-index consumers 1 pending 0 last-delivered-id 1798181979582-0 entries-read 214 lag 0
+
+--- 07:01:22 remove the cause: disk limits back to normal
+{"acknowledged":true,"persistent":{},"transient":{}}
+{}
+
+--- 07:02:02 the same up -d --build again
+exit 0 after 6 s
+ Container infra-ws3-indexer-1 Starting 
+ Container infra-ws3-indexer-1 Started 
+infra-ws7-dashboard-1 | running | Up About a minute (healthy)
+infra-ws3-indexer-1 | running | Up Less than a second (health: starting)
+infra-ws4-detection-1 | running | Up About a minute (healthy)
+infra-ws1-collectors-1 | running | Up About a minute (healthy)
+siem-provision | exited | Exited (0) Less than a second ago
+siem-bus | running | Up 2 minutes (healthy)
+siem-store | running | Up 2 minutes (healthy)
+
+--- 07:02:08 guide step 4: verify
+console answers
+ops/ws1 HTTP 200
+ops/ws2 HTTP 200
+ops/ws3 HTTP 200
+ops/ws4 HTTP 200
+ops/ws5 HTTP 200
+ops/ws8 HTTP 200
+CONTAINER                   REPOSITORY                                TAG                 PLATFORM            IMAGE ID            SIZE                CREATED
+infra-ws3-indexer-1         <none>                                    <none>              unknown             c74fb71b8c7f        0B                  N/A
+infra-ws7-dashboard-1       <none>                                    <none>              unknown             b579a68fb576        0B                  N/A
+siem-ws3-indexer-init       busybox                                   1.36                linux/amd64         73aaf090f3d8        6.76MB              3 years ago
+07:02:10.266 sent marker=p5blocked-4 events=48 addresses=4
+07:03:40.432 count marker=p5blocked-1 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+07:03:40.533 count marker=p5blocked-2 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+07:03:40.637 count marker=p5blocked-3 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+07:03:40.743 count marker=p5blocked-4 sent=48 stored=48 missing=0 doubled=0 addresses_with_alert=4/4 alerts=8
+07:03:40.809 snap p5blocked-after
+  provision siem-provision: exited started=2026-12-25T07:02:06.298 finished=2026-12-25T07:02:07.598 exit=0 restarts=0 container=4ff126ada0be created=2026-12-25T07:00:06.419
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T07:02:07.940 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=d6f065da7b99 created=2026-12-25T07:00:06.506
+  indexer started after the setup had ended with 0: True
+  seal-receipts-2026.12.25: right {'tenant_id': 'keyword', 'leaf_kind': 'keyword', 'doc_type': 'keyword', 'doc_id': 'keyword', 'sha256': 'keyword', 'leaf_index': 'long', 'tree_size': 'long'}
+  data indices: 8, without a deletion policy: []
+    alerts-2026.12.25 docs=74 created=2026-12-25T06:57:28.584Z uuid=GjolYvKVTIqGpge84qaopA
+    entities-2026.12.25 docs=101 created=2026-12-25T06:57:28.810Z uuid=POont90iTfa1T0bfShm-kg
+    events-common-2026.12.25 docs=298 created=2026-12-25T06:57:28.464Z uuid=BKX47-FHRlOFDBt0qgG8oA
+    incident-graphs-2026.12.25 docs=1 created=2026-12-25T06:57:37.493Z uuid=abFDCBzsT-iRztxCDZC9xA
+    incidents-2026.12.25 docs=1 created=2026-12-25T06:57:37.428Z uuid=D2gXQH5HRhaKEJ-WlqAWtg
+    reports-2026.12.25 docs=0 created=2026-12-25T06:57:27.712Z uuid=MDV4bE_VSXiKEDeHZCPPVg
+    seal-checkpoints-2026.12.25 docs=3 created=2026-12-25T06:58:33.309Z uuid=JDE5TI6-SfWcaD8FlS0O6g
+    seal-receipts-2026.12.25 docs=691 created=2026-12-25T06:57:28.747Z uuid=e3sk0TREQKick-Obobk88Q
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'unverified': 60, 'superseded': 2}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "p5blocked-after", "indexer_after_setup": true, "receipt_types_right": true, "evidence_http": [200], "indices_without_policy": []}

@@ -77,7 +77,7 @@ the code (`services/ws3-indexer/test_route_contract.py`).
 |---|---|---|---|
 | Syslog sender, UDP 5514 | **none**; the source address can be forged | on | add any log line |
 | Syslog sender, TCP 5515 | **none** | on, loopback only | the same |
-| HTTP sender, 8554 | bearer token, one shared (`FENGARDE_INGEST_TOKEN`) or one per sender | listener does not start without a token; hardened requires one | add records; a shared token does not say which sender it was |
+| HTTP sender, 8554 | bearer token, one shared (`FENGARDE_INGEST_TOKEN`) or one per sender | listener does not start without a token, unless the developer switch `FENGARDE_INGEST_DEV_LOOPBACK` is set (this machine only; ws1 refuses to start with it under `FENGARDE_PROFILE=prod`); hardened requires one | add records; a shared token does not say which sender it was |
 | HTTPS or syslog sender with a client certificate, 8555 and 6514 | TLS client certificate from the operator's CA; its CN is the sender id | off (opt-in overlay `infra/docker-compose.mtls.yml`) | add records under a verified sender id |
 | Author of a log text (a user or attacker on a monitored system) | none possible | always | choose names, times and text inside a record; reaches rules, the console and the LLM prompt as data |
 
@@ -108,7 +108,7 @@ open for reading and writing. Every service also answers `/health` and `/metrics
 ([SECURITY.md](../../SECURITY.md) §11).
 
 **Start-up gates.** `FENGARDE_PROFILE=prod` (set by the hardened profile) makes the Python services refuse to start
-with missing or weak credentials (`services/shared/prodcheck.py`). `FENGARDE_REQUIRE_AUTH=1` does it for WS-3 and WS-6 only. Both are off in the demo.
+with missing or weak credentials (`services/shared/prodcheck.py`), and WS-1 with the HTTP ingest's developer switch set. `FENGARDE_REQUIRE_AUTH=1` does it for WS-3 and WS-6 only. Both are off in the demo.
 
 ## Infrastructure in the stack
 

@@ -5,11 +5,14 @@ Index selection (Contract E):
                     (siem.sector 'datacenter' maps to the 'dc' index family)
   * alerts       -> alerts-{YYYY.MM.DD}
   * incidents    -> incidents-{YYYY.MM.DD}   (WS-8 correlation, 2026-08-18)
+  * incident members -> incident-members-{YYYY.MM.DD}  (one record per alert that left an
+    incident's member list, 2026-12-24; day = `incident_day`, the same for every delivery)
   * incident graphs -> incident-graphs-{YYYY.MM.DD}, entities -> entities-{YYYY.MM.DD}
     (S7b: day = first-seen, so an age-based retention policy can apply). These two
     are one-document-per-id records: the day here is only where a NEW id goes;
     canonical.py keeps an existing record where it already lives.
-Which day (C17, one rule for every family: ``_day_index``): the document's own date if it
+Which day (C17, one rule for every family but incident-members, whose day WS-8 keeps near its
+own clock: ``_day_index``): the document's own date if it
 lies within WS3_INDEX_PAST_DAYS (default 7) days before and one day after a reference time,
 else the day of that reference. The date comes from whoever sent the log, and each new date
 costs an index, so without a limit one sender could fill the cluster's shard limit and stop
@@ -26,6 +29,7 @@ event outside the window or less than _EDGE_MS inside it.
 Doc id (idempotency, Contract B at-least-once):
   * events -> siem.ingest_id
   * alerts -> alert_id
+  * incident members -> sha256 of (tenant, incident_id, alert_id)
   * incidents -> incident_id (deterministic, see correlator.py -- a
     growing incident re-routes to the SAME (index, doc_id) so WS-3's
     existing OCC/CAS path updates one document rather than duplicating)
@@ -47,6 +51,8 @@ OpenSearch query to the caller's own tenant) is M4.2/M4.3, RBAC + API.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import os
 from datetime import datetime, timezone
@@ -141,6 +147,25 @@ def _graph_first_ms(doc: dict) -> int | None:
     return min((t for t in times if t is not None), default=None)
 
 
+def is_member_record(doc) -> bool:
+    """An `incident.members` payload: the only shape with both ids. It must be told apart
+    from an incident, whose document it would otherwise replace."""
+    return isinstance(doc, dict) and "incident_id" in doc and "alert_id" in doc and "nodes" not in doc
+
+
+def _route_member_record(doc: dict) -> tuple[str, str, str]:
+    incident_id, alert_id, day = doc["incident_id"], doc["alert_id"], doc.get("incident_day")
+    for name, value in (("incident_id", incident_id), ("alert_id", alert_id)):
+        if not isinstance(value, str) or not value:
+            raise ValueError(f"incident member record: {name} must be a non-empty string")
+    if isinstance(day, bool) or not isinstance(day, int) or day < 0:
+        raise ValueError(f"incident member record: incident_day must be epoch milliseconds, got {day!r}")
+    tenant = _validated_tenant(doc.get("tenant_id") or DEFAULT_TENANT)
+    base = "incident-members" if tenant == DEFAULT_TENANT else f"incident-members-{tenant}"
+    key = json.dumps([tenant, incident_id, alert_id], separators=(",", ":"))
+    return f"{base}-{_date_suffix(day or 1)}", hashlib.sha256(key.encode()).hexdigest(), tenant
+
+
 def _validated_tenant(tenant: str) -> str:
     """Reject (never normalize) a tenant that isn't safe to embed in an
     index name. F3 (adversarial repo-wide bug hunt, 2026-07-16): an
@@ -204,6 +229,11 @@ def route_with_tenant(doc: dict) -> tuple[str, str, str]:
     regardless of what larger message it came from. Any future branch
     addition must extend that test, not just this function.
     """
+    # incident.members? First: it carries an incident_id, so the incident branch below
+    # would write it over the incident document.
+    if is_member_record(doc):
+        return _route_member_record(doc)
+
     # incident.graph? (WP-3-A/ADR-010, Phase 5 2026-09-04) -- checked BEFORE
     # the "incident_id" branch below since this payload also carries
     # incident_id; "nodes" is unique to the graph shape (an incidents
@@ -273,6 +303,8 @@ def template_for(index_name: str) -> str:
         return "alerts"
     if index_name.startswith("incidents-"):
         return "incidents"
+    if index_name.startswith("incident-members-"):
+        return "incident-members"
     if index_name.startswith("incident-graphs"):
         return "incident-graphs"
     if index_name.startswith("entities"):

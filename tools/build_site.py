@@ -326,7 +326,8 @@ def block_tally(f: dict, root_prefix: str) -> str:
 def block_area_tally(f: dict) -> str:
     """Claims per SSOT.md section 1 area (SSOT split, #246): the same counts as docs/CLAIMS.md's area table."""
     head = "".join(f'<th scope="col"><span class="badge s-{STATUS_CLASS[st]}">{esc(st)}</span></th>' for st in STATUSES)
-    out = ['<div class="area-tally-wrap"><table class="area-tally">',
+    # the box scrolls sideways on a phone: focusable and named, so that the arrow keys reach it in every browser
+    out = ['<div class="area-tally-wrap" tabindex="0" role="region" aria-labelledby="areasH"><table class="area-tally">',
            '<thead><tr><th scope="col" data-i18n="cl_area_th">x</th><th scope="col" data-i18n="cl_area_total">x</th>'
            f'{head}</tr></thead><tbody>']
     for t in f["areas"]:

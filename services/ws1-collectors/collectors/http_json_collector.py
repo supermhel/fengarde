@@ -48,7 +48,8 @@ types the record's text line becomes ``raw``:
 
 Auth: a bearer token from ``FENGARDE_INGEST_TOKEN`` is REQUIRED; the listener
 refuses to start without it unless an explicit loopback-only dev switch
-(``FENGARDE_INGEST_DEV_LOOPBACK``) is set.  TLS is the reverse proxy's job
+(``FENGARDE_INGEST_DEV_LOOPBACK``) is set, with which ws1 does not start at all
+under ``FENGARDE_PROFILE=prod`` (``main.py``).  TLS is the reverse proxy's job
 (docs/guides/deployment.md, Caddy section), not this listener's.
 
 Sender identity (ADR-012 amendment S2): the shared ``FENGARDE_INGEST_TOKEN`` says
@@ -103,8 +104,11 @@ batch):
   * bus down + spool configured        -> 202 "accepted for later delivery"
   * bus down + no spool                -> 503, dropped records counted
 
-Response status precedence: 503 (any dropped) > 202 (all spooled) > 429
-(any rate-limited) > 200.  The body always carries the per-request counts.
+Response status precedence: 503 (any dropped) > 429 (any rate-limited) > 202
+(spooled, nothing on the bus) > 200.  The body always carries the per-request counts:
+``accepted`` (on the bus), ``spooled`` (delivered later), ``skipped``,
+``dropped`` and ``rate_limited`` add up to ``received``.  A batch that is
+partly on the bus and partly spooled answers 200.
 
 The HTTP surface is authenticated (``Authorization`` bearer token), so the
 lane-coverage assertion #5 (tools/check_lane_coverage.py) is satisfied by
@@ -127,6 +131,7 @@ from urllib.parse import parse_qs
 
 from shared.envelope import stamp_meta
 from shared import sender_auth as _sender_auth
+from shared.prodcheck import prod_active
 from .spool import BoundedSpool
 from .tls_identity import (METHOD_MTLS, DEFAULT_HANDSHAKE_TIMEOUT_S, cert_sender_id, require_client_cert,
                            server_handshake)
@@ -455,10 +460,12 @@ class HttpJsonCollector:
             # Unauthenticated ingest on a non-loopback bind is a data-injection
             # hole: refuse to construct (main.py logs and stays up for /health,
             # same posture as a failed UDP bind).
+            # The dev hint stays out of prod: main.py's prod gate refuses the switch, and following the hint there
+            # would stop all of ws1, syslog included.
             raise ValueError(
                 "FENGARDE_INGEST_TOKEN is required for the HTTP/JSON ingest "
-                "listener (refusing to start unauthenticated); set it, or bind "
-                "loopback-only with FENGARDE_INGEST_DEV_LOOPBACK=1 for local dev")
+                "listener (refusing to start unauthenticated); set it" + ("" if prod_active() else ", or bind "
+                "loopback-only with FENGARDE_INGEST_DEV_LOOPBACK=1 for local dev"))
         if max_body_bytes <= 0:
             raise ValueError("INGEST_HTTP_MAX_BODY_BYTES must be > 0")
         self.bus = bus
@@ -1002,6 +1009,25 @@ class _HttpIngestServer(ThreadingHTTPServer):
             self._slots.release()
 
 
+def _batch_note(counts: dict, has_key: bool) -> str:
+    """What the sender of a batch must know beyond the counts; empty when everything is on the bus or nothing was taken."""
+    taken, missing = counts["accepted"] + counts["spooled"], counts["dropped"] + counts["rate_limited"]
+    notes = []
+    if counts["spooled"]:
+        notes.append("accepted for later delivery (bus down)" if not counts["accepted"] else
+                     f"{counts['spooled']} records accepted for later delivery (bus down)")
+        if not missing:
+            notes.append("do not resend")
+    if taken and missing:
+        # A key added only now gives every record another ingest_id than the first try did, so it cannot prevent the
+        # duplicates; only the key of the first try can.
+        notes.append(f"partial accept: {taken} of {counts['received']} records were taken; " + (
+            "resend the whole batch unchanged with the same key, the taken ones are then not stored twice" if has_key else
+            "a resend of the whole batch stores them again, also with a key now; send X-Fengarde-Idempotency-Key from the "
+            "first try on, then a resend with the same key stores nothing twice"))
+    return "; ".join(notes)
+
+
 class _IngestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"    # close per request: no keep-alive ambiguity
     server_version = "FENGARDE-ingest/1.0"
@@ -1149,30 +1175,32 @@ class _IngestHandler(BaseHTTPRequestHandler):
         payload = {
             "source_type": source_type,
             "format": format_name,
+            # The five counts after it add up to `received` (blank NDJSON lines are not records).
+            "received": len(records) + len(parse_errors),
             "accepted": counts["accepted"],
+            "spooled": counts["spooled"],
             "skipped": counts["skipped"],
+            "dropped": counts["dropped"],
+            "rate_limited": counts["rate_limited"],
             "errors": counts["errors"][:20],
         }
-
-        if counts["accepted"] > 0 and idem_key is None and (counts["dropped"] or counts["rate_limited"]):
-            payload["note"] = ("partial accept: resend the batch with X-Fengarde-Idempotency-Key to avoid "
-                               "duplicating the accepted records")
-        # Status precedence: 503 (dropped) > 202 (all spooled) > 429 > 200.
+        if note := _batch_note(payload, idem_key is not None):
+            payload["note"] = note
+        # Status precedence: 503 (dropped) > 429 (rate-limited) > 202 (spooled, nothing on the bus) > 200. A 2xx tells
+        # a sender to forget the batch, so none is sent while records of it were not taken.
         if counts["dropped"] > 0:
             c.bump("requests_failed")
             self._send_json(503, {**payload,
                                   "error": "bus unavailable and no spool; "
                                            "records dropped"})
             return
-        if counts["spooled"] > 0 and counts["accepted"] == 0:
-            c.bump("requests_accepted")
-            self._send_json(202, {**payload, "spooled": counts["spooled"],
-                                  "note": "accepted for later delivery (bus down)"})
-            return
         if counts["rate_limited"] > 0:
             c.bump("requests_limited")
-            self._send_json(429, {**payload,
-                                  "rate_limited": counts["rate_limited"]})
+            self._send_json(429, payload)
+            return
+        if counts["spooled"] > 0 and counts["accepted"] == 0:
+            c.bump("requests_accepted")
+            self._send_json(202, payload)
             return
         c.bump("requests_ok")
         self._send_json(200, payload)

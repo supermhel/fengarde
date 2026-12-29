@@ -30,14 +30,18 @@ Authorization: Bearer <FENGARDE_INGEST_TOKEN>
 * Per-source rate limiting `INGEST_HTTP_MAX_EVENTS_PER_SEC` (default 2000/s,
   same token-bucket machinery as the syslog listener, keyed by device label or
   client IP; under a per-sender token by sender and label) →
-  `429` when any record was shed.
+  `429` when any record was shed, also when others were taken or spooled (`503` if records were dropped too). **Resend the
+  whole batch then**, with the key it had from the first try on (Idempotent redelivery, below).
 * When the bus is down: records are spooled with the same
   `collectors/spool.py` machinery as syslog if `INGEST_HTTP_SPOOL_PATH` is set
-  → `202` (accepted for later delivery); without a spool → `503` (dropped,
+  → `202` (accepted for later delivery; `429` if a part was rate limited); without a spool → `503` (dropped,
   counted).
   A failed produce marks the bus down for 3 s: the rest of the batch and following
   batches in that window go straight to the spool (no per-event client timeout, so
   a large batch still answers `202` promptly); the drain thread probes recovery.
+  If the bus fails in the middle of a batch, the answer is `200`: `accepted` counts the records already on the bus,
+  `spooled` those that follow later. **Neither needs a resend.** That holds as long as the spool had room (else `503`, and
+  `dropped` counts the lost ones) and nothing was rate limited (else `429`).
   A `http-json-spool-drain` thread replays the spool into the bus every 5 s
   once it accepts events again. Replay is **at-least-once**: a hard crash can
   re-send up to 500 already-delivered events (same `ingest_id`, so WS-3 stores
@@ -60,6 +64,12 @@ through). Without a token the listener refuses to start (ws1 stays up for
 request → `401`. For local development only, an explicit loopback-only switch
 (`FENGARDE_INGEST_DEV_LOOPBACK=1`) allows a missing token while bound to
 loopback.
+
+Under `FENGARDE_PROFILE=prod` ws1 does not start when that switch is set, to any
+value (`0` and `false` too) and with or without a token next to it: it exits 1
+and the message names the switch. Under Compose it then restarts in a loop; read
+the message with `docker compose logs ws1-collectors`. Remove the switch and set `FENGARDE_INGEST_TOKEN`, or
+give each sender its own token (next section).
 
 ### Per-sender tokens (ADR-012 amendment S2)
 
@@ -125,9 +135,22 @@ that was partly accepted (429/503) before the upgrade and resent after it is
 indexed twice for its accepted part, so let shippers drain or finish in-flight
 retries before upgrading ws1.
 
-**Retrying a 429 or 503 without the key duplicates events.** Those responses can come back after part of the batch was
-already accepted (the body says how many, and carries a `note` when it applies). A shipper that resends the whole batch
-must send `X-Fengarde-Idempotency-Key`, or the accepted records are ingested twice.
+**Send the key from the first try on.** A 429 or 503 can come back after part of the batch was already taken (`accepted`
+plus `spooled`; a `note` says so). If the first try had the key, resend the whole batch unchanged with the same key: nothing is
+stored twice, with one exception: a record that is dated by its arrival (such as `linux_ssh`) and is resent after midnight UTC goes into
+the next day's index as well (from the code, not run). **If it had none, every resend of the whole batch stores the taken records again, also one that now sends a
+key:** six records, of which three were taken, became nine (`test_http_batch_answer.py`). The answer does not say which
+records were taken.
+
+**After a 429, wait and resend the whole batch.** Only a key sent from the first try on keeps the records that were already on the bus or
+spooled from being stored twice.
+
+**Keep a batch at or below the number of records the limit allows per second.** A larger one can be cut again at every resend and
+may never go through; without a key, the records taken are stored again each time. In a test with the bus down, 25 records and a
+limit of 10, Vector wrote 58 spool lines in 30 seconds that held only 10 different records.
+
+**The key must be new for each batch** and stay the same only for the resends of that batch. A fixed header in a shipper's configuration
+gives the same id to a record that comes again with the same content at the same place in a later batch, and only one of them is stored.
 
 **A record that gets the receipt time as its date**, resent on another day (UTC), is stored a second time in that day's
 index, even with the key: the `ingest_id` is the same, the daily index is not. This happens to a record without a date of
@@ -202,8 +225,8 @@ indices become read-only after 30 days, so events dated to an existing one would
 
 | Status | When | Body |
 |---|---|---|
-| 200 | processed; body carries counts | `{accepted, skipped, errors}` |
-| 202 | bus down, all records spooled | + `spooled`, `note` |
+| 200 | processed; what the bus did not take any more is spooled | the counts below, + `note` if records are spooled |
+| 202 | bus down, nothing reached the bus, every well-formed record is spooled | the counts, + `note` |
 | 400 | unknown source_type/format, conflicting query+header, bad body | `error` |
 | 422 | text-line source_type and a record with no usable line: none, a journald/Docker object the adapters cannot rewrite, an embedded line feed in `message`/`raw`/`line`, or over 64 KiB (nothing of the request is produced) | `error`, `errors` (the first 20 records, with the reason) |
 | 401 | missing/wrong bearer token | `error` |
@@ -211,13 +234,30 @@ indices become read-only after 30 days, so events dated to an existing one would
 | 404 | wrong path | `error` |
 | 405 | non-POST method | `error` |
 | 413 | body over `INGEST_HTTP_MAX_BODY_BYTES` | `error` |
-| 429 | per-source rate limit shed records | + `rate_limited` |
-| 503 | bus down, no spool (records dropped) or server busy | `error` |
+| 429 | per-source rate limit shed records, whatever happened to the others, and nothing was dropped | the counts, + `note` if a part was taken |
+| 503 | bus down and no spool or a full one (records dropped) | the counts, `error`, + `note` if a part was taken |
+| 503 | server busy, nothing was read | `error` |
+
+**The counts** are in every 200, 202 and 429 and in the 503 for dropped records, also when they are 0:
+`received` = `accepted` + `spooled` + `skipped` + `dropped` + `rate_limited`.
+
+| Field | Meaning | Resend? |
+|---|---|---|
+| `received` | records in the body; blank NDJSON lines do not count | |
+| `accepted` | on the bus | no |
+| `spooled` | written to ws1's disk, delivered when the bus is back | no |
+| `skipped` | malformed; `errors` has the first 20 reasons | not as they are |
+| `dropped` | not taken: bus down and no room in a spool | yes: the whole batch, see [Idempotent redelivery](#idempotent-redelivery) |
+| `rate_limited` | not taken: over the rate limit | yes, later: the whole batch, the same way |
+
+New since 2026-12-25: `received` and `dropped` everywhere, `spooled` on 200, 429 and 503 (before: only on 202), `rate_limited` on 200, 202 and
+503 (before: only on 429). The older fields are as before. One status code changed: a batch that was partly spooled and partly rate limited, with
+nothing on the bus, answered 202 and now answers 429.
 
 ## Verified against the compose stack
 
 The output below was produced by running the real container stack
-(redis + ws1-collectors), not a unit test. The bearer token in the curls is
+(redis + ws1-collectors), not a unit test, in November 2026, before the answer had all the counts above. The bearer token in the curls is
 shown as `<FENGARDE_INGEST_TOKEN>` — the literal value used for the run is
 redacted from the repo (gitleaks gate).
 
@@ -254,7 +294,8 @@ $ python3 -c "print('{\"pad\":\"'+'x'*2000000+'\"}')" | curl -s -w '\nHTTP=%{htt
 HTTP=413
 
 # Idempotent redelivery: same X-Fengarde-Idempotency-Key -> SAME ingest_id on the bus
-$ docker exec siem-bus redis-cli xrange raw.events - + COUNT 100 | grep -o '"ingest_id": *"[^"]*"' | tail -2
+# without a Redis password: docker exec siem-bus redis-cli ...
+$ docker exec siem-bus sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user admin xrange raw.events - + COUNT 100' | grep -o '"ingest_id": *"[^"]*"' | tail -2
 "ingest_id": "15fe782b-10b8-cc03-d298-6a940edd8fba"
 "ingest_id": "15fe782b-10b8-cc03-d298-6a940edd8fba"
 
@@ -314,7 +355,7 @@ What each recipe does and does NOT cover, per source, is tracked in
 | Var | Default | Meaning |
 |---|---|---|
 | `FENGARDE_INGEST_TOKEN` | — (required) | bearer token for `/v1/ingest` |
-| `FENGARDE_INGEST_DEV_LOOPBACK` | off | allow missing token, loopback-only (dev) |
+| `FENGARDE_INGEST_DEV_LOOPBACK` | off | allow missing token, loopback-only (dev); with `FENGARDE_PROFILE=prod` ws1 refuses to start while it is set |
 | `INGEST_HTTP_HOST` | `127.0.0.1` | bind address |
 | `INGEST_HTTP_PORT` | `8554` | bind port (checked by `infra/preflight.sh`) |
 | `INGEST_HTTP_MAX_BODY_BYTES` | `1048576` | per-request body cap → 413 |

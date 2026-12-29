@@ -13,8 +13,9 @@ FENGARDE_PROFILE=prod                        # exact values: prod | dev | demo (
 FENGARDE_API_KEY=<random, ≥ 24 chars>        # ws3 write-surface auth (24 is enforced)
 FENGARDE_RBAC_DB=/path/to/users.sqlite       # role-based access ON (refusal without it)
 FENGARDE_ADMIN_PASSWORD=<non-default, ≥ 12>  # OR FENGARDE_FIRST_BOOT_FILE (below)
-REDIS_PASSWORD=<random, ≥ 16 chars>           # required when BUS_BACKEND=redis or redis-sentinel (16 is enforced)
-REDIS_URL=redis://:<same password>@redis:6379/0   # plain redis bus: must carry the SAME password
+REDIS_USERNAME=<the service's own user>       # required when BUS_BACKEND=redis or redis-sentinel; not default, not admin
+REDIS_PASSWORD=<that user's, ≥ 16 chars>      # 16 is enforced
+REDIS_URL=redis://<same user>:<same password>@redis:6379/0   # plain redis bus: must carry the SAME login
 ```
 
 `FENGARDE_PROFILE` accepts exactly `prod`, `dev` or `demo` (case-insensitive;
@@ -24,9 +25,23 @@ makes every gated service refuse to start** with a clear message (the value is
 not echoed): a typo must never silently run the open demo. Minimums are
 checked by length only; the values are never echoed or logged. The plain
 `redis` bus connects with `REDIS_URL` (not `REDIS_PASSWORD`), so the gate also
-requires the URL to carry a password and to equal `REDIS_PASSWORD`
+requires the URL to carry a login equal to `REDIS_USERNAME` and `REDIS_PASSWORD`
 (percent-decoded; use a URL-safe password such as `openssl rand -hex 16`).
-The `redis-sentinel` bus reads `REDIS_PASSWORD` only.
+The `redis-sentinel` bus reads those two only.
+
+These are the variables **inside a service's container**. One Redis password for all services is refused: the compose files
+give each service its own user from `REDIS_WS1_PASSWORD` and so on, which
+`python tools/hardened_env.py --redis-users infra/.env` creates ([redis-users.md](redis-users.md)).
+
+ws1 also refuses to start under `prod` while `FENGARDE_INGEST_DEV_LOOPBACK` is
+set. That developer switch lets this machine post events to the HTTP ingest
+without a token. Any value counts, `0` and `false` included, and a token next to
+it changes nothing. Remove it and set `FENGARDE_INGEST_TOKEN` or
+`FENGARDE_INGEST_SENDER_TOKENS_FILE` ([ingest-http.md](ingest-http.md#auth)).
+Under Compose ws1 then restarts in a loop, and takes no syslog either; the reason
+stands in `docker compose logs ws1-collectors` (with the same `-f` files as the
+start). `tools/check_open_surfaces.py` finds the switch before the start, but
+only in the repository's own Compose files, not in an override file of yours.
 
 ## Passing the variables through compose
 
@@ -129,8 +144,9 @@ Safety rails:
 |---|---|---|
 | ws3-indexer daemon (`main.py`) and triage API `serve()` | full surface (API key, RBAC DB, admin credential, Redis password) | authenticated write/RBAC surface |
 | ws6-inventory `serve()` | prod needs at least one provisioned per-tenant key (else it serves open writes) + Redis password | own hashed keystore, no RBAC DB / admin password |
-| ws1, ws2, ws4, ws5, ws8, ws9 `main` | Redis-bus password only | bus consumers/producers with a health port, no authenticated API |
-| ws1 HTTP ingest | not the prod gate: it already refuses to start without `FENGARDE_INGEST_TOKEN` | own token |
+| ws2, ws4, ws5, ws8, ws9 `main` | Redis-bus password only | bus consumers/producers with a health port, no authenticated API |
+| ws1 `main` | Redis-bus password, and `FENGARDE_INGEST_DEV_LOOPBACK` not set | the switch opens the HTTP ingest without a token |
+| ws1 HTTP ingest without any token | not the prod gate: ws1 starts, the ingest listener does not | own token; hardened profile requires one |
 | ws7 dashboard | not wired: nginx image, no Python entrypoint (basic-auth via its own template) | out of scope |
 
 **`FENGARDE_PROFILE=prod` does NOT secure OpenSearch or OpenSearch Dashboards.** Both still run
@@ -179,8 +195,8 @@ services:
 
 `tools/test_prodcheck.py` (fast tier, zero-infra) asserts each refusal
 (aggregation, defaults, short passwords, API-key and Redis-password minimums,
-REDIS_URL/REDIS_PASSWORD consistency, missing RBAC, case-insensitive
-redis-bus password, misspelt profiles), the first-boot file (atomic 0600 under
+REDIS_URL/REDIS_PASSWORD consistency, a Redis login shared by all services, missing RBAC, case-insensitive
+redis-bus password, misspelt profiles, the HTTP ingest's developer switch), the first-boot file (atomic 0600 under
 a hostile umask, no overwrite, symlink refusal, Windows refusal), the ws3
 bootstrap (file password == admin password, never logged, non-empty-store
 error, stale file / unwritable path fatal under prod, race loser, rollback,
@@ -192,5 +208,5 @@ asserts the variables reach every gated service.
 a fresh RBAC DB (`migrate()` now serializes on `BEGIN IMMEDIATE`; it used to
 crash losers with "duplicate column name").
 
-Nothing here touches the `config.js` API-key bootstrap — that is WP-6.1
-(GH-2, an auth-model change gated on the owner's decision).
+The `config.js` route that handed the API key to the browser was not part of
+this work. WP-6.1 removed it later: see [SECURITY.md](../../SECURITY.md#dashboard-session-gate-wp-61-replaces-gap-hunt-r4-52).

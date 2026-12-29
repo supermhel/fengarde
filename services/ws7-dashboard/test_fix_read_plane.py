@@ -123,6 +123,15 @@ def run():
         b = block(tpl, loc)
         check('if ($http_x_api_key != "' not in b,
               f"wp-6.1: {loc} still carries the nginx X-Api-Key gate")
+    # A route with an id in its path gets the path as it was sent. A rewrite passes on nginx's decoded copy, in
+    # which an id's %2F is a slash, so another route (real requests: live_id_routes_check.py).
+    for loc, sent in (("/api/triage/", "^/api/triage(?<ws3_path>/.*)$"), ("/api/incidents/", "^/api(?<ws3_path>/incidents/.*)$"),
+                      ("/api/entities/", "^/api(?<ws3_path>/entities/.*)$"),
+                      ("/api/inventory/", "^/api/inventory(?<ws6_path>/.*)$")):
+        b = block(tpl, f"location {loc} {{")
+        check(f'if ($request_uri !~ "{sent}") {{ return 404; }}' in b
+              and re.search(r"proxy_pass \$\w+\$ws[36]_path;", b) and "rewrite ^" not in b,
+              f"ids: location {loc} does not pass the path on as it was sent")
     # The login/bootstrap surface must be keyless or a fresh browser could not log in.
     auth_b = block(tpl, "location /api/auth/ {")
     check("auth_request" not in auth_b,

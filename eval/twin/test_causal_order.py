@@ -293,10 +293,9 @@ def _reference(grade: dict, result, oracle: dict) -> dict:
             "causal_order_fidelity": round(both / n, 4) if n and grade["graph_edges"] else None}
 
 
-#: Storylines with ONE alert-raising step (cloud_iam_abuse, 2026-10-14: only impossible travel can
-#: fire on the cloud control plane). There is no alert order to grade and no incident, hence no graph:
-#: the checks below assert exactly that (None / zero edges) instead of skipping the storyline.
-_SINGLE_ALERT = frozenset({"cloud_iam_abuse"})
+#: Storylines with ONE alert-raising step: no alert order to grade, no incident, hence no graph. None today
+#: (cloud_iam_abuse was one until 2026-12-23, when failed console logins began to raise credential stuffing).
+_SINGLE_ALERT: frozenset = frozenset()
 
 
 def _test_real() -> dict:
@@ -333,7 +332,7 @@ def _test_real() -> dict:
     expect = {"ai_to_ot": (5, 1.0), "it_intrusion": (6, 0.8333), "infra_takeover": (2, 1.0),
               "phishing_bec": (4, 1.0), "ot_opcua_sabotage": (4, 1.0),
               # 2026-10-14, first run of P1 storylines 6-9 (measured, not tuned)
-              "ransomware": (6, 0.8333), "insider_exfil": (5, 0.8), "cloud_iam_abuse": (6, None),
+              "ransomware": (6, 0.8333), "insider_exfil": (5, 0.8), "cloud_iam_abuse": (6, 1.0),
               "supply_chain_ci": (3, 1.0),
               # 2026-10-28, first run of storylines 10-11 (measured, not tuned). network_credential_abuse's
               # 0.5: the ASA sweep evidences only an address, so the sweep -> spray pair has no edge.
