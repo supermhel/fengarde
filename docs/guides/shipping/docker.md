@@ -3,7 +3,7 @@
 > **Status of this recipe.** The configs were linted with the official container images (Vector 0.61.0, Fluent Bit 5.1.5, rsyslog 8.2610.0,
 > syslog-ng 4.12.0) and, where Linux-capable, run live on Docker Desktop against a real ws1 listener and the real WS-2 path
 > (see the [Verification log](README.md#verification-log)). What was not run is stated below. The committed samples are still adapter
-> fixtures / templates; none of this recipe's samples is a capture ([sample provenance](README.md#sample-provenance)). `tools/test_shipping_recipes.py` runs them through WS-2.
+> fixtures / templates; one of this recipe's samples is a capture, `docker-sshd-stderr.fluentbit.json` ([sample provenance](README.md#sample-provenance)). `tools/test_shipping_recipes.py` runs them through WS-2.
 
 Parser: `generic_syslog` for ordinary container output; `linux_ssh` when the container line is an sshd line (via the text sniff).
 A container's application logs are **not** parsed by an app-specific parser, only as generic syslog text.
@@ -26,6 +26,7 @@ recipe `docker_name` is the first 12 hex of the container id, not the human cont
 ```ini fluent-bit-docker.conf
 # Fluent Bit (Docker host) json-file logs -> FENGARDE HTTP ingest. Linted and run live on Linux containers 2026-11-05 (README Verification log).
 # WARNING: Authorization: Bearer goes over plain http:// -- cleartext on the wire; use the TLS front from docs/guides/deployment.md or keep it on a trusted segment.
+# Until 2026-12-24 DB and storage.type stood under [FILTER], and Fluent Bit did not start ("lua: unknown configuration property 'db'").
 # Outage handling (measured 2026-11-11, README 'Delivery guarantees'): Retry_Limit no_limits + filesystem storage + a tail DB. Create /var/lib/fluent-bit and make it writable by the Fluent Bit user first.
 [SERVICE]
     storage.path  /var/lib/fluent-bit/storage/
@@ -38,6 +39,8 @@ recipe `docker_name` is the first 12 hex of the container id, not the human cont
     Path_Key    path
     Parser      docker_keep_time
     Tag         docker.*
+    DB            /var/lib/fluent-bit/docker.db
+    storage.type  filesystem
 
 # The adapter needs docker_id / docker_name. This derives them from the file path
 # (name = first 12 hex of the id). Container NAMES are not in the path.
@@ -46,8 +49,6 @@ recipe `docker_name` is the first 12 hex of the container id, not the human cont
     Match     docker.*
     script    docker_ids.lua
     call      add_ids
-    DB            /var/lib/fluent-bit/docker.db
-    storage.type  filesystem
 
 [OUTPUT]
     Name             http
@@ -86,6 +87,9 @@ Samples (the adapter fixtures, i.e. the shape the adapter accepts; **NOT this co
 `docker_name` such as `n8n_bankcorp`, whereas this config's Lua sets `docker_name` to the 12-hex id):
 [n8n container line](samples/docker-n8n.fluentbit.json) -> `generic_syslog`; [sshd in a container](samples/docker-sshd.fluentbit.json) -> `linux_ssh`.
 
+Captured with this config on 2026-12-25 (Fluent Bit 5.2.2, OpenSSH 10.0p2 run with `sshd -D -e`): [a real sshd's failed login](samples/docker-sshd-stderr.fluentbit.json) -> `generic_syslog`, **not** `linux_ssh`:
+`sshd -e` writes no `sshd[pid]:` prefix, so logins at an sshd that logs to its container's stderr do not reach the SSH rules. Read them from the journal or `/dev/log` instead ([linux-auth.md](linux-auth.md)).
+
 **Verified (Fluent Bit 5.1.5, Linux container):** `%L` consumed the 9-digit Docker fraction and the trailing `Z`: `2026-11-05T08:30:00.123456789Z` parsed to
 08:30:00.123457 UTC (double precision), `...01.5Z` to 01.5; non-time text logs `invalid time format ... for 'garbage'`. With `Time_Keep On` the original `time`
 string reaches ws1 unchanged. Run live: the Lua `add_ids` script added `docker_id` (64 hex from the path) and `docker_name` (first 12); two
@@ -109,10 +113,17 @@ Vendor docs: <https://vector.dev/docs/reference/configuration/sources/docker_log
 .stream, .timestamp, .message exist; stderr produced `<11>`, stdout `<14>`; frames reached the FENGARDE TCP listener LF-terminated; both lines normalized to class 1002 / `generic_syslog`
 (the same `sshd[pid]:` prefix caveat applies). VRL warned `can't abort infallible function` for `join!`, so the config uses `join(...)`. The test copy added `include_containers` to avoid shipping other containers' logs.
 
+**This source loses lines without any outage when a container writes to stdout and stderr at nearly the same moment.** Measured 2026-12-25
+(Vector 0.64.0, Docker 29.10.2, this config, 200 pairs of lines, one to stdout and one to stderr): 1, 9, 8, 11, 3 and 16 of 400 lines never
+arrived in six runs, though all 400 were in `docker logs`. With both lines of a pair on stdout: 0 of 400 in six runs. A separate review the same
+day lost 27 and 25 of 400 in two runs with two streams and none with one; its raw output is not kept here. Why is not known. When a container
+stopped, its last line arrived twice. If you need every line, let the container write to one stream (`2>&1`); whether the Fluent Bit recipe above
+loses lines here was not measured. Raw output: [`docker-streams.json`](../../reports/shipping-proof/docker-streams.json), repeat with `python tools/shipping_proof.py docker-streams`.
+
 ```toml vector-docker.toml
 # Vector docker_logs -> FENGARDE TCP syslog 5515. Linted and run live on Linux containers 2026-11-05 (README Verification log).
 # Verified on Vector 0.61.0: .container_name, .stream, .timestamp and .message exist on docker_logs events. Needs the Docker socket mounted.
-# Outage behaviour (measured 2026-11-11, README 'Delivery guarantees'): the TCP socket sink discards the events in flight when the connection drops (3 of 24 in a 60 s outage; a disk buffer did not help). The http sink with a disk buffer lost nothing. Use the http-based recipes (or a syslog-ng / rsyslog relay) if loss matters.
+# Outage behaviour (measured 2026-12-25, README 'Delivery guarantees'): the TCP socket sink keeps the records when ws1 refuses connections (at most one in flight is lost), but loses the whole outage when packets are silently dropped, with a disk buffer too, unless ws1's SYSLOG_TCP_IDLE_TIMEOUT_S is longer than the outage. The http sink with a disk buffer lost nothing. Use the http-based recipes if loss matters.
 [sources.docker]
 type = "docker_logs"
 

@@ -1,1 +1,1 @@
-- `docs/reports/demo-start-pc-2026-12-25.md`: `make demo` (run as its two parts) timed on a Windows laptop up to the alarm in the console, images already built; the claim's status is unchanged.
+- `docs/reports/demo-start-pc-2026-12-25.md`: `make demo` (run as its two parts) timed on a Windows laptop up to the alarm in the console, images already built.

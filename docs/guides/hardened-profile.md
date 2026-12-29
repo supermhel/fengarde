@@ -232,10 +232,12 @@ per stored event and alert version (ADR-013 WP-3, `WS3_SEAL_LEAVES`, on by defau
 - **A store from before the signed tail (ADR-013 Amendment 3) needs one command after the upgrade.** Until then the
   sealer refuses to start and nothing is sealed. Build the new image before you run it: an older one ignores the command
   and starts the old service. The steps are at the top of `services/ws10-sealer/INTERFACE.md`.
-- **Its disk and start time grow with event volume; its memory does not.** The sealer keeps its tree on
+- **Its disk and start time grow with event volume, and so does its memory under load.** The sealer keeps its tree on
   disk: about 1 KB per event or more on the `seal-log` volume, and after every start it re-verifies every leaf
   in the background before it signs a checkpoint again (about 240 s of CPU per million leaves at 100,000 leaves on a development
-  laptop, more for a larger log: at 10 events/s at least 1.75 days after a year **[estimate]**); it takes leaves meanwhile. Its memory is about 20 MiB per tenant; this profile sets no memory limit on it. Size it
+  laptop, more for a larger log: at 10 events/s at least 1.75 days after a year **[estimate]**); it takes leaves meanwhile. In memory it keeps about 20 MiB per tenant on purpose, but
+  its process grows between Python's full garbage collections: from 46 to 96 MB in 12 minutes at 100 events/s, from 46 to 268-346 MB at
+  500, still rising at the end. **That is a known fault, not fixed in this version**, and this profile sets no memory limit on the sealer. Size it
   from `docs/guides/sizing.md` ("Sealing") and watch `leaves_total`.
 
 - **The signing key is a file, written once.** The one-shot `ws10-seal-keygen` (the sealer's image, no
@@ -284,8 +286,9 @@ file afterwards), and the demo inventory and audit trail.
 
 A one-shot container, `hardened-volume-guard` (`infra/hardened-volume-guard.sh`, busybox), runs
 first. Every service that mounts a named volume waits for it to exit 0, directly (Redis,
-OpenSearch, WS-3 and its init container, WS-6, Grafana, the ws1 spool init, goatcounter, the sealer
-and its two one-shots) or through one of those (ws1, ws4, Prometheus, Caddy); the surface check follows the
+OpenSearch and its certificate job, the sender-token renderer, WS-3 and its init container, WS-6, Grafana,
+the ws1 spool init, goatcounter, the sealer
+and its two one-shots) or through one of those (ws1, ws4, Dashboards, provisioning, Prometheus, Caddy); the surface check follows the
 whole dependency chain. It mounts `os-data`, `redis-data`, `ws3-indexer-data`, `inventory-data`,
 `grafana-data`, `seal-log` and `seal-key` read-only and looks for the files each service writes on its first
 start (`nodes`, `dump.rdb` or `appendonly*`, `audit.jsonl` or `rbac.sqlite`, `inventory.db`, `grafana.db`,
@@ -345,10 +348,10 @@ Sections refer to [SECURITY.md](../../SECURITY.md) "Threat boundary".
 | 1 | Volumes a demo run filled | n/a | refused: `hardened-volume-guard` stops the start ("Volumes from another profile" above) |
 | 1, 10 | Grafana (observability profile) | `admin`/`admin` | a start-up guard refuses an empty, `admin` or shorter-than-12 password; anonymous access and sign-up off |
 | 2 | Console login (C1) | none: no RBAC store | **on**: `FENGARDE_RBAC_DB` in the persistent ws3 volume, first admin from `FENGARDE_ADMIN_PASSWORD` (required); the console shows its login page and the session cookie is `Secure` (`FENGARDE_COOKIE_SECURE`). TOTP is required for admins (`FENGARDE_REQUIRE_ADMIN_MFA`): an admin without it gets an enrolment-only session. |
-| 2 | Prod start-up gate | not armed | `FENGARDE_PROFILE=prod` on all eight gated services |
+| 2 | Prod start-up gate | not armed | `FENGARDE_PROFILE=prod` on all nine gated services |
 | 2 | Redis `AUTH` | off | required (`REDIS_PASSWORD`), and Redis is not published |
 | 2 | HTTP ingest (WS-1) | listener refuses to start without a token | `FENGARDE_INGEST_TOKEN` required (`:?`); reached only through `https://ingest.internal` |
-| 2 | Sender ids on the bus (ADR-012 S2) | per-sender tokens need `FENGARDE_SENDER_AUTH_KEY`, empty by default | `FENGARDE_SENDER_AUTH_KEY` required (`:?`, 48 random characters, letter or digit first), passed to ws1 and ws2-normalization only: ws1 signs each per-sender id, ws2 copies it only with a valid signature |
+| 2, 5 | Sender ids on the bus (ADR-012 S2) | per-sender tokens need `FENGARDE_SENDER_AUTH_KEY`, empty by default | `FENGARDE_SENDER_AUTH_KEY` required (`:?`, 48 random characters, letter or digit first), passed to ws1 and ws2-normalization only: ws1 signs each per-sender id, ws2 copies it only with a valid signature |
 | 2 | Client-certificate ingest (ADR-012 S2-M) | off | off; `make up-hardened MTLS=1` adds ws1's HTTPS (8555) and syslog-over-TLS (6514) listeners, loopback unless `FENGARDE_MTLS_BIND`, a client certificate from the operator's client CA required (row `client-cert-ingest`) |
 | 2 | Inventory API (WS-6) | no key | `FENGARDE_API_KEY` required, pepper set |
 | 3 | Rule files are executed | operator responsibility | unchanged (operator responsibility) |
@@ -378,7 +381,8 @@ It renders the merged compose configuration the way `docker compose up` would (w
 surface: `OPEN`, `CLOSED`, `ACCEPTED` (open on purpose), `LIMIT` (a gap configuration cannot close)
 or `INFO` (operator configuration). `--strict` exits 1 when anything is OPEN; `make up-hardened`
 runs it that way before starting. On the current files the demo profile lists 12 OPEN surfaces (with
-`--observability`) and the hardened profile none, with three LIMIT lines.
+`--observability`) and the hardened profile none, and no LIMIT line (`spool-cleartext` appears once you
+enable an ingest spool).
 
 It reads configuration, not a running stack. It tells you what a fresh install of these files
 exposes, not what is listening right now; a port you published by hand outside these files is not
@@ -489,16 +493,15 @@ same way: run the command above with `incident-members-*` as the value, before t
   records"). Seen live with a write block, which answers 403 as well, not with the missing pattern
   (`docs/reports/incident-members-live-2026-12-25.md`).
 
-## Known limits (the check prints them as LIMIT)
+## Known limits
+
+The check prints a LIMIT line only for an enabled ingest spool (`spool-cleartext`), not for these.
 
 - **MFA is enforced for admins only.** Analyst and read-only accounts keep TOTP as an opt-in.
 - **The first enrolment trusts the password.** Until an admin has enrolled, or after a full admin
   resets their TOTP, the password alone lets someone log in and enrol: whoever verifies first owns
   the second factor, and the other party's sessions end. Enrol right after the install and after
   creating or resetting each admin, and check the audit trail for `mfa_verify_success`.
-- **Session rows are signed over their fields, not their key.** Whoever can write to the bus Redis
-  can copy a full admin's session row under another token. Redis is password-protected and not
-  published; this predates S3b. Binding the token into the signature is a follow-up.
 - **Code guesses have two budgets.** Wrong codes at login count per user name, and wrong codes at
   enable or verify count per account in a separate namespace. Someone holding the password
   therefore gets two lockout windows' worth of guesses (5 + 5 in 5 minutes), still far from the
@@ -528,7 +531,7 @@ same way: run the command above with `incident-members-*` as the value, before t
 - **A new env file does not change stored passwords; `make rotate-hardened` does.** OpenSearch
   copies its users into the security index on the first start of an empty `os-data` volume, and
   Grafana keeps its admin password in `grafana-data`, so editing `infra/hardened.env` alone
-  changes nothing there. Use `make rotate-hardened` ("Rotating secrets" below). It does not
+  changes nothing there. Use `make rotate-hardened` ("Rotating secrets" above). It does not
   rotate the API key pepper, the console users (change those in the console) or the TLS CA, and
   the services see 401 from OpenSearch for the minute the restart takes.
 - **The demo does not refuse hardened volumes.** `make up` (demo) on volumes the hardened profile

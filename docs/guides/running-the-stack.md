@@ -1,7 +1,7 @@
 # Running the stack: prerequisites, make targets, ports, the console
 
-These sections were in the README's Quickstart until 2026-12-16, when the README was shortened; the
-wording is unchanged. The short path (clone, `make preflight`, `make demo`, or the zero-infra
+These sections were in the README's Quickstart until 2026-12-16, when the README was shortened, and
+have been extended since. The short path (clone, `make preflight`, `make demo`, or the zero-infra
 `fengarde-demo`) stays in the [README Quickstart](../../README.md#quickstart).
 
 ## Prerequisites
@@ -145,6 +145,31 @@ The `make test-live` list mirrors the Makefile; if it drifts, the Makefile wins.
 
 </details>
 
+## How long the demo takes
+
+From the start of the demo to the alarm row in the console, in a real browser. Measured on commit `d5206c32`, with the
+images built beforehand and fresh volumes, on the two parts of `make demo`: the preflight, then `docker compose up -d`.
+
+The first time is for a console page opened once the alert exists. A page that is already open asks for new alerts every
+10 seconds, so it can show the alarm that much later.
+
+- **Quiet Windows laptop** (Intel i5-8365U, 15.3 GB): 42 to 61 s, 5 of 5 starts (four under 50 s, the first one
+  60.5 s). On a page that was already open: 47 to 68 s.
+- **Shared cloud machine** (4 vCPU, 15.7 GiB): 20 to 22 s in 17 of 18 starts seen in a browser. On a page that was already
+  open: 20 to 31 s; 5 of the 10 cold starts took 29.4 to 30.1 s there. One start took 51 s, and why is not known. In 20
+  further starts only OpenSearch was read: the alert was there after 19 to 20 s.
+- **The same laptop, fully busy** (100 % CPU, 2 GB free): about 7.5 minutes, in one trial. 263 s of it was the preflight
+  of that commit, which has since been made faster.
+
+**The very first start also builds the images.** Building took 9 minutes on that laptop, with the base images already
+there. On the cloud machine, on a data-centre network, clone, downloads and build took under a minute (50 and 57 s), and
+`git clone` to the alarm 70 and 78 s.
+
+Not measured: a home connection, a fresh clone on the laptop for this commit, other hardware, and `make demo` exactly as
+typed (`make` does not exist on Windows; the cloud machine needed an overlay that lets OpenSearch run without locked
+memory). Records: [the laptop](../reports/demo-start-pc-2026-12-25.md),
+[the cloud machine](../reports/demo-and-speed-2026-12-24-cloud.md).
+
 ## Ports
 
 | Port | Service | What it is |
@@ -156,6 +181,7 @@ The `make test-live` list mirrors the Makefile; if it drifts, the Makefile wins.
 | 8080 | `ws7-dashboard` | FENGARDE alert console |
 | 5514/udp | `ws1-collectors` | Live syslog ingestion (unauthenticated — trusted segment only) |
 | 5515/tcp | `ws1-collectors` | Plaintext TCP syslog (RFC 6587), published on `127.0.0.1` only by default; unauthenticated, see [docs/guides/syslog-tcp.md](syslog-tcp.md) |
+| 8554 | `ws1-collectors` | HTTP/JSON ingest, on `127.0.0.1` only by default; the listener starts only with a token set, see [docs/guides/ingest-http.md](ingest-http.md) |
 | 8013 | `ws3-indexer` | Triage API — internal only, not published to the host |
 | 9090 | `prometheus` | Metrics — opt-in, `observability` compose profile |
 | 3000 | `grafana` | Dashboards over Prometheus — opt-in, same profile; default `admin`/`admin`, see `SECURITY.md` §1 |
@@ -215,7 +241,7 @@ single-file UI at `/legacy/` was retired on 2026-10-20). Eleven views (ten in th
 
 | Group | Views |
 |---|---|
-| **Detect** | Overview, Alarms (triage, AI verdict, "why it fired", NIS2 draft), Incidents (causal graph, evidence package, incident report) |
+| **Detect** | Overview, Alarms (triage, AI verdict, "why it fired", NIS2 draft), Incidents (entity graph with event-time evidence, evidence package, incident report) |
 | **Investigate** | Events (query bar, facets, histogram, raw/OCSF), Coverage (MITRE heatmap, all rules, per-tenant switch for admins) |
 | **Operate** | Sources (connect a device, wait for its first event), Inventory (live asset record, add a device as admin), Operations (service health, dead letters, Prometheus panel), Audit, Settings (users and notification channels, admin only) |
 | **Account** | MFA enrolment |
@@ -229,7 +255,8 @@ not reachable and asks again every 2 seconds. New alerts appear by themselves; t
 asks for them every 10 seconds.
 
 The burst of `make demo` carries the current time, so its alert is in every time range
-of the console: visible 20-21 s after `docker compose up -d` on a shared cloud machine
+of the console ([how long it takes](#how-long-the-demo-takes)): on a shared cloud machine
+visible 20-21 s after `docker compose up -d`, up to about 29 s on a page that was already open
 (`docs/reports/first-alert-2026-12-24-cloud.md`). To send another burst later (needs the
 demo stack running):
 

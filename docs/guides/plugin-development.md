@@ -45,7 +45,7 @@ fengarde-acme-plugin/
     __init__.py
     parser.py
     rules/
-      acme_suspicious_thing.yml
+      common_acme_suspicious_thing.yml
 ```
 
 `acme_plugin/parser.py`:
@@ -61,18 +61,21 @@ class AcmeWidgetParser(Parser):
     PRODUCT = {"name": "acme-widget"}
 
     def parse(self, raw: dict) -> Optional[dict]:
-        rec = raw.get("raw") or {}
+        rec, meta = raw.get("raw") or {}, raw.get("meta") or {}
         event = self.base_event(
             class_uid=4001, activity_id=1, severity_id=1,
-            time_ms=int(rec.get("ts", 0)), meta=raw.get("meta"),
+            time_ms=int(rec.get("ts", 0)), meta=meta,
+            ingest_id=meta.get("ingest_id"),  # keeps a redelivered record idempotent
         )
         event["src_endpoint"] = {"ip": rec.get("src_ip", "0.0.0.0")}
+        event["unmapped"] = {"acme": {"flag": bool(rec.get("flag"))}}  # the rule below reads this
         return event
 ```
 
-`acme_plugin/rules/acme_suspicious_thing.yml` — any rule matching the
+`acme_plugin/rules/common_acme_suspicious_thing.yml` — any rule matching the
 grammar documented in `contracts/sigma-convention.md` and validated by
-`tools/validate_rules.py`:
+`tools/validate_rules.py` (which wants the file name to start with a known family,
+such as `common_`):
 
 ```yaml
 title: Acme widget flagged a suspicious thing
@@ -97,6 +100,9 @@ acme_widget = "acme_plugin.parser:AcmeWidgetParser"
 
 [project.entry-points."fengarde.rule_packs"]
 acme_rules = "acme_plugin:rules_dir"
+
+[tool.setuptools.package-data]
+acme_plugin = ["rules/*.yml"]   # without this a built wheel leaves the rules out
 ```
 
 `acme_plugin/__init__.py` — the rule-pack entry point target is a
@@ -131,6 +137,8 @@ No FENGARDE code changed. No fork needed.
 
 ## What this does NOT give you
 
+- **No HTTP ingest by itself.** WS-1 answers 400 to a source type it does not know: add the plugin's type to
+  `INGEST_HTTP_EXTRA_SOURCE_TYPES` ([ingest-http.md](ingest-http.md)).
 - **No sandboxing.** A plugin's parser code executes with full process
   privileges, same as any imported Python module; its rule conditions are
   parsed by the same boolean grammar (no `eval()`, see `engine.py`) as

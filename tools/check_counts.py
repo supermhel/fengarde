@@ -25,7 +25,8 @@ outlive the fix. (The October page's 46/45/19 exception was removed when the
 redesigned site, roadmap P1, started generating its counts.)
 
 A measured claim (MEASURED_ROWS) is different: its rule count belongs to a run, not to the
-repo. It must equal `rules` in the raw file that the row records (`recorded.output`), so
+repo. It must equal the count in the raw file that the row records (`recorded.output`: `rules` of
+each zero-infra run, `rules_loaded` of each WS-4 container of a live run), so
 nobody can type the new count without a new run. While the row is PASS, that count must also
 equal the repo's; after a rule was added the row is measured again or set to INSUFFICIENT.
 The site shows such a row's own count, so its entry on the claims page is left out of the
@@ -75,7 +76,7 @@ README_SWEEP = [
 SWEPT_DOCS: dict[Path, tuple[str, ...]] = {Path("docs/design/architecture.md"): ("rules", "parsers")}
 # Rows of docs/claims.yml that state how many rules a throughput run was measured with. The raw file named in
 # `recorded.output` holds the count (`rules` in its WS-4 results).
-MEASURED_ROWS = ("perf-zero-infra",)
+MEASURED_ROWS = ("perf-zero-infra", "perf-live")
 # "60 rules", "60 detection rules" and "60-rule set" all name the count of the measured set.
 MEASURED_COUNT = r"(?i)\b(\d+)(?: (?:detection )?rules|-rule)\b"
 # Site: every mention, English and German, per metric.
@@ -150,10 +151,16 @@ def page_values(html: str) -> dict[str, list[int]]:
 
 
 def raw_rule_counts(path: Path) -> set[int]:
-    """The rule counts a zero-infra raw file recorded; empty when it holds none."""
+    """The rule counts a raw file recorded: per run (zero-infra) or per WS-4 container (live); empty when none."""
     data = json.loads(path.read_text(encoding="utf-8"))
-    runs = data.get("runs") if isinstance(data, dict) else None
-    return {int(r["rules"]) for r in runs or [] if isinstance(r, dict) and "rules" in r}
+    if not isinstance(data, dict):
+        return set()
+    found = [(data.get("runs"), "rules")]
+    context = data.get("context")
+    start = context.get("start") if isinstance(context, dict) else None
+    if isinstance(start, dict):
+        found.append((start.get("ws4"), "rules_loaded"))
+    return {int(r[key]) for rows, key in found for r in rows or [] if isinstance(r, dict) and key in r}
 
 
 def measured_errors(root: Path, repo_rules: int) -> list[str]:
