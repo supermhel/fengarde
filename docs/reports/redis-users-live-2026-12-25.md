@@ -121,6 +121,17 @@ Everything was run again in the same VM: old version `main` (`fd7e75b1`, for the
 **A fault found here and corrected.** The first repair command worked on Redis 7.0 and not on the 7.4 of the image. It now
 rebuilds the stream beside the old one and puts it in place in one step.
 
+## Third round, 2026-12-29
+
+Only the Redis and Sentinel containers ran this time (Redis 7.4.12, homelab and HA), at merge commit `5e51a1ea`.
+
+- **Finished helper processes.** `redis-scripts.sh` left one behind at every check: 16 after 40 s. With `init: true` there were
+  none after 45 s on any of the four Redis containers, and none after the kills below.
+- **Failover.** After `docker kill` of the master the next one took its first write after 6.5 s, after `docker stop` 4.4 s. The
+  stopped Redis saved its data and ended with exit code 0.
+- **Repair of a stream.** Redis then says how many entries each group has left to read: 2, 5 and 7 for three groups, as expected.
+- **Every command as every user:** the same numbers as in the second round.
+
 ## Not shown
 
 - OpenSearch as a cluster (see above), the mTLS and observability files, and a log shipper on another host.
