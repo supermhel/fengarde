@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path, PureWindowsPath
+from unittest import mock
 
 import yaml
 
@@ -128,6 +129,14 @@ for what, path, entry, says in (
      "is downloaded from"),
     ("an address without TLS", "node_modules/lodash", {**WEAK, "resolved": WEAK["resolved"].replace("https", "http")},
      "is downloaded from"),
+    ("another host", "node_modules/lodash", {**WEAK, "resolved": WEAK["resolved"].replace("registry.npmjs.org", "example.org")},
+     "is downloaded from"),
+    ("another host behind the registry's name", "node_modules/lodash",
+     {**WEAK, "resolved": WEAK["resolved"].replace("npmjs.org", "npmjs.org@example.org")}, "is downloaded from"),
+    ("another port", "node_modules/lodash", {**WEAK, "resolved": WEAK["resolved"].replace(".org/", ".org:8443/")},
+     "is downloaded from"),
+    ("more path before the name", "node_modules/lodash", {**WEAK, "resolved": WEAK["resolved"].replace(".org/", ".org/@x/")},
+     "is downloaded from"),
     ("a local archive", "node_modules/a2", {"version": "1.0.0", "resolved": "file:a2-1.0.0.tgz"}, "is downloaded from"),
     ("an address that is no text", "node_modules/a2", {"version": "1.0.0", "resolved": True}, "is downloaded from"),
     ("a link to a folder outside", "node_modules/ext", {"link": True, "resolved": "../ext"}, "links to '../ext'"),
@@ -179,6 +188,14 @@ with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringI
     answers = [report({**CONTROL, "a": ["node_modules/a"]}), report(CONTROL)]
     code = cna.check([Path(tmp) / "1", Path(tmp) / "2"], lambda where: answers.pop(0))
 ok(code == 1 and not answers, "a clean lock file after a weak one does not wipe out the finding")
+
+# What npm is started with: NODE_ENV=production or an .npmrc would leave these groups out otherwise.
+with (mock.patch.object(cna.shutil, "which", return_value="npm"), mock.patch.object(
+        cna.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as start_npm):
+    cna.run_npm(Path("."))
+started = start_npm.call_args.args[0]
+for group in ("dev", "optional", "peer"):
+    ok(started[:2] == ["npm", "audit"] and f"--include={group}" in started, f"npm is asked about {group} packages too")
 
 
 def program(files: dict[str, object]) -> tuple[int, str]:

@@ -8,9 +8,9 @@ copy is package.json and package-lock.json only: an .npmrc beside them (offline 
 
 npm skips an entry without a usable version and still counts it, and it asks about the name and version that the lock
 file states, not about the archive that is downloaded. So each package needs an exact version, and the address in
-"resolved", where there is one, has to be the registry's archive of that name and version. Anything else ends in 2, also
-a git, file or tarball address. Without "resolved" (npm's omit-lockfile-registry-resolved, bundled packages) the stated
-name and version are taken as they are.
+"resolved", where there is one, has to be that name and version's archive on registry.npmjs.org. Anything else ends in
+2, also another registry and a git, file or tarball address. Without "resolved" (npm's omit-lockfile-registry-resolved,
+bundled packages) the stated name and version are taken as they are.
 
 What one control cannot show: that the registry knows the advisories of every other package. An answer that names the
 control and leaves out advisories for others passes here.
@@ -43,7 +43,7 @@ import tempfile
 import traceback
 from pathlib import Path, PurePath
 from typing import Any, Callable, Sequence
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTROL = ("lodash", "4.17.20")  # GHSA-35jh-r3h4-6jhm (high), fixed in 4.17.21
@@ -103,9 +103,8 @@ def unusable(path: str, entry: Any, packages: dict[str, Any]) -> str | None:
     if resolved is None:
         return None
     # https://registry.npmjs.org/@scope/name/-/name-1.0.0.tgz; build metadata (+x) is not part of the archive's name
-    archive = f"/{name}/-/{name.rpartition('/')[2]}-{version.partition('+')[0]}.tgz"
-    address = urlsplit(resolved) if isinstance(resolved, str) else None
-    if address is None or address.scheme != "https" or not unquote(address.path).endswith(archive):
+    archive = f"https://registry.npmjs.org/{name}/-/{name.rpartition('/')[2]}-{version.partition('+')[0]}.tgz"
+    if not isinstance(resolved, str) or unquote(resolved) != archive:
         return f"says {name} {version}, but is downloaded from {resolved!r}"
     return None
 

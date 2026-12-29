@@ -5,6 +5,6 @@
   copy of each lock file, and the same answer has to name it. It runs on pull requests, on `main` and once a week. On
   2026-12-25 there was no finding. An unreadable or outdated `package-lock.json` and a lock file of another kind
   (npm-shrinkwrap, Yarn, pnpm, Bun, Deno) also fail as "could not be checked".
-  So does a lock file entry that npm would skip or ask about wrongly: no exact version, or an archive that does not belong
-  to the stated name and version. A `package.json` that names packages needs a lock file. The job is not a required
+  So does a lock file entry that npm would skip or ask about wrongly: no exact version, or an address that is
+  not the archive of the stated name and version on registry.npmjs.org. A `package.json` that names packages needs a lock file. The job is not a required
   check, and it has not run in CI yet; the failures were planted locally (`docs/guides/ci-gates.md`).
