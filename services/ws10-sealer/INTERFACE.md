@@ -252,9 +252,10 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
   whose cut-back fails too also halts the log, without a reopen, and writes a `HALT` file with the reason
   into the tenant's directory (fsynced): every later start keeps that log stopped, because the kernel
   reports a failed write once and the fsync at open would then succeed over the lost pages. A reopen that
-  fails with an I/O error is logged (`reopen_errors`) and retried by the tenant's next message and by the verify
-  thread (at first within 5 s, then with the back-off above, which starts anew after every reopen that succeeds). While a
-  back-off runs, no message opens the log: each open reads all of it, and the other tenants wait for that.
+  fails with an I/O error is logged (`reopen_errors`) and tried again after 5 s, then with the back-off above, by the
+  tenant's next message or by the verify thread. A write that fails again after a reopen that worked backs off the same
+  way. Until the pause ends, what failed (leaves, catch-up records or checkpoints) is not tried, and no message opens the
+  log. The back-off ends only when the write that failed works again, not with a reopen.
   Until it succeeds the log is not open: `vouching` is
   false, the tenant counts in `tenants_unvouched` and in `tenants_awaiting_reopen`, and `leaves_total` and
   `leaves_pending_checkpoint` leave its leaves out.
@@ -393,8 +394,10 @@ ws10-sealer`) and do the same check before starting it again.
   leaves, about seven months of history, or earlier **[estimate]**. How much the verify slows ingest meanwhile
   is not measured.
 - **Reopening a poisoned log** (a failed write or fsync, above), and the reopen that rebuilds a `nodes.bin`
-  found wrong at start, re-read and re-verify that tenant's whole log in full, while holding the service lock: every tenant's leaves wait for that time, and a disk that keeps
-  failing repeats it on each retry.
+  found wrong at start, re-read and re-verify that tenant's whole log in full, while holding the service lock: every tenant's leaves wait for that time. A disk that keeps
+  failing repeats it on each try, so the tries back off (5 s, doubling, at most one hour). Measured on a cloud machine (2026-12-29, real Redis, 150 s,
+  485 leaves/s for another tenant, every fsync of one log's `inputs.log` failing, 100,000 leaves in it): the other tenant got
+  485/s, and 49/s before; the log was read 9 times, and 169 times before.
 - **Checkpoints read back after open** (publishing, proofs) are re-parsed, re-checked for signature and tenant,
   and their sizes must not go back (as at open); they are not re-checked against the leaves. Only a writer on the host can
   change them after open (Storage guarantee, below).

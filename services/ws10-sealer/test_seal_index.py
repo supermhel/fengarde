@@ -1119,7 +1119,7 @@ try:
                 check(wc.service.handle_batch([leaf_msg(doc("t1", "n", 1))])[0] is not None, "not acked")
             check(wc.tick()["written"] == 0 and not wc.fatal and wc.service.counters["reopen_errors"] == 1,
                   "a reopen that fails with an I/O error is no verdict")
-        check(wc.service._backoff["t1"][0] == 5.0, "the second one starts the back-off")
+        check(wc.service._backoff["t1"][0] == 5.0, "the first one starts the back-off, the second waits")
         wc.service._backoff["t1"] = (5.0, 0.0)               # its 5 s are over
         return operate(wc)
     for n, (what, damage) in enumerate(changes):
@@ -1137,6 +1137,7 @@ try:
                 check(broken.called and acks[0] is not None and not wc.fatal
                       and wc.service.counters["reopen_errors"] == 1,
                       f"{name}: a read error during the reopen is no verdict ({broken.called}, {wc.fatal})")
+            wc.service._backoff["t1"] = (5.0, 0.0)           # the 5 s until the next try are over
             return operate(wc)
         return step
     for n, (owner, name) in enumerate([(seal_index.DocIndex, "read_header"), (seal_index.DocIndex, "scan_rest")]):

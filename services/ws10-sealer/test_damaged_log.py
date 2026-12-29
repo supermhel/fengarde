@@ -788,6 +788,20 @@ def check_catchup(tmp: Path) -> None:
         ended = [None] * len(rest) in tries
         check(isinstance(tries[0][0], Exception) and ended and tries[-1] == [None] * len(rest),
               f"the wait for a dead letter ends, watched one gone too: {watched_gone} ({tries})")
+    # a needed record that was tried and failed meanwhile is still on the bus: the others go on waiting
+    w.stop()
+    w, recs = world("failed-meanwhile")
+    eio = mock.patch.object(w.sealer, "add_catchup", side_effect=OSError(errno.EIO, "Input/output error"))
+    with eio:
+        w.service.handle_catchup_batch(recs[:1])
+    before = w.service.handle_catchup_batch(recs[1:])
+    with eio:
+        w.service.handle_catchup_batch(recs[:1])
+    after = w.service.handle_catchup_batch(recs[1:])
+    check(all(isinstance(e, Exception) for e in before + after) and w.service.counters["catchup_gap"] == 0,
+          f"no gap while the needed record fails ({before}, {after})")
+    check([w.service.handle_catchup_batch(b) for b in (recs[:1], recs[1:])] == [[None], [None] * 4] and frontier(w) == 0,
+          "and nothing is lost")
     # a record that really is missing: acked, counted and said, so the queue does not stand still
     w.stop()
     w, recs = world("missing")

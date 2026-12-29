@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import errno
 import threading
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
 
@@ -553,15 +553,15 @@ class Sealer:
         self._catchup_since.pop(tenant_id, None)
         return rec
 
-    def tick(self, now_ms: int) -> TickResult:
+    def tick(self, now_ms: int, skip: Collection[str] = ()) -> TickResult:
         """Cut every checkpoint that is due. Each tenant runs on its own: one
         that fails (a poisoned log, an I/O error, a refused write) is reported
         in `errors` and does not stop the tenants after it, and every
         checkpoint written in this tick is returned in `checkpoints`. A log
-        not vouched for yet is skipped (it is not an error)."""
+        not vouched for yet is skipped (it is not an error), as are those in `skip`."""
         result = TickResult([], {})
         for t in sorted(self._logs):
-            if not self._logs[t].vouched:
+            if t in skip or not self._logs[t].vouched:
                 continue
             try:
                 if self.due(t, now_ms):
