@@ -30,7 +30,8 @@ Authorization: Bearer <FENGARDE_INGEST_TOKEN>
 * Per-source rate limiting `INGEST_HTTP_MAX_EVENTS_PER_SEC` (default 2000/s,
   same token-bucket machinery as the syslog listener, keyed by device label or
   client IP; under a per-sender token by sender and label) →
-  `429` when any record was shed.
+  `429` when any record was shed, with two exceptions: `503` if records were dropped too, and `202` if the bus is down and
+  the others were spooled. Look at `rate_limited` in every answer.
 * When the bus is down: records are spooled with the same
   `collectors/spool.py` machinery as syslog if `INGEST_HTTP_SPOOL_PATH` is set
   → `202` (accepted for later delivery); without a spool → `503` (dropped,
@@ -39,7 +40,8 @@ Authorization: Bearer <FENGARDE_INGEST_TOKEN>
   batches in that window go straight to the spool (no per-event client timeout, so
   a large batch still answers `202` promptly); the drain thread probes recovery.
   If the bus fails in the middle of a batch, the answer is `200`: `accepted` counts the records already on the bus,
-  `spooled` those that follow later. **Neither needs a resend.**
+  `spooled` those that follow later. **Neither needs a resend.** That holds as long as the spool had room (else `503`, and
+  `dropped` counts the lost ones) and nothing was rate limited (`rate_limited`).
   A `http-json-spool-drain` thread replays the spool into the bus every 5 s
   once it accepts events again. Replay is **at-least-once**: a hard crash can
   re-send up to 500 already-delivered events (same `ingest_id`, so WS-3 stores
@@ -139,6 +141,9 @@ stored twice. **If it had none, every resend of the whole batch stores the taken
 key:** six records, of which three were taken, became nine (`test_http_batch_answer.py`). The answer does not say which
 records were taken.
 
+**The key must be new for each batch** and stay the same only for the resends of that batch. A fixed header in a shipper's configuration
+gives the same id to a record that comes again with the same content at the same place in a later batch, and only one of them is stored.
+
 ## Behaviour notes
 
 - Bodies may use `Content-Length` or `Transfer-Encoding: chunked`; the size cap applies to the decoded body.
@@ -223,10 +228,11 @@ records were taken.
 | `accepted` | on the bus | no |
 | `spooled` | written to ws1's disk, delivered when the bus is back | no |
 | `skipped` | malformed; `errors` has the first 20 reasons | not as they are |
-| `dropped` | not taken: bus down and no room in a spool | yes |
-| `rate_limited` | not taken: over the rate limit | yes, later |
+| `dropped` | not taken: bus down and no room in a spool | yes: the whole batch, see [Idempotent redelivery](#idempotent-redelivery) |
+| `rate_limited` | not taken: over the rate limit | yes, later: the whole batch, the same way |
 
-`received`, `dropped` and, on a 200, `spooled` and `rate_limited` are new (2026-12-25); status codes and the older fields are as before.
+New since 2026-12-25: `received` and `dropped` everywhere, `spooled` on 200, 429 and 503 (before: only on 202), `rate_limited` on 200, 202 and
+503 (before: only on 429). Status codes and the older fields are as before.
 
 ## Verified against the compose stack
 
