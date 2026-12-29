@@ -145,9 +145,9 @@ records were taken.
 **After a 429, wait and resend the whole batch.** Only a key sent from the first try on keeps the records that were already on the bus or
 spooled from being stored twice.
 
-**A batch must hold fewer records than the limit allows per second, or it never finishes.** Only its first records are taken each
-time, so the rest never arrives, and without a key the first ones are stored again at every resend. In a test with 25 records and a limit of 10,
-Vector wrote 58 spool lines in 30 seconds that held only 10 different records.
+**Keep a batch at or below the number of records the limit allows per second.** A larger one can be cut again at every resend and
+may never go through; without a key, the records taken are stored again each time. In a test with the bus down, 25 records and a
+limit of 10, Vector wrote 58 spool lines in 30 seconds that held only 10 different records.
 
 **The key must be new for each batch** and stay the same only for the resends of that batch. A fixed header in a shipper's configuration
 gives the same id to a record that comes again with the same content at the same place in a later batch, and only one of them is stored.
