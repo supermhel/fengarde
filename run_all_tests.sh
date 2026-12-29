@@ -673,6 +673,8 @@ echo "== PR #153 review: AD 4625 edge cases =="; LAST_HEADER="== AD 4625 edges =
 $PY services/ws2-normalization/parsers/test_ad_4625_edges.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== Windows 4648 explicit-credential logon =="; LAST_HEADER="== Windows 4648 =="
 $PY services/ws2-normalization/parsers/test_windows_4648.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== Cisco ASA: outcome and addresses by message number =="; LAST_HEADER="== ASA message numbers =="
+$PY services/ws2-normalization/parsers/test_asa_message_numbers.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== fuzz findings (2026-10-20): parser bugs found by the repaired atheris harnesses =="; LAST_HEADER="== fuzz findings =="
 $PY services/ws2-normalization/parsers/test_fuzz_findings.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -911,6 +913,14 @@ fi
 echo
 echo "== Console demo: docs/console matches its recorded build of services/ws7-dashboard/app (no silent drift) =="; LAST_HEADER="== Console demo: docs/console matches its recorded build of services/ws7-dashboard/app (no silent drift) =="
 $PY tools/test_check_console_build.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+
+echo
+echo "== Console without the demo: the normal build carries no recorded data and none of the demo's code =="; LAST_HEADER="== Console without the demo: the normal build carries no recorded data and none of the demo's code =="
+$PY tools/test_console_without_demo.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+
+echo
+echo "== Console readable build: source maps for developers, none in what ships =="; LAST_HEADER="== Console readable build: source maps for developers, none in what ships =="
+$PY tools/test_console_readable_build.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 fi  # tier: fast
 
 # == AI-to-OT twin (WP-1-A..F): PLC sim, attack chain, degradation rig, FPR ==

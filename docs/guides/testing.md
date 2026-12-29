@@ -35,6 +35,9 @@ The venv itself is needed: without it, `pip install` is refused on Debian 12+, U
 
 On Windows the `Makefile` calls `python3`; use `make PYTHON=python ...` or run the scripts directly.
 
+To debug the console, `make console-readable` builds it with readable code and source maps:
+[console-debugging.md](console-debugging.md).
+
 ## Tell us how it went
 
 Open an issue with the template that fits. Each one asks for the few facts we need to reproduce.
