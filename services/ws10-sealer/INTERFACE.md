@@ -253,7 +253,8 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
   into the tenant's directory (fsynced): every later start keeps that log stopped, because the kernel
   reports a failed write once and the fsync at open would then succeed over the lost pages. A reopen that
   fails with an I/O error is logged (`reopen_errors`) and retried by the tenant's next message and by the verify
-  thread (at first within 5 s, then with the back-off above, which starts anew after every reopen that succeeds).
+  thread (at first within 5 s, then with the back-off above, which starts anew after every reopen that succeeds). While a
+  back-off runs, no message opens the log: each open reads all of it, and the other tenants wait for that.
   Until it succeeds the log is not open: `vouching` is
   false, the tenant counts in `tenants_unvouched` and in `tenants_awaiting_reopen`, and `leaves_total` and
   `leaves_pending_checkpoint` leave its leaves out.
@@ -290,7 +291,7 @@ tenant's name is only in the log, since `/health` needs no sign-in.
 | Damage that a start sees: an entry, a line or the record changed, cut or missing, `HALT`, the `tenant` file missing or wrong, the directory a file or in upper case | No start for anybody (exit 2) | **Halted:** that tenant |
 | Damage under a checkpoint, found by the full verify after the start, the daily one, a checkpoint or a reopen | The service stopped for everybody (exit 3) | **Halted:** that tenant, `HALT` written |
 | A directory, a link or a device in place of a file | No start for anybody | **Halted:** that tenant. A log's files must be plain files |
-| No permission, an input/output error, at a start | No start for anybody (exit 2) | **Not readable:** that tenant waits, the verify thread tries again after 5 s and up to an hour, and opens it with all checks of a start. No restart needed |
+| No permission, an input/output error, at a start | No start for anybody (exit 2) | **Not readable:** that tenant waits, the verify thread tries again after 5 s and up to an hour, and opens it with all checks of a start. No restart needed. If its directory is empty by then and there is no second copy, nothing shows that a log is missing: a warning says so, and the next message begins a new log |
 | The same while WS-10 runs | Some of them stopped the service, some only this tenant's messages | This tenant's messages wait; nothing is signed for it until its files can be read, and after an error in a verify not before a full one has passed |
 | Too many open files, at a start | No start (exit 2) | The same: it concerns every log |
 | `nodes.bin` or `published` damaged | Rebuilt | The same: they are derived |
@@ -305,7 +306,7 @@ in which not one log opens, because then the mount, a backup or the keys are the
 | File | A remnant, if | Then | Otherwise |
 |---|---|---|---|
 | The end of `leaves.bin`, `inputs.log`, `catchup.log`, `checkpoints.jsonl` | It lies past the signed tail record and is no more than one batch and one line | Moved to `*.torn-<ns>`, as before | Halted |
-| `.tail.sig.new` | Empty, cut short, or a record of this log that says no more than the log holds | Removed | A valid record that says **more** than the log is evidence of lost entries: halted, the file stays |
+| `.tail.sig.new` | Empty, cut short in its first record, or a record of this log that says no more than the log holds | Removed | A valid record that says **more** than the log is evidence of lost entries: halted, the file stays. A file of full length without a readable record, or one with a changed record, stays and is logged; the log opens |
 | `.tenant.new`, `.inputs.log.new` | The beginning of what WS-10 writes there | Removed | Left alone, logged as `a file in a log's directory is not from WS-10` |
 | `.nodes.bin.rebuild`, `.published.tmp` | Whole hashes of this tree or the beginning of them; a number | Removed | Left alone and logged |
 
@@ -315,7 +316,9 @@ They are removed only after the log has opened with every check, never from a lo
 others, without counting as failed deliveries, and are sealed when the log is open again. After half to all of
 `BUS_REFUSED_MAX_WAIT_HOURS` the runner gives them up to `seal.leaves.deadletter` (`seal.catchup.deadletter`) if
 more messages of others get through than wait, so that one halted log does not hold up the trimming of the stream for everybody. Nothing is lost by that: after the repair put them back with
-`python tools/dlq_peek.py --requeue seal.leaves.deadletter`. The documents are sealed then, later than they
+`python tools/dlq_peek.py --requeue seal.leaves.deadletter`. The dead letters have no limit of their own: they stay in Redis
+until you put them back. If Redis is full, a message cannot become a dead letter: it stays where it is and is tried again,
+and nothing is lost, but the others wait as well until Redis has room. The documents are sealed then, later than they
 would have been. Until then their evidence blocks read `unsealed`.
 
 **What to do.** The reason names the file, the checkpoint, the node or the map record.
@@ -800,9 +803,9 @@ on disk; anything else is counted (`catchup_duplicate`, `catchup_gap`, `catchup_
 
 **Not acked, so they come again:** records of a tenant whose log is stopped, waits to be opened again or fails, and
 everything behind them. The catch-up sends a log's records in falling order, and each needs the one before it. So a
-record that finds a gap waits (`catchup_waiting`) as long as the one that would close it is known to be still on the
-bus, and for two minutes after a start, because the last run may have left it there. After that a gap is a gap: counted,
-logged and acked. Before, one batch that failed for a moment made WS-10 acknowledge and drop every record behind it.
+record that finds a gap waits (`catchup_waiting`) while the one that would close it can still be on the bus, and for two
+minutes after a start, because the last run may have left it there. The wait ends when every waiting record was tried again
+and the gap is still there (the missing one is a dead letter, for example). Then a gap is a gap: counted, logged and acked. Before, one batch that failed for a moment made WS-10 acknowledge and drop every record behind it.
 The catch-up can also be run again at any time.
 Accepted lines are applied by the next checkpoint. A replay that stops at the same leaf (a refused or missing record)
 logs one warning per stop, not one per batch.

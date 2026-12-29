@@ -118,6 +118,7 @@ PUBLISH_MAX_PER_TICK = 500                # checkpoints per tenant per tick
 UNKNOWN_LOG_PER_MIN = 10                  # error lines a minute for tenants not on the allow-list
 STOPPED_SAY_EVERY_MS = 3_600_000          # an error line for each log that is not sealed
 MAX_HANDED_BACK = 100_000                 # catch-up records per tenant that are known to wait on the bus
+STOOD_MAX_S = 3600.0                      # after so long another waiting record is watched (`_gap_may_close`)
 DROPPED_NAMES = 10                        # tenants named in one line about dropped catch-up records
 RETRY_S, MAX_BACKOFF_S = 5.0, 3600.0      # between two tries to open a log that fails: doubling, at most
 UNKNOWN_REASON = "tenant_id is not on the deployment's tenant allow-list"
@@ -287,9 +288,10 @@ class SealerService:
         self.catchup_settle_s = catchup_settle_s
         # tenant -> leaf indexes of the catch-up records that were not acked and come again
         self._handed_back: dict[str, set[int]] = {}
-        # why catch-up records were dropped -> (time of the last line, records since then)
         self._not_noted: set[str] = set()        # tenants with more of them than `MAX_HANDED_BACK`
-        self._stood: dict[str, tuple[int, int, float]] = {}      # see `_gap_may_close`
+        # tenant -> (where its run stands, a record that waits since then, since when): `_gap_may_close`
+        self._stood: dict[str, tuple[int, int, float]] = {}
+        # why catch-up records were dropped -> (time of the last line, records since then, whose and which)
         self._dropped_log: dict[str, tuple[int, int, dict[str, tuple[int, int]]]] = {}
         # directory -> (reason, time) of the last line about a log that is not sealed
         self._stopped_said: dict[str, tuple[str, int]] = {}
@@ -368,7 +370,7 @@ class SealerService:
     def _reopen(self, tenant: str) -> str:
         """Open the tenant's log again (caller holds the lock): "reopened",
         "halted", or "error" (retried by the tenant's next message and by the
-        verify thread)."""
+        verify thread, and after one more failure with a back-off)."""
         self._dedupe.pop(tenant, None)
         try:
             self.sealer.reopen(tenant)
@@ -727,25 +729,26 @@ class SealerService:
 
     def _gap_may_close(self, tenant: str, frontier: int, gaps: list[int]) -> bool:
         """Whether the record that is needed next, `frontier - 1`, can still come: it
-        was handed back here, or it may have been read by the last run, whose
-        pending messages are claimed only after a while.
+        was handed back here, more were than are noted, or it may have been read by
+        the last run, whose pending messages are claimed only after a while.
 
-        With more records waiting than are noted, it may be one of the others. The
-        runner tries every waiting message once before it comes back to the first,
-        so when a record that waited since the run stopped growing comes again and
-        the run still stands there, the needed one is not on the bus."""
-        now = time.monotonic()
-        if frontier - 1 in self._handed_back.get(tenant, ()) or now - self._started_at < self.catchup_settle_s:
+        Not for ever: the needed one may have gone to the dead letters. The runner
+        tries every waiting message, the oldest first, before it begins again. So
+        when one that waits comes a second time and the run still stands where it
+        stood, the needed one, which was sent earlier, is not on the bus."""
+        now, needed = time.monotonic(), frontier - 1
+        if now - self._started_at < self.catchup_settle_s:
             return True
-        if tenant not in self._not_noted:
+        if needed not in self._handed_back.get(tenant, ()) and tenant not in self._not_noted:
             return False
-        at, first, since = self._stood.get(tenant, (-1, -1, 0.0))
-        if at != frontier:
-            self._stood[tenant] = (frontier, gaps[0], now)
-        elif first in gaps and now - since >= self.catchup_settle_s:
+        at, seen, since = self._stood.get(tenant, (-1, -1, 0.0))
+        if at == frontier and seen in gaps and now - since >= self.catchup_settle_s:
             del self._stood[tenant]
             self._not_noted.discard(tenant)
+            self._handed_back.get(tenant, set()).discard(needed)
             return False
+        if at != frontier or now - since >= STOOD_MAX_S:         # `seen` may be a dead letter by now: look for another
+            self._stood[tenant] = (frontier, min(gaps), now)
         return True
 
     def _hand_back(self, tenant: str, indexes: list[int]) -> None:

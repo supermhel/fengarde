@@ -418,10 +418,11 @@ def reopen_retry_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> Non
     def counted(log: log_store.TenantLog) -> None:
         opens.extend(t for t in ("gamma",) if t == log.tenant_id)
         real_open(log)
+    send(p, "alpha", "b")
     with mock.patch.object(log_store.TenantLog, "_open_dir", counted):
         with read_error():
             waits = [send(p, "gamma", f"w{i}") for i in range(3)]
-            check(all(isinstance(e, LogStopped) for e in waits) and opens == [] and send(p, "beta", "a") is None,
+            check(all(isinstance(e, LogStopped) for e in waits) and opens == [] and send(p, "alpha", "a") is None,
                   f"no open of the whole log while the back-off runs, and another tenant is sealed ({waits}, {opens})")
             opens.clear()
             p.service._backoff["gamma"] = (5.0, 0.0)

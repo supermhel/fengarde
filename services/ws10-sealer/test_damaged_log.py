@@ -635,11 +635,11 @@ def check_read_errors(stores: Stores) -> None:
     shutil.rmtree(tdir(w.root))
     tdir(w.root).mkdir()
     w.service._backoff.clear()
-    lines: list[str] = []
-    with mock.patch.object(svc._log, "warn", lambda text, **kw: lines.append(f"{text} {kw}")):
+    told: list[str] = []
+    with mock.patch.object(svc._log, "warn", lambda text, **kw: told.append(f"{text} {kw}")):
         w.service.verify_all()
-    check(any("holds no entries now" in x and w.sealer is not None and tdir(w.root).name in x for x in lines),
-          f"an empty directory at the retry is said ({lines})")
+    check(any("holds no entries now" in x and w.sealer is not None and tdir(w.root).name in x for x in told),
+          f"an empty directory at the retry is said ({told})")
     w.stop()
     # too many open files say nothing about one log
     w = stores.world(False)
@@ -776,6 +776,18 @@ def check_catchup(tmp: Path) -> None:
         check((queue, frontier(w), c["catchup_gap"]) == (([], 5, 4) if missing else ([], 0, 0)),
               f"more wait than are noted, missing {missing}: {len(queue)} wait, run at {frontier(w)}, "
               f"{c['catchup_gap']} counted, {rounds} rounds")
+    # the one that was handed back is a dead letter by now, and so may be the one that is watched
+    for watched_gone in (False, True):
+        w.stop()
+        w, recs = world(f"dead-letter-{watched_gone}")
+        with mock.patch.object(w.sealer, "add_catchup", side_effect=OSError(errno.EIO, "Input/output error")):
+            w.service.handle_catchup_batch(recs[:1])
+        with mock.patch.object(svc, "STOOD_MAX_S", 0.0):
+            rest = w.service.handle_catchup_batch(recs[4:]) and recs[1:4] if watched_gone else recs[1:]
+            tries = [w.service.handle_catchup_batch(rest) for _ in range(3)]
+        ended = [None] * len(rest) in tries
+        check(isinstance(tries[0][0], Exception) and ended and tries[-1] == [None] * len(rest),
+              f"the wait for a dead letter ends, watched one gone too: {watched_gone} ({tries})")
     # a record that really is missing: acked, counted and said, so the queue does not stand still
     w.stop()
     w, recs = world("missing")
@@ -824,7 +836,8 @@ def check_catchup(tmp: Path) -> None:
             w.now += 60_000
             w.service.tick()
         said = lines[-1].get("tenant", "")
-        check(len(lines) == 2 and "'dan' (leaves 5 to 7)" in said and "eve" in said and sum(x["dropped"] for x in lines) == 2 * len(got) + 4,
+        check(len(lines) == 2 and "'dan' (leaves 5 to 7)" in said and "eve" in said
+              and sum(x["dropped"] for x in lines) == 2 * len(got) + 4,
               f"{name}: the next line names all of them ({lines[1:]})")
         w.stop()
 
