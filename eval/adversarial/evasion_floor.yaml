@@ -197,7 +197,7 @@ rule_sets:
         basis: harness-measured
         better: min
         value: 0.183324
-    fingerprint: d9810f7f05577cd6311ef8a8eea2b105b009dbd8aa789ae8c823d80fc131d15d
+    fingerprint: 5aac218cbdb74d00326c617f3df769905386dd23c0e65873b9ee9782195933ba
     joint_frontier:
       basis: harness-measured
       frontier:
@@ -257,7 +257,7 @@ rule_sets:
         basis: harness-measured
         better: min
         value: 0.0375
-    fingerprint: 4466da2993554da3a7e8b8bbf49218c23b85d7ada002d38f17ea63ac881d7f04
+    fingerprint: acc9c9db9e178fc2d663f70501e272d5f32cdd973f84e689e7e5cc71bd2379d4
     params:
       common_bruteforce_sourceless:
         companion_of: null
@@ -510,7 +510,7 @@ rule_sets:
         basis: harness-measured
         better: min
         value: 0.000266
-    fingerprint: b863e85bf08937bc49dea37c624e6e8a7e2435a19483d24a852c07401f383c8e
+    fingerprint: 19b16675df7ff389bfdb3e746b3e4bda4f619d5bcb370f32c3e080a3f5187b82
     params:
       common_credential_stuffing_sustained:
         companion_of: 4f8a2c61-9e3d-4b57-8a1c-6d2e5f7a8b90
@@ -561,7 +561,7 @@ rule_sets:
         basis: harness-measured
         better: min
         value: 0.023333
-    fingerprint: 676c51bb4306e45e4062f2a7da2efa1962e814012427829f22a30ff57cdbeeda
+    fingerprint: ecb43cc46716d7028ed379bc046d851f6d3745c64c55331cfe80aa3ffb311f82
     params:
       common_password_spray_by_source:
         companion_of: null
@@ -866,7 +866,7 @@ rule_sets:
         basis: harness-measured
         better: min
         value: 0.013333
-    fingerprint: 139b05fe9bc0a63b4974de635f651bd786dbdcb5e472d3aba5e9e64496e9d425
+    fingerprint: 928bb454f457c0b5c85c34071f19341a23c7d13d8ccbdbeda58596f6ab2536d5
     params:
       ot_netdevice_failed_logon_burst:
         companion_of: null

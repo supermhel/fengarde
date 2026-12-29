@@ -103,7 +103,10 @@ Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by def
   key inherits the original message's partition key (`meta.ip`/`meta.mac`).
 
 ## Parsers (one per source type, registry in `parsers/__init__.py`)
-- `cisco_asa` → Network Activity (4001), sector common
+- `cisco_asa` → Network Activity (4001), sector common. The message number decides the outcome and where the two
+  addresses stand (lists in `parsers/cisco_asa.py`, after Cisco's message guide). Any other number: a denial only when
+  the message begins with "Deny" or "Denied", else activity 0 with status Unknown, never Accept; no address from the
+  text, the source is the sender of the log line
 - `active_directory` → Authentication (3002), sector bank
 - `vmware_vsphere` → API Activity (6003), sector datacenter
 - `linux_ssh` → Authentication (3002), sector common
@@ -127,6 +130,7 @@ Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by def
 - `k8s_audit` → API Activity (6003), sector datacenter (v0.5: Kubernetes audit-webhook events)
 - `cef` → Authentication (3002) / Network Activity (4001), sector common (v0.5: generic CEF-emitting appliances; feeds existing common_* rules)
 - `cloudtrail` → Authentication (3002) / API Activity (6003), sector common (v0.5: AWS CloudTrail; first cloud-control-plane producer)
+  Limit: a record without an ARN (AWS's failed IAM sign-in) is named `arn:aws:iam::<account>:user/<userName>`. For a user with an IAM path, and in AWS GovCloud (`arn:aws-us-gov:`), that differs from the ARN on the same user's successful records: two people are never joined, and the alerts still fire, but the incident that would join one user's failures to the rest is lost.
 - `modbus_anomaly` → Network Activity (4001), sector datacenter (M7, 2026-07-22: Modbus/TCP protocol-anomaly detector -- NOT a vendor audit-log parser, see its module docstring; second OT source after opcua_audit)
 - `sysmon` → Kernel/Process Activity (1002) / Network Activity (4001) / File System Activity (1001), sector common (P0-3: Sysmon process/network/file events; first class-1001 producer)
 - `inventory_diff` → Network Activity (4001), sector datacenter/ot (M7 Track Y, 2026-08-05: normalizes WS-6's new-device-on-segment notifications; see `services/ws6-inventory/bus_consumer.py` for the producer side)
