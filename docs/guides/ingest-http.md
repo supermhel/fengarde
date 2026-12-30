@@ -138,10 +138,17 @@ retries before upgrading ws1.
 
 **Send the key from the first try on.** A 429 or 503 can come back after part of the batch was already taken (`accepted`
 plus `spooled`; a `note` says so). If the first try had the key, resend the whole batch unchanged with the same key: nothing is
-stored twice, with one exception: a record that is dated by its arrival (such as `linux_ssh`) and is resent after midnight UTC goes into
-the next day's index as well (from the code, not run). **If it had none, every resend of the whole batch stores the taken records again, also one that now sends a
+stored twice as long as each record keeps its event time, because that time picks the day index. **If it had none, every resend of the whole batch stores the taken records again, also one that now sends a
 key:** six records, of which three were taken, became nine (`test_http_batch_answer.py`). The answer does not say which
 records were taken.
+
+**With the key, these records are still stored twice** (`tools/test_alert_time_of_line_date.py`), because the resend gives them another day:
+
+- A record dated by its arrival, resent after midnight UTC: every `cisco_asa` line, and any record without a time that can be read (a
+  `linux_ssh` line without a date, or with a zone in letters such as `CEST`).
+- A `linux_ssh`, `cef`, `dns_query`, `siemens_netsyslog` or `ruggedcom_ros` line, or an RFC 5424 line of `generic_syslog`, resent more
+  than 7 days after the date in it. Up to then its own date counts, and it is stored once. The same happens when the date was more than
+  1 day ahead at the first try and no longer is at the resend (`syslog-tcp.md`, "Which time an event gets").
 
 **After a 429, wait and resend the whole batch.** Only a key sent from the first try on keeps the records that were already on the bus or
 spooled from being stored twice.
@@ -286,7 +293,8 @@ $ python3 -c "print('{\"pad\":\"'+'x'*2000000+'\"}')" | curl -s -w '\nHTTP=%{htt
 HTTP=413
 
 # Idempotent redelivery: same X-Fengarde-Idempotency-Key -> SAME ingest_id on the bus
-$ docker exec siem-bus redis-cli xrange raw.events - + COUNT 100 | grep -o '"ingest_id": *"[^"]*"' | tail -2
+# without a Redis password: docker exec siem-bus redis-cli ...
+$ docker exec siem-bus sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user admin xrange raw.events - + COUNT 100' | grep -o '"ingest_id": *"[^"]*"' | tail -2
 "ingest_id": "15fe782b-10b8-cc03-d298-6a940edd8fba"
 "ingest_id": "15fe782b-10b8-cc03-d298-6a940edd8fba"
 

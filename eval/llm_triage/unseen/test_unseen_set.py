@@ -42,6 +42,10 @@ MANIFEST = json.loads((HERE / "MANIFEST.json").read_text(encoding="utf-8"))
 # form "u017:event.siem.score" holds for one case. Added fields never need an entry.
 ACCEPTED_DRIFT = {
     "event.metadata.version": "moves with every release of the event contract",
+    # 2026-12-25: siemens_netsyslog dates an event by the syslog header, which has whole seconds; the stored time is
+    # the time of receipt, 200 ms later. Nothing else of these requests changed.
+    **{f"{case}:event.time": "the date in the line, 200 ms before the stored time of receipt"
+       for case in ("u025", "u046", "u096", "u110")},
 }
 
 

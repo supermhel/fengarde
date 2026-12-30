@@ -25,11 +25,10 @@ control equivalent -- consumed by contracts/rules/dc_privileged_container.yml.
 """
 from __future__ import annotations
 
-import time
 from typing import Optional
 
 from .base import Parser, SEV_BY_CATEGORY, status_from_outcome
-from .timeutil import to_epoch_ms
+from .timeutil import receipt_ms, to_epoch_ms
 from shared.ocsf import valid_ip, safe_str
 
 _CLASS = 6003  # API Activity
@@ -125,14 +124,13 @@ class K8sAuditParser(Parser):
     @staticmethod
     def _time_ms(rec: dict, meta: dict) -> int:
         # requestReceivedTimestamp is a real RFC3339 field on every k8s audit
-        # event; fall back to meta.received_at, then now -- same layered
+        # event; fall back to meta.received_at -- same layered
         # fallback every other parser uses. FIX 15: numeric fallback routes
         # through to_epoch_ms too (FILETIME / epoch-seconds / ms normalize
         # identically).
         ts = rec.get("requestReceivedTimestamp")
         if isinstance(ts, str) and ts:
             parsed = to_epoch_ms(ts)
-            if parsed is not None:
+            if parsed:
                 return parsed
-        parsed = to_epoch_ms(meta.get("received_at"))
-        return parsed if parsed is not None else int(time.time() * 1000)
+        return receipt_ms(meta)

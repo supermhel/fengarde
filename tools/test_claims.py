@@ -306,6 +306,7 @@ def measured_claim_without_a_rule_count_fails():
 def new_rule_makes_a_measured_pass_row_fail_with_the_way_out():
     t = make_tree()
     _add_rule(t)
+    edit_register(t, lambda rows: _measured(rows).update(status="PASS"))  # whatever the real row says today
     code, out = run(check_counts.main, t)
     line = next((x for x in out.splitlines() if MEASURED in x), "")
     assert code == 1 and "PASS with a run on 60 rules, the repo has 61. Either run `python tools/" in line, out
@@ -357,6 +358,7 @@ def live_row_is_held_to_the_count_of_its_raw_file():
         assert code == 1 and f"{where}its raw file" in out and f"must hold one rule count, found {want}" in out, out
     t = make_tree()
     _add_rule(t)
+    edit_register(t, lambda rows: live(rows).update(status="PASS"))  # whatever the real row says today
     code, out = run(check_counts.main, t)
     assert code == 1 and f"{where}PASS with a run on 60 rules, the repo has 61" in out, out
 

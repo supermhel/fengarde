@@ -14,3 +14,11 @@
   machine; side by side, normalize is about 10% slower than on 2026-12-24.
 - The speed and sealer rows of the claim register name the sealer change of pull request 407 and rest on a recorded before and after comparison
   (`benchmark/raw/cloud-2026-12-29-sealer-cost/`): no cost change seen with the second copy off.
+- After the merge of pull requests 429, 430 and 432: four rows of the claim register (`perf-zero-infra`, `perf-live`, `perf-measured-capacity`,
+  `sealer-verify-time-linux`) are INSUFFICIENT, because these changes touch the measured code and nothing was compared again. The figures
+  stay as measured on their commits; each row names the comparison that brings it back.
+- The guides no longer call the sealer's memory growth an open fault: pull request 432 fixed it. The older figures stay as history,
+  measured before it. Still open: the memory for one checkpoint has no limit.
+- `docs/guides/reproduce.md` and `docs/security/threat-assessment.md` say that sealing ran on a live stack by hand (2026-12-24), not that it never did.
+- The tables of `docs/guides/redis-users.md` and `docs/guides/syslog-tcp.md` ("Which time an event gets") have rows in the claim register, and
+  the hardened profile's table of surfaces covers the check for shared Redis users (`tools/test_check_open_surfaces.py`).

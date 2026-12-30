@@ -81,7 +81,7 @@ def run():
     assert CALLS[0][1] == [("s1", 26379), ("s2", 26379)], CALLS[0]
     assert CALLS[1][1] == "m1" and CALLS[1][2]["decode_responses"] is True
     ws4_src = (HERE.parent / "ws4-detection" / "main.py").read_text(encoding="utf-8")
-    for needle in ("Sentinel(sentinel_hosts, password=password,", "socket_timeout=1, decode_responses=True)",
+    for needle in ("Sentinel(sentinel_hosts, **sentinel_login(),", "socket_timeout=1, decode_responses=True)",
                    "redis_class=redis.Redis,"):
         assert needle in ws4_src, f"ws4 Sentinel wiring changed ({needle!r}); re-sync the helper"
     # Same kwargs as ws4-detection/main.py (Sentinel(socket_timeout=1,

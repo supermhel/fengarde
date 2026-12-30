@@ -16,12 +16,15 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import redis_rights  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "infra" / "redis-node-entrypoint.sh"
 FLAGS = ["--appendonly", "yes", "--requirepass", "p w$1", "--min-replicas-to-write", "1"]
 
 
-def start(folder: Path, *args: str, ok: bool = True) -> tuple[list[str], str]:
+def start(folder: Path, *args: str, ok: bool = True, **more: str) -> tuple[list[str], str]:
     """(arguments redis-server got after the config path, content of the config file)."""
     fake = folder / "bin"
     fake.mkdir(exist_ok=True)
@@ -29,7 +32,7 @@ def start(folder: Path, *args: str, ok: bool = True) -> tuple[list[str], str]:
     (fake / "redis-server").chmod(0o755)
     conf = folder / "node.conf"
     r = subprocess.run(["sh", str(SCRIPT), *args], capture_output=True, text=True, timeout=20,
-                       env={**os.environ, "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}", "REDIS_NODE_CONF": str(conf)})
+                       env={**os.environ, "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}", "REDIS_NODE_CONF": str(conf), **more})
     assert (r.returncode == 0) == ok, (r.returncode, r.stderr)
     if not ok:
         return [], r.stderr
@@ -79,6 +82,53 @@ def test_bad_calls_are_refused() -> None:
     print("[ok] refused: another command, or --replicaof without a port")
 
 
+def test_the_login_to_the_master_is_in_the_file_only() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        for password in ("first-replica-pw", "second-replica-pw"):       # a new password counts at the next start
+            args, conf = start(folder, "redis-server", *FLAGS, "--replicaof", "172.28.0.11", "6379",
+                               REDIS_REPLICA_PASSWORD=password)
+            assert conf.splitlines() == ["replicaof 172.28.0.11 6379", "masteruser replica", f"masterauth {password}"], conf
+            assert args == FLAGS, "the password must not be on the command line"
+    print("[ok] a node logs in to its master as the user replica, renewed at each start")
+
+
+def test_sentinel_renews_its_logins_and_keeps_its_state() -> None:
+    env = {n: f"{n.lower()}-0123456789" for n in ("REDIS_PASSWORD", *redis_rights.USER_SECRETS)}
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        fake = folder / "bin"
+        fake.mkdir()
+        (fake / "redis-sentinel").write_text('#!/bin/sh\necho "STARTED $1"\n')
+        (fake / "redis-sentinel").chmod(0o755)
+        conf, users = folder / "sentinel.conf", folder / "users.acl"
+
+        def run(**more: str) -> subprocess.CompletedProcess:
+            return subprocess.run(["sh", str(ROOT / "infra" / "redis-sentinel-entrypoint.sh")], capture_output=True, text=True,
+                                  timeout=20, env={"PATH": f"{fake}{os.pathsep}{os.environ['PATH']}", **env,
+                                                   "REDIS_SENTINEL_CONF": str(conf), "REDIS_SENTINEL_USERS_FILE": str(users),
+                                                   "REDIS_USERS_SCRIPT": str(ROOT / "infra" / "redis-users.sh"),
+                                                   "REDIS_SENTINEL_USERS_TEMPLATE": str(redis_rights.SENTINEL_FILE), **more})
+        # the state an installation from before has: one password for everybody, and a master Sentinel has moved to
+        state = ("port 26379\nsentinel monitor mymaster 172.28.0.13 6379 2\nsentinel auth-pass mymaster the-old-one\n"
+                 "user default on nopass ~* +@all\nsentinel myid abc\nsentinel known-replica mymaster 172.28.0.11 6379\n")
+        conf.write_text(state)
+        for new in ("sentinel-pw-one-0123", "sentinel-pw-two-0123"):
+            r = run(REDIS_SENTINEL_PASSWORD=new)
+            text = conf.read_text()
+            assert r.returncode == 0 and "STARTED" in r.stdout, r.stderr
+            assert "monitor mymaster 172.28.0.13 6379 2" in text and "myid abc" in text and "known-replica" in text, text
+            assert "the-old-one" not in text and "nopass" not in text, "old logins must go"
+            assert text.count("auth-pass") == 1 and f"sentinel auth-pass mymaster {new}" in text, text
+            assert "sentinel auth-user mymaster sentinel" in text and f"sentinel sentinel-pass {new}" in text, text
+            assert new not in r.stdout + r.stderr + users.read_text(), "the password was printed or is in the user file"
+        shared = run(REDIS_SENTINEL_PASSWORD=env["REDIS_HEALTH_PASSWORD"])
+        assert shared.returncode == 1 and "STARTED" not in shared.stdout, "a shared password must be refused"
+        conf.write_text(state)
+        assert run(REDIS_SENTINEL_PASSWORD="").returncode == 0 and conf.read_text() == state, "without users: as before"
+    print("[ok] Sentinel: its users and logins are renewed at every start, what it knows about the master stays")
+
+
 def test_compose_starts_every_data_node_through_the_script() -> None:
     text = (ROOT / "infra" / "docker-compose.ha.yml").read_text(encoding="utf-8")
     services = yaml.load(text, Loader=type("L", (yaml.SafeLoader,), {
@@ -100,5 +150,7 @@ if __name__ == "__main__":
     test_first_start_takes_the_role_from_the_command_line()
     test_restart_keeps_the_role_sentinel_wrote()
     test_bad_calls_are_refused()
+    test_the_login_to_the_master_is_in_the_file_only()
+    test_sentinel_renews_its_logins_and_keeps_its_state()
     test_compose_starts_every_data_node_through_the_script()
     print("PASS")

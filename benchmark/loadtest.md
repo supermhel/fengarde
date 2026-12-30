@@ -1017,6 +1017,9 @@ the claim names the shared cloud machine and says that the physical host is unkn
 
 ### 10b. The same on the code of 2026-12-29
 
+Measured before pull request 430 reached `main` (WS-2 reads the date in a line, also in the sshd lines of this mix); not measured again since.
+Pull requests 429 and 432 change Redis and sealer code, which this run does not use.
+
 Two full runs of the same command on commit `46840886` (60 rules, clean checkout apart from the recorder itself), because the code
 had changed since `d44b158`. The virtual machine was **another one**: `Intel(R) Xeon(R) Processor @ 2.30GHz`, 4 vCPU, 15.7 GiB, kernel
 6.18.44-fc-v5796, Python 3.13.18; the physical host is unknown again. So that the machine and the code can be told apart, both
@@ -1044,6 +1047,9 @@ Raw files: `raw/cloud-2026-12-29-zero-infra/` (`run1.json`, `run2.json`, their `
 `compare.sh`). The runs wrote to a temporary directory, as the first line of each host file shows, and were copied unchanged.
 
 ## 11. Live stack with 60 rules and evidence sealing, on a shared cloud machine (2026-12-24)
+
+All runs of this section came before pull requests 429 (one Redis user per service, Lua scripts by EVALSHA), 430 (the date in the line) and
+432 (the sealer's memory). The live stack was not measured again since.
 
 The harness of section 2 against the current stack: 60 rules, and evidence sealing on in WS-3, which is the
 default since 2026-12-15. **A shared cloud virtual machine, not a server and not the laptop of sections 1-7.** The
@@ -1318,6 +1324,10 @@ machine, same tool, mix, services and replicas: WS-4 x3, evidence sealing on, `w
 
 ### 11h. What holds the sealer's memory
 
+**Fixed afterwards: pull request 432 (2026-12-29) frees a finished checkpoint's data at once.** All figures, causes and line numbers in this
+section, and the sealer's memory in 11d, 11g and 11k, are from before it and stay as history. The live stack was not measured again since. Still
+open: the memory for one checkpoint has no limit (`services/ws10-sealer/INTERFACE.md`, Capacity).
+
 **The duplicate check is bounded; old checkpoint data is what grows.** Each checkpoint builds the new records of the per-document
 map in a list (`services/ws10-sealer/seal_index.py:126`, filled at `:134`). The functions that fill it call each other
 (`build`, `upd`, `seal_index.py:138` and `:152`), so they and the list form a reference cycle; `DiskTree.checked_leaves`
@@ -1368,7 +1378,7 @@ grows for ever, but no setting or design limit caps the peak: 1.4 GB after a
 checkpoint and 3.4 GB in total during one, in this test. In the live runs of 11g it was still
 rising after 12 minutes (346 MB at most), more slowly per leaf than in this test, so where the peak lies in the running
 service is not known. A memory limit below the peak gets the sealer killed before the pass comes. Nothing was changed in the
-code.
+code at the time (see the note at the top of this section).
 
 ### 11i. 100 events/s once more, on `main` with the changed bus (2026-12-25)
 

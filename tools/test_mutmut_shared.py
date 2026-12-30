@@ -22,6 +22,12 @@ scope to the rest of services/shared is a real, disclosed follow-up
 """
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+# The mutated module is still imported as services.shared.*; this only lets its own `from shared.redis_scripts` resolve.
+sys.path.append(str(Path(__file__).resolve().parents[1] / "services"))
+
 from services.shared.sessions import SessionStore, make_session_store  # noqa: E402
 
 
