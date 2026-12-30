@@ -83,6 +83,18 @@ class _Reader:
         return b
 
 
+def _mth(r: _Reader, held: list[tuple[int, int, bytes]], leaf: Callable[[int], bytes], lo: int, hi: int) -> bytes:
+    """The tree hash of leaves [lo, hi): from the leaves `held`, and from stored nodes where none of those lies below.
+    Not a function inside `checked_leaves`: one that calls itself is a reference cycle and kept `held` in memory."""
+    n = hi - lo
+    if n & (n - 1) == 0 and lo % n == 0 and all(hi <= a or b <= lo for a, b, _ in held):
+        return r.node(n.bit_length() - 1, lo // n)
+    if n == 1:
+        return leaf(lo)
+    k = sealing._split(n)
+    return sealing.node_hash(_mth(r, held, leaf, lo, lo + k), _mth(r, held, leaf, lo + k, hi))
+
+
 class DiskTree:
     """RFC 9162 Merkle tree over `leaves.bin` + `nodes.bin`, with the same
     read interface as `shared.sealing.MerkleLog` (`size`, `root`,
@@ -275,15 +287,6 @@ class DiskTree:
                     return data[(i - lo) * H:(i - lo + 1) * H]
             raise TreeReadError(f"leaf {i} is not one of the leaves that were checked")
 
-        def mth(lo: int, hi: int) -> bytes:
-            n = hi - lo
-            if n & (n - 1) == 0 and lo % n == 0 and all(hi <= a or b <= lo for a, b, _ in held):
-                return r.node(n.bit_length() - 1, lo // n)
-            if n == 1:
-                return leaf(lo)
-            k = sealing._split(n)
-            return sealing.node_hash(mth(lo, lo + k), mth(lo + k, hi))
-
         with self._reader() as r:
             for lo, hi in ranges:
                 if r.leaves is None:
@@ -293,7 +296,7 @@ class DiskTree:
                 if len(data) != (hi - lo) * H:
                     raise TreeReadError(f"{self.leaves_path.name} is shorter than the open log")
                 held.append((lo, hi, data))
-            if held and mth(0, self._size) != self._frontier_root():
+            if held and _mth(r, held, leaf, 0, self._size) != self._frontier_root():
                 raise TreeReadError(f"{self.leaves_path.name} or {self.nodes_path.name} was changed: the leaves read "
                                     "do not give the root of the tree held in memory")
         return leaf
