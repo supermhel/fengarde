@@ -59,7 +59,7 @@ import service as svc  # noqa: E402
 import tail_copy  # noqa: E402
 import tail_file  # noqa: E402
 import test_tail_crash as crash  # noqa: E402
-from fault_disk import FaultDisk, close_logs, make_link, snapshot, temp_store  # noqa: E402
+from fault_disk import FaultDisk, close_logs, every_log, make_link, snapshot, temp_store  # noqa: E402
 from test_tail_crash import FAILS, KEYS, T0, World, check, copy_of, crashed, msg, prepare  # noqa: E402
 
 RUNS = 60
@@ -304,7 +304,8 @@ def test_trouble(tmp: Path) -> None:
             with FaultDisk() as disk, clock() as c:
                 service, bus, fatal = open_service(root, copy)
                 sealer = service.sealer
-                check(service.health_info() == {"ingesting": True, "vouching": True, "copy": "ok", "copy_behind_tenants": 0},
+                check(service.health_info() == {"ingesting": True, "vouching": True, "tenants_halted": 0,
+                                                  "tenants_unreadable": 0, "copy": "ok", "copy_behind_tenants": 0},
                       f"{who}: /health before ({service.health_info()})")
                 if not opened:
                     for t in ("t1", "t2"):
@@ -349,6 +350,7 @@ def test_trouble(tmp: Path) -> None:
 def open_again(root: Path, copy: Path | None, who: str) -> Any:
     try:
         service, _, _ = open_service(root, copy)
+        every_log(service.sealer)
     except Exception as exc:  # noqa: BLE001 -- the caller looks at it
         return exc
     service.sealer.close()
