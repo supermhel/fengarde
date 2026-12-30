@@ -2,7 +2,7 @@
 
 **Assessed: 2026-12-24, `main` at `d44b1581` (after v0.13.0). Renewed for each release** by the step in
 [changelog.d/README.md](../../changelog.d/README.md) "Release"; the history of this file shows the earlier versions.
-Rows 7 and 8 of the risks were corrected on 2026-12-29, against `main` at `e744acbd`.
+Rows 7 and 8 of the risks were corrected later, last on 2026-12-29, against `main` at `e744acbd`.
 
 A self-assessment by the project, made by reading the code, the tests and the existing documents. It is **not** a
 penetration test and not an outside audit; this repository records neither. "Likelihood" and "impact" are judgements, not
