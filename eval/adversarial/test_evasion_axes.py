@@ -105,17 +105,27 @@ def test_fast_probe() -> None:
     _check("A2 NEGATIVE control: the same leaky probe fails the A/B/A state-leak check",
            not ps.state_leak_check(sd, SEED, ps.FastProbe(strict_clock=False, reset_counter=False)))
 
-    # wall-clock honesty
+    # wall-clock honesty. No shipped parser reads the clock, so one that does is put in place of the real one.
+    import time as _t
     p = ps.FastProbe(strict_clock=True)
     undated = ("mcp_agent", {"tool": "read_file", "arguments": {}}, {})
+    _check("A3 a record without any time gives no event, whatever the clock says",
+           p.normalized([undated]) == [] and p.stats["wall_clock_events"] == 0 and p.stats["dead_lettered"] == 1,
+           str(p.stats))
+    import parsers  # the ws2 registry the probe normalises with (FastProbe put it on sys.path)
+    clocked = parsers.get_parser("mcp_agent")
+    clocked._time_ms = lambda rec, meta: int(_t.time() * 1000)
     try:
-        p.normalized([undated])
-        refused = False
-    except ps.WallClockDerivedTime:
-        refused = True
+        try:
+            ps.FastProbe(strict_clock=True).normalized([undated])
+            refused = False
+        except ps.WallClockDerivedTime:
+            refused = True
+        lax = ps.FastProbe(strict_clock=False)
+        lax.normalized([undated])
+    finally:
+        del clocked._time_ms
     _check("A3 strict FastProbe REFUSES an event whose time comes from the wall clock", refused)
-    lax = ps.FastProbe(strict_clock=False)
-    lax.normalized([undated])
     _check("A3 a wall-clock event is never cached", len(lax._cache) == 0 and lax.stats["wall_clock_events"] == 1)
     dated = ("mcp_agent", {"ts": 1751500000000, "tool": "read_file", "session_id": "s", "arguments": {}},
              {"received_at": 1751500000000})
@@ -124,7 +134,6 @@ def test_fast_probe() -> None:
     _check("A3 a dated event IS cached and reused", p.stats["cache_hits"] >= 1 and len(p._cache) >= 1)
 
     # determinism does not depend on the wall clock
-    import time as _t
     pl = sd.build(SEED)[0]
     pairs = ps.payloads_to_pairs(pl)
     a = ps.FastProbe(strict_clock=True).detect(pairs)
@@ -421,8 +430,8 @@ def test_clock() -> None:
     ssh = ax.clock_authority(_probe(), ax.reference_burst("common_bruteforce", SEED).payloads[0][1])
     _check("F1 windows_eventlog trusts the RECORD clock (receipt clock alone does not move event time)",
            win["authority"] == "record" and not win["receipt_clock_moves_event_time"], str(win))
-    _check("F1 linux_ssh trusts the RECEIPT clock (the record carries none)",
-           ssh["authority"] == "receipt" and ssh["receipt_clock_moves_event_time"], str(ssh))
+    _check("F1 linux_ssh trusts the date in the line (2026-12-25), and the receipt clock once that is 7 days off",
+           ssh["authority"] == "record" and ssh["receipt_clock_moves_event_time"], str(ssh))
     cf = ax.clock_forgeable(_lab("common_lateral_movement"))
     _check("F2 fixed (2026-10-22): the window-aware clamp makes the Windows record-clock forgery detected",
            not cf["clock_forgeable"], str(cf))
@@ -430,6 +439,7 @@ def test_clock() -> None:
     os.environ["FENGARDE_WINDOW_TIME_SOURCE"] = "event"      # the replay opt-out: the old trust model
     try:
         ce = ax.clock_forgeable(_lab("common_lateral_movement"))
+        ssh_event = ax.clock_forgeable(_lab("common_bruteforce"))
     finally:
         if old_src is None:
             os.environ.pop("FENGARDE_WINDOW_TIME_SOURCE", None)
@@ -438,7 +448,10 @@ def test_clock() -> None:
     _check("F2 positive (SEARCH CAN FAIL): with the clamp opted out the same forgery evades for free",
            ce["clock_forgeable"], str(ce))
     cn = ax.clock_forgeable(_lab("common_bruteforce"))
-    _check("F2 negative: the same forgery has no effect on a receipt-clock source", not cn["clock_forgeable"], str(cn))
+    _check("F2 a forged date in sshd lines does not stretch the burst out of the window: WS-4 counts them at receipt",
+           cn["authority"] == {"linux_ssh": "record"} and not cn["clock_forgeable"], str(cn))
+    _check("F2 positive (SEARCH CAN FAIL): with the receipt rule opted out the same forged dates evade",
+           ssh_event["clock_forgeable"], str(ssh_event))
 
 
 # ---------------------------------------------------------------------------

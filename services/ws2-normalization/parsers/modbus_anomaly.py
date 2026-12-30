@@ -67,11 +67,10 @@ attacker with write access to the bus could also set. See SECURITY.md.
 from __future__ import annotations
 
 import re
-import time
 from typing import Optional
 
 from .base import Parser, SEV_HIGH, SEV_INFO, SEV_MEDIUM
-from .timeutil import to_epoch_ms
+from .timeutil import receipt_ms, to_epoch_ms
 from shared.ocsf import valid_ip
 
 _CLASS_NETWORK = 4001    # Network Activity
@@ -218,5 +217,4 @@ class ModbusAnomalyParser(Parser):
     @staticmethod
     def _time_ms(rec: dict, meta: dict) -> int:
         return (to_epoch_ms(rec.get("time"))
-                or to_epoch_ms(meta.get("received_at"))
-                or int(time.time() * 1000))
+                or receipt_ms(meta))

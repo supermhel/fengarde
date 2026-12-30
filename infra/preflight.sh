@@ -221,28 +221,31 @@ echo ""
 
 # --- 4. REDIS_PASSWORD URL safety -------------------------------------------------
 # R3-28: infra/docker-compose.yml interpolates the bus URL as
-# redis://:${REDIS_PASSWORD}@redis:6379/0 -- no URL-encoding. If the password
+# redis://<user>:<password>@redis:6379/0 -- no URL-encoding. If the password
 # contains one of the reserved URL characters (@ : / %), the URL is malformed:
 # the password (or a split after "/") corrupts the URL and every service that
 # builds its Redis client off REDIS_URL fails to authenticate, with an opaque
 # "wrong number of arguments for 'auth'"-class error. Best-fail-loud: block
 # REDIS_PASSWORD (when set) from containing those characters, so an operator
 # finds out in the doctor, not after a green-looking `make up`.
-echo "4. REDIS_PASSWORD (if set) contains no unencoded URL-reserved characters"
-if [ -n "${REDIS_PASSWORD:-}" ]; then
-  case "$REDIS_PASSWORD" in
-    *'@'*|*':'*|*'/'*|*'%'*|*'?'*|*'#'*|*' '*)
-      fail "REDIS_PASSWORD contains @, :, /, %, ?, # or a space -- those break the bus URL"
-      note "         (infra/docker-compose.yml uses redis://:${REDIS_PASSWORD}@redis:6379)."
-      note "         Set REDIS_PASSWORD to a value without those characters and re-run:"
-      note "           export REDIS_PASSWORD=\$(openssl rand -hex 16)"
-      ;;
-    *)
-      ok "REDIS_PASSWORD is URL-safe (no @ : / % ? # or space characters)."
-      ;;
-  esac
+echo "4. The Redis passwords (if set) contain no unencoded URL-reserved characters"
+redis_vars=$(env | sed -n 's/^\(REDIS_[A-Z0-9_]*PASSWORD\)=..*/\1/p')
+if [ -n "$redis_vars" ]; then
+  redis_bad=""
+  for name in $redis_vars; do
+    eval "value=\${$name}"
+    case "$value" in *'@'*|*':'*|*'/'*|*'%'*|*'?'*|*'#'*|*' '*) redis_bad="$redis_bad $name" ;; esac
+  done
+  if [ -n "$redis_bad" ]; then
+    fail "these contain @, :, /, %, ?, # or a space -- those break the bus URL:$redis_bad"
+    note "         (infra/docker-compose.yml uses redis://<user>:<password>@redis:6379)."
+    note "         Unset them and let the tool generate them:"
+    note "           python tools/hardened_env.py --redis-users infra/.env"
+  else
+    ok "The Redis passwords are URL-safe (no @ : / % ? # or space characters)."
+  fi
 else
-  note "         (REDIS_PASSWORD unset -> Redis AUTH off; nothing to check.)"
+  note "         (No Redis password in this shell; nothing to check.)"
 fi
 echo ""
 

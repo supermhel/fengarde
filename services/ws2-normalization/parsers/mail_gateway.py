@@ -23,11 +23,10 @@ evaluated.
 from __future__ import annotations
 
 import json
-import time
 from typing import Optional
 
 from .base import Parser, SEV_INFO, SEV_MEDIUM
-from .timeutil import to_epoch_ms
+from .timeutil import receipt_ms, to_epoch_ms
 from shared.ocsf import valid_ip, safe_str
 
 _CLASS_EMAIL = 4009
@@ -132,8 +131,5 @@ class MailGatewayParser(Parser):
 
     @staticmethod
     def _time_ms(rec: dict, meta: dict) -> int:
-        for value in (_pick(rec, "ts", "timestamp", "received", "Received"), meta.get("received_at")):
-            parsed = to_epoch_ms(value)
-            if parsed is not None:
-                return parsed
-        return int(time.time() * 1000)
+        parsed = to_epoch_ms(_pick(rec, "ts", "timestamp", "received", "Received"))
+        return parsed or receipt_ms(meta)
