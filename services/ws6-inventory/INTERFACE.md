@@ -80,8 +80,8 @@ The same gate, list, variables and order as ws3-indexer and ws4-detection
   role counts on the next request. A write asks again once its body is there.
   This is an exception to bus-only coupling (`tools/test_bus_only_coupling.py`).
 - A request with `X-Api-Key` is judged by the key alone, as before, and before a write the key too is looked up again
-  once the body is there. An empty keystore means open only while WS-3 answers
-  that it has no users (RBAC off).
+  once the body is there. If the customer of the key or login changed in between, the write is refused (401).
+  An empty keystore means open only while WS-3 answers that it has no users (RBAC off).
 - Rights (the table `RIGHTS`), with the existing roles:
 
   | Right | Routes | Smallest role | Which customer |

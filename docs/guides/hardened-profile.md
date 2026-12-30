@@ -508,9 +508,9 @@ same way: run the command above with `incident-members-*` as the value, before t
   env file holds a credential that MFA does not cover.
 - **Other internal traffic is plaintext.** OpenSearch now uses TLS inside the compose network,
   but the Redis bus (AUTH, no TLS), nginx to WS-3 and WS-6, WS-3 to WS-6, and WS-6 to WS-3
-  (carries the login cookie, as nginx does) do not. None of them is published;
-  anyone who can join the compose network can read that traffic. Follow-up: TLS for the bus and
-  the internal HTTP hops.
+  (carries the login cookie, as nginx does) do not. Of these only WS-6 is
+  published, on `127.0.0.1:8000`; anyone who can join the compose network can read that traffic.
+  Follow-up: TLS for the bus and the internal HTTP hops.
 - **Anyone with Docker access on the host reads every secret.** The secrets are container
   environment variables (`docker inspect`, `docker compose config`), and the OpenSearch CA key is
   a file in a Docker volume (`opensearch-tls-ca`), next to `ca.pass`, the password that unlocks

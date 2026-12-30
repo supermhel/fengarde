@@ -21,7 +21,7 @@ files of `main` at `d44b1581` on 2026-12-24. Who uses them and with which rights
 | Console (web interface) | 8080/tcp | console login if RBAC is on; optional basic auth (`infra/docker-compose.auth.yml`) | `127.0.0.1`, **no login** | through Caddy only, `https://siem.internal`, login | [console-demo.md](../guides/console-demo.md), [SECURITY.md](../../SECURITY.md) "Dashboard session gate" |
 | TLS edge (Caddy) | 443/tcp | none of its own | off | `127.0.0.1` (`FENGARDE_TLS_BIND`) | [tls-profile.md](../guides/tls-profile.md) |
 | Triage and admin API (WS-3) | 8013/tcp | API key or session; **none by default** | not published; reached through the console | the same, login or key needed | [`triage-api.yaml`](../../contracts/triage-api.yaml), every route |
-| Inventory API (WS-6) | 8000/tcp | API key; **none by default** | `127.0.0.1` | `127.0.0.1`, key needed | [`inventory-api.yaml`](../../contracts/inventory-api.yaml) |
+| Inventory API (WS-6) | 8000/tcp | API key or login session; **none by default** | `127.0.0.1` | `127.0.0.1`, key or login needed | [`inventory-api.yaml`](../../contracts/inventory-api.yaml) |
 | Health and metrics (`/health`, `/metrics`, `/metrics/prom`) | 8001 to 8006, 8008 to 8010 | none, by design | not published | not published | [SECURITY.md](../../SECURITY.md) §11 |
 | Redis | 6379/tcp | password, **none by default** | `127.0.0.1` | not published, password needed | [`bus-topics.md`](../../contracts/bus-topics.md) |
 | OpenSearch | 9200/tcp | **none** (security plugin off) | `127.0.0.1` | not published, users and TLS | [`opensearch-mappings/`](../../contracts/opensearch-mappings/) |

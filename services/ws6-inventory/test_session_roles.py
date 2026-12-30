@@ -280,7 +280,8 @@ def late_write(s: Service, headers: dict, change, label: str, want: int, custome
     where = [t for t in ("acme", "globex", "default") if NEW in stored(t)]
     check(where == ([customer] if customer else []), f"{label}: stored for {where}, not {customer}")
     counted = ws6.auth_fail_total() - failed
-    check(counted == (want == 401 and "RBAC" not in label), f"{label}: counted {counted} times as a failed login")
+    valid = "customer" in label and "revoked" not in label or "RBAC" in label   # refused, but not a failed login
+    check(counted == (want == 401 and not valid), f"{label}: counted {counted} times as a failed login")
 
 
 def test_a_login_counts_when_the_body_is_there():
@@ -292,7 +293,7 @@ def test_a_login_counts_when_the_body_is_there():
                 ("now an analyst", lambda ws3, me: me.update(role="analyst"), 403, None),
                 ("another CSRF token", lambda ws3, me: me.update(csrf_token="new"), 403, None),
                 ("enrolment demanded", lambda ws3, me: me.update(mfa_setup_required=True), 403, None),
-                ("moved to another customer", lambda ws3, me: me.update(tenant_id="globex"), 200, "globex"),
+                ("moved to another customer", lambda ws3, me: me.update(tenant_id="globex"), 401, None),
                 ("WS-3 fails", lambda ws3, me: setattr(ws3, "answer", (500, {})), 503, None)):
             with Service(keys=keys) as s:
                 headers = s.login("admin", "acme")
@@ -303,7 +304,7 @@ def test_a_login_counts_when_the_body_is_there():
 
 
 def test_a_key_counts_when_the_body_is_there():
-    """The same for an API key: still valid, still allowed to write, and whose devices it writes."""
+    """The same for an API key: still valid, still allowed to write, still of the same customer."""
     def revoke():
         for row in ws6.KEYSTORE.list_keys():
             ws6.KEYSTORE.revoke(row["key_id"])
@@ -317,10 +318,11 @@ def test_a_key_counts_when_the_body_is_there():
             ("nothing changed", "acme", lambda: None, 200, "acme", {}),
             ("key revoked", "acme", revoke, 401, None, {}),
             ("key now read-only", "acme", lambda: again("acme", "read_only"), 403, None, {}),
-            ("key now of another customer", "acme", lambda: again("globex"), 200, "globex", {}),
+            ("key now of another customer", "acme", lambda: again("globex"), 401, None, {}),
             ("key for all, unchanged", "*", lambda: None, 200, "globex", {"tenant_id": "globex"}),
             ("key for all, revoked", "*", revoke, 401, None, {"tenant_id": "globex"}),
-            ("key for all, now of one customer", "*", lambda: again("acme"), 200, "acme", {"tenant_id": "globex"})):
+            ("key for all, now of one customer", "*", lambda: again("acme"), 401, None, {"tenant_id": "globex"}),
+            ("key of one customer, now for all", "acme", lambda: again("*"), 401, None, {"tenant_id": "globex"})):
         for logins in (True, False):
             with Service(keys=False) as s:
                 ws6.KEYSTORE.provision(before, "the-key")

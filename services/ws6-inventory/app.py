@@ -322,8 +322,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             # Before the body, so that nobody without access makes WS-6 read one; _route_post asks again after it.
-            if self._check_write()[0]:
-                self._route_post()
+            ok, bound_tenant = self._check_write()
+            if ok:
+                self._route_post(bound_tenant)
         except session_access.Refused as e:
             self._send(e.status, e.body)
         except _BadRequest as e:
@@ -337,7 +338,7 @@ class Handler(BaseHTTPRequestHandler):
                            traceback=traceback.format_exc())
             self._send(500, {"error": "internal error"})
 
-    def _route_post(self):
+    def _route_post(self, bound_tenant: str | None = None):
         u = urlparse(self.path)
         try:
             length = int(self.headers.get("Content-Length", 0))
@@ -354,13 +355,14 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             raise _BadRequest("body must be a JSON object")
         if u.path == "/assets/upsert":
-            # The sender decides how long the body takes. A key or login that ended, lost the right to write or got
-            # another customer since the headers must not count any more, so only this second answer is used.
-            had_login = self.session is not None
+            # The sender decides how long the body takes, so ask again. A key or login that ended or lost the right to
+            # write since the headers is refused, and so is one with another customer: the device was meant for the
+            # first. A login that is gone because the logins were switched off differs here too.
+            before = (bound_tenant, self.session and self.session.tenant_id)
             ok, bound_tenant = self._check_write()
             if not ok:
                 return None
-            if had_login and self.session is None:  # the logins were switched off: not a request without a login now
+            if (bound_tenant, self.session and self.session.tenant_id) != before:
                 return self._send(401, {"error": "unauthorized"})
             # F1 follow-up: a per-tenant-key caller (bound_tenant is not
             # None) has its own tenant_id forced into the body, silently
