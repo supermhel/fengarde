@@ -79,7 +79,7 @@ rule_sets:
         basis: harness-measured
         better: min
         value: 0.065
-    fingerprint: e21858f96d4f4a6cc77b303e584b6e44b6a7391d1f0c37a81562aac1b5acc83f
+    fingerprint: 167c46502bb89724312b6517f1fb72fc427d32a0cae1f1fb6d1a2082c7a5eaad
     params:
       bank_mass_card_read:
         companion_of: null
@@ -123,7 +123,7 @@ rule_sets:
         basis: harness-measured
         better: min
         value: 0.005278
-    fingerprint: 6e35938ca68e6b3a08953b911df20d7af5ca20053e9a0a13e9328ef4e7cff54e
+    fingerprint: 7a22b4ad7702f388cf98581e56af970f12faf8edf3b7c5c8bbae2739f31c0a2f
     lowered:
     - date: '2026-10-14'
       field: extra_seconds
@@ -401,7 +401,7 @@ rule_sets:
         basis: harness-measured
         better: min
         value: 0.000278
-    fingerprint: 5511ce1db82a48a55c1dd30b13a02849a6678fde891231383e9a926cbc4c0991
+    fingerprint: 09d104787c617b370ead6161b25af35a9c9dbd6c6a59ac0fbfb40da9c786d260
     params:
       common_impossible_travel:
         companion_of: null
@@ -910,7 +910,7 @@ rule_sets:
         basis: harness-measured
         better: min
         value: 0.001667
-    fingerprint: e63b3bf5a1cce54ef063702a4f72a53bea82990c1c147dff6d86e6aa3e417bbe
+    fingerprint: e874a35491ce2e1ac5d1fc1e093a5d62879a7270afbaa543a31e9e06d18a469a
     params:
       ot_new_engineering_connection:
         companion_of: null

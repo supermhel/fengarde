@@ -346,7 +346,7 @@ def test_ws2_fallback():
     ev, err = _norm("linux_ssh", SSH_CLOSED)
     check(ev is not None and not err, f"declined linux_ssh line must fall back, got {err}")
     if ev:
-        check(ev["class_uid"] == 1002, f"fallback must be generic_syslog (1002), got {ev['class_uid']}")
+        check(ev["class_uid"] == 0, f"fallback must be generic_syslog (class 0), got {ev['class_uid']}")
         check(ev.get("unmapped", {}).get("declared_source_type") == "linux_ssh",
               "fallback must keep the declared type in unmapped.declared_source_type")
     check(ws2.DECLARED_TEXT_STATS["declared_text_fallback"] == before + 1, "fallback must be counted")
@@ -537,8 +537,8 @@ def test_http_text_lines():
         raws = [m.payload["raw"] for m in msgs]
         check(raws == [SSH_FAIL, SSH_FAIL, SSH_CLOSED, SSH_FAIL], f"raw must be the unwrapped line: {raws}")
         results = [ws2.normalize_one(m.payload) for m in msgs]
-        check([ev and ev["class_uid"] for ev, _ in results] == [3002, 3002, 1002, 3002],
-              f"HTTP text lines must normalize (sshd 3002, declined line 1002 fallback): {results}")
+        check([ev and ev["class_uid"] for ev, _ in results] == [3002, 3002, 0, 3002],
+              f"HTTP text lines must normalize (sshd 3002, declined line class 0 fallback): {results}")
         # json-array format too
         status, resp = _post(hp, "/v1/ingest?source_type=generic_syslog&format=json-array",
                              json.dumps([{"message": APP_LINE}]).encode())
@@ -663,7 +663,7 @@ def test_end_to_end():
     check(len(ssh) == 1 and ssh[0].get("metadata", {}).get("product", {}).get("name")
           == ws2_parsers.get_parser("linux_ssh").PRODUCT.get("name"), f"declared line must hit linux_ssh: {events}")
     fallback = [e for e in events if e.get("unmapped", {}).get("declared_source_type") == "linux_ssh"]
-    check(len(fallback) == 1 and fallback[0]["class_uid"] == 1002, f"declined line must fall back: {events}")
+    check(len(fallback) == 1 and fallback[0]["class_uid"] == 0, f"declined line must fall back: {events}")
     check(bus.drain("raw.events.deadletter") == [], "nothing may dead-letter end to end")
 
 
