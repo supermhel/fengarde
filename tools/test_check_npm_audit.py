@@ -153,7 +153,7 @@ for what, path, entry, says in (
     code, said, asked = verdict(report(CONTROL, seen=4), lock={"packages": {**LOCK["packages"], path: entry, "../ext": {}}})
     ok(code == 2 and not asked and f"{path} " in said and says in said, f"could not be checked: a package with {what}")
 for name in ("lodash", "JSONStream", "@s/n", "@s/_n", "-", "a.b_c-d~1", "x" * 214):
-    ok(cna.NAME.fullmatch(name), f"a valid package name: {name[:20]}")
+    ok(cna.NAME.fullmatch(name) is not None, f"a valid package name: {name[:20]}")
 for name in ("", ".a", "_a", "..", "a/b", "@s", "@s/", "@/n", "@s/.n", "@s/../n", "@s/n/m", "a b", " a", "a\n", "%6codash", "é",
              "node_modules", "Favicon.ico"):
     ok(not cna.NAME.fullmatch(name), f"not a package name: {name!r}")
