@@ -55,8 +55,8 @@ def test_rule_health(tmp: Path) -> None:
     check("a sibling and its companion both fire", total == 2 and not dead, f"{total} {dead}")
 
     broken = yaml.safe_load((RULES / PAIR[1]).read_text(encoding="utf-8"))
-    selection = next(v for k, v in broken["detection"].items() if k != "condition")
-    selection["class_uid"] = 999999          # no parser emits it
+    for selection in (v for k, v in broken["detection"].items() if k != "condition"):
+        selection["class_uid"] = 999999      # no parser emits it; every `or` branch, one live branch would fire
     (rules / PAIR[1]).write_text(yaml.safe_dump(broken), encoding="utf-8")
     rc, out = quiet(health.main, ["--rules-dir", str(rules)])
     check("a rule that cannot fire turns the check red", rc == 1, out)
