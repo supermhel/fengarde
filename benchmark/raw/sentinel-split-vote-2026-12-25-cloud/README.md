@@ -10,5 +10,6 @@ The numbers behind `docs/reports/sentinel-split-vote-2026-12-29.md`. Shared clou
 | `quiet.jsonl`, `loaded.jsonl` | 100 kills per setting each |
 | `slowdisk.jsonl`, `slowsync.c` | 37 and 36 kills; the library that makes each sync of the Sentinels 30 ms longer |
 | `merged429.jsonl`, `merged429.txt` | 10 kills on the trial merge with PR 429 (head `c041415f`), Sentinels with a login; before them the guide's command and restarts |
+| `full-stack-after-429.txt` | 2026-12-30, code `406f4a34`: complete HA stack, one kill, one full restart. Local overlay: OpenSearch without memory lock, its three nodes in one network namespace |
 | `shakedown.jsonl` | 4 kills that tried the tool out; not counted |
 | `ci-ha-live-promotions.jsonl` | every `ha-live` job from 2026-12-15 to 2026-12-28 and the promotion times in its log. Job 153315633545 is a planted fault |

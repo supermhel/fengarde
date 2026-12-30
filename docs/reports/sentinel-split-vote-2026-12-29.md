@@ -77,5 +77,7 @@ restart; after the command in [running-the-stack.md](../guides/running-the-stack
 
 - That split votes are gone, by counting: 0 of 246 still allows up to 1.5 %. CI adds two failovers per run.
 - One Sentinel down, a master that hangs instead of dying, a network cut, Sentinels on separate hosts, other machines.
-- The complete stack: the kills ran on the Redis and Sentinel containers of the HA profile only. CI runs all of it.
+- The complete stack, beyond one run: the kills above ran on the Redis and Sentinel containers only. On 2026-12-30, merged with PR 429, all
+  26 services started healthy, one kill was followed by a promotion after 5.67 s (not in the table), and after a full restart (`down` with the volumes kept, then
+  `up`) the settings were still 5000, 5000 and 7000 and the new master kept its role. CI runs the whole stack on every HA change.
 - The slow disk was imitated by a small library in the Sentinel containers, not by a slow device.
