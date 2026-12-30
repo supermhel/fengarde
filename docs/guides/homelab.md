@@ -21,8 +21,8 @@ event's normalized and scored copies are two). It keeps its tree and checkpoints
 per tenant in memory for its dedupe window. **Until pull request 432 (2026-12-29) its memory grew under load**, because data of finished
 checkpoints stayed until Python's full garbage collection. In a test under this 256 MiB limit it survived the leaves of about 14 hours at about 10 events/s, but at
 about 100 events/s the kernel killed it after the leaves of 15 to 23 minutes (`benchmark/loadtest.md` section 11h). The live service was not killed in 25 minutes at 300 events/s, but had filled 242 MB of the limit.
-That data is freed at once now; neither test was repeated since, so watch the sealer if this profile is to take such a rate. **Still open: the memory for one checkpoint has no limit.** It
-grows with the leaves that wait for it (100,000: about 130 MB, 1 million: up to 1.3 GB), so a large backlog can still pass 256 MiB. Before the fix up to 3.2 GiB were
+That data is freed at once now: without Docker, after 1 million leaves the process held 78 MB of its own instead of 412 (section 11l). Neither test was repeated since, so watch the sealer if this profile is to take such a rate. **Still open: the memory for one checkpoint has no limit.** It
+grows with the leaves that wait for it (100,000: up to about 140 MB, 1 million: up to 1.3 GB), so a large backlog can still pass 256 MiB. Before the fix up to 3.2 GiB were
 seen in the full check after one (Redis memory cap, below). What also grows is the `seal-log` volume, roughly 550 to 900 bytes per leaf as measured
 at 100,000 leaves (about 1 GB a day or more at 10 events/s **[estimate]**), and the time it needs to vouch after a start:
 it takes leaves at once, but signs no checkpoint until a background verify has re-read every leaf and recomputed the
@@ -339,7 +339,7 @@ enough: the sealer starts, but cannot write its receipts. Use the same steps, wi
 - **Leave the sealer its 4 GiB afterwards:** move those lines from `catch-up.yml` into an override file of your own that you always
   use. At every start and once a day the sealer checks its whole log again, and after a large backlog that check needs the memory
   too. Since pull request 432 it needs the memory of its largest checkpoint, no longer of all of them; how much that is after such a backlog
-  was not measured, so keep the 4 GiB. Start the other services with the normal settings as above.
+  was not measured (1 million leaves in one checkpoint took up to 1.3 GB), so keep the 4 GiB. Start the other services with the normal settings as above.
 - **Do not count on stopping the senders instead.** It only helps while there is something left to clean up; if there is not, nothing
   moves (not run; this follows from how the clean-up works).
 

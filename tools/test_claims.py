@@ -289,7 +289,8 @@ def measured_claim_with_a_typed_rule_count_fails():
         code, out = run(check_counts.main, t)
         assert code == 1, out
         for field in ("claim", "quote"):
-            assert (f"{MEASURED}its {field} names [61] rules, but benchmark/raw/cloud-2026-12-29-zero-infra/run1.json "
+            assert (f"{MEASURED}its {field} names [61] rules, but benchmark/raw/"
+                    "cloud-2026-12-30-after-429-430-432/full-affe4f26-1.json "
                     "was measured with 60. Do not type the count: run `python tools/fengarde_loadtest.py") in out, out
         assert f"{MEASURED}mentions [61] rules" in out, out
 
@@ -327,7 +328,7 @@ def measured_row_that_is_not_pass_keeps_its_own_count():
 
 @case
 def measured_row_with_an_unusable_raw_file_fails():
-    raw = "benchmark/raw/cloud-2026-12-29-zero-infra/run1.json"
+    raw = "benchmark/raw/cloud-2026-12-30-after-429-430-432/full-affe4f26-1.json"
     for content, want in (('{"runs": [{"scenario": "e2e"}]}', "must hold one rule count, found []"),
                           ('{"runs": [{"rules": 60}, {"rules": 61}]}', "must hold one rule count, found [60, 61]"),
                           ("", "cannot read the rule count")):
