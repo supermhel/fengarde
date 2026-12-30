@@ -3067,7 +3067,7 @@ claims:
 
 - id: homelab-outage-buffer
   area: ha
-  claim: "How long the homelab profile's 768 MB of Redis hold events while OpenSearch is down: from 4.9 days at 1 event per second and 1.7 KB per event to 57 minutes at 50 per second and 4 KB. The 50 per second row is measured, the others are calculated from it."
+  claim: "How long the homelab profile's 768 MB of Redis hold events while OpenSearch is down: from 4.5 days at 1 event per second and 1.7 KB per event to 54 minutes at 50 per second and 4 KB. The 50 per second row is measured, the others are calculated from it."
   source: docs/guides/homelab.md
   anchor: "Events per second | 1.7 KB per event | 4 KB per event"
   table_rows: 3
@@ -3075,16 +3075,19 @@ claims:
   status: PASS
   runs_in: manual
   evidence:
+    - path: docs/reports/redis-full-recovery-2026-12-25-cloud.md
     - path: docs/reports/live-claims-2026-12-25-cloud.md
     - path: benchmark/raw/cloud-2026-12-25-outage-buffer/run.sh
     - path: benchmark/raw/cloud-2026-12-25-outage-buffer/model.py
     - path: services/ws3-indexer/test_store_outage.py
       cmd: python services/ws3-indexer/test_store_outage.py
-  note: "The table this row had until 2026-12-25 did not hold and was corrected: it promised 1.1 and 2.6 hours at 50 per second; Redis refused writes after 57.9 minutes and 2.35 hours. It had divided 768 MiB by the size of the JSON; Redis needs 1,890 bytes for 1.7 KB and 4,492 bytes for 4 KB, plus up to 300 s of raw lines. The rows for 1 and 5 per second are calculated and were not run over their full time. Lines that raise no alerts; alerts need more. Every line was in OpenSearch afterwards, but for those that came after ws1's spool was full, which ws1 counted. The guide's way out of a full Redis did not work with full spools and was replaced by one that did."
+    - path: services/ws3-indexer/test_full_redis.py
+      cmd: python services/ws3-indexer/test_full_redis.py
+  note: "Measured on a cloud machine. Since 2026-12-30 the intake stops at 92 % of the memory, so that a full Redis gets going again by itself: 54.8 minutes and 2.17 hours at 50 per second, everything stored 4 to 8 minutes after OpenSearch was back in four runs without help. Before that: the table this row had until 2026-12-25 did not hold and was corrected: it promised 1.1 and 2.6 hours at 50 per second; Redis refused writes after 57.9 minutes and 2.35 hours. It had divided 768 MiB by the size of the JSON; Redis needs 1,890 bytes for 1.7 KB and 4,492 bytes for 4 KB, plus, then, up to 300 s of raw lines. The rows for 1 and 5 per second are calculated and were not run over their full time. Lines that raise no alerts; alerts need more. Every line was in OpenSearch afterwards, but for those that came after ws1's spool was full, which ws1 counted. The guide's first way out of a full Redis did not work with full spools."
   recorded:
-    date: "2026-12-25"
-    cmd: "benchmark/raw/cloud-2026-12-25-outage-buffer/run.sh slow50-4000 50 1395 2"
-    output: benchmark/raw/cloud-2026-12-25-outage-buffer/slow50-4000.jsonl
+    date: "2026-12-30"
+    cmd: "REMEDY=none benchmark/raw/cloud-2026-12-25-outage-buffer/run.sh slow50-4000 50 1395 2"
+    output: benchmark/raw/cloud-2026-12-25-redis-full-recovery/slow50-4000.jsonl
   why_manual: >-
     Filling Redis at 50 events per second takes one hour with 4 KB events and more than two with 1.7 KB, on a full
     homelab stack with OpenSearch stopped; CI jobs here are kept to minutes. Path: a scheduled job that fills it at
