@@ -2855,10 +2855,10 @@ claims:
 
 - id: ci-gates-other
   area: governance
-  claim: "Five CI jobs that are not required checks, and the coverage step of the required quality job, were seen to fail on a planted defect (2026-12-16): three on a plant of their own, three on one made for another row. A stale ratchet stamp stayed green by design."
+  claim: "Five CI jobs that are not required checks, and the coverage step of the required quality job, were seen to fail on a planted defect (2026-12-16): three on a plant of their own, three on one made for another row. A stale ratchet stamp stayed green by design. The npm-audit job was added later: its script failed on planted defects locally, not in CI."
   source: docs/guides/ci-gates.md
   anchor: "Other jobs › Gate | The defect it exists for | Planted | Red? | Evidence"
-  table_rows: 7
+  table_rows: 8
   quote: "A plant in brackets was made for another row and turned this job red too."
   status: PASS
   runs_in: manual
@@ -2871,7 +2871,7 @@ claims:
     cmd: "CI workflow dispatched on scratch/ci-canary-1, -2 and -3 (runs 49766388103, 49766899209, 49769230240) and fuzz run 49766927076"
     output: docs/reports/claim-tables-2026-12-24.md
   why_manual: "Same as ci-gates-required: the plant is a deliberately broken branch. Same path."
-  note: "Job logs read again on 2026-12-24 (report section 2). Own plant: ha-live, fuzz, ratchet-integrity. Another row's plant: the coverage step (the parser plant of fuzz), env-file-acl-windows (the port plant of hardened-boot) and ot-new-device-live-e2e (the Dockerfile plant of docker-build), so those three were seen to fail but not on a defect chosen for them. The coverage-step log names the failing suite (test_extreme_values.py), not the planted parser. The page itself lists five jobs that got no plant of their own: one-minute-path, redis-legacy, opensearch-integration, ws3-mfa-live-e2e and ha-compose-config."
+  note: "Job logs read again on 2026-12-24 (report section 2). Own plant: ha-live, fuzz, ratchet-integrity. Another row's plant: the coverage step (the parser plant of fuzz), env-file-acl-windows (the port plant of hardened-boot) and ot-new-device-live-e2e (the Dockerfile plant of docker-build), so those three were seen to fail but not on a defect chosen for them. The coverage-step log names the failing suite (test_extreme_values.py), not the planted parser. The page itself lists five jobs that got no plant of their own: one-minute-path, redis-legacy, opensearch-integration, ws3-mfa-live-e2e and ha-compose-config. Row npm-audit came with pull request 433. Two of its plants were repeated on 2026-12-30 in a throwaway clone: tools/check_npm_audit.py ended with exit 1 and GHSA-35jh-r3h4-6jhm for lodash 4.17.20 in the console's lock file, with exit 2 (could not be checked) when npm was offline, and with 0 on the unchanged tree. The other plants of that row were not repeated, and the job was not seen in CI."
   exit: "One of these jobs is rewritten without a new planted run, or a planted defect no longer turns its job red."
 
 - id: ci-gates-weak-spots
