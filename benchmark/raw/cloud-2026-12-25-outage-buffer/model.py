@@ -1,9 +1,11 @@
 """Bytes per event from the recorded samples: used_memory = base + a * waiting events + b * raw entries (base =
 the empty stack at the start; a and b by least squares, samples between the OpenSearch stop and the first refusal), and the table made from it.
+SHARE=0.92: the intake stops at that share of maxmemory, and raw entries are cleaned up early there (since bus.FILL_UP_TO).
   python3 model.py <run.jsonl> [...]"""
-import json, sys
+import json, os, sys
 
-MAX, REAP = 768 * 2**20, 300
+SHARE = float(os.getenv("SHARE", "1"))
+MAX, REAP = 768 * 2**20 * SHARE, 300 if SHARE == 1 else 0
 
 
 def solve(rows, base):  # least squares for a and b, the empty stack's memory is known

@@ -195,19 +195,19 @@ FENGARDE's scripts are small.
 
 **When OpenSearch is down**, events and alerts wait in Redis until it is back, so the cap decides how long that can last. Each
 event waits twice (normalized and scored). The columns are the JSON of both copies together: 1.7 KB is a syslog line with about
-245 characters of text, 4 KB one with about 1,400. Redis needs 1.9 KB and 4.5 KB for them, and up to five minutes of raw lines
-on top. The 50 per second row was measured on a running homelab stack, the other two are calculated from the same runs
-([report](../reports/live-claims-2026-12-25-cloud.md)); events that raise alerts need more:
+245 characters of text, 4 KB one with about 1,400. Redis needs 1.9 KB and 4.5 KB for them, and 8 % of the cap stay free for the way
+out. The 50 per second row was measured on a running homelab stack, the other two are calculated from the same runs
+([report](../reports/redis-full-recovery-2026-12-25-cloud.md)); events that raise alerts need more:
 
 | Events per second | 1.7 KB per event | 4 KB per event |
 |---|---|---|
-| 1 | 4.9 days | 2 days |
-| 5 | 23 hours | 9.8 hours |
-| 50 | 2.3 hours | 57 minutes |
+| 1 | 4.5 days | 1.9 days |
+| 5 | 21 hours | 9.1 hours |
+| 50 | 2.1 hours | 54 minutes |
 
-After that Redis refuses writes, the services before the indexer wait as well, and ws1 writes new lines to its spools (on in
+After that Redis takes no new lines, the services before the indexer wait as well, and ws1 writes new lines to its spools (on in
 this profile, 64 MiB each: about 128,000 of the short lines, 40,000 of the long ones). Lines that no longer fit there are lost
-and counted for syslog (`events_dropped` on ws1's `/metrics`; in five runs exactly the lines counted there were missing
+and counted for syslog (`events_dropped` on ws1's `/metrics`; in nine runs exactly the lines counted there were missing
 afterwards, no others); HTTP senders get a 503 (not run). You see
 the outage on `ws3-indexer`: `/ready` answers 503, `/metrics` shows `<topic>.waiting_s`, and the log has an error line every
 minute.
@@ -219,18 +219,23 @@ goes to the dead letters after 30 to 60 minutes in which others got through, if 
 **Plan for about three hours of room, not one.** While OpenSearch catches up after an outage or a busy hour, older messages
 still get through first and a refused one waits longer: 1 to 2.3 hours around a busy hour in our simulations, and up to 3.2
 hours after a two-hour outage (outage included). These are examples, not limits. At 50 events per second the table gives about 1 to
-2.3 hours, so Redis can be full before such a message is given up; at 5 per second or less there is room. If your row is
+2.1 hours, so Redis can be full before such a message is given up; at 5 per second or less there is room. If your row is
 shorter than three hours, unblock the index soon after `/metrics` shows `<topic>.waiting_s` rising, or send fewer events. A
 lower `BUS_REFUSED_MAX_WAIT_HOURS` (default 1) gives up sooner, but does not shorten an outage or the catch-up; a higher one
 leaves you more time to unblock the index and needs more memory. Two cases have no end at all: if more arrives than OpenSearch
 takes for good, the pile itself grows and refused messages may stay in it, and when nothing else gets through, refused
 messages stay. From the dead letters, `tools/dlq_peek.py --requeue` brings the messages back once the index takes writes.
 
-**If Redis is already full when OpenSearch comes back, the indexer can stand still**: before it may release a message it
-has to write a small sealing record to Redis, which is refused too. Nothing is lost. Do not count
-on it getting through by itself: with almost empty spools one run did in 11 minutes, another had done 3 % after 16. If the
-spools are full, a higher limit alone is not enough: the spools and the
-services before the indexer used up the new room within a minute, and nothing moved any more. So stop those two services, give
+**If Redis is full when OpenSearch comes back, leave it alone: it gets going again by itself.** New lines are taken only until
+Redis is 92 % full. The rest is kept for the services nearer to OpenSearch, because the indexer has to write a small sealing
+record to Redis before it may release a message; and while Redis is nearly full, what is done with is cleaned up every 5
+seconds. In four runs with nobody helping, two of them with a full spool, everything was stored after 4 to 8 minutes
+([report](../reports/redis-full-recovery-2026-12-25-cloud.md)).
+
+**Help is needed only if nothing moves**: the lag of `cg-index` (command below) has not become smaller for ten minutes. That can
+happen when you updated from a version without this while Redis was already full, or when a service logs that its Redis
+user may not run `INFO`. A higher limit alone was not enough in the older version, because the
+services before the indexer used up the new room within a minute. So stop those two services, give
 Redis more room inside the 1 GiB of the container, and let `ws3-indexer` clean up every 5 seconds instead of every 5 minutes.
 Leave ws1 running, it keeps taking lines. Save this as `catch-up.yml`:
 
@@ -255,7 +260,7 @@ docker compose <your -f files> up -d --no-deps ws3-indexer
 docker compose <your -f files> exec redis redis-cli CONFIG SET maxmemory 768mb
 ```
 
-Run twice on 2026-12-25 with Redis full: with an almost empty spool, all steps, done after 5.5 minutes; with a full syslog
+Run twice on 2026-12-25 with Redis full and the older version: with an almost empty spool, all steps, done after 5.5 minutes; with a full syslog
 spool, without the last step, done after 9. Every line ws1 had taken was in OpenSearch afterwards. A restart of the Redis
 container also brings the 768 MB back.
 

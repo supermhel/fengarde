@@ -87,8 +87,10 @@ may get through or may not, even with almost nothing in the spool: two runs that
 
 The steps of `slow50-1700` and `fast-1700-hold` are what the guide says now; the second one ended before the step back to
 768 MB. The cause: the indexer has to write a sealing record before it may release a
-message, everything else writes too, and what is released is deleted only every 300 s. **Path to yes, not built:** let the
-clean-up run at once when Redis refuses writes, and let the spool wait while Redis is nearly full.
+message, everything else writes too, and what is released is deleted only every 300 s. **Path to yes, not built** in the
+version measured here: let the clean-up run at once when Redis refuses writes, and let the spool wait while Redis is nearly full.
+Built since, and the four runs repeated without help: [report](redis-full-recovery-2026-12-25-cloud.md). It also changes the
+50 per second figures above.
 
 **An unplanned test:** the machine itself was restarted between 08:00 and 09:47, about a minute into the catch-up of
 `slow50-1700` (Redis full). When Docker ran again, all containers came back by themselves, and in the end every one of the

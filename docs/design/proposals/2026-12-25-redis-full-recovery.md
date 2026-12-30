@@ -1,6 +1,6 @@
 # A Redis that filled up gets going again by itself
 
-**Status:** built on this branch; roadmap D21. **Date:** 2026-12-25.
+**Status:** built, and run in four cases without help ([report](../../reports/redis-full-recovery-2026-12-25-cloud.md)); roadmap D21. **Date:** 2026-12-25.
 **Touches:** `services/shared/bus.py`, `services/shared/runner.py`. No contract, no message, no stored document changes.
 
 ## What blocks what
