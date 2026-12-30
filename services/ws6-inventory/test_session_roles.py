@@ -8,6 +8,7 @@ Run: python services/ws6-inventory/test_session_roles.py
 from __future__ import annotations
 
 import contextlib
+import http.client
 import io
 import json
 import os
@@ -251,6 +252,42 @@ def test_blocked_on_the_next_request():
         check(s.call("/assets", ana)[0] == 401, "a blocked account must be refused on the next request")
 
 
+def test_the_session_counts_when_the_body_is_there():
+    """The body can arrive long after the headers, so what WS-3 says after its last byte decides about the write."""
+    new = "CC:00:00:00:00:03"
+    late = {
+        "nothing changed": (lambda ws3, me: None, 200, "acme"),
+        "blocked": (lambda ws3, me: ws3.users.clear(), 401, None),
+        "now an analyst": (lambda ws3, me: me.update(role="analyst"), 403, None),
+        "another CSRF token": (lambda ws3, me: me.update(csrf_token="new"), 403, None),
+        "enrolment demanded": (lambda ws3, me: me.update(mfa_setup_required=True), 403, None),
+        "moved to another customer": (lambda ws3, me: me.update(tenant_id="globex"), 200, "globex"),
+        "WS-3 fails": (lambda ws3, me: setattr(ws3, "answer", (500, {})), 503, None),
+        "WS-3 has no users any more": (lambda ws3, me: setattr(ws3, "answer", RBAC_OFF), 401, None),
+    }
+    for keys in (True, False):
+        for label, (change, want, customer) in late.items():
+            with Service(keys=keys) as s:
+                me, body = s.login("admin", "acme"), json.dumps(device(new)).encode()
+                conn = http.client.HTTPConnection("127.0.0.1", s.srv.server_address[1], timeout=10)
+                conn.putrequest("POST", "/assets/upsert")
+                for name, value in {**me, "Content-Length": str(len(body))}.items():
+                    conn.putheader(name, value)
+                conn.endheaders(body[:10])
+                end = time.monotonic() + 5
+                while not s.ws3.seen and time.monotonic() < end:
+                    time.sleep(0.01)
+                check(len(s.ws3.seen) == 1, f"keys={keys} {label}: setup, the first check comes before the body")
+                time.sleep(0.05)    # WS-3's first answer is on its way
+                change(s.ws3, s.ws3.users["tok-0"])
+                conn.send(body[10:])
+                got = conn.getresponse().status
+                conn.close()
+                check(got == want, f"keys={keys} {label} while the body arrives: {got}, not {want}")
+                where = [t for t in ("acme", "globex", "default") if new in stored(t)]
+                check(where == ([customer] if customer else []), f"keys={keys} {label}: stored for {where}")
+
+
 def drip(head: bytes, piece: bytes):
     """Sends `head`, then `piece` every 0.1 s: each read is quick, the whole answer never ends."""
     def run(sock):
@@ -293,6 +330,7 @@ def test_any_other_answer_means_no_access():
         "string": (200, "admin"), "too long": (200, {**good, "x": "y" * 20_000}),
         # a whole identity first: only the limits on size and time tell these from a good answer
         "identity, then 20 kB": ok + b"\r\n" + text + b" " * 20_000, "identity, then no end": drip(ok + b"\r\n" + text, b" "),
+        "identity, cut before its stated end": ok + b"Content-Length: %d\r\n\r\n" % (len(text) + 1) + text,
         "deeply nested": ok + b"\r\n" + b"[" * 16_000,
         "slow": lambda sock: time.sleep(3), "trickling body": drip(ok + b"\r\n", b" "), "trickling header": drip(ok, b"X: y\r\n"),
         "unknown role": (200, {**good, "role": "superuser"}), "malformed customer": (200, {**good, "tenant_id": "Not An Id"}),
@@ -354,7 +392,8 @@ def test_the_cookie_goes_to_ws3_only():
                     with contextlib.suppress(urllib.error.HTTPError):
                         direct.open(req, timeout=10).close()
             sys.stdout = real_out
-            check(len(s.ws3.seen) == 8, f"the proxy variables must not count: {len(s.ws3.seen)} of 8 requests at WS-3")
+            # 4 answers x 2 routes, and the one write that is let in asks again once its body is there
+            check(len(s.ws3.seen) == 9, f"the proxy variables must not count: {len(s.ws3.seen)} of 9 requests at WS-3")
             for method, path, headers in s.ws3.seen:
                 names = {k.lower() for k in headers}
                 check((method, path) == ("GET", "/auth/me"), f"one fixed request: {method} {path}")

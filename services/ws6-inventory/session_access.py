@@ -3,7 +3,8 @@
 WS-6 has no users and holds nothing that could make or read a session. For a request without an API key it asks
 WS-3, ``GET /auth/me`` at the fixed address WS3_AUTH_URL, who the caller is, and takes role, customer and CSRF token
 from that answer only. Nothing is cached: an account that is blocked, logged out or given another role is refused on
-its next request. Any answer other than a complete identity or a plain "not logged in" ends in 503, never in data.
+its next request. Before a write WS-3 is asked again once the body is there, which can be long after the headers.
+Any answer other than a complete identity or a plain "not logged in" ends in 503, never in data.
 
 This is the one place where WS-6 calls another service (tools/test_bus_only_coupling.py names it). The cookie goes
 to that address and nowhere else: http.client follows no redirect and uses no proxy from the environment, and no log
@@ -114,8 +115,8 @@ class LoginService:
             conn.request("GET", "/auth/me", headers=headers)
             resp = conn.getresponse()
             body = resp.read(_MAX_ANSWER + 1)
-            if len(body) > _MAX_ANSWER or time.monotonic() > end:
-                raise ValueError("answer too long or too slow")
+            if len(body) > _MAX_ANSWER or resp.length or time.monotonic() > end:   # length: bytes announced, not received
+                raise ValueError("answer too long, cut or too slow")
             return resp.status, body
         finally:
             if clock is not None:
@@ -184,6 +185,19 @@ def require_csrf(session, headers) -> None:
     sent = (headers.get("X-CSRF-Token") or "").encode("utf-8", "replace")
     if not hmac.compare_digest(sent, session.csrf_token.encode("utf-8", "replace")):
         raise Refused(403, {"error": "missing or invalid CSRF token"})
+
+
+def ask_again(logins: LoginService, headers) -> Session:
+    """The caller's session now, with everything a write needs, or Refused."""
+    try:
+        session = logins.who(headers)
+    except NoUsers:     # the logins were switched off since the first answer
+        session = None
+    if session is None:
+        raise Refused(401, {"error": "unauthorized"})
+    require_csrf(session, headers)
+    require(session, CHANGE_DEVICE)
+    return session
 
 
 def read_tenant(session, requested: str | None) -> str:

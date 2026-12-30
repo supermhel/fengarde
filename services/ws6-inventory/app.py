@@ -356,6 +356,8 @@ class Handler(BaseHTTPRequestHandler):
             if bound_tenant is not None:
                 body = {**body, "tenant_id": bound_tenant}
             if self.session is not None:
+                # do_POST asked before the body was read, and the sender decides how long that takes.
+                self.session = session_access.ask_again(LOGINS, self.headers)
                 body = {**body, "tenant_id": session_access.write_tenant(self.session, body.get("tenant_id"))}
             try:
                 asset, is_new_device = STORE.upsert_with_diff(body)

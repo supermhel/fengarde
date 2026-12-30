@@ -77,7 +77,8 @@ The same gate, list, variables and order as ws3-indexer and ws4-detection
 ### Login sessions (roadmap C11, ADR-014, `session_access.py`, on with `WS3_AUTH_URL`)
 - WS-6 has no users and no secret for sessions. It sends the cookie `fengarde_session` to WS-3 `GET /auth/me` and takes
   role, customer and CSRF token from the answer, on every request, with no cache: a logout, a disabled account or a new
-  role counts on the next request. This is an exception to bus-only coupling (`tools/test_bus_only_coupling.py`).
+  role counts on the next request. A write asks again once its body is there.
+  This is an exception to bus-only coupling (`tools/test_bus_only_coupling.py`).
 - A request with `X-Api-Key` is judged by the key alone, as before. An empty keystore means open only while WS-3 answers
   that it has no users (RBAC off).
 - Rights (the table `RIGHTS`), with the existing roles:

@@ -15,9 +15,10 @@ customer and CSRF token from that answer only (`services/ws6-inventory/session_a
 
 - The address is fixed in the configuration (`WS3_AUTH_URL`). No redirect is followed, no proxy is used, and only the
   login cookie is sent, never the browser's other cookies. No log line holds it.
-- 2 seconds for the whole answer. No answer, a 5xx, a redirect, an answer that is not JSON or not complete: 503, never data.
+- 2 seconds for the whole answer. No answer, a 5xx, a redirect, an answer that is not JSON, cut or not complete: 503, never data.
   WS-3 says "not logged in": 401.
-- Nothing is cached, so WS-3 is asked once per request.
+- Nothing is cached: WS-3 is asked on every request, and before a write a second time, once the body is there. The body
+  can arrive long after the headers, and the account may have been blocked in between.
 - WS-6 decides itself what a role may do in the inventory.
 
 **This is no opening for other calls.** Services talk only through the bus. `tools/test_bus_only_coupling.py` names
@@ -39,7 +40,7 @@ written it found one older call, WS-3 to WS-6 `POST /assets/upsert` (an admin ad
 ## Consequences
 
 - While WS-3 is down, nobody reads the inventory with a login. API keys still work, and so do the bus consumer and `/health`.
-- One more request to WS-3 per inventory request with a login (in the Compose stack on 4 CPUs,
+- One more request to WS-3 per read with a login, two per write (reads in the Compose stack on 4 CPUs,
   2026-12-28: median 1.6 ms with a login, 0.8 ms with a key; `tools/test_shared_login.py` prints both).
 - `GET /auth/me` now has a second reader: its fields `username`, `role`, `tenant_id`, `csrf_token` and
   `mfa_setup_required`, and the 404 `no such path` without RBAC, are a contract (`contracts/triage-api.yaml`).
