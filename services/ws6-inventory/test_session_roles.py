@@ -252,40 +252,109 @@ def test_blocked_on_the_next_request():
         check(s.call("/assets", ana)[0] == 401, "a blocked account must be refused on the next request")
 
 
-def test_the_session_counts_when_the_body_is_there():
+NEW = "CC:00:00:00:00:03"
+
+
+def late_write(s: Service, headers: dict, change, label: str, want: int, customer: str | None, **more):
+    """One write whose body is complete only after `change`, which runs when WS-6 has let the headers in."""
+    let_in, route = threading.Event(), ws6.Handler._route_post
+
+    def reading(self, *args):
+        let_in.set()
+        return route(self, *args)
+
+    body = json.dumps(device(NEW, **more)).encode()
+    conn = http.client.HTTPConnection("127.0.0.1", s.srv.server_address[1], timeout=10)
+    failed = ws6.auth_fail_total()
+    ws6.Handler._route_post = reading
+    try:
+        conn.putrequest("POST", "/assets/upsert")
+        for name, value in {**headers, "Content-Length": str(len(body))}.items():
+            conn.putheader(name, value)
+        conn.endheaders(body[:10])
+        check(let_in.wait(5), f"{label}: setup, the headers are let in before the body is there")
+        change()
+        conn.send(body[10:])
+        got = conn.getresponse().status
+    finally:
+        ws6.Handler._route_post = route
+        conn.close()
+    check(got == want, f"{label} while the body arrives: {got}, not {want}")
+    where = [t for t in ("acme", "globex", "default") if NEW in stored(t)]
+    check(where == ([customer] if customer else []), f"{label}: stored for {where}, not {customer}")
+    counted = ws6.auth_fail_total() - failed
+    check(counted == (want == 401 and "RBAC" not in label), f"{label}: counted {counted} times as a failed login")
+
+
+def test_a_login_counts_when_the_body_is_there():
     """The body can arrive long after the headers, so what WS-3 says after its last byte decides about the write."""
-    new = "CC:00:00:00:00:03"
-    late = {
-        "nothing changed": (lambda ws3, me: None, 200, "acme"),
-        "blocked": (lambda ws3, me: ws3.users.clear(), 401, None),
-        "now an analyst": (lambda ws3, me: me.update(role="analyst"), 403, None),
-        "another CSRF token": (lambda ws3, me: me.update(csrf_token="new"), 403, None),
-        "enrolment demanded": (lambda ws3, me: me.update(mfa_setup_required=True), 403, None),
-        "moved to another customer": (lambda ws3, me: me.update(tenant_id="globex"), 200, "globex"),
-        "WS-3 fails": (lambda ws3, me: setattr(ws3, "answer", (500, {})), 503, None),
-        "WS-3 has no users any more": (lambda ws3, me: setattr(ws3, "answer", RBAC_OFF), 401, None),
-    }
     for keys in (True, False):
-        for label, (change, want, customer) in late.items():
+        for label, change, want, customer in (
+                ("nothing changed", lambda ws3, me: None, 200, "acme"),
+                ("blocked", lambda ws3, me: ws3.users.clear(), 401, None),
+                ("now an analyst", lambda ws3, me: me.update(role="analyst"), 403, None),
+                ("another CSRF token", lambda ws3, me: me.update(csrf_token="new"), 403, None),
+                ("enrolment demanded", lambda ws3, me: me.update(mfa_setup_required=True), 403, None),
+                ("moved to another customer", lambda ws3, me: me.update(tenant_id="globex"), 200, "globex"),
+                ("WS-3 fails", lambda ws3, me: setattr(ws3, "answer", (500, {})), 503, None)):
             with Service(keys=keys) as s:
-                me, body = s.login("admin", "acme"), json.dumps(device(new)).encode()
-                conn = http.client.HTTPConnection("127.0.0.1", s.srv.server_address[1], timeout=10)
-                conn.putrequest("POST", "/assets/upsert")
-                for name, value in {**me, "Content-Length": str(len(body))}.items():
-                    conn.putheader(name, value)
-                conn.endheaders(body[:10])
-                end = time.monotonic() + 5
-                while not s.ws3.seen and time.monotonic() < end:
-                    time.sleep(0.01)
-                check(len(s.ws3.seen) == 1, f"keys={keys} {label}: setup, the first check comes before the body")
-                time.sleep(0.05)    # WS-3's first answer is on its way
-                change(s.ws3, s.ws3.users["tok-0"])
-                conn.send(body[10:])
-                got = conn.getresponse().status
-                conn.close()
-                check(got == want, f"keys={keys} {label} while the body arrives: {got}, not {want}")
-                where = [t for t in ("acme", "globex", "default") if new in stored(t)]
-                check(where == ([customer] if customer else []), f"keys={keys} {label}: stored for {where}")
+                headers = s.login("admin", "acme")
+                late_write(s, headers, lambda: change(s.ws3, s.ws3.users["tok-0"]), f"keys={keys} {label}", want, customer)
+        with Service(keys=keys) as s:   # with keys the missing key is a failed login, without there is none to fail
+            late_write(s, s.login("admin", "acme"), lambda: setattr(s.ws3, "answer", RBAC_OFF),
+                       "WS-3 has no users any more" + ("" if keys else " (RBAC off, no keys)"), 401, None)
+
+
+def test_a_key_counts_when_the_body_is_there():
+    """The same for an API key: still valid, still allowed to write, and whose devices it writes."""
+    def revoke():
+        for row in ws6.KEYSTORE.list_keys():
+            ws6.KEYSTORE.revoke(row["key_id"])
+
+    def again(tenant: str, scope: str = "read_write"):
+        revoke()
+        ws6.KEYSTORE.provision(tenant, "the-key", scope=scope)
+
+    key = {"X-Api-Key": "the-key"}
+    for label, before, change, want, customer, more in (
+            ("nothing changed", "acme", lambda: None, 200, "acme", {}),
+            ("key revoked", "acme", revoke, 401, None, {}),
+            ("key now read-only", "acme", lambda: again("acme", "read_only"), 403, None, {}),
+            ("key now of another customer", "acme", lambda: again("globex"), 200, "globex", {}),
+            ("key for all, unchanged", "*", lambda: None, 200, "globex", {"tenant_id": "globex"}),
+            ("key for all, revoked", "*", revoke, 401, None, {"tenant_id": "globex"}),
+            ("key for all, now of one customer", "*", lambda: again("acme"), 200, "acme", {"tenant_id": "globex"})):
+        for logins in (True, False):
+            with Service(keys=False) as s:
+                ws6.KEYSTORE.provision(before, "the-key")
+                if not logins:
+                    ws6.LOGINS = None
+                late_write(s, key, change, f"logins={logins} {label}", want, customer, **more)
+
+
+def test_the_open_demo_counts_when_the_body_is_there():
+    """No key and no users: open, until the first key or the first users exist."""
+    for logins in (True, False):
+        for label, change, want, customer in (
+                ("still open", lambda s: None, 200, "acme"),
+                ("the first key exists", lambda s: ws6.KEYSTORE.provision("acme", "first"), 401, None),
+                *((("users exist", lambda s: setattr(s.ws3, "answer", None), 401, None),) if logins else ())):
+            with Service(keys=False) as s:
+                s.ws3.answer = RBAC_OFF
+                if not logins:
+                    ws6.LOGINS = None
+                late_write(s, {}, lambda: change(s), f"open demo, logins={logins} {label}", want, customer, tenant_id="acme")
+
+
+def test_one_request_counts_once():
+    """The limit for failed logins sees one request, whether it fails at its headers or after its body."""
+    with Service() as s:
+        failed = ws6.auth_fail_total()
+        for headers in ({"X-Api-Key": "wrong"}, {}, {"Cookie": "fengarde_session=nope"}):
+            check(s.call("/assets/upsert", headers, device(NEW))[0] == 401, f"setup: {headers} is refused")
+        check(ws6.auth_fail_total() - failed == 3, f"3 failed requests counted {ws6.auth_fail_total() - failed} times")
+        check(s.call("/assets/upsert", {"X-Api-Key": "acme-key"}, device(NEW))[0] == 200, "setup: a good key")
+        check(ws6.auth_fail_total() - failed == 3, "a good request must not count")
 
 
 def drip(head: bytes, piece: bytes):

@@ -306,18 +306,24 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, asset) if asset else self._send(404, {"error": "not found"})
         return self._send(404, {"error": "no such path"})
 
+    def _check_write(self) -> tuple[bool, str | None]:
+        """May this request write? (True, bound_tenant), or (False, None) with the refusal sent (or raised)."""
+        ok, bound_tenant, scope = self._check_auth()
+        if not ok:
+            return False, None
+        if scope == SCOPE_READ_ONLY:
+            self._send(403, {"error": "this key is read-only"})
+            return False, None
+        if self.session is not None:
+            session_access.require_csrf(self.session, self.headers)
+            session_access.require(self.session, session_access.CHANGE_DEVICE)
+        return True, bound_tenant
+
     def do_POST(self):
         try:
-            ok, bound_tenant, scope = self._check_auth()
-            if not ok:
-                return
-            if scope == SCOPE_READ_ONLY:
-                self._send(403, {"error": "this key is read-only"})
-                return
-            if self.session is not None:
-                session_access.require_csrf(self.session, self.headers)
-                session_access.require(self.session, session_access.CHANGE_DEVICE)
-            self._route_post(bound_tenant)
+            # Before the body, so that nobody without access makes WS-6 read one; _route_post asks again after it.
+            if self._check_write()[0]:
+                self._route_post()
         except session_access.Refused as e:
             self._send(e.status, e.body)
         except _BadRequest as e:
@@ -331,7 +337,7 @@ class Handler(BaseHTTPRequestHandler):
                            traceback=traceback.format_exc())
             self._send(500, {"error": "internal error"})
 
-    def _route_post(self, bound_tenant: str | None = None):
+    def _route_post(self):
         u = urlparse(self.path)
         try:
             length = int(self.headers.get("Content-Length", 0))
@@ -348,6 +354,14 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             raise _BadRequest("body must be a JSON object")
         if u.path == "/assets/upsert":
+            # The sender decides how long the body takes. A key or login that ended, lost the right to write or got
+            # another customer since the headers must not count any more, so only this second answer is used.
+            had_login = self.session is not None
+            ok, bound_tenant = self._check_write()
+            if not ok:
+                return None
+            if had_login and self.session is None:  # the logins were switched off: not a request without a login now
+                return self._send(401, {"error": "unauthorized"})
             # F1 follow-up: a per-tenant-key caller (bound_tenant is not
             # None) has its own tenant_id forced into the body, silently
             # overriding whatever tenant_id it tried to upsert as -- a
@@ -356,8 +370,6 @@ class Handler(BaseHTTPRequestHandler):
             if bound_tenant is not None:
                 body = {**body, "tenant_id": bound_tenant}
             if self.session is not None:
-                # do_POST asked before the body was read, and the sender decides how long that takes.
-                self.session = session_access.ask_again(LOGINS, self.headers)
                 body = {**body, "tenant_id": session_access.write_tenant(self.session, body.get("tenant_id"))}
             try:
                 asset, is_new_device = STORE.upsert_with_diff(body)

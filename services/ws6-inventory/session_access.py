@@ -187,19 +187,6 @@ def require_csrf(session, headers) -> None:
         raise Refused(403, {"error": "missing or invalid CSRF token"})
 
 
-def ask_again(logins: LoginService, headers) -> Session:
-    """The caller's session now, with everything a write needs, or Refused."""
-    try:
-        session = logins.who(headers)
-    except NoUsers:     # the logins were switched off since the first answer
-        session = None
-    if session is None:
-        raise Refused(401, {"error": "unauthorized"})
-    require_csrf(session, headers)
-    require(session, CHANGE_DEVICE)
-    return session
-
-
 def read_tenant(session, requested: str | None) -> str:
     """The customer a read is narrowed to: the session's own unless the role may see the requested one. Like an
     API key's tenant, a different wish is overridden without a word, so the answer says nothing about others."""

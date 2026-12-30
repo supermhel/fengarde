@@ -3,3 +3,6 @@
   Compose files; update WS-3, WS-6 and WS-7 together. With a Compose file of your own set `WS3_AUTH_URL` for WS-6, or
   only the inventory page stops working for logins (`docs/guides/secure-defaults.md`, "Upgrading"). Without users
   everything stays as it was, except that a demo without any API key answers 503 while WS-3 is down.
+- **WS-6 checks a write again when its body has arrived**, for logins, API keys and the demo without keys. A key that was
+  revoked, made read-only or given to another customer in the meantime counts as it is now; before, the write still went
+  through with the old rights.
