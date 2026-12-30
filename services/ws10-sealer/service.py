@@ -75,7 +75,8 @@ Delivery is at-least-once. The rules (the WP-2a design note, PR #264):
 - **A poisoned log** (`LogPoisoned`: a failed write that could not be undone, a
   failed fsync) fails that tenant's messages and is reopened at once, which
   re-reads and re-verifies it. If that or the next try fails, further tries
-  back off, until the write that failed works (`SealerService._poisoned`). The reopened log must hold exactly the leaves
+  back off, until the write that failed works (`SealerService._poisoned`);
+  one that fails now and then goes on where the last back-off ended. The reopened log must hold exactly the leaves
   and inputs the open one had fsynced (`log_store.Held`): what was never fsynced
   is cut (its messages were not acked), and any other difference counts as a
   failed verify, with `HALT`. If the reopen finds a log that no longer
@@ -122,6 +123,9 @@ MAX_HANDED_BACK = 100_000                 # catch-up records per tenant that are
 STOOD_MAX_S = 3600.0                      # after so long another waiting record is watched (`_gap_may_close`)
 DROPPED_NAMES = 10                        # tenants named in one line about dropped catch-up records
 RETRY_S, MAX_BACKOFF_S = 5.0, 3600.0      # between two tries to open a log that fails: doubling, at most
+# A write that fails now and then: a failure less than CALM_S after the write worked again goes on with the last wait,
+# doubled, but waits no longer than FLAKY_MAX_S, because most of its writes work
+CALM_S, FLAKY_MAX_S = 600.0, 300.0
 LEAVES, CATCHUP, CHECKPOINT = WRITES = ("leaves", "catch-up", "checkpoint")
 UNKNOWN_REASON = "tenant_id is not on the deployment's tenant allow-list"
 
@@ -312,6 +316,8 @@ class SealerService:
         # tenant -> what poisoned its log and has not worked since (WRITES). A reopen reads the whole log and proves
         # nothing about the next write, so only that write, once it works, ends this and the back-off
         self._failing: dict[str, set[str]] = {}
+        # tenant -> write -> (its last wait, 0 for none; when it worked again): `CALM_S`
+        self._recovered: dict[str, dict[str, tuple[float, float]]] = {}
         self._dedupe: dict[str, OrderedDict[bytes, int]] = {}
         # tenant -> number of its stored checkpoints already published, kept
         # in the tenant's `published` file across restarts and reopens.
@@ -365,7 +371,8 @@ class SealerService:
         """Reopen a log poisoned by `what`, one of WRITES (caller holds the lock).
         A reopen that finds a log which no longer verifies halts it. The first
         failure is tried again at once, as a disk may fail once; if the reopen
-        fails, or the same write again, the next try waits for the back-off."""
+        fails, or the same write again, the next try waits for the back-off. So
+        it does if the write worked in between, but for less than `CALM_S`."""
         old = self.sealer.open_log(tenant)
         if old is not None and old.cut_back_failed:
             self._stop_tenant(tenant, f"{old.cut_back_failed}; not reopening, because a reopen could read leaves whose write "
@@ -377,7 +384,11 @@ class SealerService:
         if result == "halted":
             return
         failing = self._failing.setdefault(tenant, set())
-        if result == "error" or what in failing:
+        last, worked_at = self._recovered.get(tenant, {}).pop(what, (0.0, -CALM_S))
+        flaky = time.monotonic() - worked_at < CALM_S
+        if flaky and last and tenant not in self._backoff:
+            self._backoff[tenant] = (min(last, FLAKY_MAX_S / 2), 0.0)
+        if result == "error" or flaky or what in failing:
             self._back_off(tenant, RETRY_S, MAX_BACKOFF_S)
         failing.add(what)
 
@@ -388,9 +399,11 @@ class SealerService:
                 and (what in self._failing.get(tenant, ()) or tenant in self.sealer.awaiting_reopen()))
 
     def _worked(self, tenant: str, what: str) -> None:
+        """This write works. That ends its back-off, but not the memory of it."""
         failing = self._failing.get(tenant)
-        if failing is None:
+        if failing is None or what not in failing:
             return
+        self._recovered.setdefault(tenant, {})[what] = (self._backoff.get(tenant, (0.0, 0.0))[0], time.monotonic())
         failing.discard(what)
         if not failing:
             del self._failing[tenant]
@@ -474,7 +487,7 @@ class SealerService:
         """Halt this log and go on with the others (caller holds the lock). Without
         any other the service stops, as a start with no good log is refused."""
         self.sealer.halt(tenant, reason)
-        for of_tenant in (self._dedupe, self._published, self._backoff, self._failing, self._verified_at,
+        for of_tenant in (self._dedupe, self._published, self._backoff, self._failing, self._recovered, self._verified_at,
                           self.last_full_verify_ms):
             of_tenant.pop(tenant, None)          # type: ignore[attr-defined]
         self._say_stopped()

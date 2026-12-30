@@ -14,7 +14,8 @@
   wait for it, but not for ever: when the missing one cannot come any more, they are counted as a gap. Records that are
   dropped for another reason leave a line in the log that names the tenants, not only a number.
 - A log that cannot be opened, or whose writes keep failing, holds up the other tenants less: it is tried again after 5
-  seconds, then after twice as long each time, up to an hour. Each try still reads the whole log, and all tenants wait for that.
+  seconds, then after twice as long each time, up to an hour (5 minutes if writes fail only now and then).
+  Each try still reads the whole log, and all tenants wait for that.
 - `BUS_REFUSED_MAX_WAIT_HOURS` now reaches the sealer in the Compose stack too; before, only the indexer got it.
 - Proven by `services/ws10-sealer/test_damaged_log.py` (each kind of damage at a start, with and without a second copy, and
   while running) and the other sealer tests, on the memory bus and Linux; the waiting

@@ -255,7 +255,13 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
   fails with an I/O error is logged (`reopen_errors`) and tried again after 5 s, then with the back-off above, by the
   tenant's next message or by the verify thread. A write that fails again after a reopen that worked backs off the same
   way. Until the pause ends, what failed (leaves, catch-up records or checkpoints) is not tried, and no message opens the
-  log. The back-off ends only when the write that failed works again, not with a reopen.
+  log. The back-off ends only when the write that failed works again, not with a reopen or a verify that passes. If the
+  same write fails again within 10 minutes after that, the next pause is twice the last one, but at most 5 minutes.
+  **The longest wait after the disk is well again:** the pause that is running, so at most one hour if nothing worked
+  before, and at most 5 minutes if writes failed only now and then and the last try did not fail too. Add up to 30 seconds
+  until the messages come again, and the time of one full read of the log. What waits longer than
+  `BUS_REFUSED_MAX_WAIT_HOURS` allows is a dead letter by then and has to be put back (What waits, below). A restart of
+  WS-10 ends the pause at once.
   Until it succeeds the log is not open: `vouching` is
   false, the tenant counts in `tenants_unvouched` and in `tenants_awaiting_reopen`, and `leaves_total` and
   `leaves_pending_checkpoint` leave its leaves out.
@@ -403,7 +409,8 @@ ws10-sealer`) and do the same check before starting it again.
   found wrong at start, re-read and re-verify that tenant's whole log in full, while holding the service lock: every tenant's leaves wait for that time. A disk that keeps
   failing repeats it on each try, so the tries back off (5 s, doubling, at most one hour). Measured on a cloud machine (2026-12-29, real Redis, 150 s,
   485 leaves/s for another tenant, every fsync of one log's `inputs.log` failing, 100,000 leaves in it): the other tenant got
-  485/s, and 49/s before; the log was read 9 times, and 169 times before.
+  485/s, and 49/s before; the log was read 9 times, and 169 times before. With 1 in 20 of these fsyncs failing and 1 million leaves in the log
+  (180 s): 484/s, and 137/s when each success ended the back-off; read 6 and 15 times.
 - **Checkpoints read back after open** (publishing, proofs) are re-parsed, re-checked for signature and tenant,
   and their sizes must not go back (as at open); they are not re-checked against the leaves. Only a writer on the host can
   change them after open (Storage guarantee, below).

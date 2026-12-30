@@ -374,6 +374,94 @@ def over(p: Proc, tenant: str) -> None:
     p.service._backoff[tenant] = (p.service._backoff.get(tenant, (0.0, 0.0))[0], 0.0)
 
 
+def calm(p: Proc, tenant: str) -> None:
+    """The tenant's writes have worked for `CALM_S`."""
+    p.service._recovered[tenant] = {what: (wait, at - svc.CALM_S) for what, (wait, at) in p.service._recovered[tenant].items()}
+
+
+def now_and_then_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> None:
+    """A write that fails now and then and works in between: the pause grows all the same, up to a limit."""
+    p = Proc(tmp / "flaky", signer, now)
+    send(p, "gamma")
+
+    def fail(doc_id: str) -> float:
+        p.sealer.tenant("gamma")._poisoned = "test: a failed write"
+        check(isinstance(send(p, "gamma", doc_id), Exception), f"{doc_id} fails")
+        return p.service._backoff.get("gamma", (0.0, 0.0))[0]
+    waits = []
+    for i in range(10):
+        waits.append(fail(f"f{i}"))
+        if waits[-1]:
+            check(isinstance(send(p, "gamma", f"f{i}"), LogStopped), f"f{i} waits")
+        over(p, "gamma")
+        check(send(p, "gamma", f"f{i}") is None and send(p, "gamma", f"g{i}") is None, f"f{i} is sealed after the pause")
+        check(p.service.verify_all(reverify_s=60.0) == {"gamma": "not-due"} and p.service.metrics()["verify_backoff_s"] == 0.0,
+              f"f{i}: nothing is said to wait while the write works")
+    check(waits == [0.0, 5.0, 10.0, 20.0, 40.0, 80.0, 160.0, 300.0, 300.0, 300.0], f"the pause grows to 300 s ({waits})")
+    # failing without a break goes past that, and one write that works leads back to it
+    more = [fail("h")]
+    for _ in range(5):
+        over(p, "gamma")
+        more.append(fail("h"))
+    over(p, "gamma")
+    check(send(p, "gamma", "h") is None and more == [300.0, 600.0, 1200.0, 2400.0, 3600.0, 3600.0] and fail("i") == 300.0,
+          f"at most an hour while nothing works, 300 s once something did ({more})")
+    over(p, "gamma")
+    check(send(p, "gamma", "i") is None, "sealed")
+    calm(p, "gamma")
+    check([fail("j"), send(p, "gamma", "j"), fail("k")] == [0.0, None, 5.0], "after ten good minutes a failure starts anew")
+    p.stop()
+
+    # a verify that passes, or a reopen by the verify thread, says nothing about the write: the pause goes on
+    p = Proc(tmp / "passed", signer, now)
+    send(p, "gamma")
+    fail("e1")
+    fail("e2")
+    for _ in range(2):
+        res = [p.service.verify_all(periodic=True), p.service.verify_all(reverify_s=0.0)]
+        check(res == [{"gamma": "ok"}] * 2 and p.service._backoff.get("gamma", (0.0, 0.0))[0] == 5.0
+              and isinstance(send(p, "gamma", "e2"), LogStopped), f"a passed verify leaves the pause ({res}, {p.service._backoff})")
+    p.sealer.drop("gamma")
+    res = [p.service.verify_all()]
+    check(res == [{"gamma": "reopened"}] and isinstance(send(p, "gamma", "e2"), LogStopped),
+          f"and so does a reopen that works ({res}, {p.service._backoff})")
+    p.stop()
+
+    # the verify thread's reopen fails, and a message gets the lock the moment it is free: it waits, no second open
+    p = Proc(tmp / "race", signer, now)
+    send(p, "gamma")
+    opens: list[str] = []
+
+    def broken(log: log_store.TenantLog) -> None:
+        opens.append(log.tenant_id)
+        raise OSError(5, "Input/output error")
+    with mock.patch.object(log_store.TenantLog, "_open_dir", broken):
+        fail("e1")
+        over(p, "gamma")
+        opens.clear()
+        got: list[Any] = []
+
+        class Lock:
+            """The service lock; the first time it is free after an open, a message comes."""
+            real, depth = p.service.lock, 0
+
+            def __enter__(self) -> None:
+                self.real.acquire()
+                self.depth += 1
+
+            def __exit__(self, *_: Any) -> None:
+                self.depth -= 1
+                self.real.release()
+                if opens and not got and not self.depth:
+                    got.append(None)
+                    got.append(send(p, "gamma", "e1"))
+        p.service.lock = Lock()                              # type: ignore[assignment]
+        res = [p.service.verify_all(reverify_s=60.0)]
+        check(res == [{"gamma": "error"}] and len(got) == 2 and isinstance(got[1], LogStopped) and opens == ["gamma"]
+              and p.service._backoff["gamma"][0] == 10.0, f"one open, not two ({res}, {got}, {opens}, {p.service._backoff})")
+    p.stop()
+
+
 def failing_write_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> None:
     """A write that keeps failing reads the whole log again only as often as the
     back-off allows, whether the reopen works or not."""
@@ -604,13 +692,15 @@ def reopen_retry_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> Non
     send(p, "gamma", "e1")
     check(catchup.handle_batch([rec]) == [None] and p.service.counters["catchup_no_log"] == 0, "they are once it is open")
 
-    # --- 23b. a log healed by a message starts its back-off anew -----------------
-    for doc_id in ("e2", "e3"):
+    # --- 23b. a log healed by a message goes on with its back-off if it fails soon again, later it starts anew
+    for doc_id, wait in (("e2", 10.0), ("e3", 20.0), ("e4", 5.0)):
+        if wait == 5.0:
+            calm(p, "gamma")
         poisoned(p, doc_id, read_error())
         with read_error():
             res = p.service.verify_all(reverify_s=60.0, retry_s=5.0)
-        check((res, p.service.metrics()["verify_backoff_s"]) == ({"gamma": "backing-off"}, 5.0),
-              f"the back-off of an earlier failure is gone ({res}, {p.service.metrics()['verify_backoff_s']})")
+        check((res, p.service.metrics()["verify_backoff_s"]) == ({"gamma": "backing-off"}, wait),
+              f"{doc_id}: a back-off of {wait} s ({res}, {p.service.metrics()['verify_backoff_s']})")
         over(p, "gamma")
         check(send(p, "gamma", doc_id) is None, "a message opens the log again")
 
@@ -1080,7 +1170,7 @@ def main() -> None:
           "fail closed: the runner never dead-letters a valid seal.leaves message after failed deliveries")
 
     for part in (tenant_file_checks, held_checks, first_message_checks, checkpoint_line_checks,
-                 failing_write_checks, reopen_retry_checks):
+                 failing_write_checks, now_and_then_checks, reopen_retry_checks):
         part(tmp / part.__name__, signer, now)
 
     if FAILS:
