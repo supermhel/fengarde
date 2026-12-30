@@ -15,7 +15,7 @@ demo** and required in the hardened profile.
 | Zone | Who is in it | What separates it |
 |---|---|---|
 | Host | operators with a shell or Docker access | the operating system; FENGARDE adds nothing |
-| Compose network | all services, Redis, OpenSearch | Docker network; inside it, Redis checks one shared password if set, OpenSearch checks users in the hardened profile only |
+| Compose network | all services, Redis, OpenSearch | Docker network; inside it, Redis checks each service's own login and rights if `REDIS_PASSWORD` is set, OpenSearch checks users in the hardened profile only |
 | Loopback of the host | local users and programs | the port binding `127.0.0.1` |
 | Network around the host | log senders, browsers behind the TLS edge | in the demo only syslog UDP 5514 is reachable from here; in the hardened profile nothing is, until the operator sets a bind address |
 | Outside | webhook receivers, a remote LLM or report backend | reached only when the operator configures an address |
@@ -97,20 +97,27 @@ valid signature. All other origin details are statements of the sender.
 
 ## Services
 
-All services use the same Redis password. **Redis does not tell them apart**: a service, or anyone else holding that
-password, can write to every topic. "Writes" is therefore what the code does, not what Redis enforces. Topics are
-defined in [`contracts/bus-topics.md`](../../contracts/bus-topics.md).
+With `REDIS_PASSWORD` set (required in the hardened profile), every service that uses Redis logs in as **its own user
+with its own password**. Redis refuses every topic, key and command that this user has no right to. The rights are
+defined in [`tools/redis_rights.py`](../../tools/redis_rights.py); the full table is in
+[redis-users.md](../guides/redis-users.md). A service that is taken over can still write false content to its own
+topics, fill, empty or block them, and WS-3 can delete from every topic it cleans up. **Without `REDIS_PASSWORD` (the
+demo's default) Redis has no login**: whoever reaches it can read and write everything.
+
+The table leaves out the dead-letter topics, which every consumer may write for the topics it reads, and each service's
+own Redis password (all except WS-7, which does not use Redis). Topics are defined in
+[`contracts/bus-topics.md`](../../contracts/bus-topics.md).
 
 | Service | Reads | Writes | Holds which secrets |
 |---|---|---|---|
-| WS-1 collectors | network input | `raw.events`, `assets.updates` | ingest tokens, sender signing key |
-| WS-2 normalization | `raw.events` | `normalized.events`, dead letters | sender signing key (to check) |
-| WS-3 indexer and API | `normalized.events`, `scored.events`, `ai.results`, `alerts`, `incidents`, `incident.graph`, `entity.updates`, `seal.checkpoints`, `seal.receipts` | OpenSearch, `seal.leaves`, `seal.catchup`, webhooks, tenant rule files, audit file, user database | OpenSearch user (hardened), `FENGARDE_API_KEY`, inventory key (by default the same value), webhook secrets |
+| WS-1 collectors | network input, `ws1.liveness` | `raw.events`, `assets.updates`, `ws1.liveness` | ingest tokens, sender signing key |
+| WS-2 normalization | `raw.events` | `normalized.events` | sender signing key (to check) |
+| WS-3 indexer and API | `normalized.events`, `scored.events`, `ai.results`, `alerts`, `incidents`, `incident.graph`, `incident.members`, `entity.updates`, `seal.checkpoints`, `seal.receipts` | OpenSearch, `seal.leaves`, `seal.catchup`, webhooks, tenant rule files, audit file, user database | OpenSearch user (hardened), `FENGARDE_API_KEY`, inventory key (by default the same value), webhook secrets |
 | WS-4 detection | `normalized.events`, rule files | `scored.events`, `alerts`, `ai.requests` | none of its own |
 | WS-5 AI triage | `ai.requests` | `ai.results`, `alerts` | none of its own; calls an LLM only when `OLLAMA_URL` is set |
 | WS-6 inventory | `assets.updates`, HTTP, WS-3 `/auth/me` (who is logged in) | own database, `raw.events` (new device) | its API keys, stored as hashes; `FENGARDE_API_KEY` in its environment |
 | WS-7 console (nginx) | WS-3 and WS-6 over HTTP | nothing | inventory key: `INVENTORY_API_KEY`, by default `FENGARDE_API_KEY` |
-| WS-8 correlation | `alerts` | `incidents`, `incident.graph` | none of its own |
+| WS-8 correlation | `alerts` | `incidents`, `incident.graph`, `incident.members` | none of its own |
 | WS-9 resolver | `alerts`, `entity.updates` | `entity.updates` | none of its own |
 | WS-10 sealer | `seal.leaves`, `seal.catchup` | its own log volume, `seal.checkpoints`, `seal.receipts` | the Ed25519 signing key, the only copy the stack uses; no OpenSearch access |
 
@@ -125,7 +132,7 @@ with missing or weak credentials (`services/shared/prodcheck.py`), and WS-1 with
 
 | Component | Authentication | Demo | Hardened |
 |---|---|---|---|
-| Redis (bus) | one shared password | off | required, not published |
+| Redis (bus) | one user and password per service, with rights per topic; `admin` for the operator | off | required, not published |
 | OpenSearch (store) | users and TLS of its security plugin | **plugin off** | on; WS-3 has its own user, limited to FENGARDE's indices; not published |
 | OpenSearch Dashboards | login of the same plugin | none | on |
 | Caddy (TLS edge) | none of its own; ends TLS in front of the console and HTTP ingest | not started | on |

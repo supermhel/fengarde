@@ -2,4 +2,4 @@
   those of the one server key, and WS-6 without any API key is no longer open. No new setting with the repository's
   Compose files; update WS-3, WS-6 and WS-7 together. With a Compose file of your own set `WS3_AUTH_URL` for WS-6, or
   only the inventory page stops working for logins (`docs/guides/secure-defaults.md`, "Upgrading"). Without users
-  nothing changes.
+  everything stays as it was, except that a demo without any API key answers 503 while WS-3 is down.

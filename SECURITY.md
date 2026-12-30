@@ -550,8 +550,9 @@ The following are **known** and **deferred** to later releases:
   `docs/guides/deployment.md` for a reverse-proxy TLS example). The hardened profile
   has Caddy TLS at the edge and OpenSearch HTTPS + transport TLS with
   FENGARDE's own CA, verified by every client (roadmap S3b d); the Redis bus
-  and the internal HTTP hops (nginx to WS-3, WS-3 to WS-6) stay plaintext inside
-  the compose network there too (docs/guides/hardened-profile.md, "Known limits").
+  and the internal HTTP hops (nginx to WS-3 and WS-6, WS-3 to WS-6, and WS-6 to
+  WS-3, which carries the login cookie) stay plaintext inside the compose network
+  there too (docs/guides/hardened-profile.md, "Known limits").
 - OpenSearch security in the **demo** profile (§1: the security plugin stays
   disabled; mitigation is the network boundary only). The hardened profile turns
   it on with its own users, its own certificates and `make rotate-hardened`.

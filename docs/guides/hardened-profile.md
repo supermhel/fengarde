@@ -496,9 +496,9 @@ same way: run the command above with `incident-members-*` as the value, before t
   resets their TOTP, the password alone lets someone log in and enrol: whoever verifies first owns
   the second factor, and the other party's sessions end. Enrol right after the install and after
   creating or resetting each admin, and check the audit trail for `mfa_verify_success`.
-- **Session rows are signed over their fields, not their key.** Whoever can write to the bus Redis
-  can copy a full admin's session row under another token. Redis is password-protected and not
-  published; this predates S3b. Binding the token into the signature is a follow-up.
+- **Session rows are signed over their fields, not their key.** Whoever has the Redis login of
+  `ws3-indexer` or `admin` can copy a full admin's session row under another token. Redis is
+  password-protected and not published; this predates S3b. Binding the token into the signature is a follow-up.
 - **Code guesses have two budgets.** Wrong codes at login count per user name, and wrong codes at
   enable or verify count per account in a separate namespace. Someone holding the password
   therefore gets two lockout windows' worth of guesses (5 + 5 in 5 minutes), still far from the
@@ -507,9 +507,10 @@ same way: run the command above with `incident-members-*` as the value, before t
   `/auth/check-admin`, so it reaches `/api/ops/*` and the Prometheus routes. Whoever can read the
   env file holds a credential that MFA does not cover.
 - **Other internal traffic is plaintext.** OpenSearch now uses TLS inside the compose network,
-  but the Redis bus (AUTH, no TLS), nginx to WS-3 and WS-3 to WS-6 do not. None of them is
-  published; anyone who can join the compose network can read that traffic. Follow-up: TLS for
-  the bus and the internal HTTP hops.
+  but the Redis bus (AUTH, no TLS), nginx to WS-3 and WS-6, WS-3 to WS-6, and WS-6 to WS-3
+  (carries the login cookie, as nginx does) do not. None of them is published;
+  anyone who can join the compose network can read that traffic. Follow-up: TLS for the bus and
+  the internal HTTP hops.
 - **Anyone with Docker access on the host reads every secret.** The secrets are container
   environment variables (`docker inspect`, `docker compose config`), and the OpenSearch CA key is
   a file in a Docker volume (`opensearch-tls-ca`), next to `ca.pass`, the password that unlocks
