@@ -362,7 +362,7 @@ services:
   ws5-ai:
     build: { context: .., dockerfile: services/ws5-ai/Dockerfile }
     restart: unless-stopped
-    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_USERNAME=${REDIS_PASSWORD:+ws5-ai}", "REDIS_PASSWORD=${REDIS_PASSWORD:+${REDIS_WS5_PASSWORD:-}}", "REDIS_URL=redis://${REDIS_PASSWORD:+ws5-ai}:${REDIS_PASSWORD:+${REDIS_WS5_PASSWORD:-}}@redis:6379/0"]
+    environment: ["FENGARDE_PROFILE=${FENGARDE_PROFILE:-}", "BUS_BACKEND=redis", "REDIS_USERNAME=${REDIS_PASSWORD:+ws5-ai}", "REDIS_PASSWORD=${REDIS_PASSWORD:+${REDIS_WS5_PASSWORD:-}}", "REDIS_URL=redis://${REDIS_PASSWORD:+ws5-ai}:${REDIS_PASSWORD:+${REDIS_WS5_PASSWORD:-}}@redis:6379/0", "FENGARDE_WINDOW_TIME_SOURCE=${FENGARDE_WINDOW_TIME_SOURCE:-clamp}"]
     depends_on: { redis: { condition: service_healthy } }
     # set OLLAMA_URL to enable the local LLM; otherwise StubLLM. On CPU-only hosts also set OLLAMA_TIMEOUT_SECONDS
     # (default 8): a real prompt can take 8-9 s even on a 0.5B model and would otherwise fall back to the stub.

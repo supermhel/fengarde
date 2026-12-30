@@ -105,6 +105,22 @@ def run():
     check(t == R - 3_600_000 and "time_clamped" not in ev["siem"], "opt-out event: historical replay untouched at any window")
     os.environ.pop("FENGARDE_WINDOW_TIME_SOURCE", None)
 
+    # --- an event dated by the text of its line (siem.time_from_line) is counted at its receipt, however near its date ---
+    def _line(record_ms, flag=True, received_ms=R, periodicity=False):
+        ev = {"time": record_ms, "siem": {"time_from_line": flag, "received_ms": received_ms}}
+        return ev, engine._window_time_of(ev, periodicity, 3_600_000)
+    for off in (-3_600_000, -1, 1, 400_000, 7_200_000):
+        for periodicity in (False, True):
+            ev, t = _line(R + off, periodicity=periodicity)
+            check(t == R and "time_clamped" not in ev["siem"], f"line date {off} ms off, periodicity={periodicity}: receipt time")
+    check(_line(R - 1, flag=False)[1] == R - 1 and _line(R - 1, flag="yes")[1] == R - 1, "only the flag true counts")
+    check(_line(R - 1, received_ms=None)[1] == R - 1 and _line(R - 1, received_ms=True)[1] == R - 1,
+          "a line date without a usable receipt time: the record time")
+    for mode, want in (("event", R - 5), ("ingest", R)):
+        os.environ["FENGARDE_WINDOW_TIME_SOURCE"] = mode
+        check(_line(R - 5)[1] == want, f"line date, mode {mode}")
+    os.environ.pop("FENGARDE_WINDOW_TIME_SOURCE", None)
+
     # --- no window given (direct helper use): global skew only ---
     ev, t = _drive(R - 600_000, R)
     check(t == R - 600_000 and "time_clamped" not in ev["siem"], "no window: exactly at the global skew: trusted")

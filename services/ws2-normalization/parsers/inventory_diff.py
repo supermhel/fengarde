@@ -14,11 +14,10 @@ Raw bus payload ``raw`` is one inventory-diff notification, e.g. ::
 """
 from __future__ import annotations
 
-import time
 from typing import Optional
 
 from .base import Parser, SEV_INFO
-from .timeutil import to_epoch_ms
+from .timeutil import receipt_ms, to_epoch_ms
 from shared.ocsf import valid_ip, valid_mac, safe_str
 
 
@@ -95,9 +94,7 @@ class InventoryDiffParser(Parser):
         # `isinstance(seen, (int, float)): return int(seen)` returned
         # epoch-seconds AS ms, a ~1000x error that put events 55 years off),
         # and also normalizes FILETIME and ISO-8601 strings.
-        parsed = (to_epoch_ms(rec.get("seen_at"))
-                  or to_epoch_ms(meta.get("received_at")))
-        return parsed if parsed is not None else int(time.time() * 1000)
+        return to_epoch_ms(rec.get("seen_at")) or receipt_ms(meta)
 
     @staticmethod
     def _logged_time(rec: dict, meta: dict) -> Optional[int]:

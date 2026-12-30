@@ -255,7 +255,7 @@ def test_every_parser():
         source = inspect.getsource(sys.modules[type(parsers.get_parser(name)).__module__])
         check(not _WRITES_AUTH.search(source), f"{name} writes Authentication events: give it a sample")
     for name, raw in FAILED_SAMPLES.items():
-        ev, errors = ws2.normalize_one({"source_type": name, "raw": raw, "meta": {}})
+        ev, errors = ws2.normalize_one({"source_type": name, "raw": raw, "meta": {"received_at": int(T0.timestamp())}})
         if ev is None:
             check(False, f"{name}: sample did not parse: {errors}")
             continue

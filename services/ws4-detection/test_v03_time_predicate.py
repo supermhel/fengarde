@@ -11,6 +11,7 @@ Run: C:/Python313/python.exe services/ws4-detection/test_v03_time_predicate.py
 """
 from __future__ import annotations
 
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -157,6 +158,18 @@ def run():
                                  "NewProcessId": "0x1f4"}, "meta": {}})
     check(ev_proc is not None and after.evaluate(ev_proc) is False,
           "after-hours rule must NOT fire on 4688 (activity 1) even off-hours")
+
+    # an event dated by the text of its line counts at its receipt: a sender with a false clock does not pick the hour
+    def line_dated(at, received, **siem):
+        return dict(ev_night, time=at, siem=dict(ev_night["siem"], time_from_line=True, received_ms=received, **siem))
+    for mode, by_line in ((None, False), ("clamp", False), ("ingest", False), ("event", True)):
+        os.environ.pop("FENGARDE_WINDOW_TIME_SOURCE", None)
+        if mode:
+            os.environ["FENGARDE_WINDOW_TIME_SOURCE"] = mode
+        check(after.evaluate(line_dated(TUE_12, SUN_03)) is not by_line, f"received at night, line says noon, mode {mode}")
+        check(after.evaluate(line_dated(SUN_03, TUE_12)) is by_line, f"received at noon, line says night, mode {mode}")
+    os.environ.pop("FENGARDE_WINDOW_TIME_SOURCE", None)
+    check(after.evaluate(line_dated(SUN_03, None)) is True, "no usable time of receipt: the date of the line")
 
     if FAILS:
         print(f"[FAIL] {len(FAILS)} time-predicate check(s) failed:")
