@@ -434,8 +434,9 @@ def test_start():
         check(rc == 1 and "WS3_AUTH_URL is not an address" in out and "SERVING" not in out, f"{bad}: {rc} {out[-400:]}")
         check("hidden" not in out, "the refusal must not print the value")
     pw = "r" * 16
-    prod = {"FENGARDE_PROFILE": "prod", "FENGARDE_API_KEY": "k" * 24, "BUS_BACKEND": "redis", "REDIS_PASSWORD": pw,
-            "REDIS_URL": f"redis://:{pw}@127.0.0.1:1/0"}
+    prod = {"FENGARDE_PROFILE": "prod", "FENGARDE_API_KEY": "k" * 24, "BUS_BACKEND": "redis",
+            "REDIS_USERNAME": "ws6-inventory", "REDIS_PASSWORD": pw,
+            "REDIS_URL": f"redis://ws6-inventory:{pw}@127.0.0.1:1/0"}
     rc, out = start(**prod)
     check(rc == 0 and "SERVING" in out, f"prod needs no new setting: {rc} {out[-400:]}")
 

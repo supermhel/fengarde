@@ -1,0 +1,6 @@
+# Only for this cloud container, which may not raise RLIMIT_MEMLOCK. Nothing else of the profile changes.
+services:
+  opensearch:
+    environment: ["bootstrap.memory_lock=false"]
+    ulimits: !override
+      memlock: { soft: 8388608, hard: 8388608 }

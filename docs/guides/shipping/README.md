@@ -42,14 +42,14 @@ One class per sample, from this closed set (enforced by `tools/test_shipping_rec
 | illustrative | hand-written example of a plausible line | `proxmox-sshd.syslog.txt`, `opnsense-sshd.syslog.txt`, `pfsense-filterlog.syslog.txt` |
 
 **Windows config caveat.** `configs/fluent-bit-windows.conf` lists `Security`, `System` and `Sysmon` but that exact file was never run: the run used a copy with `Channels Application,System` (so `System`, the source of 7045 and 104, did run; Security needs an administrator account, Sysmon was not installed). A second run on 2026-11-13 (administrator, Sysmon installed) did read Security and Sysmon; see the Verification log. **Windows time caveat.** Fluent Bit prints the *current* UTC offset on `TimeCreated`, so events from the other side of a DST switch are dated one hour off unless `FENGARDE_WINEVTLOG_TZ` is set on ws2
-or Winlogbeat (UTC) is used; see [windows.md](windows.md#time-zone-and-dst). **sshd time caveat.** `linux_ssh` events are stamped with receipt time, so replayed or backfilled sshd lines (journald, Docker) get "now"; see
+or Winlogbeat (UTC) is used; see [windows.md](windows.md#time-zone-and-dst). **sshd time caveat.** `linux_ssh` events are dated by their line only up to 7 days back; older backfill (journald, Docker) gets "now"; see
 [linux-auth.md](linux-auth.md) and [docker.md](docker.md).
 
 ## Delivery guarantees (what happens when ws1 is down)
 
 Exercised 2026-11-11 (Docker Desktop, Linux containers; fluent-bit 5.1.5, vector 0.61.0, rsyslog 8.2610 `rsyslog/rsyslog:2026-10`, syslog-ng 4.12.0) against a real ws1 `HttpJsonCollector` / `SyslogTCPServer` that was **stopped for 60 s** (connection refused), then restarted on the same port. Each run: 10 records before, one record every 2 s during the outage, 10 after; records are counted on the bus per sequence number. A "restart" run stops the shipper container halfway through the outage, writes 3 records while it is stopped (file-based shippers only) and starts it again. **What this does not cover:** black-holed networks (packets dropped, no RST), buffer-overflow limits (runs are at most 40 records), the Windows config, and anything on a non-Linux host. No duplicates were seen in any run (the listener was fully down, so no ambiguous responses). Verdicts: **proven** = ran as stated, **contradicted** = ran and the earlier claim was wrong, **unverified** = not run.
 
-ws1 itself answers `202` (spooled, if `INGEST_HTTP_SPOOL_PATH` / `SYSLOG_TCP_SPOOL_PATH` is set) or `503`/`429` and caps a body at `INGEST_HTTP_MAX_BODY_BYTES` (1 MiB, `413`); a retry after `429`/`503` without an idempotency key can duplicate events ([../ingest-http.md](../ingest-http.md)). Delivery is at-least-once everywhere downstream.
+ws1 itself answers `202` (spooled, if `INGEST_HTTP_SPOOL_PATH` / `SYSLOG_TCP_SPOOL_PATH` is set) or `503`/`429` and caps a body at `INGEST_HTTP_MAX_BODY_BYTES` (1 MiB, `413`); a retry after `429`/`503` without an idempotency key can duplicate events ([../ingest-http.md](../ingest-http.md)). **Keep the shipper's batch size at or below ws1's rate limit per second:** a larger batch can be cut again at every retry and may never go through. Delivery is at-least-once everywhere downstream.
 
 | Shipper and config | What ran (60 s outage) | Verdict |
 |---|---|---|

@@ -1,0 +1,1 @@
+if redis.call('HGET', KEYS[1], 'sig') ~= ARGV[1] then return 0 end redis.call('HSET', KEYS[1], 'mfa', '1', 'sig', ARGV[2]) return 1

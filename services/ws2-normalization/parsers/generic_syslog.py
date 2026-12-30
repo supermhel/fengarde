@@ -39,13 +39,12 @@ from __future__ import annotations
 
 import hashlib
 import re
-import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from .base import Parser, SEV_INFO, SEV_LOW, SEV_MEDIUM, SEV_HIGH, SEV_CRITICAL, SEV_FATAL
 from .rfc5424 import Header, read_header
-from .timeutil import to_epoch_ms
+from .timeutil import NO_TIME, receipt_ms
 
 #: How far an RFC 5424 header timestamp may be from receipt time and still be the event time. WS-3 names the
 #: index after ``time``, so without a limit a sender picks any date and one unauthenticated port can create
@@ -103,20 +102,13 @@ _HALF_YEAR = timedelta(days=183)
 _MAX_AHEAD = timedelta(milliseconds=_MAX_FUTURE_MS)
 
 
-def _received_ms(meta: dict) -> int:
-    """The time of receipt in epoch ms; the current time only when the record carries none."""
-    stamped = to_epoch_ms(meta.get("received_at"))
-    return stamped if stamped is not None else int(time.time() * 1000)
-
-
 def _best_effort_epoch_ms(month_str: str, day: int, hms: str, received_ms: int) -> int:
     """Epoch ms of an RFC 3164 timestamp, read as UTC; the module docstring has the rule for the year.
 
     A date that does not exist (30 February, hour 29) gives ``received_ms`` itself."""
-    try:
-        received = _EPOCH + timedelta(milliseconds=received_ms)
-    except OverflowError:  # not a time of receipt at all
-        return _best_effort_epoch_ms(month_str, day, hms, int(time.time() * 1000))
+    if received_ms == NO_TIME:  # without a time of receipt nothing says which year
+        return NO_TIME
+    received = _EPOCH + timedelta(milliseconds=received_ms)
     hour, minute, second = (int(x) for x in hms.split(":"))
     dates = []
     for year in (received.year - 1, received.year, received.year + 1):
@@ -202,7 +194,7 @@ class GenericSyslogParser(Parser):
         pid_str = hdr.group("pid")
         msg = hdr.group("msg") or ""
 
-        time_ms = _best_effort_epoch_ms(month_str, day, hms, _received_ms(meta))
+        time_ms = _best_effort_epoch_ms(month_str, day, hms, receipt_ms(meta))
 
         # ingest_id: from meta, else deterministic from raw line
         ingest_id = meta.get("ingest_id") or _deterministic_ingest_id(line)
@@ -231,13 +223,14 @@ class GenericSyslogParser(Parser):
         return event
 
     def _parse_5424(self, five: Header, line: str, meta: dict) -> dict:
-        # the header clock when it is near receipt time; nil or far off -> receipt time
-        stamped = to_epoch_ms(meta.get("received_at"))
-        received = stamped if stamped is not None else int(time.time() * 1000)
+        # the header clock when it is near receipt time; nil or far off -> receipt time. Without a receipt time
+        # (never from WS-1) the full header clock is all there is.
+        received = receipt_ms(meta)
         time_ms, far_off = five.time_ms, None
-        if time_ms is not None and not -_MAX_PAST_MS <= time_ms - received <= _MAX_FUTURE_MS:
+        if time_ms is not None and received != NO_TIME \
+                and not -_MAX_PAST_MS <= time_ms - received <= _MAX_FUTURE_MS:
             # ws2's skew stamp compares the event time, so the sender's clock is recorded here
-            far_off = time_ms - stamped if stamped is not None else None
+            far_off = time_ms - received
             time_ms = None
         if time_ms is None:
             time_ms = received

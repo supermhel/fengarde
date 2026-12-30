@@ -17,6 +17,16 @@ info:
     only when RBAC is on (FENGARDE_RBAC_DB set); without RBAC it answers 404
     `no such path`. services/ws3-indexer/INTERFACE.md has the longer notes.
 
+    Ids in the path. An id holds what the log's author wrote (an AWS ARN, a user name typed at a login
+    prompt), so it can hold any character. Percent-encode it as UTF-8 (`encodeURIComponent`,
+    `urllib.parse.quote(id, safe="")`): `user/alice` is sent as `user%2Falice`. The server splits the path
+    first and decodes the id once, so an encoded slash is never part of the route. An id with a dot segment
+    (`x/../y`, or `..` alone) does not survive in a path: browsers and proxies resolve it, encoded or not.
+    Send `-` in its place and the id as the query parameter `id`, as in
+    `/api/v1/incidents/-/graph?id=x%2F..%2Fy`. That form works for every id and every route with an id. An id
+    that is not valid UTF-8, or more than one `id` parameter with `-`, answers 400. The console's nginx passes
+    the path on unchanged and answers 404 to one that reaches these routes only after decoding or `..`.
+
     Two independent, both opt-in auth layers may gate these routes (see
     SECURITY.md SS2): a shared `X-Api-Key` header (`FENGARDE_API_KEY`), and/or a
     per-user session cookie with roles and tenant scoping (`FENGARDE_RBAC_DB`,

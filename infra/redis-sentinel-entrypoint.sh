@@ -53,10 +53,36 @@ RAW_PORT="${REDIS_SENTINEL_PRIMARY_PORT:-6379}"
 # in the container's ephemeral layer. Treat the volume as secret-bearing.
 SENTINEL_CONF="${REDIS_SENTINEL_CONF:-/data/sentinel.conf}"
 
+# Own users (infra/redis-sentinel-users.acl), when REDIS_SENTINEL_PASSWORD is set: who may ask this Sentinel, how the
+# Sentinels log in to each other, and how they log in to the Redis nodes. These lines are renewed at EVERY start, also
+# in a state file that is kept, so a new password counts; everything else in that file is Sentinel's and stays.
+# Without REDIS_SENTINEL_PASSWORD (the small proof stacks) nothing here applies.
+USERS="${REDIS_SENTINEL_USERS_FILE:-/tmp/redis-sentinel-users.acl}"
+if [ -n "${REDIS_SENTINEL_PASSWORD:-}" ]; then
+  sh "${REDIS_USERS_SCRIPT:-/redis-users.sh}" "${REDIS_SENTINEL_USERS_TEMPLATE:-/redis-sentinel-users.acl}" "$USERS"
+fi
+logins() {
+  [ -n "${REDIS_SENTINEL_PASSWORD:-}" ] || return 0
+  # Through a temporary file, so that a crash while writing cannot cost Sentinel its state.
+  ( umask 077
+    grep -vE '^(aclfile|user|requirepass|sentinel (auth-pass|auth-user|sentinel-user|sentinel-pass)) ' \
+      "$SENTINEL_CONF" > "$SENTINEL_CONF.tmp"
+    cat >> "$SENTINEL_CONF.tmp" <<EOF
+aclfile $USERS
+sentinel auth-user ${MASTER_NAME} sentinel
+sentinel auth-pass ${MASTER_NAME} ${REDIS_SENTINEL_PASSWORD}
+sentinel sentinel-user sentinel
+sentinel sentinel-pass ${REDIS_SENTINEL_PASSWORD}
+EOF
+  )
+  mv "$SENTINEL_CONF.tmp" "$SENTINEL_CONF"
+}
+
 if [ -s "$SENTINEL_CONF" ] && [ "${REDIS_SENTINEL_FORCE_RECONFIG:-0}" != "1" ]; then
   echo "Reusing existing Sentinel state at $SENTINEL_CONF (myid, known peers and"
   echo "current master preserved across restart). Set"
   echo "REDIS_SENTINEL_FORCE_RECONFIG=1 to regenerate it from the environment."
+  logins
   exec redis-sentinel "$SENTINEL_CONF"
 fi
 
@@ -167,5 +193,6 @@ sentinel failover-timeout ${MASTER_NAME} ${REDIS_SENTINEL_FAILOVER_TIMEOUT_MS:-2
 EOF
 # The file carries the Redis password; keep it off other users on the volume.
 chmod 600 "$SENTINEL_CONF"
+logins
 echo "Generated Sentinel config at $SENTINEL_CONF (monitoring ${PRIMARY_IP}:${RAW_PORT})"
 exec redis-sentinel "$SENTINEL_CONF"

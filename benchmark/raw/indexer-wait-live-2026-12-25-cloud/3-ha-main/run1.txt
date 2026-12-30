@@ -1,0 +1,40 @@
+=== 3-ha-main run 1, commit 311db01e530e5d9273ec660f594cb8086b07a878, 2026-12-25T06:23:36Z
+volumes of the project before the start: 0, containers: 0
+up -d: exit 0 after 33 s
+console answers 34 s after the start
+sent: 12 sshd + 48 DNS from 203.0.113.77, 4 ASA, 2 CEF -> 127.0.0.1:5514
+06:24:36.299 sent marker=3-ha-main-r1 events=36 addresses=3
+06:25:01.366 snap 3-ha-main-r1-early
+  provision siem-provision-ha: exited started=2026-12-25T06:24:30.179 finished=2026-12-25T06:24:34.307 exit=0 restarts=0 container=99d783511e2b created=2026-12-25T06:23:59.180
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T06:24:31.300 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=d4525555d9f6 created=2026-12-25T06:23:59.330
+  indexer started after the setup had ended with 0: False
+  seal-receipts-2026.12.25: WRONG {'tenant_id': 'text', 'leaf_kind': 'text', 'doc_type': 'text', 'doc_id': 'text', 'sha256': 'text', 'leaf_index': 'long', 'tree_size': 'long'}
+  data indices: 7, without a deletion policy: []
+    alerts-2026.12.25 docs=16 created=2026-12-25T06:24:33.354Z uuid=Zv3WkGTCQkadWTxeviQXXQ
+    entities-2026.12.25 docs=22 created=2026-12-25T06:24:33.205Z uuid=1gQiwBu0Qdix2j9uITslgw
+    events-common-2026.12.25 docs=104 created=2026-12-25T06:24:32.536Z uuid=_Sy109KaSGKJid0jIWQb4w
+    incident-graphs-2026.12.25 docs=1 created=2026-12-25T06:24:35.148Z uuid=Qvk84IPKR7uL_UFcyKtsfA
+    incidents-2026.12.25 docs=1 created=2026-12-25T06:24:34.875Z uuid=VDetchS1TGai_NLvIPX95Q
+    reports-2026.12.25 docs=0 created=2026-12-25T06:24:32.039Z uuid=90k_yxb3SGuBSt6qgDDJ8A
+    seal-receipts-2026.12.25 docs=227 created=2026-12-25T06:24:32.903Z uuid=IQgUTeZsQvqWV_zYlZ1vjA
+  evidence default:ip:203.0.113.77:20812: HTTP 200 blocks={'pending': 62}
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "3-ha-main-r1-early", "indexer_after_setup": false, "receipt_types_right": false, "evidence_http": [200], "indices_without_policy": []}
+06:26:06.887 count marker=3-ha-main-r1 sent=36 stored=36 missing=0 doubled=0 addresses_with_alert=3/3 alerts=6
+06:26:06.951 snap 3-ha-main-r1-late
+  provision siem-provision-ha: exited started=2026-12-25T06:24:30.179 finished=2026-12-25T06:24:34.307 exit=0 restarts=0 container=99d783511e2b created=2026-12-25T06:23:59.180
+  ws3       infra-ws3-indexer-1: running started=2026-12-25T06:24:31.300 finished=0001-01-01T00:00:00Z exit=0 restarts=0 container=d4525555d9f6 created=2026-12-25T06:23:59.330
+  indexer started after the setup had ended with 0: False
+  seal-receipts-2026.12.25: WRONG {'tenant_id': 'text', 'leaf_kind': 'text', 'doc_type': 'text', 'doc_id': 'text', 'sha256': 'text', 'leaf_index': 'long', 'tree_size': 'long'}
+  data indices: 8, without a deletion policy: []
+    alerts-2026.12.25 docs=16 created=2026-12-25T06:24:33.354Z uuid=Zv3WkGTCQkadWTxeviQXXQ
+    entities-2026.12.25 docs=22 created=2026-12-25T06:24:33.205Z uuid=1gQiwBu0Qdix2j9uITslgw
+    events-common-2026.12.25 docs=104 created=2026-12-25T06:24:32.536Z uuid=_Sy109KaSGKJid0jIWQb4w
+    incident-graphs-2026.12.25 docs=1 created=2026-12-25T06:24:35.148Z uuid=Qvk84IPKR7uL_UFcyKtsfA
+    incidents-2026.12.25 docs=1 created=2026-12-25T06:24:34.875Z uuid=VDetchS1TGai_NLvIPX95Q
+    reports-2026.12.25 docs=0 created=2026-12-25T06:24:32.039Z uuid=90k_yxb3SGuBSt6qgDDJ8A
+    seal-checkpoints-2026.12.25 docs=1 created=2026-12-25T06:25:33.578Z uuid=ljQFlebiTXi3NExifWpaeA
+    seal-receipts-2026.12.25 docs=227 created=2026-12-25T06:24:32.903Z uuid=IQgUTeZsQvqWV_zYlZ1vjA
+  evidence default:ip:203.0.113.77:20812: HTTP 409 blocks={} body={"error": "evidence package failed verification", "detail": "changed after sealing (WS-10 has no record of this version)", "failures": ["block 'event:35adce90-aaf8-419c-a2db-6675f155cf41' (event): its content matches none of the 1 sealed version(s) of this document: changed after sealing (WS-10 has no record of this version)", "block 'event:4601792b-a405-4b14-9be9-2242d7ef52c4' (event): its conten
+  GET /api/incidents: HTTP 200, incidents=1
+SUMMARY {"label": "3-ha-main-r1-late", "indexer_after_setup": false, "receipt_types_right": false, "evidence_http": [409], "indices_without_policy": []}

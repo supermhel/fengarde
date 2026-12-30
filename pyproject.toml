@@ -135,7 +135,8 @@ exclude = ["services/.*/mocks", '(^|/)fixtures($|/)']
 source_paths = ["services/shared/sessions.py", "services/shared/window.py"]
 do_not_mutate = ["*test_*.py"]
 pytest_add_cli_args_test_selection = ["tools/test_mutmut_shared.py", "tools/test_mutmut_window.py"]
-also_copy = ["tools"]
+# redis_scripts.py: both mutated files import it, and the run works on a copy that holds only what is listed here.
+also_copy = ["tools", "services/shared/redis_scripts.py"]
 
 [tool.coverage.run]
 branch = true

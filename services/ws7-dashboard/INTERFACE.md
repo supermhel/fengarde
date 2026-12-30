@@ -8,7 +8,9 @@
   live + tab visible (C2, `document.hidden` guard, skips DOM rebuild when the
   fetched set is byte-identical — protects an in-progress triage-note edit).
 - `/api/triage/` → WS-3 triage API (`ws3-indexer:8013`) — GET/POST forwarded,
-  prefix stripped. The report feature (v0.4 Track R) has no separate `/api/report`
+  prefix stripped. This location, `/api/incidents/`, `/api/entities/` and `/api/inventory/` pass the path on as it was
+  sent (`$request_uri`), so an id's `%2F` arrives encoded; a path that only decoding or `..` brings there answers 404.
+  The report feature (v0.4 Track R) has no separate `/api/report`
   location — it's reached through this same proxy at
   `/api/triage/alerts/{id}/report`, incl. the M5 `?template=nis2` NIS2/§32 BSIG
   draft option — "Rapport" button per alert row.
