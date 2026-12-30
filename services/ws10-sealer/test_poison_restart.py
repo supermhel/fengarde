@@ -462,6 +462,58 @@ def now_and_then_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> Non
     p.stop()
 
 
+def in_turn_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> None:
+    """The writes of one tenant share its pause, but each has its own memory."""
+    p = Proc(tmp / "in-turn", signer, now)
+    for t in ("gamma", "alpha"):
+        send(p, t)
+
+    def fail(what: str) -> float:
+        with p.service.lock:
+            p.service._poisoned("gamma", log_store.LogPoisoned("test"), what)
+        return p.service._backoff.get("gamma", (0.0, 0.0))[0]
+
+    def works(*writes: str) -> None:
+        for what in writes:
+            p.service._worked("gamma", what)
+
+    def ago(seconds: float) -> None:
+        p.service._recovered["gamma"] = {k: (w, at - seconds) for k, (w, at) in p.service._recovered["gamma"].items()}
+    # each works again only after the next one has failed, so one is always failing, but none twice in a row
+    for kinds in (svc.WRITES[:2], svc.WRITES):
+        waits = []
+        for i in range(30):
+            waits.append(fail(kinds[i % len(kinds)]))
+            works(kinds[(i - 1) % len(kinds)])
+        check(max(waits) == waits[-1] == 300.0, f"{kinds} fail in turn: at most 300 s ({waits})")
+        works(*svc.WRITES)
+        p.service._recovered.clear()
+    # ten minutes, not less and not more
+    for seconds, wait in ((590.0, 5.0), (610.0, 0.0)):
+        fail(svc.LEAVES)
+        works(svc.LEAVES)
+        ago(seconds)
+        check(fail(svc.LEAVES) == wait, f"a failure {seconds} s after the write worked: a pause of {wait} s")
+        works(svc.LEAVES)
+        p.service._recovered.clear()
+    # the memory of one write does not shorten the pause that another one has reached
+    check([fail(svc.CATCHUP), fail(svc.CATCHUP)] == [0.0, 5.0], "a memory of 5 s")
+    works(svc.CATCHUP)
+    waits = [fail(svc.LEAVES) for _ in range(5)]
+    check((waits, fail(svc.CATCHUP)) == ([0.0, 5.0, 10.0, 20.0, 40.0], 80.0), f"the pause of another write goes on ({waits})")
+    # used once, and a success of a write that did not fail is no memory: its first failure is tried again at once
+    check(svc.CATCHUP not in p.service._recovered["gamma"], f"the memory is used once ({p.service._recovered})")
+    works(svc.CHECKPOINT)
+    check(fail(svc.CHECKPOINT) == 80.0, f"a first failure adds no pause ({p.service._backoff})")
+    # a halted log is done with: nothing is remembered
+    works(svc.LEAVES)
+    with p.service.lock:
+        p.service._stop_tenant("gamma", "test")
+    check(all("gamma" not in d for d in (p.service._recovered, p.service._failing, p.service._backoff)),
+          f"nothing is kept after a halt ({p.service._recovered})")
+    p.stop()
+
+
 def failing_write_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> None:
     """A write that keeps failing reads the whole log again only as often as the
     back-off allows, whether the reopen works or not."""
@@ -1170,7 +1222,7 @@ def main() -> None:
           "fail closed: the runner never dead-letters a valid seal.leaves message after failed deliveries")
 
     for part in (tenant_file_checks, held_checks, first_message_checks, checkpoint_line_checks,
-                 failing_write_checks, now_and_then_checks, reopen_retry_checks):
+                 failing_write_checks, now_and_then_checks, in_turn_checks, reopen_retry_checks):
         part(tmp / part.__name__, signer, now)
 
     if FAILS:

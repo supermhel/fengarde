@@ -256,7 +256,8 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
   tenant's next message or by the verify thread. A write that fails again after a reopen that worked backs off the same
   way. Until the pause ends, what failed (leaves, catch-up records or checkpoints) is not tried, and no message opens the
   log. The back-off ends only when the write that failed works again, not with a reopen or a verify that passes. If the
-  same write fails again within 10 minutes after that, the next pause is twice the last one, but at most 5 minutes.
+  same write fails again within 10 minutes after that, the next pause is twice the last one, but at most 5 minutes. The three
+  kinds of write share one pause; when they fail in turn, and none twice in a row, it is at most 5 minutes as well.
   **The longest wait after the disk is well again:** the pause that is running, so at most one hour if nothing worked
   before, and at most 5 minutes if writes failed only now and then and the last try did not fail too. Add up to 30 seconds
   until the messages come again, and the time of one full read of the log. What waits longer than
@@ -323,7 +324,8 @@ They are removed only after the log has opened with every check, never from a lo
 others, without counting as failed deliveries, and are sealed when the log is open again. After half to all of
 `BUS_REFUSED_MAX_WAIT_HOURS` the runner gives them up to `seal.leaves.deadletter` (`seal.catchup.deadletter`) if
 more messages of others get through than wait, so that one halted log does not hold up the trimming of the stream for everybody. Nothing is lost by that: after the repair put them back with
-`python tools/dlq_peek.py --requeue seal.leaves.deadletter`. The dead letters have no limit of their own: they stay in Redis
+`python tools/dlq_peek.py --requeue seal.leaves.deadletter`. If Redis has passwords, the command needs the operator's address in
+`REDIS_URL` ([Redis users](../../docs/guides/redis-users.md), Commands for the operator). The dead letters have no limit of their own: they stay in Redis
 until you put them back. If Redis is full, a message cannot become a dead letter: it stays where it is and is tried again,
 and nothing is lost, but the others wait as well until Redis has room. The documents are sealed then, later than they
 would have been. Until then their evidence blocks read `unsealed`.

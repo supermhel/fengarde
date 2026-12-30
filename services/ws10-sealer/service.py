@@ -389,7 +389,8 @@ class SealerService:
         if flaky and last and tenant not in self._backoff:
             self._backoff[tenant] = (min(last, FLAKY_MAX_S / 2), 0.0)
         if result == "error" or flaky or what in failing:
-            self._back_off(tenant, RETRY_S, MAX_BACKOFF_S)
+            # the writes share the pause: failing in turn, none of them twice in a row, they must not add up to an hour
+            self._back_off(tenant, RETRY_S, MAX_BACKOFF_S if result == "error" or what in failing else FLAKY_MAX_S)
         failing.add(what)
 
     def _must_wait(self, tenant: str, what: str) -> bool:
