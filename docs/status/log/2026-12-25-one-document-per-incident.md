@@ -31,6 +31,9 @@ bus, `tools/ws8_member_records_live.py --late`):
 An incident that the version before had stored twice got its next alert after the upgrade: the later index has the
 newest state, the earlier one stays as it was.
 
+The first three rows were run again on 2026-12-30 on the main that gives every service its own Redis user, passwords on:
+the same results.
+
 **Not solved:** documents stored twice before the upgrade stay (`docs/guides/upgrade.md`, "One document per incident").
 Several ws3 replicas can still store one incident twice when two messages with different days are written within the
 second before a search sees the first one, as for entities and graphs.
