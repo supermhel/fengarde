@@ -121,10 +121,18 @@ for what, path, entry, says in (
     ("a version with a leading zero", "node_modules/lodash", {**WEAK, "version": "4.17.020"}, "no exact version"),
     ("no version, deep in the tree", "node_modules/a/node_modules/lodash", {}, "no exact version"),
     ("a string instead of a table", "node_modules/lodash", "4.17.20", "not a table"),
-    ("a name that is no text", "node_modules/lodash", {**WEAK, "name": 1}, "no exact version"),
+    ("a name that is no text", "node_modules/lodash", {**WEAK, "name": 1}, "no valid package name"),
     ("a false version", "node_modules/lodash", {**WEAK, "version": "4.17.21"}, "is downloaded from"),
     ("an alias without its real name", "node_modules/harmless", WEAK, "is downloaded from"),
     ("a scoped name on another package's archive", "node_modules/@x/lodash", WEAK, "is downloaded from"),
+    ("an invalid name and the address to match", "node_modules/a2",
+     {**WEAK, "name": "z/../lodash", "resolved": "https://registry.npmjs.org/z/../lodash/-/lodash-4.17.20.tgz"},
+     "no valid package name"),
+    ("an invalid name in its path", "node_modules/z/../lodash", {**WEAK, "name": "lodash"}, "no valid package name"),
+    ("an encoded address, which npm reads as a local file", "node_modules/lodash",
+     {**WEAK, "resolved": WEAK["resolved"].replace("https", "%68ttps")}, "is downloaded from"),
+    ("an encoded letter in the name", "node_modules/lodash",
+     {**WEAK, "resolved": WEAK["resolved"].replace("/lodash/", "/%6codash/")}, "is downloaded from"),
     ("a git address", "node_modules/a2", {"version": "1.0.0", "resolved": "git+ssh://git@github.com/x/a2.git#1"},
      "is downloaded from"),
     ("an address without TLS", "node_modules/lodash", {**WEAK, "resolved": WEAK["resolved"].replace("https", "http")},
@@ -144,6 +152,11 @@ for what, path, entry, says in (
 ):
     code, said, asked = verdict(report(CONTROL, seen=4), lock={"packages": {**LOCK["packages"], path: entry, "../ext": {}}})
     ok(code == 2 and not asked and f"{path} " in said and says in said, f"could not be checked: a package with {what}")
+for name in ("lodash", "JSONStream", "@s/n", "@s/_n", "-", "a.b_c-d~1", "x" * 214):
+    ok(cna.NAME.fullmatch(name), f"a valid package name: {name[:20]}")
+for name in ("", ".a", "_a", "..", "a/b", "@s", "@s/", "@/n", "@s/.n", "@s/../n", "@s/n/m", "a b", " a", "a\n", "%6codash", "é",
+             "node_modules", "Favicon.ico"):
+    ok(not cna.NAME.fullmatch(name), f"not a package name: {name!r}")
 for what, more in (("an alias that states its name", {"node_modules/l": {**WEAK, "name": "lodash"}}),
                    ("a scoped package, build metadata", {"node_modules/@s/n": SCOPED}),
                    ("a scoped package, encoded address", {"node_modules/@s/n": {**SCOPED, "resolved": SCOPED["resolved"].replace(

@@ -7,10 +7,10 @@ and that same answer has to name the control. If it does not, the result is "cou
 copy is package.json and package-lock.json only: an .npmrc beside them (offline mode, another registry) has no say.
 
 npm skips an entry without a usable version and still counts it, and it asks about the name and version that the lock
-file states, not about the archive that is downloaded. So each package needs an exact version, and the address in
-"resolved", where there is one, has to be that name and version's archive on registry.npmjs.org. Anything else ends in
-2, also another registry and a git, file or tarball address. Without "resolved" (npm's omit-lockfile-registry-resolved,
-bundled packages) the stated name and version are taken as they are.
+file states, not about the archive that is downloaded. So each package needs a valid name and an exact version, and
+the address in "resolved", where there is one, has to be, letter for letter, that name and version's archive on
+registry.npmjs.org. Anything else ends in 2, also another registry and a git, file or tarball address. Without
+"resolved" (npm's omit-lockfile-registry-resolved, bundled packages) the stated name and version are taken as they are.
 
 What one control cannot show: that the registry knows the advisories of every other package. An answer that names the
 control and leaves out advisories for others passes here.
@@ -43,7 +43,6 @@ import tempfile
 import traceback
 from pathlib import Path, PurePath
 from typing import Any, Callable, Sequence
-from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTROL = ("lodash", "4.17.20")  # GHSA-35jh-r3h4-6jhm (high), fixed in 4.17.21
@@ -53,6 +52,8 @@ CONTROL_PATH = f"node_modules/{ALIAS}"
 _NUMBER = r"(?:0|[1-9]\d*)"
 _PRE = rf"(?:{_NUMBER}|\d*[A-Za-z-][0-9A-Za-z-]*)"
 VERSION = re.compile(rf"{_NUMBER}(?:\.{_NUMBER}){{2}}(?:-{_PRE}(?:\.{_PRE})*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
+# npm's rule for names that exist (validate-npm-package-name): capitals and ~'!()* are in old packages.
+NAME = re.compile(r"(?!(?:node_modules|favicon\.ico)$)(?:@[\w.!~*'()-]+/(?!\.)|(?![._]))[\w.!~*'()-]+", re.ASCII | re.IGNORECASE)
 DEPENDENCIES = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
 # Dev, optional and peer packages are named, so that NODE_ENV=production or an .npmrc cannot leave them out.
 ARGS = ["audit", "--package-lock-only", "--json", "--audit-level=info",
@@ -97,14 +98,17 @@ def unusable(path: str, entry: Any, packages: dict[str, Any]) -> str | None:
     before, folder, name = path.rpartition("node_modules/")
     if not folder:  # a project folder that a link points to, not something npm downloads
         return None
-    name, version = entry.get("name", name), entry.get("version")
-    if not isinstance(name, str) or not isinstance(version, str) or not VERSION.fullmatch(version):
+    alias, name, version = name, entry.get("name", name), entry.get("version")
+    if not all(isinstance(n, str) and NAME.fullmatch(n) for n in (alias, name)):
+        return f"has no valid package name ({name!r})"
+    if not isinstance(version, str) or not VERSION.fullmatch(version):
         return f"has no exact version ({version!r}), and npm skips it without a word"
     if resolved is None:
         return None
     # https://registry.npmjs.org/@scope/name/-/name-1.0.0.tgz; build metadata (+x) is not part of the archive's name
     archive = f"https://registry.npmjs.org/{name}/-/{name.rpartition('/')[2]}-{version.partition('+')[0]}.tgz"
-    if not isinstance(resolved, str) or unquote(resolved) != archive:
+    # only the slash of a scoped name may be encoded: npm does not read "%68ttps://" as an address, but as a local file
+    if resolved not in (archive, *(archive.replace(name, name.replace("/", code), 1) for code in ("%2f", "%2F"))):
         return f"says {name} {version}, but is downloaded from {resolved!r}"
     return None
 
