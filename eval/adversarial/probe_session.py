@@ -28,11 +28,10 @@ SPEED IS ONLY ALLOWED IF IT IS PROVEN NOT TO CHANGE THE ANSWER
       own noise stream (``noise_dilution``), never the step-subset shortcut.
 
 NORMALISATION CACHE, AND WHY IT REFUSES WALL-CLOCK TIME
-    Normalising is deterministic only when the record carries its own
-    timestamp: most parsers fall back to ``int(time.time() * 1000)`` when the
-    time is absent or unparseable. Such an event's OCSF ``time`` would differ run
-    to run (and a cached copy would go stale), so each new (source_type, raw,
-    meta) is normalised under two different faked ``time.time`` values; if the
+    Normalising is deterministic only while no parser reads the clock (none
+    shipped does; WS-2 refuses a record without any time). An event from one
+    that did would get another ``time`` each run (and a cached copy would go
+    stale), so each new (source_type, raw, meta) is normalised under two different faked ``time.time`` values; if the
     result differs the event is wall-clock-derived. It is never cached and, with
     ``strict_clock=True`` (the default for every new instrument), ``FastProbe``
     REFUSES the stream (``WallClockDerivedTime``) instead of returning a verdict
@@ -85,8 +84,8 @@ _CLOCK_B = 1_900_000_000.0
 
 
 class WallClockDerivedTime(RuntimeError):
-    """An event's normalised form depends on ``time.time()`` (the record had no
-    usable timestamp), so any verdict on it would depend on the day it ran."""
+    """An event's normalised form depends on ``time.time()`` (its parser reads
+    the clock), so any verdict on it would depend on the day it ran."""
 
 
 def fast_probe_enabled() -> bool:
@@ -205,7 +204,7 @@ class FastProbe:
             event, errors, wall = self._normalize(source_type, rec, meta)
             if wall and self.strict_clock:
                 raise WallClockDerivedTime(
-                    f"{source_type} record normalises to a wall-clock time (no usable timestamp): "
+                    f"{source_type} record normalises to a wall-clock time (its parser reads the clock): "
                     "refusing to return a verdict that depends on the day it ran")
             if event is None or errors:
                 self.stats["dead_lettered"] += 1

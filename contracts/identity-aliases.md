@@ -63,7 +63,8 @@ tenants:
 **The limit is window-aware: `min(that value, window_seconds / 2)` per rule.** Record times inside +-window/2 of receipt span at
 most one window, so a burst that arrives together is counted in one sliding window whatever times the log author forges.
 Exactly at the limit is trusted. No usable `siem.received_ms` falls back to the record time (cannot be measured).
-Periodicity rules always use the record time (their verdict is the spacing of the record times; a receipt clock would
+An event dated by the text of its line (`siem.time_from_line`) is counted at its receipt time under `clamp`, whatever the distance.
+Other periodicity rules always use the record time (their verdict is the spacing of the record times; a receipt clock would
 destroy it). An unknown mode value falls back to `clamp`, never to `event`.
 Metric: `detection_time_clamped_total` on WS-4 `/metrics`; flag `siem.time_clamped` on the event.
 

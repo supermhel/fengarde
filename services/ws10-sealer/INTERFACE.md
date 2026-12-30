@@ -300,7 +300,12 @@ ws10-sealer`) and do the same check before starting it again.
   19 MiB per active tenant at the default.
 - **Proof:** `test_tile_store.py` measures it with `tracemalloc`. An open log holds the same few KiB at 40,000
   and 160,000 leaves; for bare hashes, reopening peaks at the 1 MiB
-  read buffer either way.
+  read buffer either way. The records of a finished checkpoint are freed at once, not at the next full pass of Python's
+  garbage collector, and the full check at a start needs the memory of its largest checkpoint, not of all of them.
+- **Open: the leaves of one checkpoint are not limited yet.** A checkpoint covers every leaf that waits for it, and the memory for
+  signing it, and for checking it again at a start, grows with that number: about 0.8 KB and 1.3 KB per leaf (100,000 leaves:
+  127 and 138 MB of the process's own memory; 1 million: 867 and 1,307 MB; without Docker, one run each, 2026-12-25). Nothing caps
+  it. ADR-013 Part 6 plans a cap.
 - **Disk:** 64 bytes per leaf in `leaves.bin` and `nodes.bin`, plus about 600 bytes per checkpoint, 8,192 bytes per log for `tail.sig`, plus the
   per-document index (`inputs.log`, `map.bin`, below), which is most of it: 544 bytes per leaf in all at 100,000
   leaves with two leaves per document and 1,200 per checkpoint, 894 with every leaf a new document and 1,000 per
@@ -316,7 +321,8 @@ ws10-sealer`) and do the same check before starting it again.
   of one tenant too many is not acked and comes again; the other tenants go on. But `seal.leaves` cannot be trimmed past that message,
   so Redis grows until you raise the limit or remove a tenant.
 - **After a large backlog the full check needs more memory:** up to 3.2 GiB were seen for a log of 3.2 million leaves that was
-  mostly worked off in 11 minutes (2026-12-25). Give the container 4 GiB in that case: `docs/guides/homelab.md`, Redis memory cap.
+  mostly worked off in 11 minutes (2026-12-25). That was measured before finished checkpoints' data was freed at once; with that
+  change a check of 3 million leaves in 218 checkpoints peaked at 141 MB of its own memory (2026-12-29). Because of the open point above, still give the container 4 GiB in that case: `docs/guides/homelab.md`, Redis memory cap.
 - **Start time:** the service takes leaves right after the fast open (sizes, the frontier and the last
   checkpoint: O(log n) reads plus one pass over `checkpoints.jsonl` and one over the leaves and inputs that wait
   for a checkpoint, see Deferred signing above): 30 to 60 ms
@@ -333,8 +339,8 @@ ws10-sealer`) and do the same check before starting it again.
   checkpoint is signed (the leaves are fsynced and receipted). A restart starts the verify over. The figures of 3.5
   to 5.3 s per million given here before were measured on bare hashes (`--bench`), without the map. The verify also needs
   working memory for the map: with 10,000 document leaves per checkpoint, `tracemalloc` peaked at 17 to 20 MiB at
-  20,000 leaves and 21 to 33 MiB at 40,000 (bare hashes: 1 MiB). The spread depends on when Python's cyclic garbage
-  collector frees earlier checkpoints' records; not measured beyond 40,000.
+  20,000 leaves and 21 to 33 MiB at 40,000 (bare hashes: 1 MiB). That was measured while the records of
+  earlier checkpoints stayed until Python's garbage collector ran; they are freed at once now, not measured again this way.
 - **The periodic re-check** takes as long again, plus its pauses, while signing goes on. One thread verifies one
   log at a time, and a log is due `SEAL_REVERIFY_S` after its last full verify **finished**, so a run longer than
   that neither overlaps nor queues nor is skipped: the re-checks just come less often, and every other log's waits
@@ -521,9 +527,9 @@ file sets no limit; there Redis grows until the host runs out of memory. Calcula
 container's 1 GiB), and give the sealer 4 GiB of memory before it starts: `docs/guides/homelab.md`, Redis memory cap, has the steps.
 
 ```sh
-docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" CONFIG SET maxmemory 900mb'
-docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" XINFO GROUPS seal.leaves'     # done at lag 0, pending 0
-docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" INFO memory' | grep used_memory_human
+docker compose <your -f files> exec redis sh -c 'redis-cli --user admin -a "$REDIS_PASSWORD" CONFIG SET maxmemory 900mb'
+docker compose <your -f files> exec redis sh -c 'redis-cli --user admin -a "$REDIS_PASSWORD" XINFO GROUPS seal.leaves'     # done at lag 0, pending 0
+docker compose <your -f files> exec redis sh -c 'redis-cli --user admin -a "$REDIS_PASSWORD" INFO memory' | grep used_memory_human
 ```
 
 **A higher limit alone works in steps.** Finished messages make room only when WS-3 trims the streams, every 5 minutes
