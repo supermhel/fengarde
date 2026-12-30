@@ -393,6 +393,8 @@ echo "== ws10 checkpoint limit: a backlog is signed in steps (ADR-013 Part 6) ==
 $PY services/ws10-sealer/test_checkpoint_limit.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 deferred verify + tenant allow-list (owner decisions 2026-12-15: fast open, nothing signed before the full verify, periodic re-check halts, unknown tenants dead-lettered) =="; LAST_HEADER="== ws10 deferred verify + tenant allow-list =="
 $PY services/ws10-sealer/test_deferred_verify.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 a damaged or unreadable log stops its own tenant only (start, running, crash remnants, catch-up) =="; LAST_HEADER="== ws10 damaged log stops its own tenant only =="
+$PY services/ws10-sealer/test_damaged_log.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 seal index (ADR-013 Amendment 1: per-document map on disk = reference, replay + tamper refusal, crash cuts, gap-free catch-up) =="; LAST_HEADER="== ws10 seal index (ADR-013 Amendment 1) =="
 $PY services/ws10-sealer/test_seal_index.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 tail record (ADR-013 Amendment 3: signed bytes, slot states, newer record, no checkpoint passes as one) =="; LAST_HEADER="== ws10 tail record (ADR-013 Amendment 3) =="
@@ -619,6 +621,9 @@ echo "== ws2 RFC 5424 syslog headers (shared reader; same brute-force alert as R
 $PY services/ws2-normalization/test_rfc5424.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws2 event time without a year or a readable date (RFC 3164 over New Year, 29 February; receipt time, never the parser's clock) =="; LAST_HEADER="== ws2 event time without a year or a readable date =="
 $PY services/ws2-normalization/test_syslog_new_year.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY services/ws2-normalization/test_date_in_the_line.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_alert_time_of_line_date.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY services/ws2-normalization/test_no_clock_in_parsers.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== M4.5 parser plugin discovery (entry points, additive, collision-safe) =="; LAST_HEADER="== M4.5 parser plugin discovery (entry points, additive, collision-safe) =="
 $PY services/ws2-normalization/parsers/test_plugins.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -806,6 +811,12 @@ $PY tools/test_ha_recovery.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== HA Redis node entrypoint: a restarted node keeps the role Sentinel gave it =="; LAST_HEADER="== HA Redis node entrypoint =="
 $PY tools/test_redis_node_entrypoint.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== Redis users: every topic, group and command in the code has a right, every right is used =="; LAST_HEADER="== Redis users: rights table =="
+$PY tools/test_redis_rights.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== Redis users on a real redis-server: refused exactly what the table does not grant (skips without one) =="; LAST_HEADER="== Redis users: real server =="
+$PY tools/test_redis_rights_live.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== demo console AI-to-OT fixture (real WS-2/4/5/8/9/3 on the twin chain; not stale) =="; LAST_HEADER="== demo console AI-to-OT fixture (real WS-2/4/5/8/9/3 on the twin chain; not stale) =="
 $PY tools/test_build_ai_ot_fixtures.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

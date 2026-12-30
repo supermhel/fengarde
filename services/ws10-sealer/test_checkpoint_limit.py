@@ -416,6 +416,56 @@ def test_the_service_says_that_more_waits(root: Path) -> None:
     fault_disk.close_logs()
 
 
+def test_the_value(root: Path) -> None:
+    """10,000, the leaf limit of the policy: the memory figures in INTERFACE.md and the thresholds in ADR-013 are for it."""
+    check(seal_index.MAX_CHECKPOINT_LEAVES == 10_000 == sl.CHECKPOINT_EVERY_LEAVES,
+          "the limit is 10,000 leaves, as many as the policy waits for")
+    s = fresh(root / "value")
+    for i in range(0, 10_001, 500):
+        s.append("t1", [doc(k) for k in range(i, min(i + 500, 10_001))], T0)
+    check([c["tree_size"] for c in drain(s, T0 + 60_000)] == [10_000, 10_001], "10,001 leaves take two checkpoints")
+    fault_disk.close_logs()
+
+
+def test_catchup_while_leaves_arrive(root: Path) -> None:
+    """A long catch-up does not wait a minute per part because new leaves come in, and other tenants keep their turn."""
+    class Bus:
+        def produce(self, *a, **kw):
+            pass
+
+    d, clock = root / "catchup-busy", [T0]
+    inputs = [doc(i) for i in range(1000)]
+    with limit(50):
+        s = fresh(d)
+        s.append("t1", inputs, T0)
+        s.tenant("t1").sync()
+        (log_store.tenant_dir(d, "t1") / st.INPUTS).unlink()
+        fault_disk.accept(d, sl.KeyMap(K1, its.verifier(K1)))
+        service = svc.SealerService(fresh(d, every_leaves=50), Bus(), clock=lambda: clock[0])
+        s = service.sealer
+        while s.pending("t1"):
+            service.tick()
+        clock[0] += 1000
+        got = s.add_catchup("t1", [(i, inputs[i]) for i in range(999, -1, -1)], clock[0])
+        check(set(got) == {"accepted"}, "the catch-up lines are accepted")
+        s.append("t2", [sealing.doc_leaf_input("t2", "event", "a", sha(1))], clock[0])
+        map_from, n, start, said = [], 0, clock[0], []
+        while clock[0] - start < 60_000:                   # a new leaf before every tick, one tick a second
+            n += 1
+            s.append("t1", [doc(f"new{n}")], clock[0])
+            before = len(s.tenant("t1").checkpoints)
+            service.tick()
+            if len(s.tenant("t1").checkpoints) > before:
+                map_from.append(s.tenant("t1").checkpoints[-1]["map_from"])
+                said.append(service.backlog)
+            clock[0] += 1000
+        check(map_from == list(range(950, -1, -50)), f"one part per tick, although leaves arrive ({map_from})")
+        check(said == [True] * 19 + [False], f"and the timer goes on at once while a full part waits ({said})")
+        service.tick()
+        check(s.pending("t2") == 0, "the other tenant is signed when its minute is over")
+    fault_disk.close_logs()
+
+
 def test_the_loop_goes_on(root: Path) -> None:
     waits: list[float] = []
 

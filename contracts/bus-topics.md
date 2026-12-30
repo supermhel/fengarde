@@ -113,6 +113,27 @@ Not covered by envelope v1 (left to M4): per-tenant OpenSearch data streams/ILM,
 per-tenant rule enablement — `siem.tenant` being populated is the prerequisite,
 not the isolation itself.
 
+## Event time comes from the record
+
+`time` never depends on when WS-2 parses a record: the same record with the same `ingest_id` and `trace_id` gives the same event, also a year later. WS-2 takes,
+in this order:
+
+1. the record's own time, when its parser reads one and it can be read. An RFC 3164 date has no year: it gets the year
+   that fits `meta.received_at`, so a line from 31 December that arrives on 1 January keeps the old year.
+   `linux_ssh`, `cef`, `dns_query`, `siemens_netsyslog` and `ruggedcom_ros` read the date in the line and mark the
+   event `siem.time_from_line: true` (`docs/guides/syslog-tcp.md`, "Which time an event gets").
+2. `meta.received_at`: for a date that does not exist (30 February, hour 29) or that no log can have (up to 1970, after
+   9999), for a time that cannot be read, for a line date more than 7 days before or 1 day after receipt (the five types
+   above, and an RFC 5424 header read by `generic_syslog`), and always for `cisco_asa`, which does not read the date in
+   the line.
+3. Neither: **no event**. The record goes to `raw.events.deadletter` with the error `no usable time: neither the record
+   nor meta.received_at has one`, each time it is delivered.
+
+So every producer of `raw.events` stamps `meta.received_at` (epoch seconds or milliseconds) or sends a time in the
+record itself. WS-1 always stamps it, and so does WS-6 on `inventory_diff`, whose own
+time (`seen_at`) is null when the `assets.updates` producer sent none. A parser, a plugin's too, returns
+`time` 0 when it finds none; WS-2 then applies 2 and 3. An event with `time` 0 is never published.
+
 ## Enrichment on `normalized.events` (A5, additive)
 
 WS-2 adds optional OCSF-additive fields to events post-normalize (offline, local
@@ -168,7 +189,11 @@ Still planned: raw leaves from `raw.events` (WP-5).
   document's newest leaf and hash), its entry count, and the lowest leaf from which every input is in it.
 - **`seal.catchup`** (WS-3's `seal_catchup.py` -> WS-10, ADR-013 Amendment 1): opt-in, one-shot. Stored
   receipts below WS-10's index start, newest leaf first; WS-10 records one only for the leaf just below the run
-  it holds and only if it hashes to the leaf on disk (gap-free, owner answer 2); the rest is counted and acked.
+  it holds and only if it hashes to the leaf on disk (gap-free, owner answer 2); the rest is counted, logged and
+  acked. A record is not acked while its tenant's log is stopped, or while the record it needs still waits.
+- **A stopped log** (damaged, or not readable) holds back only its own tenant's `seal.leaves` and `seal.catchup`
+  messages: they stay unacked, and after half to all of `BUS_REFUSED_MAX_WAIT_HOURS` go to `<topic>.deadletter`, from
+  which `tools/dlq_peek.py --requeue` puts them back.
 - **`seal.receipts`** (WS-10 -> WS-3, WP-2): the leaf index WS-10 assigned to each leaf, so WS-3 can find a
   document's leaf without calling WS-10. `leaf_kind` is `raw` or `doc`; `doc_type` (`event` or `alert`, on
   `doc` leaves) is there because an event and an alert may share an id. **When (WP-2b):** receipts are

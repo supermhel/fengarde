@@ -89,15 +89,17 @@ def replace_file(path: Path, tmp_name: str, data: bytes) -> None:
     """Write `path` whole or not at all: under another name, fsynced, renamed,
     and the directory fsynced."""
     tmp = path.with_name(tmp_name)
-    with open(tmp, "wb") as f:
+    with open(tmp, "wb", opener=no_follow) as f:
         f.write(data)
         fsync_file(f)
     os.replace(tmp, path)
     fsync_dir(path.parent)
 
 
-def _no_follow(path: Any, flags: int) -> int:
-    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0))
+def no_follow(path: Any, flags: int) -> int:
+    """The opener of a log's files: no link is followed, and a FIFO is an
+    error instead of a wait. Neither flag exists on Windows."""
+    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o666)
 
 
 def _identity(st: os.stat_result) -> tuple[int, int, int]:
@@ -127,7 +129,7 @@ class TailFile:
         named = os.lstat(self.path)
         if not stat.S_ISREG(named.st_mode) or named.st_size != FILE_SIZE:
             raise RecordRefused(f"{TAIL} is not a regular file of {FILE_SIZE} bytes")
-        self._f: BinaryIO = open(self.path, "r+b", buffering=0, opener=_no_follow)
+        self._f: BinaryIO = open(self.path, "r+b", buffering=0, opener=no_follow)
         try:
             self.identity = _identity(os.fstat(self._f.fileno()))
             if self.identity != _identity(named):
@@ -203,10 +205,10 @@ def put(directory: Path, have: seal_state.Found | None, raw: bytes, seq: int) ->
     return f
 
 
-def set_aside(directory: Path) -> str:
+def set_aside(directory: Path, name: str = TAIL) -> str:
     """Rename `tail.sig` to `tail.sig.refused-<ns>` (the command with `--tenant`)."""
-    name = f"{TAIL}.refused-{time.time_ns()}"
-    os.replace(Path(directory) / TAIL, Path(directory) / name)
+    source, name = name, f"{name}.refused-{time.time_ns()}"
+    os.replace(Path(directory) / source, Path(directory) / name)
     fsync_dir(Path(directory))
     return name
 

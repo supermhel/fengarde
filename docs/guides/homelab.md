@@ -36,13 +36,15 @@ setting `vm.max_map_count` must be >= 262144 or OpenSearch will not boot (`infra
 it is a POSIX script and fails on native Windows shells).
 
 ```sh
-# once: create infra/.env (git-ignored). The ingest token is REQUIRED, the other two are strongly recommended.
+# once: create infra/.env (git-ignored). The ingest token is REQUIRED, the others are strongly recommended.
 # The guard matters: `>` truncates, and a second run would rotate the token and API key (every shipper then
 # gets 401) and wipe LAN-bind settings you added later.
 if [ -e infra/.env ]; then echo "infra/.env exists: leaving it alone"; else
-  ( umask 077; printf 'FENGARDE_INGEST_TOKEN=%s\nREDIS_PASSWORD=%s\nFENGARDE_API_KEY=%s\n' \
-    "$(openssl rand -hex 24)" "$(openssl rand -hex 16)" "$(openssl rand -hex 24)" > infra/.env )
+  ( umask 077; printf 'FENGARDE_INGEST_TOKEN=%s\nFENGARDE_API_KEY=%s\n' \
+    "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > infra/.env )
 fi
+# one Redis password per service (adds what is missing; run again, it changes nothing)
+python tools/hardened_env.py --redis-users infra/.env
 
 # start (builds the images the first time)
 docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml up -d --build
@@ -254,6 +256,9 @@ leaves you more time to unblock the index and needs more memory. Two cases have 
 takes for good, the pile itself grows and refused messages may stay in it, and when nothing else gets through, refused
 messages stay. From the dead letters, `tools/dlq_peek.py --requeue` brings the messages back once the index takes writes.
 
+The same variable sets the wait for the evidence sealer (`ws10-sealer`), when it cannot use the log of one tenant. Dead letters
+stay in Redis until you put them back, without a limit of their own, so they take room too.
+
 **If Redis is already full when OpenSearch comes back, the indexer can stand still**: before it may release a message it
 has to write a small sealing record to Redis, which is refused too. Nothing is lost. Do not count
 on it getting through by itself: with almost empty spools one run did in 11 minutes, another had done 3 % after 16. If the
@@ -272,7 +277,7 @@ services:
 
 ```sh
 docker compose <your -f files> stop ws2-normalization ws4-detection
-docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" CONFIG SET maxmemory 900mb'
+docker compose <your -f files> exec redis sh -c 'redis-cli --user admin -a "$REDIS_PASSWORD" CONFIG SET maxmemory 900mb'
 docker compose <your -f files> -f catch-up.yml up -d --no-deps ws3-indexer
 ```
 
@@ -282,8 +287,8 @@ a password the same line works; `redis-cli` then only prints a warning about `AU
 Now look at these two again and again until both are done:
 
 ```sh
-docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" XINFO GROUPS normalized.events'
-docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" XINFO GROUPS scored.events'
+docker compose <your -f files> exec redis sh -c 'redis-cli --user admin -a "$REDIS_PASSWORD" XINFO GROUPS normalized.events'
+docker compose <your -f files> exec redis sh -c 'redis-cli --user admin -a "$REDIS_PASSWORD" XINFO GROUPS scored.events'
 ```
 
 **Only when both show lag 0 and pending 0** for `cg-index`, start the two services again, put the clean-up back to normal and look at
@@ -292,13 +297,13 @@ the memory:
 ```sh
 docker compose <your -f files> start ws2-normalization ws4-detection
 docker compose <your -f files> up -d --no-deps ws3-indexer
-docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" INFO memory' | grep used_memory_human
+docker compose <your -f files> exec redis sh -c 'redis-cli --user admin -a "$REDIS_PASSWORD" INFO memory' | grep used_memory_human
 ```
 
 **Only when `used_memory_human` is well below 768M** (otherwise Redis refuses writes again at once), put the limit back:
 
 ```sh
-docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" CONFIG SET maxmemory 768mb'
+docker compose <your -f files> exec redis sh -c 'redis-cli --user admin -a "$REDIS_PASSWORD" CONFIG SET maxmemory 768mb'
 ```
 
 Run twice on 2026-12-25 with Redis full ([report](../reports/live-claims-2026-12-25-cloud.md), "Getting out of a full Redis"): with an almost empty
@@ -312,7 +317,7 @@ enough: the sealer starts, but cannot write its receipts. Use the same steps, wi
 - **Give the sealer 4 GiB of memory before it starts again**, unless its log is new since a checkpoint covers at most 10,000
   leaves. A log from before can hold one very large checkpoint, and then the 256 MiB of this
   profile are too little. With the limit, 2 million messages were worked off and signed in 256 MiB, with a restart in
-  between (2026-12-29, sealer only, not this whole recipe). Add this to `catch-up.yml` and name both services in the `up` command
+  between (2026-12-30, sealer only, not this whole recipe). Add this to `catch-up.yml` and name both services in the `up` command
   (`up -d --no-deps ws10-sealer ws3-indexer`). The host, or Docker Desktop's virtual machine, needs 4 GiB free for it:
 
   ```yaml
@@ -324,7 +329,7 @@ enough: the sealer starts, but cannot write its receipts. Use the same steps, wi
   it falls in steps and stands still in between, because the messages the sealer has finished only make room when they are cleaned up.
 
   ```sh
-  docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" XINFO GROUPS seal.leaves'
+  docker compose <your -f files> exec redis sh -c 'redis-cli --user admin -a "$REDIS_PASSWORD" XINFO GROUPS seal.leaves'
   ```
 
 - **Then look at the sealer's log.** After a start it signs again only when it says `every log verified in full`; "sealer started" again and
