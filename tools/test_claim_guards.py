@@ -279,14 +279,17 @@ def console_views_are_the_ones_the_guide_lists():
 @case
 def sealer_verify_times_are_the_committed_ones():
     """sealer-verify-time-linux: every range in the Linux table of docs/guides/sizing.md is the smallest and largest
-    value in the committed raw output, and the million-leaf and cold-cache figures below it are in there too."""
-    raw = (ROOT / "benchmark" / "raw" / "sealer-verify-2026-12-24-cloud.txt").read_text(encoding="utf-8")
-    assert "\nend: " in raw, "the raw output is cut off"
-    runs: dict[str, list[tuple[float, float]]] = {}
-    for args, out in re.findall(r"(?m)^\$ python3 \S+ --bench-docs (.*)\n(\[bench-docs\].*)$", raw):
-        cpu = [float(x) for x in re.findall(r"(?:verify ok|full open) \(cpu ([\d.]+) s", out)]
-        assert len(cpu) == 2, out
-        runs.setdefault(args, []).append((cpu[0], cpu[1]))
+    value in the committed raw output, and the cold-cache figure below it, the claim and the older, slower series are too."""
+    def series(name: str) -> dict[str, list[tuple[float, float]]]:
+        raw = (ROOT / "benchmark" / "raw" / name).read_text(encoding="utf-8")
+        assert "\nend: " in raw, "the raw output is cut off"
+        out: dict[str, list[tuple[float, float]]] = {}
+        for args, line in re.findall(r"(?m)^\$ python3 \S+ --bench-docs (.*)\n(\[bench-docs\].*)$", raw):
+            cpu = [float(x) for x in re.findall(r"(?:verify ok|full open) \(cpu ([\d.]+) s", line)]
+            assert len(cpu) == 2, line
+            out.setdefault(args, []).append((cpu[0], cpu[1]))
+        return out
+    runs = series("cloud-2026-12-30-after-429-430-432/verify_affe4f26.txt")
 
     def span(values: list[float]) -> str:
         nd = 2 if max(values) < 1 else 1
@@ -309,6 +312,17 @@ def sealer_verify_times_are_the_committed_ones():
             assert abs(shown_per - cpu_s * 1e6 / leaves) <= 0.51, f"{row[:3]}: per million {row[5]}, measured {cpu_s * 1e6 / leaves}"
     cold = runs["100000 --cold"]
     assert f"With the files read from disk: {span([v for v, _ in cold])}" in " ".join(guide.split()), span([v for v, _ in cold])
+
+    def at_100k(of: dict[str, list[tuple[float, float]]]) -> str:
+        return span([v for a, got in of.items() if a.split()[0] == "100000" and "--cold" not in a for v, _ in got])
+    older = series("sealer-verify-2026-12-24-cloud.txt")
+    slowest, million = at_100k(older).split(" to ")[1].split()[0], span([older["1000000"][0][0]])
+    assert f"needed {at_100k(older)} at 100,000 leaves and {million} at a million" in " ".join(guide.split()), at_100k(older)
+    rows = yaml.safe_load((ROOT / "docs/claims.yml").read_text(encoding="utf-8"))["claims"]
+    said = next(r["claim"] for r in rows if r["id"] == "sealer-verify-time-linux")
+    for want in (f"{span([v for v, _ in runs['1000']])} at 1,000 leaves, {at_100k(runs)} at 100,000",
+                 f"{span([runs['1000000'][0][0]])} at a million", f"took up to {slowest} and {million}"):
+        assert want in said, f"the claim does not say {want!r}"
 
 
 @case

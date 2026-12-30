@@ -83,7 +83,7 @@ services:
     environment:
       # ADR-013 WP-3: sealing is ON here by default, as in the base file. ws10-sealer keeps its
       # tree and checkpoints on disk (the tile store) and about 20 MiB per tenant in memory for the
-      # dedupe window. The memory for one checkpoint comes on top and has no limit: about 130 MB for 100,000 leaves.
+      # dedupe window. The memory for one checkpoint comes on top and has no limit: up to about 140 MB for 100,000 leaves.
       # Before pull request 432 a test at about 100 events/s was killed at 256m (loadtest section 11h); not repeated since.
       # What also grows is disk (about 550 to 900 bytes per leaf; an event's normalized and scored copies are two leaves) and
       # the time to vouch after a start (a background full verify, about 240 s of CPU per million

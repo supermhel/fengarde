@@ -14,8 +14,9 @@ not been measured; assume nothing between the rows.
 
 All four rows are the current stack: 60 rules, evidence sealing on, on a **shared cloud machine** (4 vCPU, idle inside
 the guest, physical host unknown), with OpenSearch without its memory lock (`no-memlock.yml`, so not exactly as shipped). **"Current" means these commits:** `main` has
-changed on this path since (pull requests 429, 430 and 432: Redis logins and scripts, the date in the line, the sealer's memory) and
-was not measured again, so the register has these rows as INSUFFICIENT until it is. Measured
+changed on this path since (pull requests 429, 430 and 432: Redis logins and scripts, the date in the line, the sealer's memory).
+Compared without Docker, WS-2 needs about 8% more CPU per event (loadtest section 11l); the live stack was not run again, so the register has these
+rows as INSUFFICIENT until it is. Measured
 on 2026-12-24 and 25 with synthetic events on commits `a27545ff`, `dfacdb69`, `d5206c32`, `a53149d1` and `711db02d`; loadtest section 11 says
 which run had which. The older figures of the busy laptop, on a 46-rule build and before evidence sealing, are below the table;
 do not compare the two groups.
@@ -110,18 +111,18 @@ above and nothing more:
   back). Where WS-3 seals and no sealer (WS-10) reads, `seal.leaves` is kept: 626 MB after
   12 min at 500/s (§11).
 - Pipeline services: one process with all stages in memory peaked at about 101 MB at 20,000
-  events in the zero-infra runs of 2026-12-29 (loadtest §10b); 98 MB on 2026-12-24.
+  events in the zero-infra runs of 2026-12-29 and 30 (loadtest §10b, §10c); 98 MB on 2026-12-24.
 
 ## Performance summary
 
 This section was the README's Performance section until 2026-12-16, when the README was
 shortened; the wording is unchanged except the laptop-scale paragraph, corrected
 2026-12-23, and what was measured on shared cloud machines with the current 60 rules: the
-zero-infra table (2026-12-29, replaced) and the live stack (2026-12-24 and 25, first row and prose below). The figures in it are the ones register rows `perf-zero-infra`,
+zero-infra table (2026-12-30, replaced) and the live stack (2026-12-24 and 25, first row and prose below). The figures in it are the ones register rows `perf-zero-infra`,
 `perf-live` and `perf-ci-envelope` in [CLAIMS.md](../CLAIMS.md) quote from here.
 
-Three machines. The zero-infra table: a shared cloud machine (virtual, Intel Xeon 2.30 GHz,
-4 vCPU, 15.7 GiB, Linux), 2026-12-29. The live-stack table: its first row is from shared cloud
+Three machines. The zero-infra table: a shared cloud machine (virtual, Intel Xeon 2.10 GHz,
+4 vCPU, 16 GB, Linux), 2026-12-30. The live-stack table: its first row is from shared cloud
 machines with 4 vCPU of an Intel Xeon at 2.10 GHz, 2026-12-24 and 25; all others from one laptop (Intel i5-8365U,
 4C/8T, 15 GB, Windows 11, Docker Desktop 8 vCPU / 7.9 GB), shared with other running
 Docker projects, from 2026-10-28 on. Do not compare one table with the other.
@@ -132,23 +133,22 @@ python tools/fengarde_loadtest.py --repeat 3 --max-events 20000   # zero-infra, 
 python tools/fengarde_bench.py --events 20000 --mixed             # older one-shot batch baseline
 ```
 
-| Zero-infra (measured 2026-12-29 with 60 rules on one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown; without Docker, Redis or OpenSearch, evidence sealing off; in memory, synthetic realistic mix, median of 3, two runs) | Run 1 / run 2, then the median of eight single processes |
+| Zero-infra (measured 2026-12-30 with 60 rules on one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown; without Docker, Redis or OpenSearch, evidence sealing off; in memory, synthetic realistic mix, median of 3, four runs) | Runs 1 to 4, then the median of eight single processes on each of the two commits |
 |---|---|
-| WS-2 normalize, events/s (p50 / p95 per event) | ~15,300 (slowest median): 19,829 / 19,094, then 15,351 (0.05 ms / 0.07-0.08 ms) |
-| WS-4 detect, events/s (p50 / p95 per event) | ~20,500 (slowest median): 22,813 / 23,585, then 20,524 (0.02 ms / 0.07-0.08 ms) |
-| End to end, paced: highest rate sustained | 2,000 events/s for 10 s in both runs, the highest rate offered (p50 0.3 ms, p95 0.68 / 0.62 ms) |
-| End to end, unpaced ceiling | 6,342 / 6,292 events/s (range of all six repeats 5,160-7,872), then 6,177 |
-| Alert-heavy stress mix (~1.3 alerts per event), unpaced ceiling | 2,128 / 2,953 events/s |
-| Peak resident memory, 20,000 events | about 101 MB: 100.9 / 100.8 MB, then 101.1 MB |
+| WS-2 normalize, events/s (p50 / p95 per event) | ~11,000 to ~16,000 (lowest and highest median): 11,016 / 15,551 / 16,052 / 15,628, then 15,514 / 15,523 (0.06-0.08 ms / 0.09-0.14 ms) |
+| WS-4 detect, events/s (p50 / p95 per event) | ~15,200 to ~20,800 (lowest and highest median): 15,297 / 19,892 / 19,702 / 20,808, then 19,601 / 19,421 (0.03-0.04 ms / 0.08-0.13 ms) |
+| End to end, paced: highest rate sustained | 2,000 events/s for 10 s in all four runs, the highest rate offered (p50 0.3-0.4 ms, p95 0.69-1.10 ms) |
+| End to end, unpaced ceiling | 5,272 / 6,406 / 6,482 / 6,700 events/s (range of all twelve repeats 4,647-6,865), then 6,444 / 6,332 |
+| Alert-heavy stress mix (~1.3 alerts per event), unpaced ceiling | 2,414 / 2,415 / 1,926 / 2,228 events/s |
+| Peak resident memory, 20,000 events | about 101 MB: 101.3 / 101.3 / 101.0 / 101.0 MB, then 101.3 / 101.3 MB |
 
-**Measured before pull request 430**, which changed code these figures run through (every sshd line of the mix now has its
-date read). They were not measured again, so register row `perf-zero-infra` is INSUFFICIENT.
-The ~ figures are the slowest of the three medians of each stage, rounded down. The eight single
-processes ran right after the two runs, in turn with the build of 2026-12-24 (loadtest section 10b).
-**The figures of 2026-12-24 stood here before** (~12,800 normalize, ~12,800 detect, under 100 MB). The
-higher rates come from another, faster machine, not from the code: side by side, normalize is about
-10% slower than on 2026-12-24 and end to end about the same. The memory limit is no longer kept: 98.2 MB
-then, 101.1 MB now on the same machine.
+Runs 1 and 2 are on commit `8cf63c17`, 3 and 4 on `affe4f26`; the two differ in nothing that this mix runs through (loadtest section
+10c). The ~ figures are the lowest and the highest median of each stage, rounded down. One run was about 30% slower than the
+others in normalize without a cause that can be seen inside the guest; it is part of the range.
+**Other figures stood here before:** ~15,300 normalize and ~20,500 detect on 2026-12-29, on a faster machine (2.30 GHz) and before pull
+request 430, and ~12,800 for both on 2026-12-24. The machines differ, so do not read a trend from them. Side by side on one machine,
+pull request 430 made normalize about 7% slower and end to end 5 to 7% (it reads the date of every sshd line), and normalize had
+become about 10% slower from 2026-12-24 to 29 (section 10b).
 These are CPU-bound single-process ceilings for this shared cloud machine (no Docker, Redis or
 OpenSearch), not a server figure and not a live-stack rate. Evidence sealing was off: the
 harness does not start it, while the stack has it on by default since 2026-12-15, and its cost
@@ -197,7 +197,8 @@ machine alike: on the order of 100 events/s, not thousands.
   which has the member records of incidents, `dfacdb69`, `d5206c32` and `a53149d1`). The machine was idle inside
   the guest; the physical host is unknown. 500 events/s for 12 minutes, with two WS-2, did not hold there with sealing on:
   WS-3 stored 370 to 484 events a second in six runs and fell behind; nothing was lost. OpenSearch ran without its memory lock,
-  which that machine does not allow. Pull requests 429, 430 and 432 came after these runs and were not measured (row `perf-live`: INSUFFICIENT).
+  which that machine does not allow. Pull requests 429, 430 and 432 came after these runs. Without Docker, 430 made WS-2
+  about 8% dearer per event, and nothing else on this path got measurably dearer with the harness's events (section 11l); a live run on the new code is still to be done (row `perf-live`: INSUFFICIENT).
 - **Older builds, one laptop shared with other Docker projects**, 512 MB OpenSearch heap (sections 2-7a), before
   sealing: with three WS-4 replicas and one WS-2 it held 100 events/s for 12 minutes with a flat alert backlog
   (section 4d). With two WS-2 replicas the event path held 500 events/s for 12 minutes without loss, but WS-8
@@ -260,7 +261,7 @@ curl -X POST 'localhost:9200/_plugins/_ism/add/<index>' \
 `<policy>` is the file name without `ism-` and `.json`, for example `reports-365d`.
 
 **Sealing (ADR-013 WP-3).** Three costs, two of them growing with event volume.
-- **Sealer memory: does not grow with the log any more, but nothing limits what one checkpoint needs.** Until pull request 432 (2026-12-29) the data of finished checkpoints stayed in memory until Python's full garbage collection, so the process grew under load. It is freed at once now: a check of 3 million leaves in 218 checkpoints peaked at 141 MB of its own memory (that pull request's own run, without Docker, raw output not kept). The memory for one checkpoint still grows with the leaves it covers: 100,000 leaves took 127 MB to sign and 138 MB to check again, 1 million 867 and 1,307 MB (one run each, `services/ws10-sealer/INTERFACE.md`, Capacity). What it keeps on purpose is bounded: about 20 MiB per active tenant for its dedupe window (`SEAL_DEDUPE_WINDOW`) and a few KiB per tenant beside it, however many leaves the log has (`test_tile_store.py` measures that); the tree and checkpoints are on disk. Only tenants on the allow-list get a log; about 10 active tenants fill a 256 MiB limit. A total shown by the system can be much higher than the process's own memory: it includes pages of `map.bin`, which the system can drop when memory is short.
+- **Sealer memory: does not grow with the log any more, but nothing limits what one checkpoint needs.** Until pull request 432 (2026-12-29) the data of finished checkpoints stayed in memory until Python's full garbage collection, so the process grew under load. It is freed at once now: a check of 3 million leaves in 218 checkpoints took 46 to 346 MB of its own memory, depending on the largest checkpoint, and 616 to 2,625 MB on the same logs before the fix (one run each, without Docker, loadtest section 11l). The memory for one checkpoint still grows with the leaves it covers: with a new document per leaf, 100,000 leaves took 93 MB to sign and 138 MB to check again, 1 million 795 and 1,332 MB. What it keeps on purpose is bounded: about 20 MiB per active tenant for its dedupe window (`SEAL_DEDUPE_WINDOW`) and a few KiB per tenant beside it, however many leaves the log has (`test_tile_store.py` measures that); the tree and checkpoints are on disk. Only tenants on the allow-list get a log; about 10 active tenants fill a 256 MiB limit. A total shown by the system can be much higher than the process's own memory: it includes pages of `map.bin`, which the system can drop when memory is short.
 - **Sealer memory before that fix, kept as history. The live stack was not measured again since, so do not set a tight memory limit at high rates yet.** In the 12-minute runs on the cloud machine the process of `ws10-sealer` grew from 46 to 96 MB at 100 events/s and from 46 to 268-346 MB at 500, and was still rising at the end (loadtest section 11g and the first run of 11k); in one more run at 500 it fell from 320 MB, or 538 during a checkpoint, to 139. What is bounded is described above; the rest was data of finished checkpoints. In a test without Docker it rose to 1.4 GB between checkpoints before that happened, more than once, with a peak of 3.4 GB during a checkpoint, when the per-document index is mapped as well. At about 10 events/s it stayed at 86 MB between checkpoints, with a peak of 460 MB; most of such a peak is mapped file pages, which the kernel can take back. With a limit of 256 MB, as in the homelab profile, that test survived at about 10 events/s and was killed at about 100 (after 15 to 23 minutes of simulated time) and at about 500 (3 to 5 minutes). The live service with that limit was not killed in 25 minutes at 300 events/s, but had filled 242 of the 256 MB (loadtest section 11h). The full check after a large backlog needed far more: up to 3.2 GiB were seen ([homelab.md](homelab.md), Redis memory cap).
 - **Sealer disk: grows.** With about 2 leaves per event plus one per alert write, a leaf took 544 bytes on the `seal-log` volume at 100,000 leaves (two leaves per document, 1,200 per checkpoint: what the 60 s policy cuts at 10 events/s), and 894 when every leaf was a new document (1,000 per checkpoint). `leaves.bin` and `nodes.bin` are 64 of those bytes; the rest is mostly the per-document index (`map.bin`, `inputs.log`), and `map.bin` grows faster than the log. At 10 events/s that is about 1 GB a day or more, at 100 events/s about 9 to 15 GB a day or more **[estimate]**. Nothing is pruned.
 - **Sealer time to vouch: grows, and it is long.** The sealer takes leaves right after it starts, but signs no checkpoint until a background verify has re-read every leaf and recomputed the per-document map. Measured on one Windows development laptop (CPU seconds, 2026-12-24, `python services/ws10-sealer/test_tile_store.py --bench-docs N`; two runs unless stated):
@@ -274,22 +275,22 @@ curl -X POST 'localhost:9200/_plugins/_ism/add/<index>' \
   | 100,000 | 1,200 | 2 | 23.7 s | about 240 s |
   | 100,000 | 1,000 | 1 | 38 s (one run) | about 380 s |
 
-  The same command on Linux, **measured on a shared cloud machine before pull request 432, which changed this check so that it frees each checkpoint's data at once; its time was not compared again** (2026-12-24; 4 virtual CPUs of an Intel Xeon at 2.10 GHz, 16 GB, Linux 6.18, ext4, Python 3.13; six runs per row, one for the last; raw output in [`benchmark/raw/sealer-verify-2026-12-24-cloud.txt`](../../benchmark/raw/sealer-verify-2026-12-24-cloud.txt)). Both tables give **processor time** (CPU seconds); on Linux the clock time was the same to within 0.1 s. The verify and the full open use one CPU and little disk, so the two tables can be compared as a scale. They are not the same test: the Windows runs were fewer (two or one per row) and on an earlier commit without the signed tail record. (The `cryptography` version plays no part: this benchmark uses a test signer.) **All files were in the page cache on Linux** for this table:
+  The same command on Linux, **measured on a shared cloud machine on 2026-12-30, after pull request 432, which changed this check so that it frees each checkpoint's data at once** (4 virtual CPUs of an Intel Xeon at 2.10 GHz, 16 GB, Linux 6.18, ext4, Python 3.13; six runs per row, one for the last; raw output in [`benchmark/raw/cloud-2026-12-30-after-429-430-432/verify_affe4f26.txt`](../../benchmark/raw/cloud-2026-12-30-after-429-430-432/verify_affe4f26.txt)). Both tables give **processor time** (CPU seconds); on Linux the clock time was the same to within 0.1 s. The verify and the full open use one CPU and little disk, so the two tables can be compared as a scale. They are not the same test: the Windows runs were fewer (two or one per row) and on an earlier commit without the signed tail record. (The `cryptography` version plays no part: this benchmark uses a test signer.) **All files were in the page cache on Linux** for this table:
 
   | Leaves | Per checkpoint | Leaves per document | Verify, CPU time | Full open, CPU time | Verify per million leaves, CPU time |
   |---|---|---|---|---|---|
-  | 1,000 | 10,000 | 1 | 0.03 s | 0.02 to 0.04 s | about 30 s |
-  | 10,000 | 10,000 | 1 | 0.26 to 0.43 s | 0.25 to 0.43 s | 26 to 43 s |
-  | 100,000 | 10,000 | 1 | 4.9 to 7.9 s | 4.8 to 7.9 s | 49 to 79 s |
-  | 100,000 | 1,200 | 2 | 4.3 to 6.1 s | 4.3 to 4.9 s | 43 to 61 s |
-  | 100,000 | 1,000 | 1 | 7.1 to 11.7 s | 6.6 to 12.2 s | 71 to 116 s |
-  | 1,000,000 | 10,000 | 1 | 97.9 s (one run) | 100.1 s (one run) | about 98 s |
+  | 1,000 | 10,000 | 1 | 0.02 to 0.03 s | 0.02 s | 20 to 30 s |
+  | 10,000 | 10,000 | 1 | 0.22 to 0.36 s | 0.21 to 0.36 s | 22 to 36 s |
+  | 100,000 | 10,000 | 1 | 3.9 to 4.3 s | 3.8 to 4.0 s | 39 to 43 s |
+  | 100,000 | 1,200 | 2 | 3.1 to 3.8 s | 3.1 to 3.9 s | 31 to 38 s |
+  | 100,000 | 1,000 | 1 | 5.2 to 6.8 s | 5.2 to 5.9 s | 52 to 68 s |
+  | 1,000,000 | 10,000 | 1 | 57.9 s (one run) | 61.1 s (one run) | about 58 s |
 
-  **With the files read from disk: 5.4 to 5.8 s** at 100,000 leaves (10,000 per checkpoint, three runs with `--cold`, which drops the log's files from the page cache first; 63 MB read, at most 0.07 s of it waiting). So a start after a reboot costs about the same on that machine at that size; a cold cache with a larger log, and a slower disk, were not measured. The spread shows the host's other load, and some of it was ours: tests of this repository ran beside the first five repeats. An earlier series on the same day was faster (0.02 s, 0.17 to 0.22 s, 3.2 to 5.1 s, 3.2 to 3.6 s and 4.4 to 5.7 s for the first five rows), but its raw output was not kept, so the table shows the slower one.
+  **With the files read from disk: 3.8 to 4.0 s** at 100,000 leaves (10,000 per checkpoint, three runs with `--cold`, which drops the log's files from the page cache first; 63 MB read, at most 0.03 s of it waiting). So a start after a reboot costs about the same on that machine at that size; a cold cache with a larger log, and a slower disk, were not measured. **Plan with the slower series before it:** on 2026-12-24 another machine with the same processor name, partly busy with our own tests, needed 4.3 to 11.7 s at 100,000 leaves and 97.9 s at a million ([raw output](../../benchmark/raw/sealer-verify-2026-12-24-cloud.txt)). The difference is the machine, not the code: old and new code in turn cost about the same on the machine of 2026-12-30, except at 1,000 leaves per checkpoint, where the new one was 6% faster (loadtest section 11l), and the old one also took 57.7 s there at a million.
 
   The fast open took 0.7 to 2.0 ms of clock time at 1,000, 10,000 and 100,000 leaves alike (7 opens each on logs built the same way with 10,000 per checkpoint, a scratch script that is not in the repository, because the benchmark prints only hundredths of a second). **That figure does not hold for a server:** every file was still in the page cache, and a 4 KiB write with `fsync` on that machine took 0.03 to 0.06 ms because it never asks the disk to empty its write cache (ADR-013, "Cost on Linux, measured later on a shared cloud machine"). The estimates below stay on the laptop's slower figures.
 
-  The cost per leaf **grows with the size of the log** (the map gets deeper), and with the number of checkpoints. At 10 events/s (about 1.7 million leaves a day, one checkpoint a minute), at the 240 s per million measured at 100,000 leaves, no new checkpoint is signed after a restart for about **7 minutes with a day of history, 3.5 hours with a month, and at least 1.75 days with a year** **[estimate]**. The month and year figures are more likely low than high: nothing above 100,000 leaves was measured on the laptop. On the Linux machine the one run at a million leaves took 98 s, 1.2 to 2 times as much per leaf as 100,000 did; nothing above a million was measured anywhere. At 100 events/s they are very roughly ten times as long. A restart during the verify starts it again from the beginning.
+  The cost per leaf **grows with the size of the log** (the map gets deeper), and with the number of checkpoints. At 10 events/s (about 1.7 million leaves a day, one checkpoint a minute), at the 240 s per million measured at 100,000 leaves, no new checkpoint is signed after a restart for about **7 minutes with a day of history, 3.5 hours with a month, and at least 1.75 days with a year** **[estimate]**. The month and year figures are more likely low than high: nothing above 100,000 leaves was measured on the laptop. On the Linux machine the one run at a million leaves took 58 s, 1.3 to 1.5 times as much per leaf as 100,000 did; nothing above a million was measured anywhere. At 100 events/s they are very roughly ten times as long. A restart during the verify starts it again from the beginning.
   - **The daily re-check** reads and recomputes the same things, plus a short pause per MiB, while signing goes on. One thread verifies one log at a time, and a log's next re-check is due one day after its last one **finished**: a re-check longer than a day does not overlap, queue or get skipped, it just comes round less often (and later for every other tenant's log). At 10 events/s it passes one day at about 360 million leaves, about seven months of history, or earlier **[estimate]**; at 100 events/s within about three weeks **[estimate]**.
   - **Reopening a poisoned tenant log** (a failed write) re-reads and recomputes that log the same way, holding the service lock: no tenant's leaves are taken for that whole time.
   - Watch `leaves_total` on the sealer's `/metrics`. `WS3_SEAL_LEAVES=0` turns leaves off in any profile.

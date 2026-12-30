@@ -8,7 +8,7 @@ the guarded passages, one at a time, and wants a failure for each.
 
   perf-live, perf-measured-capacity  both speed tables of docs/guides/sizing.md, the sentences around them, the tables
                                      of benchmark/loadtest.md sections 11g, 11j and 11k, reproduce.md
-  perf-zero-infra                    the zero-infra table of docs/guides/sizing.md and benchmark/loadtest.md section 10b
+  perf-zero-infra                    the zero-infra table of docs/guides/sizing.md and benchmark/loadtest.md sections 10b, 10c
   homelab-outage-buffer              the table of docs/guides/homelab.md, and Redis' limit in the compose file
   visit-counter-cookies              no cookie, no outgoing connection, how long that was watched, the pinned version
 
@@ -351,82 +351,125 @@ def laptop_speed_is_the_recorded_one(docs: Docs) -> None:
     same_table("sizing.md, live stack on the laptop", table(docs, SIZING, "Live stack (Redis streams")[1:], want)
 
 
-@case
-def zero_infra_speed_is_the_recorded_one(docs: Docs) -> None:
-    """perf-zero-infra: the table of sizing.md, the four figures of the claim and loadtest section 10b, from the two recorded
-    runs and the comparison with the build before, made right after them on the same machine."""
-    files = [raw(n) for n in ZERO_INFRA]
-    compared: dict[tuple[str, str], list[dict[str, Any]]] = {}
-    for ln in (RAW / ZERO_INFRA_COMPARED).read_text(encoding="utf-8").splitlines():
-        if not ln.startswith("#"):
-            tree, row = ln.split(" ", 1)
-            compared.setdefault((json.loads(row)["scenario"], tree), []).append(json.loads(row))
-    assert len(compared) == 6 and all(len(rows) == 8 for rows in compared.values()), "not eight processes each"
+class ZeroInfra:
+    """Recorded runs of tools/fengarde_loadtest.py, and the single processes of two or more builds in turn beside them."""
 
-    def alone(scenario: str, tree: str = "46840886") -> float:
-        return statistics.median(r.get("events_per_s") or r["achieved_eps"] for r in compared[scenario, tree])
+    def __init__(self, runs: tuple[str, ...], compared: str) -> None:
+        self.names, self.files = runs, [raw(n) for n in runs]
+        self.single: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        for ln in (RAW / compared).read_text(encoding="utf-8").splitlines():
+            if not ln.startswith("#"):
+                tree, row = ln.split(" ", 1)
+                self.single.setdefault((json.loads(row)["scenario"], tree), []).append(json.loads(row))
+        assert all(len(rows) == 8 for rows in self.single.values()), "not eight processes each"
+        self.peaks = [max(r["peak_rss_mb"] for r in f["runs"] if r["profile"] == "realistic") for f in self.files]
 
-    def top_mb(tree: str) -> float:
-        return float(max(r["peak_rss_mb"] for rows in (compared[s, tree] for s in ("stage-ws2", "stage-ws4", "e2e")) for r in rows))
+    def alone(self, scenario: str, tree: str) -> float:
+        return statistics.median(r.get("events_per_s") or r["achieved_eps"] for r in self.single[scenario, tree])
 
-    def pick(scenario: str, profile: str, key: str, run: int) -> list[float]:
-        rows = [r for r in files[run]["runs"] if r["profile"] == profile and scenario in (r["scenario"], str(r.get("offered_eps")))]
-        assert len(rows) == 3, f"{ZERO_INFRA[run]}: {len(rows)} runs of {scenario}, {profile}"
+    def top_mb(self, tree: str) -> float:
+        return float(max(r["peak_rss_mb"] for s in ("stage-ws2", "stage-ws4", "e2e") for r in self.single[s, tree]))
+
+    def pick(self, scenario: str, key: str, run: int, profile: str = "realistic") -> list[float]:
+        rows = [r for r in self.files[run]["runs"]
+                if r["profile"] == profile and scenario in (r["scenario"], str(r.get("offered_eps")))]
+        assert len(rows) == 3, f"{self.names[run]}: {len(rows)} runs of {scenario}, {profile}"
         return sorted(float(r[key]) for r in rows)
 
-    def pair(scenario: str, key: str, profile: str = "realistic") -> str:
-        a, b = (whole(pick(scenario, profile, key, i)[1]) for i in (0, 1))
-        return f"{a} / {b}"
+    def medians(self, scenario: str, key: str, profile: str = "realistic") -> list[float]:
+        return [self.pick(scenario, key, i, profile)[1] for i in range(len(self.files))]
 
-    def slower(scenario: str) -> int:
-        return int(min(alone(scenario), *(pick(scenario, "realistic", "events_per_s", i)[1] for i in (0, 1))) // 100 * 100)
+    def each(self, scenario: str, key: str, profile: str = "realistic", runs: slice = slice(None)) -> str:
+        return " / ".join(whole(v) for v in self.medians(scenario, key, profile)[runs])
+
+
+@case
+def zero_infra_speed_is_the_recorded_one(docs: Docs) -> None:
+    """perf-zero-infra: the table of sizing.md, the figures of the claim and loadtest section 10c, from the four recorded runs
+    on the current code (8cf63c17 and affe4f26 differ in nothing this mix runs through) and the single processes in turn."""
+    z = ZeroInfra(ZERO_INFRA, f"{AFTER}/zero_infra.txt")
+    new = ("8cf63c17", "affe4f26")
+    paced = [r for f in z.files for r in f["runs"] if r["profile"] == "realistic" and r.get("offered_eps") == 2000]
+    assert len(paced) == 12 and all(r["sustained"] and r["dropped"] == 0 for r in paced), "2,000 events/s did not hold everywhere"
+
+    def ms(scenario: str, key: str, digits: int) -> str:  # lowest and highest run, one figure where they round to the same
+        got = [f"{math.floor(v * 10**digits + 0.5) / 10**digits:.{digits}f}" for v in z.medians(scenario, key)]
+        return min(got) if min(got) == max(got) else f"{min(got)}-{max(got)}"
     want: list[list[str]] = []
-    paced = [r for f in files for r in f["runs"] if r["profile"] == "realistic" and r.get("offered_eps") == 2000]
-    assert len(paced) == 6 and all(r["sustained"] and r["dropped"] == 0 for r in paced), "2,000 events/s did not hold everywhere"
-    top = [x for i in (0, 1) for x in pick("max", "realistic", "achieved_eps", i)]
-
-    def ms(scenario: str, key: str, digits: int) -> str:  # both runs, as one figure where they round to the same
-        got = [f"{math.floor(pick(scenario, 'realistic', key, i)[1] * 10**digits + 0.5) / 10**digits:.{digits}f}" for i in (0, 1)]
-        return got[0] if got[0] == got[1] else "-".join(sorted(got))
-    peaks = [max(r["peak_rss_mb"] for r in f["runs"] if r["profile"] == "realistic") for f in files]
-    most = max(*peaks, top_mb("46840886"))
-    p95 = [pick("2000", "realistic", "p95_ms", i)[1] for i in (0, 1)]
     for stage, label in (("stage-ws2", "WS-2 normalize"), ("stage-ws4", "WS-4 detect")):
+        singles = [z.alone(stage, t) for t in new]
+        seen = [int(v // 100 * 100) for v in (*z.medians(stage, "events_per_s"), *singles)]
         want.append([f"{label}, events/s (p50 / p95 per event)",
-                     f"~{slower(stage):,} (slowest median): {pair(stage, 'events_per_s')}, "
-                     f"then {whole(alone(stage))} "
-                     f"({ms(stage, 'p50_ms', 2)} ms / {ms(stage, 'p95_ms', 2)} ms)"])
-        says("perf-zero-infra", claim(docs, "perf-zero-infra"), f"~{slower(stage):,} ev/s {label.split()[1]}")
-    want += [["End to end, paced: highest rate sustained", "2,000 events/s for 10 s in both runs, the highest rate offered "
-              f"(p50 {ms('2000', 'p50_ms', 1)} ms, p95 {p95[0]:.2f} / {p95[1]:.2f} ms)"],
+                     f"~{min(seen):,} to ~{max(seen):,} (lowest and highest median): {z.each(stage, 'events_per_s')}, "
+                     f"then {' / '.join(whole(v) for v in singles)} ({ms(stage, 'p50_ms', 2)} ms / {ms(stage, 'p95_ms', 2)} ms)"])
+        says("perf-zero-infra", claim(docs, "perf-zero-infra"), f"~{min(seen):,} to ~{max(seen):,} ev/s {label.split()[1]}")
+    top = [x for i in range(4) for x in z.pick("max", "achieved_eps", i)]
+    most = max(*z.peaks, *(z.top_mb(t) for t in new))
+    want += [["End to end, paced: highest rate sustained", "2,000 events/s for 10 s in all four runs, the highest rate offered "
+              f"(p50 {ms('2000', 'p50_ms', 1)} ms, p95 {ms('2000', 'p95_ms', 2)} ms)"],
              ["End to end, unpaced ceiling",
-              f"{pair('max', 'achieved_eps')} events/s (range of all six repeats {whole(min(top))}-{whole(max(top))}), "
-              f"then {whole(alone('e2e'))}"],
+              f"{z.each('max', 'achieved_eps')} events/s (range of all twelve repeats {whole(min(top))}-{whole(max(top))}), "
+              f"then {' / '.join(whole(z.alone('e2e', t)) for t in new)}"],
              ["Alert-heavy stress mix (~1.3 alerts per event), unpaced ceiling",
-              f"{pair('max', 'achieved_eps', 'alert-heavy')} events/s"],
-             ["Peak resident memory, 20,000 events", f"about {most:.0f} MB: {peaks[0]:.1f} / {peaks[1]:.1f} MB, "
-              f"then {top_mb('46840886'):.1f} MB"]]
+              f"{z.each('max', 'achieved_eps', 'alert-heavy')} events/s"],
+             ["Peak resident memory, 20,000 events", f"about {most:.0f} MB: {' / '.join(f'{v:.1f}' for v in z.peaks)} MB, "
+              f"then {' / '.join(f'{z.top_mb(t):.1f}' for t in new)} MB"]]
     same_table("sizing.md, zero-infra", table(docs, SIZING, "Zero-infra (measured"), want)
     says("perf-zero-infra", claim(docs, "perf-zero-infra"),
          f"2,000 ev/s end to end for 10 s (the highest rate offered), about {most:.0f} MB of memory at most for 20,000 events")
+    old = ZeroInfra(ZERO_INFRA_430, f"{AFTER}/zero_infra.txt")
+    rows10c = []
+    for stage, label, key in ZERO_INFRA_ROWS:
+        one = [z.alone("e2e" if stage == "max" else stage, t) for t in ("46840886", *new)]
+        rows10c.append([label, old.each(stage, key), z.each(stage, key, runs=slice(0, 2)), z.each(stage, key, runs=slice(2, 4)),
+                        *(whole(v) for v in one), " / ".join(f"{(v / one[0] - 1) * 100:+.0f}%" for v in one[1:])])
+    was = z.top_mb("46840886")
+    rows10c.append(["Peak memory, MB", *(" / ".join(f"{v:.1f}" for v in p) for p in (old.peaks, z.peaks[:2], z.peaks[2:])),
+                    *(f"{z.top_mb(t):.1f}" for t in ("46840886", *new)), " / ".join(f"{z.top_mb(t) - was:+.1f} MB" for t in new)])
+    same_table("loadtest.md, 10c", table(docs, LOADTEST, "Realistic mix", after="### 10c."), rows10c)
+
+
+@case
+def the_zero_infra_runs_of_december_29_are_the_recorded_ones(docs: Docs) -> None:
+    """Loadtest section 10b, history since pull request 430."""
+    z = ZeroInfra(ZERO_INFRA_1229, "cloud-2026-12-29-zero-infra/compare.txt")
     before = [raw(n) for n in ZERO_INFRA_BEFORE]
     rows10b = []
-    for stage, label, key in (("stage-ws2", "WS-2 normalize, events/s", "events_per_s"),
-                              ("stage-ws4", "WS-4 detect, events/s", "events_per_s"),
-                              ("max", "End to end, unpaced, events/s", "achieved_eps")):
+    for stage, label, key in ZERO_INFRA_ROWS:
         was = [whole(sorted(r[key] for r in f["runs"] if r["profile"] == "realistic"
                             and stage in (r["scenario"], r.get("offered_eps")))[1]) for f in before]
-        old, new = (alone("e2e" if stage == "max" else stage, t) for t in ("d44b158", "46840886"))
-        rows10b.append([label, " / ".join(was), pair(stage, key), whole(old), whole(new), f"{(new / old - 1) * 100:+.0f}%"])
+        old, new = (z.alone("e2e" if stage == "max" else stage, t) for t in ("d44b158", "46840886"))
+        rows10b.append([label, " / ".join(was), z.each(stage, key), whole(old), whole(new), f"{(new / old - 1) * 100:+.0f}%"])
     was_mb = [max(r["peak_rss_mb"] for r in f["runs"] if r["profile"] == "realistic") for f in before]
-    rows10b.append(["Peak memory, MB", f"{was_mb[0]:.1f} / {was_mb[1]:.1f}", f"{peaks[0]:.1f} / {peaks[1]:.1f}",
-                    f"{top_mb('d44b158'):.1f}", f"{top_mb('46840886'):.1f}", f"{top_mb('46840886') - top_mb('d44b158'):+.1f} MB"])
+    rows10b.append(["Peak memory, MB", f"{was_mb[0]:.1f} / {was_mb[1]:.1f}", f"{z.peaks[0]:.1f} / {z.peaks[1]:.1f}",
+                    f"{z.top_mb('d44b158'):.1f}", f"{z.top_mb('46840886'):.1f}",
+                    f"{z.top_mb('46840886') - z.top_mb('d44b158'):+.1f} MB"])
     same_table("loadtest.md, 10b", table(docs, LOADTEST, "Realistic mix", after="### 10b."), rows10b)
 
 
-ZERO_INFRA = ("cloud-2026-12-29-zero-infra/run1", "cloud-2026-12-29-zero-infra/run2")
-ZERO_INFRA_COMPARED = "cloud-2026-12-29-zero-infra/compare.txt"
+AFTER = "cloud-2026-12-30-after-429-430-432"
+ZERO_INFRA = tuple(f"{AFTER}/full-{t}-{i}" for t in ("8cf63c17", "affe4f26") for i in (1, 2))
+ZERO_INFRA_430 = tuple(f"{AFTER}/full-46840886-{i}" for i in (1, 2))    # the build before pull request 430, on the same machine
+ZERO_INFRA_1229 = ("cloud-2026-12-29-zero-infra/run1", "cloud-2026-12-29-zero-infra/run2")
 ZERO_INFRA_BEFORE = ("zero-infra-2026-12-24-cloud", "zero-infra-2026-12-24-cloud-run2")
+ZERO_INFRA_ROWS = (("stage-ws2", "WS-2 normalize, events/s", "events_per_s"), ("stage-ws4", "WS-4 detect, events/s", "events_per_s"),
+                   ("max", "End to end, unpaced, events/s", "achieved_eps"))
+
+
+@functools.lru_cache(maxsize=None)
+def compared_tables() -> list[list[list[str]]]:
+    """The rows of both tables that evaluate.py computes from the raw files beside it."""
+    text = subprocess.run([sys.executable, str(RAW / AFTER / "evaluate.py"), "--tables"], capture_output=True, text=True,
+                          check=True).stdout
+    return [[[c.strip() for c in ln.strip("|").split("|")] for ln in part.strip().splitlines()[2:]] for part in text.split("\n\n")]
+
+
+@case
+def the_costs_before_and_after_are_the_recorded_ones(docs: Docs) -> None:
+    """Loadtest section 11l: what pull requests 429, 430 and 432 cost, and the sealer's memory before and after 432."""
+    cpu, memory = compared_tables()
+    same_table("loadtest.md, 11l, CPU time", table(docs, LOADTEST, "CPU time, median", after="### 11l."), cpu)
+    same_table("loadtest.md, 11l, memory", table(docs, LOADTEST, "Sealer, the process's own memory", after="### 11l."), memory)
 
 
 # --- how long the homelab profile's Redis lasts while OpenSearch is down ----------------------------------------------
@@ -521,7 +564,9 @@ def visit_counter_sets_no_cookie_and_calls_nobody(docs: Docs) -> None:
 # (file, header the table starts with, text before it, rows that are checked); every number in them must be guarded.
 GUARDED = [(SIZING, "Configuration", "", slice(None)), (SIZING, "Live stack (Redis streams", "", slice(None)),
            (SIZING, "Zero-infra (measured", "", slice(None)), (HOMELAB, "Events per second", "", slice(None)),
-           (LOADTEST, "Realistic mix", "### 10b.", slice(None)),
+           (LOADTEST, "Realistic mix", "### 10b.", slice(None)), (LOADTEST, "Realistic mix", "### 10c.", slice(None)),
+           (LOADTEST, "CPU time, median", "### 11l.", slice(None)),
+           (LOADTEST, "Sealer, the process's own memory", "### 11l.", slice(None)),
            (LOADTEST, "| Run 1", "### 11j.", slice(None)), (LOADTEST, "| Run 1", "### 11k.", slice(None)),
            (LOADTEST, "Run (12 minutes)", "### 11g.", slice(None)), (LOADTEST, "Offered ev/s", "### 11j.", slice(None)),
            (LOADTEST, "Run (12 minutes)", "### 11k.", slice(None)), (LOADTEST, "Offered ev/s", "### 11k.", slice(None))]
