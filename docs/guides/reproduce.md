@@ -228,7 +228,8 @@ Read these before you quote a result.
   sealed carries an inclusion proof against a signed checkpoint, and a manifest block covers the
   top-level metadata. `fengarde-verify --trusted-key HEX` then detects a change made to a sealed alert or
   event after sealing. Claim row `evidence-tamper-evident` is PASS for sealed blocks against a pinned
-  key; it is gate-tested and not run on a live stack. Without `--trusted-key`, and for v1 packages such as the
+  key; it is gate-tested, and on a live stack it ran only by hand
+  ([2026-12-24](../reports/sealer-upgrade-live-2026-12-24.md): every alert block sealed, no document was changed there), not in CI. Without `--trusted-key`, and for v1 packages such as the
   committed sample, a PASS still means only "the blocks are consistent with their chain". Incident and
   graph blocks are not sealed, the seal log is local rather than write-once (the host admin is not
   covered), a document changed together with all its receipts deleted reads unsealed where that signed map does not

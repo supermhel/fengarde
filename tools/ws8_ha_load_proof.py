@@ -9,7 +9,7 @@ It then counts, per chain, from the `incidents` stream AND from OpenSearch (inci
 wrong member sets; plus the end state of every consumer group (pending/lag), and which ws8 replica handled which alert.
 
 Stack bring-up: infra/docker-compose.ws8-ha-proof.yml header. Run (own project name):
-  COMPOSE_PROJECT_NAME=ws8haproof REDIS_PASSWORD=proofpw python tools/ws8_ha_load_proof.py --rate 20 --chains 300 --kills 3
+  COMPOSE_PROJECT_NAME=ws8haproof python tools/ws8_ha_load_proof.py --rate 20 --chains 300 --kills 3
 Exit 1 when lost/forked/wrong > 0 (or a producer gave up).
 """
 from __future__ import annotations
@@ -24,8 +24,9 @@ import threading
 import time
 import uuid
 
+import redis_admin
+
 PROJ = os.environ.setdefault("COMPOSE_PROJECT_NAME", "ws8haproof")
-os.environ.setdefault("REDIS_PASSWORD", "proofpw")
 BUS_NODES = {"172.28.0.11": "siem-bus-ha-1", "172.28.0.12": "siem-bus-ha-2", "172.28.0.13": "siem-bus-ha-3"}
 WS2 = f"{PROJ}-ws2-normalization-1"
 WS3 = f"{PROJ}-ws3-indexer-1"
@@ -128,12 +129,17 @@ def log(*a):
 
 
 def sentinel_master():
-    r = sh("docker", "exec", "siem-sentinel-ha-1", "redis-cli", "-p", "26379", "sentinel", "get-master-addr-by-name", "mymaster")
-    return (r.stdout.split() or [""])[0]
+    return redis_admin.sentinel_master()
 
 
 def py(container, code, *argv, stdin=None, timeout=900):
-    return sh("docker", "exec", "-i", container, "python", "-c", code, *argv, input=stdin, timeout=timeout)
+    return redis_admin.docker_exec(container, "python", "-c", code, *argv, flags=("-i",), input=stdin, timeout=timeout)
+
+
+def _start(code, *argv):
+    """A producer inside the ws2 container; it writes to `alerts`, so it logs in as the operator."""
+    command, env = redis_admin.exec_as_admin(WS2, "python", "-c", code, *argv, flags=("-i",))
+    return subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
 
 
 def os_search(index, body):
@@ -187,13 +193,10 @@ def main():
     log(f"tag={tag} rate={a.rate}/s procs={procs} chains={a.chains} gap={gap} raw={a.raw_rate}/s kills={a.kills} "
         f"ws8={ws8} est_run={run_s:.0f}s")
     wait_idle()
-    gens = [subprocess.Popen(["docker", "exec", "-i", WS2, "python", "-c", GEN, tag, str(a.chains), str(a.rate), str(gap),
-                              str(k), str(procs)],
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for k in range(procs)]
+    gens = [_start(GEN, tag, str(a.chains), str(a.rate), str(gap), str(k), str(procs)) for k in range(procs)]
     raw = None
     if a.raw_rate > 0:
-        raw = subprocess.Popen(["docker", "exec", "-i", WS2, "python", "-c", RAW, tag, str(a.raw_rate), str(run_s)],
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        raw = _start(RAW, tag, str(a.raw_rate), str(run_s))
     stats = {}
 
     def sample_stats():

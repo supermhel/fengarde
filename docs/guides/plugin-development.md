@@ -72,6 +72,9 @@ class AcmeWidgetParser(Parser):
         return event
 ```
 
+`time_ms=0` means "this record has no time": FENGARDE then uses the time the record was received. Never use the current
+time, or the same record gives another event each time it is parsed.
+
 `acme_plugin/rules/common_acme_suspicious_thing.yml` — any rule matching the
 grammar documented in `contracts/sigma-convention.md` and validated by
 `tools/validate_rules.py` (which wants the file name to start with a known family,

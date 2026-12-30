@@ -14,7 +14,8 @@ Two backends, selected by ``make_session_store()`` via
   single replica.
 - ``redis``: one Redis hash per token with a native ``EXPIRE`` TTL, so
   every WS-3 replica sees the same sessions and logout/expiry is global.
-  Uses the stack's existing ``REDIS_URL``.
+  Uses the stack's existing ``REDIS_URL``; with ``BUS_BACKEND=redis-sentinel``
+  (the HA profile) the Sentinels are asked for the master, as the bus does.
 
 **Fail-loud, deliberately.** If ``redis`` is requested and unreachable,
 ``make_session_store()`` raises at startup instead of falling back to
@@ -53,6 +54,8 @@ import threading
 import time
 from dataclasses import dataclass
 from typing import Optional
+
+from shared.redis_scripts import run_script
 
 DEFAULT_SESSION_TTL_S = 8 * 3600  # 8-hour session, a work-day
 
@@ -219,9 +222,15 @@ class RedisSessionStore:
                 "doesn't hold this secret) cannot forge an authenticated "
                 "session. Refusing to start without it.")
         self.ttl_s = ttl_s
-        self.r = redis.Redis.from_url(
-            url or os.getenv("REDIS_URL") or "redis://localhost:6379/0",
-            decode_responses=True, socket_connect_timeout=2)
+        if url is None and os.getenv("BUS_BACKEND", "").strip().lower() == "redis-sentinel":
+            # The HA profile has no host behind REDIS_URL: the Sentinels name the master, also after a failover, and
+            # answer only to the service's own user (shared/redis_login.py).
+            from shared.window import redis_client_for_backend
+            self.r = redis_client_for_backend("redis-sentinel")
+        else:
+            self.r = redis.Redis.from_url(
+                url or os.getenv("REDIS_URL") or "redis://localhost:6379/0",
+                decode_responses=True, socket_connect_timeout=2)
         self.r.ping()  # fail-loud at construction, not on first request
 
     def create(self, username: str, role: str, tenant_id: str, mfa: bool = False) -> str:
@@ -309,7 +318,7 @@ class RedisSessionStore:
         # Compare-and-set in one Redis step (re-review of #258, N1): write only while the row still
         # carries the signature read above. A row deleted in between (logout, invalidate_user) is
         # not brought back, and HSET keeps the key's TTL.
-        return bool(self.r.eval(_MARK_MFA_LUA, 1, key, str(sig), _sign(data, key)))
+        return bool(run_script(self.r, _MARK_MFA_LUA, [key], [str(sig), _sign(data, key)]))
 
     def invalidate_user(self, username: str, keep: str = "") -> int:
         """End every session of `username` except the token `keep` (a scan, like count())."""

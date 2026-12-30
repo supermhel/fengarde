@@ -1212,6 +1212,38 @@ claims:
     - path: services/ws3-indexer/test_fix_audit.py
   exit: "An auth test fails."
 
+- id: redis-user-per-service
+  area: hardened-access
+  claim: "With a Redis password set, every service logs in to Redis as its own user with its own password, and that user may touch only the streams, key prefixes and commands the service needs."
+  source: docs/guides/redis-users.md
+  anchor: "User | Reads (consumer group) | Writes | Also"
+  table_rows: 15
+  quote: "that user may touch only the streams, key prefixes and commands the service needs"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: tools/redis_rights.py
+      cmd: python tools/redis_rights.py --table
+    - path: tools/test_redis_rights.py
+      cmd: python tools/test_redis_rights.py
+    - path: tools/test_redis_rights_live.py
+      cmd: "python tools/test_redis_rights_live.py --matrix  # needs a redis-server, skips without one"
+    - path: tools/test_prodcheck.py
+      cmd: python tools/test_prodcheck.py
+    - path: tools/test_check_open_surfaces.py
+      cmd: python tools/test_check_open_surfaces.py
+    - path: tools/test_redis_node_entrypoint.py
+      cmd: python tools/test_redis_node_entrypoint.py
+    - path: docs/reports/redis-users-live-2026-12-25.md
+  note: >-
+    The gate compares the rights table with the code in both directions (topics, consumer groups, Redis commands) and checks
+    that the generated ACL files, the compose files and the guide match it; what a user may do without a key is compared with
+    a second list in the test. That Redis really refuses what the table does
+    not grant is shown on a real server: locally, and on the Compose stack in the recorded run of 2026-12-25; the gate
+    skips that part on a machine without redis-server. Not claimed: consumer groups are not separated, a service can fill
+    or empty the streams it may write to, and ws3-indexer may trim every stream it cleans up (the guide's last section).
+  exit: "A service gets a topic, group or command without a right, or logs in with a password another user has."
+
 - id: cap-sessions
   area: hardened-access
   claim: "Redis-backed sessions, every row HMAC-signed."
@@ -1656,8 +1688,8 @@ claims:
     tools/integration_e2e.py runs the same leg after WS-1 to WS-4. The sealer keeps its tree
     and checkpoints on disk (tile_store.py): test_tile_store.py checks every root and proof
     against the in-memory reference, a restart, nodes.bin rebuilt at open, and what it keeps held
-    flat at four times the leaves (tracemalloc; the process still grows under load, a known fault, benchmark/loadtest.md
-    section 11h), so sealing is on in every profile, homelab
+    flat at four times the leaves (tracemalloc), and that a finished checkpoint frees its data at once (pull request 432; before it the
+    process grew under load, benchmark/loadtest.md section 11h). What one checkpoint needs has no limit yet, so sealing is on in every profile, homelab
     included. Live only by hand: docs/reports/sealer-upgrade-live-2026-12-24.md (Compose stack with Redis and OpenSearch, logs up to 1,459 leaves); no CI job seals on a live stack. The store is local, not write-once. Evidence
     packages cite the checkpoints and proofs since WP-4 (row evidence-tamper-evident, sealed blocks only).
     Path to a live claim: a CI job that seals on a live stack (L1 lane).
@@ -1897,7 +1929,7 @@ claims:
   anchor: "Performance: zero-infra"
   quote: "measured 2026-12-29 with 60 rules on one shared 4-vCPU cloud machine, idle inside the guest, physical host unknown; without Docker, Redis or OpenSearch, evidence sealing off"
   table_rows: 6
-  status: PASS
+  status: INSUFFICIENT
   runs_in: manual
   evidence:
     - path: tools/test_measured_figures.py
@@ -1911,6 +1943,10 @@ claims:
     - path: tools/fengarde_loadtest.py
       cmd: python tools/fengarde_loadtest.py --repeat 3 --max-events 20000
   note: >-
+    INSUFFICIENT since 2026-12-30 by the exit below, not because a run failed: pull request 430 changed WS-2 and WS-4 code that this run
+    goes through (the date in the line is read, also in the harness's sshd lines), and nothing was measured or compared again. Pull requests
+    429 and 432 change Redis and sealer code, which this run does not use. Path back to PASS: the recorded command and
+    compare.sh once more, minutes, no Docker.
     Measured again 2026-12-29 at commit 46840886 with 60 rules, two full runs one after the other (benchmark/loadtest.md section 10b).
     Realistic mix, median of 3 repeats, run 1 / run 2: normalize 19,829 / 19,094 events/s, detect 22,813 / 23,585; 2,000 events/s held in
     all 6 repeats. Eight single processes right after them had medians of 15,351 and 20,524. The claim takes the slowest median, rounded down.
@@ -1943,7 +1979,7 @@ claims:
     file under evidence. The 2026-12-02 re-measure on the laptop was stopped and not recorded, and the 2026-12-08
     runs (loadtest section 9) were on a contended host: a finding, not the claim measure. Path: a CI job on a
     reserved, idle reference host that runs the full harness and fails below a stated bound.
-  exit: "PASS holds only while the figures are measured on the current rule set, on a host that is idle at least inside the guest, and recorded in benchmark/loadtest.md with the host load; otherwise -> INSUFFICIENT, also when the WS-2, WS-4 or MemoryStore code changes in a way that can move them and nothing is measured again. A re-run of the recorded command on a comparable machine that does not reach them -> FAIL. A run on server hardware or a reserved host gets its own figures and names its machine."
+  exit: "PASS holds only while the figures are measured on the current rule set, on a host that is idle at least inside the guest, and recorded in benchmark/loadtest.md with the host load; otherwise -> INSUFFICIENT, also when the WS-2, WS-4 or MemoryStore code changes in a way that can move them and nothing is measured again. FAIL when two re-runs of the recorded command in a row, on the same kind of machine (4 vCPU of an Intel Xeon at 2.30 GHz, idle inside the guest), both have a median of the same stage more than 25% below the claim, or both do not hold 2,000 events/s, or both use more than 106 MB. The recorded medians on that machine differ by up to 23%, so a smaller gap says nothing. Another machine, such as the slower one of 2026-12-24 (12,816 to 14,243 events/s), gets its own figures. A run on server hardware or a reserved host gets its own figures and names its machine."
 
 - id: perf-live
   area: performance
@@ -1953,7 +1989,7 @@ claims:
   anchor: "Performance: live stack"
   quote: "with 60 rules, evidence sealing on and three WS-4 replicas it held 100 events/s for 12 minutes, in all four runs"
   table_rows: 7
-  status: PASS
+  status: INSUFFICIENT
   runs_in: manual
   evidence:
     - path: tools/test_measured_figures.py
@@ -1982,6 +2018,12 @@ claims:
     - path: benchmark/raw/cloud-2026-12-24/no-memlock.yml
     - path: tools/fengarde_loadtest_live.py
   note: >-
+    INSUFFICIENT since 2026-12-30 by the exit below, not because a run failed: main has changed on the measured path and nothing was
+    measured or compared again. Pull request 429: Lua scripts are sent by EVALSHA (WS-4's window, WS-8's state), and a login per service
+    when a Redis password is set (these runs set none). Pull request 430: WS-2 reads the date in a line, also in the sshd lines of the harness, and
+    WS-4 counts such an event at its receipt. Pull request 432: WS-10 frees a finished checkpoint's data at once. The recorded runs stand
+    as measured on their commits. Path back to PASS: the comparisons of pull requests 420 and 407 again for these three
+    (rule_cost.py and seal_cost.py, minutes each, no Docker), with the script calls on a real Redis, or a new live run.
     Measured 2026-12-25 on commit a27545ff, which has the member records of incidents in WS-3 and WS-8 (benchmark/loadtest.md
     section 11k). Earlier runs: dfacdb69 the same morning (11i), d5206c32 on the evening of 2026-12-24 (11g), a53149d1 that
     morning (11d).
@@ -2761,7 +2803,7 @@ claims:
   claim: "The doc index says which document is current, which is dated and which is historical."
   source: SSOT.md
   anchor: "File | Purpose | Trust level"
-  table_rows: 26
+  table_rows: 27
   quote: "what each file is for, and its trust level"
   status: PASS
   runs_in: gate
@@ -2771,7 +2813,7 @@ claims:
       cmd: python tools/check_doc_links.py
     - path: tools/claims.py
       cmd: python tools/claims.py --check
-  note: "Every row that says Current names its check (the script runs in run_all_tests.sh and names the document) or the date and commit of its last review. tools/ssot.py measures how much each reviewed document changed since that commit, in words, and fails above 30 % (DRIFT_LIMIT there says how the limit was chosen), for a file that did not exist then, and for a commit that cannot be had. All reviewed documents were read against the code on 2026-12-25; the commit is the one before the corrections, so these count as change. A review is a reading, not a proof: outside facts, live runs and measurements in the documents were not run again. The changelog check covers its format and fragments, not its entries. Not checked: a document that stays the same while the code under it changes; only its next review finds that. Path to it: name the code files of a document and measure their change too."
+  note: "Every row that says Current names its check (the script runs in run_all_tests.sh and names the document) or the date and commit of its last review. tools/ssot.py measures how much each reviewed document changed since that commit, in words, and fails above 30 % (DRIFT_LIMIT there says how the limit was chosen), for a file that did not exist then, and for a commit that cannot be had. Four guides and bus-topics.md were read again on 2026-12-30: what changed since 2026-12-25, not the whole text. All reviewed documents were read against the code on 2026-12-25; the commit is the one before the corrections, so these count as change. A review is a reading, not a proof: outside facts, live runs and measurements in the documents were not run again. The changelog check covers its format and fragments, not its entries. Not checked: a document that stays the same while the code under it changes; only its next review finds that. Path to it: name the code files of a document and measure their change too."
   exit: "A row says Current without a wired check or a dated review, or a document changed by more than the limit since its review, and tools/ssot.py passes."
 
 
@@ -2942,6 +2984,24 @@ claims:
       cmd: python services/ws1-collectors/test_http_json_ingest.py
   note: "The test checks the sum for each kind of outcome (all taken, bus failing in the middle, all spooled, rate limited, dropped, spool full) on the real listener with a bus that breaks on purpose. It also checks the resend column: with the key of the first try nothing is stored twice, without it the taken records are (6 records become 9)."
   exit: "A count is missing, the counts do not add up, or a resend with the first key stores a record twice: the test fails."
+
+- id: line-dates
+  area: detection
+  claim: "Five parsers (linux_ssh, dns_query, siemens_netsyslog, ruggedcom_ros, cef) date an event by the date in its line, in the forms the table names, when it lies at most 7 days before and 1 day after receipt; else by the time of receipt. By default detection windows count these events at their receipt, so a wrong date moves none of them out of a window."
+  source: docs/guides/syslog-tcp.md
+  anchor: "Type | Where the date stands | Forms"
+  table_rows: 4
+  quote: "Five types date an event by the date in its line"
+  status: PASS
+  runs_in: gate
+  evidence:
+    - path: services/ws2-normalization/test_date_in_the_line.py
+      cmd: python services/ws2-normalization/test_date_in_the_line.py
+    - path: services/ws2-normalization/parsers/line_time.py
+    - path: tools/test_alert_time_of_line_date.py
+      cmd: python tools/test_alert_time_of_line_date.py
+  note: "Synthetic lines, zero infra: every form of the table, New Year, a two-hour buffer, and a burst and a beacon with wrong clocks through WS-2 and WS-4. Not tried with a Siemens device or a CEF appliance; what date the Siemens devices write was not found in a readable document. A date without a zone is read as UTC, so a host that writes local time is dated hours off (the guide says so). FENGARDE_WINDOW_TIME_SOURCE=event makes WS-4 count by the date of the line."
+  exit: "Either test fails, or a parser of the table reads another form than it says."
 
 - id: syslog-tcp-limits
   area: parsers
@@ -3165,7 +3225,7 @@ claims:
   anchor: "Configuration | Rate (measured) | Evidence"
   table_rows: 4
   quote: "All four rows are the current stack: 60 rules, evidence sealing on, on a **shared cloud machine**"
-  status: PASS
+  status: INSUFFICIENT
   runs_in: manual
   evidence:
     - path: benchmark/loadtest.md
@@ -3195,6 +3255,12 @@ claims:
     output: benchmark/raw/cloud-2026-12-25-a27545ff/soak150-ws4x1-run2.json
   why_manual: "Same as perf-live: the numbers belong to one kind of machine with the full Docker stack under load. Same path: a CI job on a reserved, idle reference host."
   note: >-
+    INSUFFICIENT since 2026-12-30 by the exit below, not because a run failed: main has changed on the measured path and nothing was
+    measured or compared again. Pull request 429: Lua scripts are sent by EVALSHA (WS-4's window, WS-8's state), and a login per service
+    when a Redis password is set (these runs set none). Pull request 430: WS-2 reads the date in a line, also in the sshd lines of the harness, and
+    WS-4 counts such an event at its receipt. Pull request 432: WS-10 frees a finished checkpoint's data at once. The recorded runs stand
+    as measured on their commits. Path back to PASS: the comparisons of pull requests 420 and 407 again for these three
+    (rule_cost.py and seal_cost.py, minutes each, no Docker), with the script calls on a real Redis, or a new live run.
     Was INSUFFICIENT with the figures of one busy laptop on the 46-rule build, before evidence sealing (loadtest sections
     4d, 5b, 5c, which stay). Measured again with the same rates and durations: 150 events/s with one WS-4 replica held in all four
     runs with a flat backlog, better than the laptop, where the lag grew; the 300 events/s step held in all four, 400 as well, 600 in
@@ -3242,7 +3308,7 @@ claims:
   anchor: "Leaves | Per checkpoint | Leaves per document | Verify, CPU time | Full open, CPU time | Verify per million leaves, CPU time"
   table_rows: 6
   quote: "**With the files read from disk: 5.4 to 5.8 s**"
-  status: PASS
+  status: INSUFFICIENT
   runs_in: manual
   evidence:
     - path: services/ws10-sealer/test_tile_store.py
@@ -3258,8 +3324,8 @@ claims:
     cmd: "python3 services/ws10-sealer/test_tile_store.py --bench-docs N, six times per row, three times with --cold, once with a million leaves"
     output: benchmark/raw/sealer-verify-2026-12-24-cloud.txt
   why_manual: "Times on a shared CI runner say nothing about this machine, and a million leaves take minutes. The gate compares the table with the recorded output."
-  note: "INSUFFICIENT until the evening of 2026-12-24: the first series had no raw output, no million leaves and no cold cache. The second one has them and was slower, so the table shows it and names the first. A gate test compares each range of the table with the raw output. One shared machine, with other load on it; one run at a million leaves, and none with a cold cache there. The test signer is used, no network or OpenSearch. Pull request 407 changed WS-10 after this run (a second copy of its newest record, off by default; the open and the verify share the changed files). Compared on 2026-12-29 on another shared machine, main c055a3c3 before it and 46840886 with it in turn: verifying 100,000 leaves took 3.3 to 4.6 s of CPU before and 4.0 to 4.4 after with 10,000 leaves per checkpoint (five runs each), and 2.8 to 4.2 before and after with 1,200 (13 each). No cost change seen; the table keeps the slower figures of 2026-12-24."
-  exit: "A change to the sealer's open or verify needs a recorded before and after comparison, as pull request 407 got on 2026-12-29, and a new recorded run if the cost moved. A run on server hardware gets its own recorded run. The table and the raw output differ -> the gate fails."
+  note: "INSUFFICIENT since 2026-12-30 by the exit below: pull request 432 changed the verify (it frees each checkpoint's data at once) and recorded no time comparison. The table stands as measured before it. Path back to PASS: benchmark/raw/cloud-2026-12-29-sealer-cost/compare.sh with the two commits of that pull request, about 12 minutes, no Docker. Earlier: INSUFFICIENT until the evening of 2026-12-24: the first series had no raw output, no million leaves and no cold cache. The second one has them and was slower, so the table shows it and names the first. A gate test compares each range of the table with the raw output. One shared machine, with other load on it; one run at a million leaves, and none with a cold cache there. The test signer is used, no network or OpenSearch. Pull request 407 changed WS-10 after this run (a second copy of its newest record, off by default; the open and the verify share the changed files). Compared on 2026-12-29 on another shared machine, main c055a3c3 before it and 46840886 with it in turn: verifying 100,000 leaves took 3.3 to 4.6 s of CPU before and 4.0 to 4.4 after with 10,000 leaves per checkpoint (five runs each), and 2.8 to 4.2 before and after with 1,200 (13 each). No cost change seen; the table keeps the slower figures of 2026-12-24."
+  exit: "A change to the sealer's open or verify needs a recorded before and after comparison, as pull request 407 got on 2026-12-29 and pull request 432 did not, and a new recorded run if the cost moved. A run on server hardware gets its own recorded run. The table and the raw output differ -> the gate fails."
 
 - id: ops-bucket-age
   area: pipeline-core

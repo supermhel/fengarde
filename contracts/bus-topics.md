@@ -114,6 +114,27 @@ not the isolation itself. M4 built that on top: per-tenant OpenSearch indices
 (`services/ws3-indexer/router.py`) and per-tenant rule enablement
 (`services/ws4-detection/tenants.py`). Data streams and per-tenant ILM are not built.
 
+## Event time comes from the record
+
+`time` never depends on when WS-2 parses a record: the same record with the same `ingest_id` and `trace_id` gives the same event, also a year later. WS-2 takes,
+in this order:
+
+1. the record's own time, when its parser reads one and it can be read. An RFC 3164 date has no year: it gets the year
+   that fits `meta.received_at`, so a line from 31 December that arrives on 1 January keeps the old year.
+   `linux_ssh`, `cef`, `dns_query`, `siemens_netsyslog` and `ruggedcom_ros` read the date in the line and mark the
+   event `siem.time_from_line: true` (`docs/guides/syslog-tcp.md`, "Which time an event gets").
+2. `meta.received_at`: for a date that does not exist (30 February, hour 29) or that no log can have (up to 1970, after
+   9999), for a time that cannot be read, for a line date more than 7 days before or 1 day after receipt (the five types
+   above, and an RFC 5424 header read by `generic_syslog`), and always for `cisco_asa`, which does not read the date in
+   the line.
+3. Neither: **no event**. The record goes to `raw.events.deadletter` with the error `no usable time: neither the record
+   nor meta.received_at has one`, each time it is delivered.
+
+So every producer of `raw.events` stamps `meta.received_at` (epoch seconds or milliseconds) or sends a time in the
+record itself. WS-1 always stamps it, and so does WS-6 on `inventory_diff`, whose own
+time (`seen_at`) is null when the `assets.updates` producer sent none. A parser, a plugin's too, returns
+`time` 0 when it finds none; WS-2 then applies 2 and 3. An event with `time` 0 is never published.
+
 ## Enrichment on `normalized.events` (A5, additive)
 
 WS-2 adds optional OCSF-additive fields to events post-normalize (offline, local

@@ -65,6 +65,12 @@ Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by def
   `test_syslog_udp_routing.py` (incl. a UDP-shaped sshd burst → brute-force
   alert through WS-2 → WS-4).
 
+- **Event time:** from the record, else `meta.received_at`, never this service's clock; a record with neither is
+  dead-lettered (`contracts/bus-topics.md`, "Event time comes from the record"). `test_no_clock_in_parsers.py` fails
+  when a parser, adapter or enrichment step reads a clock. `linux_ssh`, `cef`, `dns_query`, `siemens_netsyslog` and
+  `ruggedcom_ros` take it from the date in the line and set `siem.time_from_line` (`parsers/line_time.py`,
+  `test_date_in_the_line.py`; rules in `docs/guides/syslog-tcp.md`).
+
 ## Produces
 - Topic `normalized.events` — OCSF event (Contract A), partition key = `src_endpoint.ip`.
   ADR-012 additive optional fields: `siem.sender`, `siem.key_scope`,

@@ -232,12 +232,13 @@ per stored event and alert version (ADR-013 WP-3, `WS3_SEAL_LEAVES`, on by defau
 - **A store from before the signed tail (ADR-013 Amendment 3) needs one command after the upgrade.** Until then the
   sealer refuses to start and nothing is sealed. Build the new image before you run it: an older one ignores the command
   and starts the old service. The steps are at the top of `services/ws10-sealer/INTERFACE.md`.
-- **Its disk and start time grow with event volume, and so does its memory under load.** The sealer keeps its tree on
+- **Its disk and start time grow with event volume.** The sealer keeps its tree on
   disk: about 1 KB per event or more on the `seal-log` volume, and after every start it re-verifies every leaf
   in the background before it signs a checkpoint again (about 240 s of CPU per million leaves at 100,000 leaves on a development
-  laptop, more for a larger log: at 10 events/s at least 1.75 days after a year **[estimate]**); it takes leaves meanwhile. In memory it keeps about 20 MiB per tenant on purpose, but
-  its process grows between Python's full garbage collections: from 46 to 96 MB in 12 minutes at 100 events/s, from 46 to 268-346 MB at
-  500, still rising at the end. **That is a known fault, not fixed in this version**, and this profile sets no memory limit on the sealer. Size it
+  laptop, more for a larger log: at 10 events/s at least 1.75 days after a year **[estimate]**); it takes leaves meanwhile. In memory it keeps about 20 MiB per tenant on purpose. Before
+  pull request 432 (2026-12-29) its process grew on top of that: from 46 to 96 MB in 12 minutes at 100 events/s, from 46 to 268-346 MB at
+  500, still rising at the end. The cause is fixed; the live stack was not measured again. **Still open: the memory for one checkpoint has no
+  limit** and grows with the leaves that wait for it, and this profile sets no memory limit on the sealer. Size it
   from `docs/guides/sizing.md` ("Sealing") and watch `leaves_total`.
 
 - **The signing key is a file, written once.** The one-shot `ws10-seal-keygen` (the sealer's image, no
@@ -349,7 +350,7 @@ Sections refer to [SECURITY.md](../../SECURITY.md) "Threat boundary".
 | 1, 10 | Grafana (observability profile) | `admin`/`admin` | a start-up guard refuses an empty, `admin` or shorter-than-12 password; anonymous access and sign-up off |
 | 2 | Console login (C1) | none: no RBAC store | **on**: `FENGARDE_RBAC_DB` in the persistent ws3 volume, first admin from `FENGARDE_ADMIN_PASSWORD` (required); the console shows its login page and the session cookie is `Secure` (`FENGARDE_COOKIE_SECURE`). TOTP is required for admins (`FENGARDE_REQUIRE_ADMIN_MFA`): an admin without it gets an enrolment-only session. |
 | 2 | Prod start-up gate | not armed | `FENGARDE_PROFILE=prod` on all nine gated services |
-| 2 | Redis `AUTH` | off | required (`REDIS_PASSWORD`), and Redis is not published |
+| 2 | Redis `AUTH` | off | required, one user and password per service with only the rights it needs ([redis-users.md](redis-users.md)), and Redis is not published |
 | 2 | HTTP ingest (WS-1) | listener refuses to start without a token | `FENGARDE_INGEST_TOKEN` required (`:?`); reached only through `https://ingest.internal` |
 | 2, 5 | Sender ids on the bus (ADR-012 S2) | per-sender tokens need `FENGARDE_SENDER_AUTH_KEY`, empty by default | `FENGARDE_SENDER_AUTH_KEY` required (`:?`, 48 random characters, letter or digit first), passed to ws1 and ws2-normalization only: ws1 signs each per-sender id, ws2 copies it only with a valid signature |
 | 2 | Client-certificate ingest (ADR-012 S2-M) | off | off; `make up-hardened MTLS=1` adds ws1's HTTPS (8555) and syslog-over-TLS (6514) listeners, loopback unless `FENGARDE_MTLS_BIND`, a client certificate from the operator's client CA required (row `client-cert-ingest`) |
@@ -446,7 +447,7 @@ If the final `docker compose up -d` fails (exit 4), the services and the env fil
 values, but compose creates every container before it starts any, so services may be left
 stopped: the tool says so and prints the command to run once the error is fixed (seen live,
 below). By default it also rotates
-`REDIS_PASSWORD` (and `OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD` when the file has it);
+every Redis password (and `OPENSEARCH_DASHBOARDS_COOKIE_PASSWORD` when the file has it);
 `FENGARDE_API_KEY` and `FENGARDE_INGEST_TOKEN` only with `--only`, because callers outside the
 stack hold them. `FENGARDE_SENDER_AUTH_KEY` is also rotated only with `--only`: there is no
 old-and-new key window, so events ws1 signed with the old key that are still queued on the bus read
@@ -576,6 +577,10 @@ The check prints a LIMIT line only for an enabled ingest spool (`spool-cleartext
   overwrites, so add the line yourself, for example
   `echo "FENGARDE_SENDER_AUTH_KEY=$(openssl rand -hex 24)" >> infra/hardened.env` (48 hex characters).
   Nothing is stored with it: the next start uses it.
+- **Upgrading an existing `infra/hardened.env` (2026-12-25).** Every service now has its own Redis user. A file from before
+  has no passwords for them, so the profile refuses to render and names the first missing one. Run
+  `python tools/hardened_env.py --redis-users infra/hardened.env`, build the images, then `make up-hardened`
+  ([redis-users.md](redis-users.md), "Update an existing installation").
 - **Grafana is guarded at start-up, not by compose.** See "Start" for why.
 - **The live boot runs in CI, on Linux only.** CI job `hardened-boot` boots the profile on every PR
   (ubuntu-latest, fresh volumes, secrets generated for the run) and checks it from outside with

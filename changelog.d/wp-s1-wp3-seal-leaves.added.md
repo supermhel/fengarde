@@ -16,10 +16,10 @@
   - The sealer keeps its tree on disk (`services/ws10-sealer/tile_store.py`): `nodes.bin` beside `leaves.bin`
     holds the tree's interior hashes, rebuilt from the leaves at open if it is missing or wrong, and checkpoints
     are read back from their file. What it keeps in memory on purpose stays bounded (about 20 MiB per tenant for the
-    dedupe window), but the process grows under load, a known fault (`benchmark/loadtest.md`, section 11h); disk grows with every leaf and every start re-verifies every leaf (cost:
+    dedupe window); what one checkpoint needs has no limit yet (`services/ws10-sealer/INTERFACE.md`, Capacity); disk grows with every leaf and every start re-verifies every leaf (cost:
     `docs/guides/sizing.md`, Sealing). So sealing is on in the homelab profile too. Tests: `services/ws10-sealer/test_tile_store.py`.
   - Tests: `services/ws3-indexer/test_seal.py` (in the gate) runs WS-3, the real WS-10 service with an Ed25519
     key and WS-3 again on one memory bus: every stored event and alert verifies against a signed checkpoint
     by inclusion proof, a triaged alert still does, a document changed to content no sealed version had does
     not. A rollback to an earlier sealed version still has a receipt until WP-4's verifier reports versions.
-    `tools/integration_e2e.py` runs the same leg after WS-1 to WS-4. Not run on a live stack yet.
+    `tools/integration_e2e.py` runs the same leg after WS-1 to WS-4. On a live stack only by hand (2026-12-24, `docs/reports/sealer-upgrade-live-2026-12-24.md`).

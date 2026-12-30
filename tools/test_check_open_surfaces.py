@@ -137,7 +137,7 @@ def test_hardened() -> None:
     opened = [s for s, x in f.items() if x.status == "OPEN"]
     check(not opened, f"hardened profile must have no OPEN surface, got {opened}")
     for s in ("opensearch-security", "dashboards-security", "console-login", "triage-api-auth", "prod-gate",
-              "redis-auth", "inventory-api-auth", "api-key-pepper", "tls-edge", "syslog-udp",
+              "redis-auth", "redis-users", "inventory-api-auth", "api-key-pepper", "tls-edge", "syslog-udp",
               "grafana-default-credential", "published-on-all-interfaces", "session-cookie-secure", "console-mfa",
               "dashboards-cookie-password", "dashboards-password-option", "volumes-from-demo"):
         check(f[s].status == "CLOSED", f"hardened {s} should be CLOSED, got {f[s].status}: {f[s].detail}")
@@ -534,6 +534,13 @@ def test_mutations() -> None:
     cases = {
         "redis on all interfaces": (lambda c: c["services"]["redis"].__setitem__("ports", ["6379:6379"]),
                                     "published-on-all-interfaces"),
+        "ws4 logs in as the operator": (lambda c: env_of(c, "ws4-detection").__setitem__("REDIS_USERNAME", "admin"),
+                                        "redis-users"),
+        "ws4 has no user of its own": (lambda c: env_of(c, "ws4-detection").__setitem__("REDIS_USERNAME", ""), "redis-users"),
+        "ws4 has ws5's Redis password": (lambda c: env_of(c, "ws4-detection").__setitem__(
+            "REDIS_PASSWORD", env_of(c, "ws5-ai")["REDIS_PASSWORD"]), "redis-users"),
+        "two Redis users share a password": (lambda c: env_of(c, "redis").__setitem__(
+            "REDIS_FEEDER_PASSWORD", env_of(c, "redis")["REDIS_HEALTH_PASSWORD"]), "redis-users"),
         "OpenSearch security off": (lambda c: env_of(c, "opensearch").__setitem__("DISABLE_SECURITY_PLUGIN", "true"),
                                     "opensearch-security"),
         "Dashboards security off": (lambda c: env_of(c, "dashboards").__setitem__(
@@ -1045,7 +1052,7 @@ TABLE = {
     "Grafana (observability profile)": {"grafana-default-credential"},
     "Console login (C1)": {"console-login", "console-mfa", "session-cookie-secure"},
     "Prod start-up gate": {"prod-gate"},
-    "Redis `AUTH`": {"redis-auth"},
+    "Redis `AUTH`": {"redis-auth", "redis-users"},
     "HTTP ingest (WS-1)": {"http-ingest-auth"},
     "Sender ids on the bus (ADR-012 S2)": {"sender-auth-integrity", "sender-tokens"},
     "Client-certificate ingest (ADR-012 S2-M)": {"client-cert-ingest"},
@@ -1134,7 +1141,7 @@ def test_table_of_surfaces() -> None:
                      ("(48 random characters from", "(32 random characters from"),
                      ("48 random characters, letter", "64 random characters, letter"),
                      ("| 7 | Triage API", "| 6 | Triage API"), ("Prometheus `127.0.0.1:9090`", "Prometheus"),
-                     ("| off | required (`REDIS_PASSWORD`)", "| off | unchanged (`REDIS_PASSWORD`)"),
+                     ("| off | required, one user and password per service", "| off | unchanged, one user and password per service"),
                      ("| Webhooks | none configured | unchanged", "| Webhooks | none configured | closed")):
         check(old in page and len(table_gaps(page.replace(old, new), security)) >= 1, f"control: {old!r} -> {new!r} not noticed")
     check(table_gaps(page, security.replace("\n## Out of scope", "\n### 14. New\n\n## Out of scope")) != [],

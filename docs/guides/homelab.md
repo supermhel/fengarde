@@ -18,11 +18,12 @@ stack on a throwaway run (2026-11-06, `docker stats --no-stream`, no data ingest
 1.6 GiB, OpenSearch Dashboards 0.17 GiB, each Python service 10-30 MiB, Redis 6 MiB. The evidence sealer (`ws10-sealer`,
 256 MiB) is on here, as in the base file: WS-3 feeds it one leaf per stored event or alert version (ADR-013 WP-3; an
 event's normalized and scored copies are two). It keeps its tree and checkpoints on disk, and keeps about 20 MiB
-per tenant in memory for its dedupe window. **Its memory is not flat, though. This is a known fault, not fixed in this version:** data of finished checkpoints stays until Python's
-full garbage collection frees it. In a test under this 256 MiB limit it survived the leaves of about 14 hours at about 10 events/s, but at
-about 100 events/s the kernel killed it after the leaves of 15 to 23 minutes (`benchmark/loadtest.md` section 11h). The live service was not killed in 25 minutes at 300 events/s, but had filled 242 MB of the limit. If this profile is to take
-such a rate, raise the limit of `ws10-sealer`; how much is enough was not measured. **The full check after a large backlog can need far more:** up to 3.2 GiB were
-seen (Redis memory cap, below). What also grows is the `seal-log` volume, roughly 550 to 900 bytes per leaf as measured
+per tenant in memory for its dedupe window. **Until pull request 432 (2026-12-29) its memory grew under load**, because data of finished
+checkpoints stayed until Python's full garbage collection. In a test under this 256 MiB limit it survived the leaves of about 14 hours at about 10 events/s, but at
+about 100 events/s the kernel killed it after the leaves of 15 to 23 minutes (`benchmark/loadtest.md` section 11h). The live service was not killed in 25 minutes at 300 events/s, but had filled 242 MB of the limit.
+That data is freed at once now; neither test was repeated since, so watch the sealer if this profile is to take such a rate. **Still open: the memory for one checkpoint has no limit.** It
+grows with the leaves that wait for it (100,000: about 130 MB, 1 million: up to 1.3 GB), so a large backlog can still pass 256 MiB. Before the fix up to 3.2 GiB were
+seen in the full check after one (Redis memory cap, below). What also grows is the `seal-log` volume, roughly 550 to 900 bytes per leaf as measured
 at 100,000 leaves (about 1 GB a day or more at 10 events/s **[estimate]**), and the time it needs to vouch after a start:
 it takes leaves at once, but signs no checkpoint until a background verify has re-read every leaf and recomputed the
 per-document map, about 240 s of CPU per million leaves at 100,000 leaves on a development laptop, more for a larger log
@@ -38,13 +39,15 @@ setting `vm.max_map_count` must be >= 262144 or OpenSearch will not boot (`infra
 it is a POSIX script and fails on native Windows shells).
 
 ```sh
-# once: create infra/.env (git-ignored). The ingest token is REQUIRED, the other two are strongly recommended.
+# once: create infra/.env (git-ignored). The ingest token is REQUIRED, the others are strongly recommended.
 # The guard matters: `>` truncates, and a second run would rotate the token and API key (every shipper then
 # gets 401) and wipe LAN-bind settings you added later.
 if [ -e infra/.env ]; then echo "infra/.env exists: leaving it alone"; else
-  ( umask 077; printf 'FENGARDE_INGEST_TOKEN=%s\nREDIS_PASSWORD=%s\nFENGARDE_API_KEY=%s\n' \
-    "$(openssl rand -hex 24)" "$(openssl rand -hex 16)" "$(openssl rand -hex 24)" > infra/.env )
+  ( umask 077; printf 'FENGARDE_INGEST_TOKEN=%s\nFENGARDE_API_KEY=%s\n' \
+    "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > infra/.env )
 fi
+# one Redis password per service (adds what is missing; run again, it changes nothing)
+python tools/hardened_env.py --redis-users infra/.env
 
 # start (builds the images the first time)
 docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml up -d --build
@@ -273,7 +276,7 @@ services:
 
 ```sh
 docker compose <your -f files> stop ws2-normalization ws4-detection
-docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" CONFIG SET maxmemory 900mb'
+docker compose <your -f files> exec redis sh -c 'redis-cli --user admin -a "$REDIS_PASSWORD" CONFIG SET maxmemory 900mb'
 docker compose <your -f files> -f catch-up.yml up -d --no-deps ws3-indexer
 ```
 
@@ -283,8 +286,8 @@ a password the same line works; `redis-cli` then only prints a warning about `AU
 Now look at these two again and again until both are done:
 
 ```sh
-docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" XINFO GROUPS normalized.events'
-docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" XINFO GROUPS scored.events'
+docker compose <your -f files> exec redis sh -c 'redis-cli --user admin -a "$REDIS_PASSWORD" XINFO GROUPS normalized.events'
+docker compose <your -f files> exec redis sh -c 'redis-cli --user admin -a "$REDIS_PASSWORD" XINFO GROUPS scored.events'
 ```
 
 **Only when both show lag 0 and pending 0** for `cg-index`, start the two services again, put the clean-up back to normal and look at
@@ -293,13 +296,13 @@ the memory:
 ```sh
 docker compose <your -f files> start ws2-normalization ws4-detection
 docker compose <your -f files> up -d --no-deps ws3-indexer
-docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" INFO memory' | grep used_memory_human
+docker compose <your -f files> exec redis sh -c 'redis-cli --user admin -a "$REDIS_PASSWORD" INFO memory' | grep used_memory_human
 ```
 
 **Only when `used_memory_human` is well below 768M** (otherwise Redis refuses writes again at once), put the limit back:
 
 ```sh
-docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" CONFIG SET maxmemory 768mb'
+docker compose <your -f files> exec redis sh -c 'redis-cli --user admin -a "$REDIS_PASSWORD" CONFIG SET maxmemory 768mb'
 ```
 
 Run twice on 2026-12-25 with Redis full ([report](../reports/live-claims-2026-12-25-cloud.md), "Getting out of a full Redis"): with an almost empty
@@ -323,7 +326,7 @@ enough: the sealer starts, but cannot write its receipts. Use the same steps, wi
   it falls in steps and stands still in between, because the messages the sealer has finished only make room when they are cleaned up.
 
   ```sh
-  docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" XINFO GROUPS seal.leaves'
+  docker compose <your -f files> exec redis sh -c 'redis-cli --user admin -a "$REDIS_PASSWORD" XINFO GROUPS seal.leaves'
   ```
 
 - **Then look at the sealer's log.** After a start it signs again only when it says `every log verified in full`; "sealer started" again and
@@ -335,7 +338,8 @@ enough: the sealer starts, but cannot write its receipts. Use the same steps, wi
 
 - **Leave the sealer its 4 GiB afterwards:** move those lines from `catch-up.yml` into an override file of your own that you always
   use. At every start and once a day the sealer checks its whole log again, and after a large backlog that check needs the memory
-  too. Start the other services with the normal settings as above.
+  too. Since pull request 432 it needs the memory of its largest checkpoint, no longer of all of them; how much that is after such a backlog
+  was not measured, so keep the 4 GiB. Start the other services with the normal settings as above.
 - **Do not count on stopping the senders instead.** It only helps while there is something left to clean up; if there is not, nothing
   moves (not run; this follows from how the clean-up works).
 
@@ -343,6 +347,7 @@ Seen on 2026-12-25 on a cloud machine ([report](../reports/second-copy-live-2026
 messages for the sealer, with no stored document behind them, while about 60 events per second came in. Only one run had all the steps,
 with 1 GiB for the sealer: all messages were through after 11 minutes, but 1 GiB was just too little. Started again with 4 GiB on the same log, the
 sealer had checked it after 4 minutes, used up to 3.2 GiB for that, and signed again. The whole recipe with 4 GiB from the start was not run.
+All of this was before pull request 432, which frees a finished checkpoint's memory at once; it was not repeated since.
 
 ## Retention
 
