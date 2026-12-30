@@ -20,6 +20,7 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -266,8 +267,7 @@ def late_write(s: Service, headers: dict, change, label: str, want: int, custome
     body = json.dumps(device(NEW, **more)).encode()
     conn = http.client.HTTPConnection("127.0.0.1", s.srv.server_address[1], timeout=10)
     failed = ws6.auth_fail_total()
-    ws6.Handler._route_post = reading
-    try:
+    with mock.patch.object(ws6.Handler, "_route_post", reading), contextlib.closing(conn):
         conn.putrequest("POST", "/assets/upsert")
         for name, value in {**headers, "Content-Length": str(len(body))}.items():
             conn.putheader(name, value)
@@ -276,9 +276,6 @@ def late_write(s: Service, headers: dict, change, label: str, want: int, custome
         change()
         conn.send(body[10:])
         got = conn.getresponse().status
-    finally:
-        ws6.Handler._route_post = route
-        conn.close()
     check(got == want, f"{label} while the body arrives: {got}, not {want}")
     where = [t for t in ("acme", "globex", "default") if NEW in stored(t)]
     check(where == ([customer] if customer else []), f"{label}: stored for {where}, not {customer}")
