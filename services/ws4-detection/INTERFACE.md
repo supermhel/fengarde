@@ -66,7 +66,7 @@
 - `BUS_BACKEND=redis` or `redis-sentinel` gives every stateful rule a Redis-backed
   global window counter (`RedisWindowCounter`) instead of a per-process deque, so
   the threshold count is correct across multiple WS-4 replicas. Sentinel mode
-  (`REDIS_SENTINEL_HOSTS`, `REDIS_SENTINEL_MASTER`, `REDIS_PASSWORD`) resolves the
+  (`REDIS_SENTINEL_HOSTS`, `REDIS_SENTINEL_MASTER`, `REDIS_USERNAME`, `REDIS_PASSWORD`) resolves the
   current master via `Sentinel.master_for()` on every reconnect, so a real
   failover doesn't leave the counter pinned to a demoted read-only replica —
   live-kill-tested, see `SSOT.md`.
@@ -112,7 +112,7 @@
 
 ## Environment (read by `main.py` / `engine.py`)
 - `PORT` (default `8004`, `main.py`) — health/metrics listener port.
-- `BUS_BACKEND` / `REDIS_URL` / `REDIS_PASSWORD` / `REDIS_SENTINEL_HOSTS` /
+- `BUS_BACKEND` / `REDIS_URL` / `REDIS_USERNAME` / `REDIS_PASSWORD` / `REDIS_SENTINEL_HOSTS` /
   `REDIS_SENTINEL_MASTER` — bus backend (memory / redis / redis-sentinel).
 - `FENGARDE_TENANTS` / `FENGARDE_TENANTS_FILE` / `FENGARDE_TENANT_DEADLETTER_MAX` — the tenant allow-list (see Multi-tenancy).
 - `FENGARDE_TENANT_FAIR_CONSUME` — per-tenant fair consume ordering (PR #55).
@@ -128,8 +128,12 @@
   is used and the event is flagged `siem.time_clamped` (metric `detection_time_clamped_total`);
   exactly at the limit is trusted, no `received_ms` means the record time. `event` is the old
   record-time-only behaviour: **the explicit opt-out for historical replay / backfill**.
-  `ingest` always uses the receipt time. Periodicity rules always use the record time. An unknown
-  value falls back to `clamp`. The alert-id bucket follows the same clock. See
+  `ingest` always uses the receipt time. Periodicity rules always use the record time. An
+  event with `siem.time_from_line` (dated by the text of its line: `linux_ssh`, `cef`, `dns_query`, `siemens_netsyslog`,
+  `ruggedcom_ros`) is counted at its receipt time under `clamp`, however near the two are, in periodicity rules and for `outside_hours` too,
+  without `siem.time_clamped`; `event` uses its line's date. An unknown
+  value falls back to `clamp`. The alert-id bucket follows the same clock. The `time` of an alert about such an event is
+  its receipt time as well (WS-5's alerts too), except under `event`: set the variable on WS-4 and WS-5 alike. See
   `contracts/identity-aliases.md`.
 - `FENGARDE_WINDOW_MAX_SKEW_SECONDS` (default `600`) — global cap of the clamp limit above; an
   invalid or negative value falls back to 600 with a warning.
@@ -140,7 +144,7 @@
   batch (an agent reconnecting after being offline, a shipper flush) is clamped to its receipt time, so records
   that were minutes apart can land in one window and form a burst (false positive); set
   `FENGARDE_WINDOW_TIME_SOURCE=event` on the WS-4 that handles such data. `infra/docker-compose.yml` passes
-  `FENGARDE_WINDOW_TIME_SOURCE` and `FENGARDE_WINDOW_MAX_SKEW_SECONDS` through to ws4-detection; it does NOT pass
+  `FENGARDE_WINDOW_TIME_SOURCE` (also to ws5-ai) and `FENGARDE_WINDOW_MAX_SKEW_SECONDS` through to ws4-detection; it does NOT pass
   `FENGARDE_IDENTITY_ALIASES` (the alias file must be baked into `contracts/` or mounted AND the variable set on
   ws4, ws8 and ws9). (b) The alert id of a CLAMPED event is bucketed on the receipt time, so re-shipping old logs
   (new receipt time) can create a new alert id; byte-identical redelivery is stable. (c) The clamp is silently off

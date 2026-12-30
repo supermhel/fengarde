@@ -36,13 +36,15 @@ setting `vm.max_map_count` must be >= 262144 or OpenSearch will not boot (`infra
 it is a POSIX script and fails on native Windows shells).
 
 ```sh
-# once: create infra/.env (git-ignored). The ingest token is REQUIRED, the other two are strongly recommended.
+# once: create infra/.env (git-ignored). The ingest token is REQUIRED, the others are strongly recommended.
 # The guard matters: `>` truncates, and a second run would rotate the token and API key (every shipper then
 # gets 401) and wipe LAN-bind settings you added later.
 if [ -e infra/.env ]; then echo "infra/.env exists: leaving it alone"; else
-  ( umask 077; printf 'FENGARDE_INGEST_TOKEN=%s\nREDIS_PASSWORD=%s\nFENGARDE_API_KEY=%s\n' \
-    "$(openssl rand -hex 24)" "$(openssl rand -hex 16)" "$(openssl rand -hex 24)" > infra/.env )
+  ( umask 077; printf 'FENGARDE_INGEST_TOKEN=%s\nFENGARDE_API_KEY=%s\n' \
+    "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > infra/.env )
 fi
+# one Redis password per service (adds what is missing; run again, it changes nothing)
+python tools/hardened_env.py --redis-users infra/.env
 
 # start (builds the images the first time)
 docker compose -f infra/docker-compose.yml -f infra/docker-compose.homelab.yml up -d --build
@@ -275,7 +277,7 @@ services:
 
 ```sh
 docker compose <your -f files> stop ws2-normalization ws4-detection
-docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" CONFIG SET maxmemory 900mb'
+docker compose <your -f files> exec redis sh -c 'redis-cli --user admin -a "$REDIS_PASSWORD" CONFIG SET maxmemory 900mb'
 docker compose <your -f files> -f catch-up.yml up -d --no-deps ws3-indexer
 ```
 
@@ -285,8 +287,8 @@ a password the same line works; `redis-cli` then only prints a warning about `AU
 Now look at these two again and again until both are done:
 
 ```sh
-docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" XINFO GROUPS normalized.events'
-docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" XINFO GROUPS scored.events'
+docker compose <your -f files> exec redis sh -c 'redis-cli --user admin -a "$REDIS_PASSWORD" XINFO GROUPS normalized.events'
+docker compose <your -f files> exec redis sh -c 'redis-cli --user admin -a "$REDIS_PASSWORD" XINFO GROUPS scored.events'
 ```
 
 **Only when both show lag 0 and pending 0** for `cg-index`, start the two services again, put the clean-up back to normal and look at
@@ -295,13 +297,13 @@ the memory:
 ```sh
 docker compose <your -f files> start ws2-normalization ws4-detection
 docker compose <your -f files> up -d --no-deps ws3-indexer
-docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" INFO memory' | grep used_memory_human
+docker compose <your -f files> exec redis sh -c 'redis-cli --user admin -a "$REDIS_PASSWORD" INFO memory' | grep used_memory_human
 ```
 
 **Only when `used_memory_human` is well below 768M** (otherwise Redis refuses writes again at once), put the limit back:
 
 ```sh
-docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" CONFIG SET maxmemory 768mb'
+docker compose <your -f files> exec redis sh -c 'redis-cli --user admin -a "$REDIS_PASSWORD" CONFIG SET maxmemory 768mb'
 ```
 
 Run twice on 2026-12-25 with Redis full ([report](../reports/live-claims-2026-12-25-cloud.md), "Getting out of a full Redis"): with an almost empty
@@ -325,7 +327,7 @@ enough: the sealer starts, but cannot write its receipts. Use the same steps, wi
   it falls in steps and stands still in between, because the messages the sealer has finished only make room when they are cleaned up.
 
   ```sh
-  docker compose <your -f files> exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" XINFO GROUPS seal.leaves'
+  docker compose <your -f files> exec redis sh -c 'redis-cli --user admin -a "$REDIS_PASSWORD" XINFO GROUPS seal.leaves'
   ```
 
 - **Then look at the sealer's log.** After a start it signs again only when it says `every log verified in full`; "sealer started" again and
