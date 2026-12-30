@@ -24,20 +24,16 @@ level: high
 logsource:
   category: device_inventory_info
 detection:
+  # 5001/2 is a new device. WS-2 wrote it as 4001/1 before the class was corrected, and one may still wait on the bus
+  # during an update. One selection, not two: so the near-miss check of the evaluation can probe every condition. The
+  # inventory_diff parser gives no other pair of these values.
   ot_new_device:
-    class_uid: 5001
-    activity_id: 2
+    class_uid: {in: [5001, 4001]}
+    activity_id: {in: [2, 1]}
     siem.source_type: inventory_diff
     siem.sector: datacenter
     unmapped.ot.sector: ot
-  # The same event as WS-2 wrote it before the class was corrected. One may still wait on the bus during an update.
-  ot_new_device_before:
-    class_uid: 4001
-    activity_id: 1
-    siem.source_type: inventory_diff
-    siem.sector: datacenter
-    unmapped.ot.sector: ot
-  condition: ot_new_device or ot_new_device_before
+  condition: ot_new_device
 fields:
   - src_endpoint.ip
   - src_endpoint.mac

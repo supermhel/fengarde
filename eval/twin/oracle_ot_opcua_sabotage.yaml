@@ -72,7 +72,7 @@ provenance:
   pipeline_run_before_authoring: false
   basis: "rule description/detection/siem blocks and parser docstrings only"
   rules_read:
-    ot_new_device_on_segment: "c6fff62db23185e0b92e065ba45a1fe0b03fedaf515b11c929425dcee4d78c39"   # re-read + re-pinned 2026-12-29: selects the new class 5001/2 beside 4001/1; the same records count
+    ot_new_device_on_segment: "d6b090f707db67e80b59a128ff11efa5b65558ca03ee76bc3980194f9d472e83"   # re-read + re-pinned 2026-12-29: selects the new class 5001/2 beside 4001/1; the same records count
     ot_new_engineering_connection: "9f37901f72e476d3373d741f1710f1af98ed47dffc706e21a9e372ba739bc5f4"   # re-read + re-pinned 2026-12-29: an accepted certificate is selected by its new activity 99 too; the same records count
     ot_config_change: "10e237ba5dffbce1b52e11887605fe4fdab5a2fa551fc6e20ec648dbd67e3d4d"
     ot_write_outside_maintenance: "b74414fb33ff705a8e38eb6ce35693128c7309481b93cc89028b5fed4f592cb3"

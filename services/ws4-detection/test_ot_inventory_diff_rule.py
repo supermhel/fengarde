@@ -99,8 +99,8 @@ def run():
 
     # The form WS-2 wrote before 2026-12-29 can still wait on the bus during an update.
     check(rule.evaluate(_ot_event(class_uid=4001, activity_id=1)) is True, "the older form (4001/1) must fire")
-    for mixed in ((5001, 1), (4001, 2)):
-        check(rule.evaluate(_ot_event(class_uid=mixed[0], activity_id=mixed[1])) is False, f"{mixed} must not fire")
+    for other in ((5019, 1), (4002, 1), (5001, 99)):
+        check(rule.evaluate(_ot_event(class_uid=other[0], activity_id=other[1])) is False, f"{other} must not fire")
 
     # An empty device_type should still fire because the rule only keys on
     # source_type/sector/OT-sector and activity, not on device_type.

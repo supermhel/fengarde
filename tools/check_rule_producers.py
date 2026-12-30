@@ -477,9 +477,6 @@ UNFED_BRANCHES = {
     "ot_netdevice_failed_logon_burst.yml": (
         ("status", "Failure"),
         "both Siemens parsers write activity 4; the rule keeps the second form for a later move to OCSF's"),
-    "ot_new_device_on_segment.yml": (
-        ("class_uid", 4001),
-        "WS-2 wrote a new device this way before 2026-12; such events can still wait on the bus during an update"),
 }
 
 
