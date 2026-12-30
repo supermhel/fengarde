@@ -37,6 +37,10 @@ replicas; 300 made-up alerts per part, put on the bus and not made from raw logs
 Also live: two incidents opened by the older ws8, one with current events and one with events of the day before, kept
 their id when the new ws8 took over.
 
+**Run again on 2026-12-30** on the main that gives every service its own Redis user (passwords on, 60 s horizon, three
+ws8 replicas), without and with a killed replica: the same results. The deletion above uses `EXPIRE` with 0 seconds,
+because the user of ws8 has no right to `DEL`. The long run and the upgrade from an older ws8 were not repeated there.
+
 **Not run:** a whole day of waiting (the horizon was shortened), the hardened and HA profiles.
 
 **Still open:** lost Redis state, or an older ws8 beside a new one, can still give an id twice. Old alerts sent again
