@@ -16,6 +16,9 @@
 - A log that cannot be opened, or whose writes keep failing, holds up the other tenants less: it is tried again after 5
   seconds, then after twice as long each time, up to an hour (5 minutes if writes fail only now and then).
   Each try still reads the whole log, and all tenants wait for that.
+- New files of a log and of its second copy can be read and written only by the sealer's own user (0600); existing files keep
+  their rights. In the Compose stack nothing else changes: the indexer runs as the same user. **If another user reads the
+  logs in your setup, for example for a backup, run it as the sealer's user or as root.**
 - `BUS_REFUSED_MAX_WAIT_HOURS` now reaches the sealer in the Compose stack too; before, only the indexer got it.
 - Proven by `services/ws10-sealer/test_damaged_log.py` (each kind of damage at a start, with and without a second copy, and
   while running) and the other sealer tests, on the memory bus and Linux; the waiting

@@ -888,6 +888,23 @@ def check_runner(stores: Stores) -> None:
     w.stop()
 
 
+def check_modes(stores: Stores) -> None:
+    """New files are for WS-10's user alone, whatever the umask."""
+    if not POSIX:
+        return
+    w = World(stores.tmp / "modes")
+    before = os.umask(0)
+    try:
+        assert not w.start()
+        got = w.outcome("m")
+    finally:
+        os.umask(before)
+    files = [f for f in w.root.rglob("*") if f.is_file()]
+    opened = [f"{f.name} {f.stat().st_mode & 0o777:04o}" for f in files if f.stat().st_mode & 0o077]
+    check(set(got.values()) == {"sealed"} and not opened, f"new files are for one user only ({len(files)} files; {opened})")
+    w.stop()
+
+
 def main() -> int:
     with temp_store() as tmp:
         stores = Stores(Path(tmp))
@@ -895,7 +912,7 @@ def main() -> int:
             table(stores)
             return 0
         for part in (check_starts, check_running, check_all_bad, check_more_in_a_leftover, check_read_errors, check_said,
-                     check_repair, check_runner):
+                     check_repair, check_runner, check_modes):
             part(stores)
             close_logs()
         check_catchup(Path(tmp))
