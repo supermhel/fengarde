@@ -71,7 +71,7 @@
     },
     "source_alert": {
       "type": "object",
-      "description": "The FENGARDE alert this draft was generated from -- the only part of this schema populated automatically from real, structured data (never fabricated).",
+      "description": "The FENGARDE alert this draft was generated from. Together with incident.title, detected_at and severity the only part filled automatically from real, structured data (never fabricated). The generator writes it into the report body, not as a key of the response.",
       "properties": {
         "alert_id": { "type": "string" },
         "rule_id": { "type": "string" },

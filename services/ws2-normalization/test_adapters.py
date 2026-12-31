@@ -17,6 +17,7 @@ Run: python services/ws2-normalization/test_adapters.py
 from __future__ import annotations
 
 import copy
+import json
 import os
 import sys
 from datetime import datetime, timezone
@@ -236,6 +237,17 @@ def test_docker_json_fixture():
     check(ok2, f"docker-json sshd fixture: {msg2}")
     check(event2 is not None and event2.get("class_uid") == 3002,
           "docker-json sshd fixture: expected class 3002 via text sniff")
+    # A real Fluent Bit 5.2.2 record of a real sshd's container log (captured 2026-12-25) maps like the fixture. Its text has no
+    # `sshd[pid]:` prefix, so it stays generic_syslog: 1002, not 3002.
+    samples = ROOT / "docs" / "guides" / "shipping" / "samples"
+    captured = json.loads((samples / "docker-sshd-stderr.fluentbit.json").read_text(encoding="utf-8"))
+    p3, event3, errors3 = full_path("generic_syslog", captured)
+    check(docker_json.sniffs(captured) and set(docker_json.FIXTURE) <= set(captured), "docker-json capture: not the fixture shape")
+    check(event3 is not None and not errors3 and event3.get("class_uid") == 1002
+          and event3["siem"]["source_type"] == "generic_syslog", f"docker-json capture: {errors3}")
+    check(p3["raw"] == "<11>Dec 25 {} {} {}: {}".format(
+        captured["time"][11:19], captured["docker_id"][:12], captured["docker_name"], captured["log"]),
+        f"docker-json capture: header not rebuilt from the record: {p3['raw']!r}")
     # Naked json-file record (no docker filter ids): NOTHING honest to build
     # a header from -> adapter no-op, dead-letter carries the normal hint.
     naked = {"source_type": "generic_syslog", "raw": dict(docker_json.NO_CONTAINER_FIXTURE),

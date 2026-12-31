@@ -294,7 +294,12 @@ aside what lies past the signed tail record, and refuses the log if it holds les
 writing `HALT` failed too, nothing on disk stops a restart: stop the service (`docker compose stop
 ws10-sealer`) and do the same check before starting it again.
 
-**Capacity.** In normal running, memory no longer grows with the log (the tile store, `tile_store.py`).
+**Capacity.** What the service keeps in memory on purpose no longer grows with the log (the tile store, `tile_store.py`). What one
+checkpoint needs still has no limit ("Open", below).
+- **Before pull request 432 (2026-12-29)** each checkpoint left its map records in reference cycles, and only a full pass of Python's
+  garbage collector freed them: 46 to 268-346 MB in 12 minutes at 500 events/s on the live stack, 46 to 96 MB at 100, and a test at about
+  100 events/s under a 256 MiB limit was killed (`benchmark/loadtest.md` section 11h). Without Docker, after 1 million leaves in 100 checkpoints the process held 412 MB of its own before the fix and
+  78 MB with it (section 11l). The live stack was not measured again since.
 - **Per tenant in memory:** the tree's frontier (at most 64 hashes), the last checkpoint and one file offset per
   256 checkpoints (the one part that still grows: about 100 KB a year at one checkpoint a minute). The dedupe map takes about 200 bytes per remembered leaf, up to `SEAL_DEDUPE_WINDOW`: about
   19 MiB per active tenant at the default.
@@ -303,9 +308,10 @@ ws10-sealer`) and do the same check before starting it again.
   read buffer either way. The records of a finished checkpoint are freed at once, not at the next full pass of Python's
   garbage collector, and the full check at a start needs the memory of its largest checkpoint, not of all of them.
 - **Open: the leaves of one checkpoint are not limited yet.** A checkpoint covers every leaf that waits for it, and the memory for
-  signing it, and for checking it again at a start, grows with that number: about 0.8 KB and 1.3 KB per leaf (100,000 leaves:
-  127 and 138 MB of the process's own memory; 1 million: 867 and 1,307 MB; without Docker, one run each, 2026-12-25). Nothing caps
-  it. ADR-013 Part 6 plans a cap.
+  signing it, and for checking it again at a start, grows with that number: about 0.8 KB and 1.3 KB per leaf when each leaf is
+  a new document, about half with two leaves per document (100,000 new documents: 93 and 138 MB of the process's own memory; 1 million: 795 and
+  1,332 MB; without Docker, one run each, 2026-12-30, loadtest section 11l; a first series on 2026-12-25, raw output not kept, gave 127 and 138, 867
+  and 1,307). Nothing caps it. ADR-013 Part 6 plans a cap.
 - **Disk:** 64 bytes per leaf in `leaves.bin` and `nodes.bin`, plus about 600 bytes per checkpoint, 8,192 bytes per log for `tail.sig`, plus the
   per-document index (`inputs.log`, `map.bin`, below), which is most of it: 544 bytes per leaf in all at 100,000
   leaves with two leaves per document and 1,200 per checkpoint, 894 with every leaf a new document and 1,000 per
@@ -322,7 +328,8 @@ ws10-sealer`) and do the same check before starting it again.
   so Redis grows until you raise the limit or remove a tenant.
 - **After a large backlog the full check needs more memory:** up to 3.2 GiB were seen for a log of 3.2 million leaves that was
   mostly worked off in 11 minutes (2026-12-25). That was measured before finished checkpoints' data was freed at once; with that
-  change a check of 3 million leaves in 218 checkpoints peaked at 141 MB of its own memory (2026-12-29). Because of the open point above, still give the container 4 GiB in that case: `docs/guides/homelab.md`, Redis memory cap.
+  change a check of 3 million leaves in 218 checkpoints took 46 to 346 MB of its own memory, depending on the largest checkpoint, instead of
+  616 to 2,625 (2026-12-30, loadtest section 11l). Because of the open point above, still give the container 4 GiB in that case: `docs/guides/homelab.md`, Redis memory cap.
 - **Start time:** the service takes leaves right after the fast open (sizes, the frontier and the last
   checkpoint: O(log n) reads plus one pass over `checkpoints.jsonl` and one over the leaves and inputs that wait
   for a checkpoint, see Deferred signing above): 30 to 60 ms
@@ -359,8 +366,8 @@ ws10-sealer`) and do the same check before starting it again.
   checkpoint or reopen; one that changed while it was stopped is refused by the start (The signed tail).
 - **Watching it:** `/metrics` reports `leaves_total` (all tenants), `vouching` and the verify progress.
 - **Tenants:** only allowed tenants get a log (above), so memory and disk grow with the allow-list, not with
-  what arrives on the bus. At the default dedupe window, about 10 active tenants fill the homelab profile's
-  256 MiB limit.
+  what arrives on the bus. At the default dedupe window, the dedupe maps of about 10 active tenants fill the
+  homelab profile's 256 MiB limit; under load one tenant can (Capacity, process memory).
 
 ## The signing key
 
