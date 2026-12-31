@@ -277,7 +277,7 @@ until the new master accepts a write (includes ~3-4 s of `docker exec` probe ove
 
 What this shows and does not show: the 44.9 s, 45.5 s and 50.8 s outliers fit a split vote (Sentinels reach ODOWN within milliseconds of each other, nobody is elected, the retry is gated at 2x failover-timeout = 40 s at 20000). The abort lines were counted in total, not per round, so which rounds aborted is not established; the script now counts aborts and TILTs per round. A 20-round rerun per config was started and aborted because another session's load stretched every round to 2-3 minutes. With 12 rounds each the median is the same and the worst round was shorter with 5000 (22.6 s vs 50.8 s), which is not enough to claim an improvement; the shipped default therefore stays failover-timeout 20000 and 5000 is an unproven candidate (it also bounds replica reconfiguration time, untested with large datasets). ws8's reconnect is not the limiter (it follows the master change).
 
-**Since 2026-12-29** the outliers are explained and one Sentinel has down-after 7000, so the votes no longer split three ways: [report](../reports/sentinel-split-vote-2026-12-29.md).
+**Since 2026-12-29** the outliers are explained and one Sentinel has a later down-after (6500), so that the votes do not split three ways: [report](../reports/sentinel-split-vote-2026-12-29.md).
 
 Remaining limits: other hardware (cannot be closed on this host); the 400 alerts/s target (229.4 reached); whether failover-timeout 5000 beats 20000; more than 8 replicas.
 

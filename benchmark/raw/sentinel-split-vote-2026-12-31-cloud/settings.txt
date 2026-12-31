@@ -1,0 +1,10 @@
+Thu Dec 31 03:05:38 UTC 2026
+ Network infra_ha Removed 
+ Container siem-sentinel-ha-2 Started 
+fresh volumes: 5000 5000 6500
+ Network infra_ha Removed 
+ Container siem-sentinel-ha-3 Started 
+after down and up, volumes kept: 5000 5000 6500
+e 0
+f 0
+Thu Dec 31 03:48:45 UTC 2026

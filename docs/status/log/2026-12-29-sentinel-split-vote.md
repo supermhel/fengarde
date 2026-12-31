@@ -12,7 +12,9 @@ once, each voted for itself, and the next try came 40 s later. Numbers and limit
 
 | Item | Evidence | Level |
 |---|---|---|
-| Before: 2 slow failovers in 664 (1 of 427 in CI, 1 of 237 on a cloud machine), both split votes | CI logs; `tools/sentinel_split_vote_live.py` | MEASURED |
-| Sentinel 3 waits 7 s instead of 5 s: 0 slow in 246; it stood for election in 0 kills instead of 91 of 237 | same tool, recorded run | MEASURED (recorded run) |
-| The setting stays, and CI names a split vote instead of only "too slow" | `tools/check_ha_sentinel_timing.py`, `tools/test_ha_promotion.py` | PROVEN (gate) |
-| With Sentinel 1 or 2 already down the failover starts after 7 s and may pass 8 s | reasoning | NOT PROVEN |
+| Before: 1 slow failover in 427 in CI, and 1 in 237 on a cloud machine, that one on a disk slowed down on purpose; both split votes | CI logs; `tools/sentinel_split_vote_live.py` | MEASURED |
+| Sentinel 3 waits 6.5 s instead of 5 s. All three up: 0 slow in 45. Sentinel 1 down: 0 split votes in 140, 2 took 8 s or more | same tool, recorded runs | MEASURED (recorded run) |
+| 7 s, the first version, splits with Sentinel 1 down: 8 of 20 on the slowed disk, up to 89 s. Found by an outside review, not merged | same tool | MEASURED (recorded run) |
+| The setting stays clear of both cases, and CI names a split vote instead of only "too slow" | `tools/check_ha_sentinel_timing.py`, `tools/test_ha_promotion.py` | PROVEN (gate) |
+| "No acked message lost" is taken out of `cap-ha`: both replicas cut off 3 s before the kill lost every plain write of those seconds | `tools/ha_loss_writer.py`, 5 kills | MEASURED (recorded run) |
+| The bus waits for one replica copy before it counts a write as sent (`WAIT 1`) | none, described in the report | NOT BUILT |

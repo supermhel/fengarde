@@ -160,15 +160,17 @@ esac
 # comment. "yes" reintroduces blocking DNS on Sentinel's event loop and with it
 # the perpetual-tilt failover deadlock.
 #
-# down-after-milliseconds: 5000 here, and 7000 for ONE of the three Sentinels (docker-compose.ha.yml sets it for
+# down-after-milliseconds: 5000 here, and 6500 for ONE of the three Sentinels (docker-compose.ha.yml sets it for
 # redis-sentinel-3). Keep it that way; tools/check_ha_sentinel_timing.py checks it. When the master dies, all three
 # lose their connection in the same instant, reconnect on their next timer tick, and count from there, so with
 # equal values they notice within about 0.1 s of each other. A Sentinel that stands for election votes for itself, and syncs
-# its config file before its requests go out. Only if all three stand before one hears another's request do the
-# votes split three ways. One Sentinel that is clearly later never stands: it votes for whoever asks first, also when it does
-# not see the master down yet. Two seconds, because an early Sentinel can itself be about one second late
-# (a master that hangs instead of dying, or a reconnect that takes a second try). It costs nothing in the normal case: the
-# failover starts when the SECOND Sentinel notices. With an early Sentinel down it starts after 7 s instead of 5 s.
+# its config file before its requests go out. If all three stand before one hears another's request, the votes split three
+# ways. One Sentinel that is later never stands: it votes for whoever asks first, also when it does not see the
+# master down yet. It costs nothing in the normal case: the failover starts when the SECOND Sentinel notices.
+# Why 6500 and not 7000: with Sentinel 1 or 2 already down, the other one notices at about 5.0 s and then asks its peers again
+# every 1.0 to 1.1 s, so at about 6.1 and 7.2 s. If Sentinel 3 notices just before such a question, both learn in the same moment
+# that the other agrees, both stand, and two votes split two ways: with 7000 in 8 of 20 kills on a slow disk, up to 89 s.
+# 6500 lies halfway between two questions, and so does 7500, which only makes that failover a second slower.
 # Never raise only one of the two early ones: that delays every failover. Measured: docs/reports/sentinel-split-vote-2026-12-29.md.
 #
 # failover-timeout is 20s (default below), not the 60s this script used to carry. Sentinel's

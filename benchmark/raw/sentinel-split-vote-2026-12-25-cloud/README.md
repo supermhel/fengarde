@@ -1,6 +1,7 @@
 # Raw files: split votes in the Sentinel failover, 2026-12-25 to 2026-12-29
 
-The numbers behind `docs/reports/sentinel-split-vote-2026-12-29.md`. Shared cloud machine, 4 vCPU Intel Xeon 2.10 GHz, 15.7 GiB RAM, kernel
+The first set behind `docs/reports/sentinel-split-vote-2026-12-29.md`: 5 s against 7 s. The final value is 6.5 s,
+measured in [the second set](../sentinel-split-vote-2026-12-31-cloud/README.md). Shared cloud machine, 4 vCPU Intel Xeon 2.10 GHz, 15.7 GiB RAM, kernel
 6.18.44, redis:7-alpine (7.4.12). One line per kill: `promotion_s` from the container's exit to the first `+switch-master`;
 `events`: per Sentinel the seconds after the kill at which each event was first logged; `late_ms`: down-after of Sentinel 3.
 `n` starts again after an interruption, and `label` says which part it is.

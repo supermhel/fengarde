@@ -30,8 +30,15 @@ def connect(ip: str) -> redis.Redis:
 
 
 def last(client: redis.Redis, stream: str) -> int:
-    rows = client.xrevrange(stream, count=1)
-    return int(rows[0][1]["n"]) if rows else 0
+    deadline = time.monotonic() + 15
+    while True:
+        try:
+            rows = client.xrevrange(stream, count=1)
+            return int(rows[0][1]["n"]) if rows else 0
+        except redis.RedisError:  # with --cut-replicas a replica is back a moment after the kill
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.2)
 
 
 def main() -> int:

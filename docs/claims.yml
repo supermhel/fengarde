@@ -965,8 +965,8 @@ claims:
 
 - id: cap-ha
   area: ha
-  claim: "HA profile: Sentinel promotion under 8 s with all three Sentinels up, CI-enforced (measured 6.2-6.3 s in CI run 49611876435), no acked message lost, and OpenSearch write round-robin, live-kill-tested in CI job ha-live."
-  state: "HA profile: Sentinel promotion under 8 s with all three Sentinels up, no acked message lost, live-kill-tested"
+  claim: "HA profile: Sentinel promotion under 8 s with all three Sentinels up, CI-enforced (measured 6.2-6.3 s in CI run 49611876435), and OpenSearch write round-robin, live-kill-tested in CI job ha-live. A killed Redis master can lose writes it just acknowledged, because copying to the replicas is asynchronous."
+  state: "HA profile: Sentinel promotion under 8 s with all three Sentinels up, live-kill-tested. A killed Redis master can lose writes it just acknowledged"
   source: docs/guides/capabilities.md
   anchor: "HA profile (Redis Sentinel and 3-node OpenSearch)"
   quote: "promotion under 8 s, CI-enforced: measured 6.2-6.3 s in CI run 49611876435"
@@ -987,7 +987,7 @@ claims:
     - path: docs/reports/ha-recovery-2026-12-24.md
     - path: docs/reports/sentinel-split-vote-2026-12-29.md
     - path: tools/sentinel_split_vote_live.py
-      cmd: "python tools/sentinel_split_vote_live.py --kills 100 --late 5000 7000 --out result.jsonl  # kills containers; needs the HA profile's Redis and Sentinels"
+      cmd: "python tools/sentinel_split_vote_live.py --kills 40 --late 5000 6500 --stop 1 --count-loss infra-ws4-detection --out result.jsonl  # kills containers; needs the HA profile's Redis and Sentinels"
     - path: tools/check_ha_sentinel_timing.py
       cmd: python tools/check_ha_sentinel_timing.py
     - path: tools/ha_recovery_live.py
@@ -1032,12 +1032,18 @@ claims:
     with its old data. If the old master was still down at the restart, every write acknowledged since the failover was
     gone from the bus (15 of 15 rounds); if it had already rejoined and copied the new data, 1 of 4638 events was lost
     in 5 rounds. infra/redis-node-entrypoint.sh fixes that. The row's own wording and its level (live-ci) are unchanged.
-    2026-12-29: CI run 51747111449 (main, 2026-12-25) failed this row: 46.97 s, a split vote among the three Sentinels, 1 slow failover in the
-    427 that CI had timed up to 2026-12-28. Sentinel 3 now has down-after 7000 instead of 5000 and does not stand for election.
-    docs/reports/sentinel-split-vote-2026-12-29.md: 1 slow of 237 before and 0 of 246 after on a cloud machine. Counting alone does not prove that
-    split votes are gone (0 of 246 allows up to 1.5 %); that Sentinel 3 is never a candidate does carry it. The bound stays 8 s, a
-    split vote still fails, and the failure names it. "With all three Sentinels up" was added because with Sentinel 1 or 2 down
-    the failover starts only after 7 s; that case was not measured.
+    2026-12-31, split votes: CI run 51747111449 (main, 2026-12-25) failed this row: 46.97 s, a split vote among the three Sentinels, 1 slow
+    failover in the 427 that CI had timed up to 2026-12-28. Sentinel 3 now has down-after 6500 instead of 5000 and votes instead of standing for
+    election. docs/reports/sentinel-split-vote-2026-12-29.md: with equal values 1 slow of 237 on a cloud machine, and that one came from a
+    disk that was slowed down on purpose; with 6500 0 of 45 with all three up, and 0 split votes in 140 with Sentinel 1 down, of which 2
+    took 8 s or more. So the 8 s are claimed for three Sentinels only. The bound stays 8 s, a split vote still fails, and the
+    failure names it.
+    2026-12-31, lost writes: the row said "no acked message lost". That was too strong, before the change to Sentinel 3 too, and is taken out.
+    Redis acknowledges a write before a replica has it. A review counted 8 lost writes in 6 of 364 kills (its raw files are not in the
+    repository). Measured in the report above: 0 of 1,273,808 in 310 kills with healthy replicas, but 44,004 of 64,957 in 5 kills with both
+    replicas cut off 3 s before: min-replicas-to-write 1 goes on accepting for up to min-replicas-max-lag, 10 s. `WAIT 1` after each write
+    lost none in the same kills and took 2.0 ms instead of 1.0 ms per write; the bus does not use it yet.
+    CI's test (21 writes, one a second) shows that a failover keeps what the replicas had, not that nothing can be lost.
   exit: "CI job ha-live fails: a promotion of 8 s or more, an acked write or window count lost across the failover, or the store failing to index after an OpenSearch node kill."
 
 # ------------------------------------------------------ What is real: analyst workflow

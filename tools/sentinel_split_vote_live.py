@@ -17,12 +17,16 @@ per value. `--load N` runs N busy-loop containers and N/4 writers that sync ever
 `--count-loss IMAGE` also writes during every kill and counts acknowledged entries that the new master does not have
 (tools/ha_loss_writer.py). IMAGE needs Python with redis-py, for example infra-ws4-detection.
 
+`--cut-replicas S` also takes both replicas off the network S seconds before the kill and puts them back right after it: it
+shows what the master still acknowledges while nobody copies it.
+
 Every kill is one JSON line, also one that failed. No kill is repeated. Exit 1 when a round could not be measured or the
 cluster did not come back; a split vote is a result, not an error. It kills containers: never point it at a stack in use.
 """
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import random
@@ -30,6 +34,7 @@ import statistics
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ha_promotion  # noqa: E402
@@ -88,8 +93,10 @@ def ready(ips: dict[str, str], wait_s: float = 120.0) -> str | None:
     return None
 
 
-def one_kill(master: str) -> dict:
+def one_kill(master: str, after_kill: Callable[[], None] | None = None) -> dict:
     sh("docker", "kill", master)
+    if after_kill:
+        after_kill()
     start = ha_promotion.killed_at(master)
     if start is None:
         return {"error": "container exit time unreadable"}
@@ -100,10 +107,25 @@ def one_kill(master: str) -> dict:
             "split": ha_promotion.is_split(events), "events": {k[-1]: v for k, v in events.items()}}
 
 
+def cut(net: str, nodes: list[str]) -> None:
+    for node in nodes:
+        sh("docker", "network", "disconnect", net, node)
+
+
+def join(net: str, nodes: list[str], ips: dict[str, str]) -> None:
+    for ip, node in ips.items():
+        if node in nodes:
+            sh("docker", "network", "connect", "--ip", ip, net, node)
+
+
+def network_of(node: str) -> str:
+    return sh("docker", "inspect", "-f", "{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}", node).split()[0]
+
+
 def start_writer(image: str, master: str, ips: dict[str, str]) -> None:
     """Start the writer next to the cluster and return once it writes."""
     sh("docker", "rm", "-f", WRITER)
-    net = sh("docker", "inspect", "-f", "{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}", master).split()[0]
+    net = network_of(master)
     order = sorted(ips, key=lambda ip: ips[ip] != master)  # the master first
     env = [x for k in ("REDIS_PASSWORD", "REDIS_HEALTH_PASSWORD") if os.getenv(k) for x in ("-e", k)]
     src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ha_loss_writer.py")
@@ -148,6 +170,7 @@ def main() -> int:
     ap.add_argument("--stop", type=int, choices=(1, 2, 3), help="run with this Sentinel stopped")
     ap.add_argument("--load", type=int, default=0)
     ap.add_argument("--count-loss", metavar="IMAGE", help="also count acknowledged writes the new master lacks")
+    ap.add_argument("--cut-replicas", type=float, metavar="S", help="take both replicas off the network S seconds before the kill")
     ap.add_argument("--label", default="")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
@@ -179,8 +202,14 @@ def main() -> int:
                 if a.count_loss:
                     start_writer(a.count_loss, master, ips)
                 time.sleep(2 + random.random())  # a kill at a random point of the 1 s ping period
+                after = None
+                if a.cut_replicas:
+                    net, others = network_of(master), [c for c in REDIS if c != master]
+                    cut(net, others)
+                    time.sleep(a.cut_replicas)
+                    after = functools.partial(join, net, others, ips)
                 row = {"n": n + 1, "label": a.label, "load": a.load, "late_ms": late, "stopped": a.stop,
-                       "killed": master, **one_kill(master)}
+                       "killed": master, "cut_replicas_s": a.cut_replicas, **one_kill(master, after)}
                 sh("docker", "start", master)
                 if a.count_loss:
                     row["writes"] = writer_result()
