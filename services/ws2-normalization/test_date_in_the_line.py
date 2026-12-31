@@ -23,7 +23,7 @@ SERVICES = HERE.parent
 sys.path.insert(0, str(SERVICES))  # for `shared`
 sys.path.insert(0, str(HERE))      # ws2 `main` / `parsers` win
 
-from parsers import line_time  # noqa: E402
+from parsers import cef, line_time  # noqa: E402
 from parsers.generic_syslog import _MONTHS, clock_ms, fit_year  # noqa: E402
 from parsers.line_time import read_date  # noqa: E402
 from shared.ocsf import validate  # noqa: E402
@@ -304,6 +304,14 @@ class TestCef(LineCase):
                 self.dated(self.line(extension), self.RECEIVED, "cef", f"2026-12-31T23:59:{second}")
         self.dated(self.line("src=203.0.113.5"), self.RECEIVED, "cef", "2027-01-01T00:00:01")
         self.received(self.line("src=203.0.113.5", header=""), self.RECEIVED, "cef")
+
+    def test_the_guide_names_the_same_order(self):
+        """docs/guides/syslog-tcp.md, the row of ``cef``: the fields as the parser tries them, then the header."""
+        guide = (SERVICES.parent / "docs" / "guides" / "syslog-tcp.md").read_text(encoding="utf-8")
+        rows = [ln for ln in guide.splitlines() if ln.startswith("| `cef` |")]
+        self.assertEqual(len(rows), 1, rows)
+        order = "extension: " + ", else ".join(f"`{key}`" for key in cef._TIME_KEYS) + "; else the syslog header"
+        self.assertEqual(rows[0].split("|")[2].strip(), order)
 
     def test_a_field_that_is_no_date_is_passed_over(self):
         for value in ("", "0", "-1", "soon", "Feb 30 2026 10:00:00", "1798761581", "1798761581000000000", "9" * 60,
