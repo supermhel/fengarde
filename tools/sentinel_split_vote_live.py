@@ -14,6 +14,9 @@ Runs on the Redis and Sentinel containers of the HA profile (nothing else of the
 machine that gets slower or faster hits all of them alike. Sentinels 1 and 2 keep what they run with. `--kills` is
 per value. `--load N` runs N busy-loop containers and N/4 writers that sync every block, for the whole run.
 
+`--count-loss IMAGE` also writes during every kill and counts acknowledged entries that the new master does not have
+(tools/ha_loss_writer.py). IMAGE needs Python with redis-py, for example infra-ws4-detection.
+
 Every kill is one JSON line, also one that failed. No kill is repeated. Exit 1 when a round could not be measured or the
 cluster did not come back; a split vote is a result, not an error. It kills containers: never point it at a stack in use.
 """
@@ -34,6 +37,7 @@ import ha_promotion  # noqa: E402
 REDIS = ("siem-bus-ha-1", "siem-bus-ha-2", "siem-bus-ha-3")
 MASTER = "mymaster"
 LOAD = "sentinel-split-load"
+WRITER = "sentinel-split-writer"
 
 
 def sh(*cmd: str, timeout: int = 60) -> str:
@@ -96,6 +100,34 @@ def one_kill(master: str) -> dict:
             "split": ha_promotion.is_split(events), "events": {k[-1]: v for k, v in events.items()}}
 
 
+def start_writer(image: str, master: str, ips: dict[str, str]) -> None:
+    """Start the writer next to the cluster and return once it writes."""
+    sh("docker", "rm", "-f", WRITER)
+    net = sh("docker", "inspect", "-f", "{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}", master).split()[0]
+    order = sorted(ips, key=lambda ip: ips[ip] != master)  # the master first
+    env = [x for k in ("REDIS_PASSWORD", "REDIS_HEALTH_PASSWORD") if os.getenv(k) for x in ("-e", k)]
+    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ha_loss_writer.py")
+    sh("docker", "create", "--name", WRITER, "--network", net, *env, "--entrypoint", "python", image, "/tmp/w.py", *order)
+    sh("docker", "cp", src, f"{WRITER}:/tmp/w.py")
+    sh("docker", "start", WRITER)
+    for _ in range(100):
+        if "WRITING" in sh("docker", "logs", WRITER):
+            return
+        time.sleep(0.1)
+
+
+def writer_result(wait_s: float = 60.0) -> dict:
+    deadline = time.monotonic() + wait_s
+    log = ""
+    while time.monotonic() < deadline:
+        log = sh("docker", "logs", WRITER)
+        for line in log.splitlines():
+            if line.startswith("RESULT "):
+                return json.loads(line[len("RESULT "):])
+        time.sleep(0.5)
+    return {"error": log[-400:]}
+
+
 def summary(rows: list[dict]) -> dict:
     t = sorted(r["promotion_s"] for r in rows if r.get("promotion_s") is not None)
     clean = sorted(r["promotion_s"] for r in rows if r.get("promotion_s") is not None and not r["split"])
@@ -115,6 +147,7 @@ def main() -> int:
     ap.add_argument("--late", type=int, nargs="+", help="down-after-milliseconds of Sentinel 3 (default: as it runs)")
     ap.add_argument("--stop", type=int, choices=(1, 2, 3), help="run with this Sentinel stopped")
     ap.add_argument("--load", type=int, default=0)
+    ap.add_argument("--count-loss", metavar="IMAGE", help="also count acknowledged writes the new master lacks")
     ap.add_argument("--label", default="")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
@@ -143,18 +176,29 @@ def main() -> int:
                     sentinel(ha_promotion.SENTINELS[2], "set", MASTER, "down-after-milliseconds", str(late))
                 if a.stop:
                     sh("docker", "stop", "-t", "2", ha_promotion.SENTINELS[a.stop - 1])
+                if a.count_loss:
+                    start_writer(a.count_loss, master, ips)
                 time.sleep(2 + random.random())  # a kill at a random point of the 1 s ping period
                 row = {"n": n + 1, "label": a.label, "load": a.load, "late_ms": late, "stopped": a.stop,
                        "killed": master, **one_kill(master)}
                 sh("docker", "start", master)
+                if a.count_loss:
+                    row["writes"] = writer_result()
                 rows.append(row)
                 out.write(json.dumps(row) + "\n")
                 out.flush()
                 failed = failed or row.get("promotion_s") is None
                 print(f"{n + 1} late={late} {row.get('promotion_s')} s{' SPLIT' if row.get('split') else ''}", flush=True)
     finally:
+        if a.count_loss:
+            sh("docker", "rm", "-f", WRITER)
         if loads:
             sh("docker", "rm", "-f", *loads, timeout=120)
+    if a.count_loss:
+        done = [r["writes"] for r in rows if "xadd" in r.get("writes", {})]
+        for m in ("xadd", "wait1", "wait2"):
+            print(f"LOSS {m}: {sum(w[m]['lost'] for w in done)} of {sum(w[m]['acked'] for w in done)} acknowledged, "
+                  f"in {sum(1 for w in done if w[m]['lost'])} of {len(done)} kills")
     for late in values:
         print("SUMMARY " + json.dumps({"late_ms": late, **summary([r for r in rows if r["late_ms"] == late])}))
     return 1 if failed else 0
