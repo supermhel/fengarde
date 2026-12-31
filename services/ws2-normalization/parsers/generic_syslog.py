@@ -97,8 +97,8 @@ def _sev_from_pri(pri: int) -> int:
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 _DAY_MS = 86_400_000
-#: 29 February of last year counts only up to half a year back, as any other day does by being the closer one.
-_HALF_YEAR_MS = 183 * _DAY_MS
+#: A date this near to receipt is the closest one: the same day of another year is at least 365 days away from it.
+_NO_OTHER_YEAR_MS = 182 * _DAY_MS
 
 _DAYS_IN = (0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)                  # by month, no leap year
 _DAYS_BEFORE = (0, 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
@@ -128,23 +128,22 @@ def fit_year(month: int, day: int, clock: Optional[int], received_ms: int) -> in
     A date that does not exist (30 February, hour 29) gives ``received_ms`` itself."""
     if received_ms == NO_TIME or clock is None:  # without a time of receipt nothing says which year
         return received_ms
-    this_year = (_EPOCH + timedelta(milliseconds=received_ms)).year
-    best, distance = received_ms, -1
-    # The year of receipt first: within 182 days of receipt no other year can be closer.
-    for year in (this_year, this_year - 1, this_year + 1):
-        start = _date_ms(year, month, day)
-        if start is None:
-            continue
-        ahead = start + clock - received_ms
-        if year == this_year:
-            if abs(ahead) <= _HALF_YEAR_MS - _DAY_MS:
-                return start + clock
-        elif not -_HALF_YEAR_MS <= ahead <= _MAX_FUTURE_MS:
-            continue
-        # equally far: the earlier year
-        if distance < 0 or abs(ahead) < distance or (abs(ahead) == distance and year < this_year):
-            best, distance = start + clock, abs(ahead)
-    return best
+    year = (_EPOCH + timedelta(milliseconds=received_ms)).year
+    start = _date_ms(year, month, day)
+    if start is None:   # nor is the 29 February of another year ever within half a year
+        return received_ms
+    date = start + clock
+    if abs(date - received_ms) <= _NO_OTHER_YEAR_MS:
+        return date
+    if date > received_ms:
+        last = _date_ms(year - 1, month, day)
+        if last is not None and received_ms - (last + clock) <= date - received_ms:
+            return last + clock
+    else:
+        following = _date_ms(year + 1, month, day)
+        if following is not None and following + clock - received_ms <= _MAX_FUTURE_MS:
+            return following + clock
+    return date
 
 
 def _best_effort_epoch_ms(month_str: str, day: int, hms: str, received_ms: int) -> int:
