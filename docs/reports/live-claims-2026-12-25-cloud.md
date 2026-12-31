@@ -28,7 +28,11 @@ that). The lines raise no alerts.
 | `fast-1700`, `fast-1700-hold` | 900/s | 1.7 KB | 373,331 and 354,220 | 415 s and 394 s |
 | `fast-4000` | 450/s | 4 KB | 90,386 | 201 s |
 
-**What one event takes** (`model.py`, Redis' own `used_memory`; it fits every sample of a run within 0.4 %):
+**What one event takes** (`model.py`, Redis' own `used_memory`). It fits the samples it uses within 0.4 %. It leaves out those taken while
+sealing records from before the outage were still in Redis, until the first clean-up after about 300 s: 4 in each slow run (137 and 54 are used),
+8 in each fast one (7 and 6 are used). `fast-4000` has only such samples, so no fit. In all left-out samples Redis holds more than the
+model says, by a nearly steady amount per run: 3.5 to 3.9 MB in the slow runs, 28 to 59 MB in the fast ones, 0.4 to 0.6 KB for each sealing
+record. At the first refusal of the two slow runs none were left:
 
 | | 1.7 KB event | 4 KB event |
 |---|---|---|

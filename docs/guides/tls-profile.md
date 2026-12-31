@@ -17,7 +17,9 @@ TLS (RFC 5425, port 6514) is a separate opt-in for the hardened profile
 > reaches it can read the alerts and change their state. TLS gives
 > confidentiality in transit, not access control. For a LAN use the hardened
 > profile (`make up-hardened`, [hardened-profile.md](hardened-profile.md)): it
-> has the same TLS edge and requires a login. The HTTP ingest endpoint on the
+> has the same TLS edge and requires a login. Otherwise turn the console login on
+> yourself (`FENGARDE_RBAC_DB` and `FENGARDE_ADMIN_PASSWORD`), or put an
+> authenticating proxy or a firewall in front. The HTTP ingest endpoint on the
 > same port still requires its bearer token.
 
 Local-CA default: the Caddyfile uses `tls internal`, so Caddy issues

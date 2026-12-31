@@ -1,0 +1,557 @@
+{"kind": "start", "utc": "2026-12-30T05:33:55Z", "cmd": ["bash", "benchmark/raw/cloud-2026-12-30-after-429-430-432/run.sh", "/tmp/claude-0/s/351404163115/scratchpad/trees"], "step_s": 5.0, "ncpu": 4, "uptime_s": 1041.26, "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz"}
+{"kind": "sample", "phase": "before", "utc": "05:34:00Z", "load1": 0.361328125, "cpu_busy_pct": 4.7, "steal_pct": 0.0, "mem_available_mb": 15541, "top_other": []}
+{"kind": "sample", "phase": "before", "utc": "05:34:05Z", "load1": 0.41259765625, "cpu_busy_pct": 0.1, "steal_pct": 0.0, "mem_available_mb": 15541, "top_other": []}
+{"kind": "sample", "phase": "before", "utc": "05:34:10Z", "load1": 0.37939453125, "cpu_busy_pct": 0.3, "steal_pct": 0.0, "mem_available_mb": 15554, "top_other": []}
+{"kind": "sample", "phase": "before", "utc": "05:34:15Z", "load1": 0.3486328125, "cpu_busy_pct": 0.0, "steal_pct": 0.0, "mem_available_mb": 15556, "top_other": []}
+{"kind": "sample", "phase": "before", "utc": "05:34:20Z", "load1": 0.3203125, "cpu_busy_pct": 0.1, "steal_pct": 0.0, "mem_available_mb": 15556, "top_other": []}
+{"kind": "sample", "phase": "before", "utc": "05:34:25Z", "load1": 0.29443359375, "cpu_busy_pct": 0.1, "steal_pct": 0.0, "mem_available_mb": 15559, "top_other": []}
+{"kind": "sample", "phase": "before", "utc": "05:34:30Z", "load1": 0.2705078125, "cpu_busy_pct": 0.2, "steal_pct": 0.0, "mem_available_mb": 15558, "top_other": []}
+{"kind": "sample", "phase": "before", "utc": "05:34:35Z", "load1": 0.24853515625, "cpu_busy_pct": 0.1, "steal_pct": 0.0, "mem_available_mb": 15558, "top_other": []}
+{"kind": "sample", "phase": "before", "utc": "05:34:40Z", "load1": 0.228515625, "cpu_busy_pct": 0.1, "steal_pct": 0.0, "mem_available_mb": 15559, "top_other": []}
+{"kind": "sample", "phase": "before", "utc": "05:34:45Z", "load1": 0.2099609375, "cpu_busy_pct": 0.0, "steal_pct": 0.0, "mem_available_mb": 15560, "top_other": []}
+{"kind": "sample", "phase": "before", "utc": "05:34:50Z", "load1": 0.19287109375, "cpu_busy_pct": 0.1, "steal_pct": 0.0, "mem_available_mb": 15560, "top_other": []}
+{"kind": "sample", "phase": "before", "utc": "05:34:55Z", "load1": 0.17724609375, "cpu_busy_pct": 0.1, "steal_pct": 0.0, "mem_available_mb": 15560, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:35:00Z", "load1": 0.2431640625, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15381, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:35:05Z", "load1": 0.30419921875, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15380, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:35:10Z", "load1": 0.3603515625, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15379, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:35:15Z", "load1": 0.41162109375, "cpu_busy_pct": 25.0, "steal_pct": 0.0, "mem_available_mb": 15499, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:35:20Z", "load1": 0.458984375, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15378, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:35:25Z", "load1": 0.50244140625, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15378, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:35:30Z", "load1": 0.54248046875, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15382, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:35:35Z", "load1": 0.57958984375, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15445, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:35:40Z", "load1": 0.61328125, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15388, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:35:46Z", "load1": 0.64453125, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15385, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:35:51Z", "load1": 0.67333984375, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15384, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:35:56Z", "load1": 0.69970703125, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15418, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:36:01Z", "load1": 0.80419921875, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15384, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:36:06Z", "load1": 0.8203125, "cpu_busy_pct": 25.1, "steal_pct": 0.1, "mem_available_mb": 15384, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:36:11Z", "load1": 0.8349609375, "cpu_busy_pct": 25.1, "steal_pct": 0.1, "mem_available_mb": 15384, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:36:16Z", "load1": 0.8486328125, "cpu_busy_pct": 25.2, "steal_pct": 0.05, "mem_available_mb": 15390, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:36:21Z", "load1": 0.86083984375, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15387, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:36:26Z", "load1": 0.8720703125, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15386, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:36:31Z", "load1": 0.88232421875, "cpu_busy_pct": 25.2, "steal_pct": 0.05, "mem_available_mb": 15507, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:36:36Z", "load1": 0.89208984375, "cpu_busy_pct": 25.0, "steal_pct": 0.0, "mem_available_mb": 15385, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:36:41Z", "load1": 0.90087890625, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15383, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:36:46Z", "load1": 0.9091796875, "cpu_busy_pct": 25.0, "steal_pct": 0.0, "mem_available_mb": 15383, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:36:51Z", "load1": 0.91650390625, "cpu_busy_pct": 25.0, "steal_pct": 0.0, "mem_available_mb": 15461, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:36:56Z", "load1": 0.92333984375, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15386, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:37:01Z", "load1": 0.9296875, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15385, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:37:06Z", "load1": 0.935546875, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15384, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:37:11Z", "load1": 0.94091796875, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15426, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:37:16Z", "load1": 0.94580078125, "cpu_busy_pct": 25.0, "steal_pct": 0.0, "mem_available_mb": 15383, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:37:21Z", "load1": 0.9501953125, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15382, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:37:26Z", "load1": 0.95458984375, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15385, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:37:31Z", "load1": 0.95849609375, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15394, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:37:36Z", "load1": 0.9619140625, "cpu_busy_pct": 25.2, "steal_pct": 0.05, "mem_available_mb": 15388, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:37:41Z", "load1": 0.96533203125, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15384, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:37:46Z", "load1": 0.96826171875, "cpu_busy_pct": 25.2, "steal_pct": 0.05, "mem_available_mb": 15507, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:37:51Z", "load1": 0.97119140625, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15383, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:37:56Z", "load1": 0.9736328125, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15383, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:38:01Z", "load1": 0.97607421875, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15382, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:38:06Z", "load1": 0.97802734375, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15480, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:38:11Z", "load1": 0.97998046875, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15386, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:38:16Z", "load1": 0.98193359375, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15386, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:38:21Z", "load1": 0.9833984375, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15385, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:38:26Z", "load1": 0.98486328125, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15442, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:38:31Z", "load1": 0.986328125, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15385, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:38:36Z", "load1": 0.98779296875, "cpu_busy_pct": 25.2, "steal_pct": 0.05, "mem_available_mb": 15383, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:38:41Z", "load1": 0.9892578125, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15382, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:38:46Z", "load1": 0.990234375, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15410, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:38:51Z", "load1": 0.9912109375, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15386, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:38:56Z", "load1": 0.9921875, "cpu_busy_pct": 25.2, "steal_pct": 0.05, "mem_available_mb": 15385, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:39:01Z", "load1": 0.9931640625, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15526, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:39:06Z", "load1": 0.994140625, "cpu_busy_pct": 25.0, "steal_pct": 0.0, "mem_available_mb": 15382, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:39:11Z", "load1": 0.99462890625, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15381, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:39:16Z", "load1": 0.9951171875, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15380, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:39:21Z", "load1": 0.99560546875, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15474, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:39:26Z", "load1": 0.99609375, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15388, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:39:31Z", "load1": 0.99658203125, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15388, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:39:36Z", "load1": 0.9970703125, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15386, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:39:41Z", "load1": 0.99755859375, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15466, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:39:46Z", "load1": 0.998046875, "cpu_busy_pct": 25.0, "steal_pct": 0.05, "mem_available_mb": 15384, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:39:51Z", "load1": 0.99853515625, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15383, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:39:56Z", "load1": 0.9990234375, "cpu_busy_pct": 25.0, "steal_pct": 0.05, "mem_available_mb": 15383, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:40:01Z", "load1": 0.99951171875, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15450, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:40:06Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.1, "mem_available_mb": 15381, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:40:11Z", "load1": 1.0, "cpu_busy_pct": 25.0, "steal_pct": 0.0, "mem_available_mb": 15381, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:40:16Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15389, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:40:21Z", "load1": 1.0, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15461, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:40:26Z", "load1": 1.0, "cpu_busy_pct": 25.2, "steal_pct": 0.05, "mem_available_mb": 15388, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:40:31Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15387, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:40:36Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.2, "mem_available_mb": 15376, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:40:41Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15484, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:40:46Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15376, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:40:51Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15377, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:40:56Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15378, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:41:01Z", "load1": 1.0, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15518, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:41:06Z", "load1": 1.0, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15380, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:41:11Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15379, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:41:16Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15378, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:41:21Z", "load1": 1.0, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15483, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:41:26Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.1, "mem_available_mb": 15386, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:41:31Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15386, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:41:36Z", "load1": 1.0, "cpu_busy_pct": 25.0, "steal_pct": 0.0, "mem_available_mb": 15383, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:41:41Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15476, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:41:46Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15386, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:41:51Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15385, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:41:56Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15385, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:42:01Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15463, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:42:06Z", "load1": 1.0, "cpu_busy_pct": 25.2, "steal_pct": 0.05, "mem_available_mb": 15386, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:42:11Z", "load1": 1.0, "cpu_busy_pct": 25.0, "steal_pct": 0.0, "mem_available_mb": 15386, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:42:16Z", "load1": 1.0, "cpu_busy_pct": 25.0, "steal_pct": 0.0, "mem_available_mb": 15385, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:42:21Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15437, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:42:26Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15384, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:42:31Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15384, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:42:36Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15383, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:42:41Z", "load1": 1.0, "cpu_busy_pct": 19.8, "steal_pct": 0.0, "mem_available_mb": 15469, "top_other": [["redis-server", 0.05]]}
+{"kind": "sample", "phase": "during", "utc": "05:42:46Z", "load1": 1.0, "cpu_busy_pct": 22.5, "steal_pct": 0.1, "mem_available_mb": 15395, "top_other": [["redis-server", 0.27]]}
+{"kind": "sample", "phase": "during", "utc": "05:42:51Z", "load1": 1.0, "cpu_busy_pct": 23.6, "steal_pct": 0.05, "mem_available_mb": 15363, "top_other": [["redis-server", 0.27]]}
+{"kind": "sample", "phase": "during", "utc": "05:42:56Z", "load1": 1.0, "cpu_busy_pct": 23.0, "steal_pct": 0.05, "mem_available_mb": 15336, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:43:01Z", "load1": 1.0, "cpu_busy_pct": 23.7, "steal_pct": 0.0, "mem_available_mb": 15342, "top_other": [["redis-server", 0.27]]}
+{"kind": "sample", "phase": "during", "utc": "05:43:06Z", "load1": 1.0, "cpu_busy_pct": 23.9, "steal_pct": 0.0, "mem_available_mb": 15335, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:43:11Z", "load1": 1.0, "cpu_busy_pct": 24.3, "steal_pct": 0.0, "mem_available_mb": 15448, "top_other": [["redis-server", 0.17]]}
+{"kind": "sample", "phase": "during", "utc": "05:43:16Z", "load1": 1.0, "cpu_busy_pct": 23.9, "steal_pct": 0.05, "mem_available_mb": 15368, "top_other": [["redis-server", 0.27]]}
+{"kind": "sample", "phase": "during", "utc": "05:43:21Z", "load1": 1.0, "cpu_busy_pct": 23.9, "steal_pct": 0.0, "mem_available_mb": 15362, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:43:26Z", "load1": 1.0, "cpu_busy_pct": 24.1, "steal_pct": 0.0, "mem_available_mb": 15337, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:43:31Z", "load1": 1.0, "cpu_busy_pct": 24.0, "steal_pct": 0.0, "mem_available_mb": 15334, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:43:36Z", "load1": 1.0, "cpu_busy_pct": 24.5, "steal_pct": 0.05, "mem_available_mb": 15443, "top_other": [["redis-server", 0.17]]}
+{"kind": "sample", "phase": "during", "utc": "05:43:41Z", "load1": 1.0, "cpu_busy_pct": 24.0, "steal_pct": 0.0, "mem_available_mb": 15357, "top_other": [["redis-server", 0.27]]}
+{"kind": "sample", "phase": "during", "utc": "05:43:46Z", "load1": 1.0, "cpu_busy_pct": 23.6, "steal_pct": 0.0, "mem_available_mb": 15350, "top_other": [["redis-server", 0.27]]}
+{"kind": "sample", "phase": "during", "utc": "05:43:51Z", "load1": 1.0, "cpu_busy_pct": 23.6, "steal_pct": 0.0, "mem_available_mb": 15317, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:43:56Z", "load1": 1.0, "cpu_busy_pct": 23.7, "steal_pct": 0.0, "mem_available_mb": 15326, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:44:01Z", "load1": 1.0, "cpu_busy_pct": 24.4, "steal_pct": 0.05, "mem_available_mb": 15463, "top_other": [["redis-server", 0.18]]}
+{"kind": "sample", "phase": "during", "utc": "05:44:06Z", "load1": 1.0, "cpu_busy_pct": 23.9, "steal_pct": 0.0, "mem_available_mb": 15380, "top_other": [["redis-server", 0.25]]}
+{"kind": "sample", "phase": "during", "utc": "05:44:11Z", "load1": 1.0, "cpu_busy_pct": 24.0, "steal_pct": 0.05, "mem_available_mb": 15357, "top_other": [["redis-server", 0.27]]}
+{"kind": "sample", "phase": "during", "utc": "05:44:16Z", "load1": 1.0, "cpu_busy_pct": 24.0, "steal_pct": 0.0, "mem_available_mb": 15322, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:44:21Z", "load1": 1.0, "cpu_busy_pct": 23.9, "steal_pct": 0.0, "mem_available_mb": 15324, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:44:26Z", "load1": 1.0, "cpu_busy_pct": 24.3, "steal_pct": 0.05, "mem_available_mb": 15500, "top_other": [["redis-server", 0.22]]}
+{"kind": "sample", "phase": "during", "utc": "05:44:31Z", "load1": 1.0, "cpu_busy_pct": 24.1, "steal_pct": 0.0, "mem_available_mb": 15399, "top_other": [["redis-server", 0.2]]}
+{"kind": "sample", "phase": "during", "utc": "05:44:36Z", "load1": 1.0, "cpu_busy_pct": 23.4, "steal_pct": 0.1, "mem_available_mb": 15351, "top_other": [["redis-server", 0.27]]}
+{"kind": "sample", "phase": "during", "utc": "05:44:41Z", "load1": 1.0, "cpu_busy_pct": 23.2, "steal_pct": 0.0, "mem_available_mb": 15346, "top_other": [["redis-server", 0.27]]}
+{"kind": "sample", "phase": "during", "utc": "05:44:46Z", "load1": 0.919921875, "cpu_busy_pct": 24.1, "steal_pct": 0.05, "mem_available_mb": 15322, "top_other": [["redis-server", 0.27]]}
+{"kind": "sample", "phase": "during", "utc": "05:44:51Z", "load1": 0.9267578125, "cpu_busy_pct": 23.7, "steal_pct": 0.0, "mem_available_mb": 15323, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:44:56Z", "load1": 0.93310546875, "cpu_busy_pct": 24.5, "steal_pct": 0.0, "mem_available_mb": 15467, "top_other": [["redis-server", 0.16]]}
+{"kind": "sample", "phase": "during", "utc": "05:45:01Z", "load1": 0.9384765625, "cpu_busy_pct": 23.8, "steal_pct": 0.0, "mem_available_mb": 15364, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:45:06Z", "load1": 1.02392578125, "cpu_busy_pct": 23.6, "steal_pct": 0.05, "mem_available_mb": 15365, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:45:11Z", "load1": 1.02197265625, "cpu_busy_pct": 24.2, "steal_pct": 0.0, "mem_available_mb": 15330, "top_other": [["redis-server", 0.27]]}
+{"kind": "sample", "phase": "during", "utc": "05:45:16Z", "load1": 1.02001953125, "cpu_busy_pct": 23.9, "steal_pct": 0.05, "mem_available_mb": 15328, "top_other": [["redis-server", 0.25]]}
+{"kind": "sample", "phase": "during", "utc": "05:45:21Z", "load1": 1.01806640625, "cpu_busy_pct": 24.5, "steal_pct": 0.0, "mem_available_mb": 15448, "top_other": [["redis-server", 0.18]]}
+{"kind": "sample", "phase": "during", "utc": "05:45:26Z", "load1": 1.0166015625, "cpu_busy_pct": 23.6, "steal_pct": 0.0, "mem_available_mb": 15383, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:45:31Z", "load1": 1.01513671875, "cpu_busy_pct": 24.0, "steal_pct": 0.0, "mem_available_mb": 15372, "top_other": [["redis-server", 0.27]]}
+{"kind": "sample", "phase": "during", "utc": "05:45:36Z", "load1": 1.013671875, "cpu_busy_pct": 24.0, "steal_pct": 0.0, "mem_available_mb": 15341, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:45:41Z", "load1": 1.01220703125, "cpu_busy_pct": 24.2, "steal_pct": 0.05, "mem_available_mb": 15334, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:45:46Z", "load1": 1.0107421875, "cpu_busy_pct": 24.5, "steal_pct": 0.0, "mem_available_mb": 15497, "top_other": [["redis-server", 0.21]]}
+{"kind": "sample", "phase": "during", "utc": "05:45:51Z", "load1": 1.009765625, "cpu_busy_pct": 24.3, "steal_pct": 0.0, "mem_available_mb": 15405, "top_other": [["redis-server", 0.21]]}
+{"kind": "sample", "phase": "during", "utc": "05:45:56Z", "load1": 1.0087890625, "cpu_busy_pct": 24.2, "steal_pct": 0.0, "mem_available_mb": 15363, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:46:01Z", "load1": 1.0078125, "cpu_busy_pct": 24.0, "steal_pct": 0.05, "mem_available_mb": 15336, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:46:06Z", "load1": 1.0068359375, "cpu_busy_pct": 23.7, "steal_pct": 0.0, "mem_available_mb": 15347, "top_other": [["redis-server", 0.27]]}
+{"kind": "sample", "phase": "during", "utc": "05:46:11Z", "load1": 1.005859375, "cpu_busy_pct": 23.8, "steal_pct": 0.05, "mem_available_mb": 15338, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:46:16Z", "load1": 1.00537109375, "cpu_busy_pct": 24.0, "steal_pct": 0.0, "mem_available_mb": 15452, "top_other": [["redis-server", 0.16]]}
+{"kind": "sample", "phase": "during", "utc": "05:46:21Z", "load1": 1.0048828125, "cpu_busy_pct": 23.6, "steal_pct": 0.0, "mem_available_mb": 15364, "top_other": [["redis-server", 0.27]]}
+{"kind": "sample", "phase": "during", "utc": "05:46:26Z", "load1": 1.00439453125, "cpu_busy_pct": 24.1, "steal_pct": 0.0, "mem_available_mb": 15357, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:46:31Z", "load1": 1.00390625, "cpu_busy_pct": 24.1, "steal_pct": 0.05, "mem_available_mb": 15329, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:46:36Z", "load1": 1.00341796875, "cpu_busy_pct": 23.9, "steal_pct": 0.0, "mem_available_mb": 15328, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:46:41Z", "load1": 1.0029296875, "cpu_busy_pct": 24.2, "steal_pct": 0.0, "mem_available_mb": 15450, "top_other": [["redis-server", 0.17]]}
+{"kind": "sample", "phase": "during", "utc": "05:46:46Z", "load1": 1.00244140625, "cpu_busy_pct": 23.9, "steal_pct": 0.05, "mem_available_mb": 15386, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:46:51Z", "load1": 1.001953125, "cpu_busy_pct": 23.4, "steal_pct": 0.0, "mem_available_mb": 15373, "top_other": [["redis-server", 0.28]]}
+{"kind": "sample", "phase": "during", "utc": "05:46:56Z", "load1": 1.00146484375, "cpu_busy_pct": 23.6, "steal_pct": 0.05, "mem_available_mb": 15343, "top_other": [["redis-server", 0.27]]}
+{"kind": "sample", "phase": "during", "utc": "05:47:01Z", "load1": 1.0009765625, "cpu_busy_pct": 24.1, "steal_pct": 0.0, "mem_available_mb": 15346, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:47:06Z", "load1": 1.00048828125, "cpu_busy_pct": 24.0, "steal_pct": 0.05, "mem_available_mb": 15334, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:47:11Z", "load1": 0.919921875, "cpu_busy_pct": 24.2, "steal_pct": 0.0, "mem_available_mb": 15432, "top_other": [["redis-server", 0.17]]}
+{"kind": "sample", "phase": "during", "utc": "05:47:16Z", "load1": 0.9267578125, "cpu_busy_pct": 23.3, "steal_pct": 0.1, "mem_available_mb": 15367, "top_other": [["redis-server", 0.28]]}
+{"kind": "sample", "phase": "during", "utc": "05:47:21Z", "load1": 0.93310546875, "cpu_busy_pct": 23.5, "steal_pct": 0.1, "mem_available_mb": 15369, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:47:26Z", "load1": 0.9384765625, "cpu_busy_pct": 23.3, "steal_pct": 0.0, "mem_available_mb": 15343, "top_other": [["redis-server", 0.27]]}
+{"kind": "sample", "phase": "during", "utc": "05:47:31Z", "load1": 0.94384765625, "cpu_busy_pct": 23.3, "steal_pct": 0.05, "mem_available_mb": 15336, "top_other": [["redis-server", 0.27]]}
+{"kind": "sample", "phase": "during", "utc": "05:47:36Z", "load1": 0.94873046875, "cpu_busy_pct": 23.8, "steal_pct": 0.0, "mem_available_mb": 15332, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:47:41Z", "load1": 0.953125, "cpu_busy_pct": 24.2, "steal_pct": 0.05, "mem_available_mb": 15436, "top_other": [["redis-server", 0.15]]}
+{"kind": "sample", "phase": "during", "utc": "05:47:46Z", "load1": 0.95703125, "cpu_busy_pct": 23.9, "steal_pct": 0.05, "mem_available_mb": 15363, "top_other": [["redis-server", 0.27]]}
+{"kind": "sample", "phase": "during", "utc": "05:47:51Z", "load1": 0.9609375, "cpu_busy_pct": 24.0, "steal_pct": 0.0, "mem_available_mb": 15374, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:47:56Z", "load1": 0.96435546875, "cpu_busy_pct": 23.9, "steal_pct": 0.0, "mem_available_mb": 15345, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:48:01Z", "load1": 0.96728515625, "cpu_busy_pct": 23.9, "steal_pct": 0.0, "mem_available_mb": 15341, "top_other": [["redis-server", 0.26]]}
+{"kind": "sample", "phase": "during", "utc": "05:48:06Z", "load1": 0.97021484375, "cpu_busy_pct": 24.6, "steal_pct": 0.0, "mem_available_mb": 15502, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:48:11Z", "load1": 0.97265625, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15484, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:48:16Z", "load1": 0.97509765625, "cpu_busy_pct": 25.2, "steal_pct": 0.05, "mem_available_mb": 15541, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:48:21Z", "load1": 0.9775390625, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15535, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:48:26Z", "load1": 0.9794921875, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15483, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:48:31Z", "load1": 0.9814453125, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15539, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:48:36Z", "load1": 0.9833984375, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15530, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:48:41Z", "load1": 0.98486328125, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15488, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:48:46Z", "load1": 0.986328125, "cpu_busy_pct": 25.0, "steal_pct": 0.0, "mem_available_mb": 15538, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:48:51Z", "load1": 0.98779296875, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15535, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:48:56Z", "load1": 0.9892578125, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15487, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:49:01Z", "load1": 0.990234375, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15533, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:49:06Z", "load1": 0.9912109375, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15524, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:49:11Z", "load1": 0.9921875, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15487, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:49:16Z", "load1": 0.9931640625, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15538, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:49:21Z", "load1": 0.994140625, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15539, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:49:26Z", "load1": 0.99462890625, "cpu_busy_pct": 25.0, "steal_pct": 0.0, "mem_available_mb": 15484, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:49:31Z", "load1": 0.9951171875, "cpu_busy_pct": 25.3, "steal_pct": 0.05, "mem_available_mb": 15488, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:49:36Z", "load1": 0.99560546875, "cpu_busy_pct": 25.2, "steal_pct": 0.05, "mem_available_mb": 15538, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:49:41Z", "load1": 0.99609375, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15507, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:49:46Z", "load1": 0.99658203125, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15489, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:49:51Z", "load1": 0.9970703125, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15537, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:49:56Z", "load1": 0.9970703125, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15515, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:50:01Z", "load1": 0.99755859375, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15493, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:50:06Z", "load1": 0.998046875, "cpu_busy_pct": 25.3, "steal_pct": 0.05, "mem_available_mb": 15483, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:50:11Z", "load1": 0.99853515625, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15537, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:50:16Z", "load1": 0.9990234375, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15536, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:50:21Z", "load1": 0.99951171875, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15496, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:50:26Z", "load1": 1.0, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15492, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:50:31Z", "load1": 1.0, "cpu_busy_pct": 25.2, "steal_pct": 0.05, "mem_available_mb": 15540, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:50:36Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15516, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:50:41Z", "load1": 1.0, "cpu_busy_pct": 25.3, "steal_pct": 0.0, "mem_available_mb": 15495, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:50:46Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15541, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:50:51Z", "load1": 1.0, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15516, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:50:56Z", "load1": 1.0, "cpu_busy_pct": 25.2, "steal_pct": 0.05, "mem_available_mb": 15492, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:51:01Z", "load1": 1.0, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15538, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:51:06Z", "load1": 1.0, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15519, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:51:11Z", "load1": 1.0, "cpu_busy_pct": 24.1, "steal_pct": 0.0, "mem_available_mb": 15524, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:51:16Z", "load1": 1.0, "cpu_busy_pct": 23.6, "steal_pct": 0.05, "mem_available_mb": 15515, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:51:21Z", "load1": 1.0, "cpu_busy_pct": 23.8, "steal_pct": 0.0, "mem_available_mb": 15509, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:51:26Z", "load1": 1.0, "cpu_busy_pct": 24.3, "steal_pct": 0.0, "mem_available_mb": 15528, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:51:31Z", "load1": 1.0, "cpu_busy_pct": 24.9, "steal_pct": 0.0, "mem_available_mb": 15538, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:51:36Z", "load1": 1.0, "cpu_busy_pct": 25.2, "steal_pct": 0.05, "mem_available_mb": 15538, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:51:41Z", "load1": 1.0, "cpu_busy_pct": 23.9, "steal_pct": 0.0, "mem_available_mb": 15549, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:51:46Z", "load1": 1.0, "cpu_busy_pct": 25.0, "steal_pct": 0.0, "mem_available_mb": 15547, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:51:51Z", "load1": 1.0, "cpu_busy_pct": 24.4, "steal_pct": 0.05, "mem_available_mb": 15548, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:51:56Z", "load1": 1.0, "cpu_busy_pct": 24.6, "steal_pct": 0.0, "mem_available_mb": 15546, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:52:01Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15545, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:52:06Z", "load1": 1.0, "cpu_busy_pct": 24.4, "steal_pct": 0.0, "mem_available_mb": 15527, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:52:11Z", "load1": 1.0, "cpu_busy_pct": 23.8, "steal_pct": 0.0, "mem_available_mb": 15500, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:52:16Z", "load1": 1.0, "cpu_busy_pct": 23.8, "steal_pct": 0.0, "mem_available_mb": 15500, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:52:21Z", "load1": 1.0, "cpu_busy_pct": 23.9, "steal_pct": 0.0, "mem_available_mb": 15531, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:52:26Z", "load1": 1.0, "cpu_busy_pct": 24.9, "steal_pct": 0.05, "mem_available_mb": 15526, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:52:31Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15512, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:52:36Z", "load1": 1.0, "cpu_busy_pct": 24.3, "steal_pct": 0.0, "mem_available_mb": 15523, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:52:41Z", "load1": 1.0, "cpu_busy_pct": 24.7, "steal_pct": 0.0, "mem_available_mb": 15523, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:52:46Z", "load1": 1.0, "cpu_busy_pct": 24.7, "steal_pct": 0.0, "mem_available_mb": 15519, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:52:51Z", "load1": 1.0, "cpu_busy_pct": 24.5, "steal_pct": 0.0, "mem_available_mb": 15474, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:52:56Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15443, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:53:01Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15455, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:53:06Z", "load1": 1.0, "cpu_busy_pct": 23.9, "steal_pct": 0.05, "mem_available_mb": 15513, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:53:11Z", "load1": 1.0, "cpu_busy_pct": 23.9, "steal_pct": 0.0, "mem_available_mb": 15500, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:53:16Z", "load1": 1.0, "cpu_busy_pct": 23.9, "steal_pct": 0.0, "mem_available_mb": 15555, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:53:21Z", "load1": 1.0, "cpu_busy_pct": 24.9, "steal_pct": 0.0, "mem_available_mb": 15516, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:53:26Z", "load1": 1.0, "cpu_busy_pct": 25.0, "steal_pct": 0.05, "mem_available_mb": 15511, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:53:31Z", "load1": 1.0, "cpu_busy_pct": 24.6, "steal_pct": 0.05, "mem_available_mb": 15541, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:53:36Z", "load1": 1.0, "cpu_busy_pct": 24.5, "steal_pct": 0.05, "mem_available_mb": 15505, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:53:41Z", "load1": 1.0, "cpu_busy_pct": 24.9, "steal_pct": 0.05, "mem_available_mb": 15544, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:53:46Z", "load1": 1.0, "cpu_busy_pct": 24.1, "steal_pct": 0.0, "mem_available_mb": 15503, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:53:51Z", "load1": 1.0, "cpu_busy_pct": 24.9, "steal_pct": 0.0, "mem_available_mb": 15473, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:53:56Z", "load1": 1.0, "cpu_busy_pct": 25.2, "steal_pct": 0.05, "mem_available_mb": 15487, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:54:01Z", "load1": 1.0, "cpu_busy_pct": 23.7, "steal_pct": 0.05, "mem_available_mb": 15529, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:54:06Z", "load1": 1.0, "cpu_busy_pct": 23.4, "steal_pct": 0.0, "mem_available_mb": 15514, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:54:11Z", "load1": 1.0, "cpu_busy_pct": 23.2, "steal_pct": 0.0, "mem_available_mb": 15509, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:54:16Z", "load1": 1.0, "cpu_busy_pct": 24.5, "steal_pct": 0.05, "mem_available_mb": 15525, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:54:21Z", "load1": 1.0, "cpu_busy_pct": 24.9, "steal_pct": 0.0, "mem_available_mb": 15515, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:54:26Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15524, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:54:31Z", "load1": 1.0, "cpu_busy_pct": 24.1, "steal_pct": 0.0, "mem_available_mb": 15548, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:54:36Z", "load1": 1.0, "cpu_busy_pct": 25.0, "steal_pct": 0.0, "mem_available_mb": 15546, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:54:41Z", "load1": 1.0, "cpu_busy_pct": 24.5, "steal_pct": 0.05, "mem_available_mb": 15547, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:54:46Z", "load1": 1.0, "cpu_busy_pct": 24.5, "steal_pct": 0.0, "mem_available_mb": 15544, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:54:51Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15544, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:54:56Z", "load1": 1.0, "cpu_busy_pct": 24.6, "steal_pct": 0.0, "mem_available_mb": 15528, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:55:01Z", "load1": 1.0, "cpu_busy_pct": 23.9, "steal_pct": 0.0, "mem_available_mb": 15515, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:55:06Z", "load1": 1.0, "cpu_busy_pct": 23.9, "steal_pct": 0.0, "mem_available_mb": 15509, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:55:11Z", "load1": 1.0, "cpu_busy_pct": 23.7, "steal_pct": 0.05, "mem_available_mb": 15529, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:55:16Z", "load1": 1.0, "cpu_busy_pct": 25.0, "steal_pct": 0.0, "mem_available_mb": 15534, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:55:21Z", "load1": 1.0, "cpu_busy_pct": 25.0, "steal_pct": 0.0, "mem_available_mb": 15535, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:55:26Z", "load1": 1.0, "cpu_busy_pct": 24.3, "steal_pct": 0.05, "mem_available_mb": 15550, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:55:31Z", "load1": 1.0, "cpu_busy_pct": 24.9, "steal_pct": 0.0, "mem_available_mb": 15548, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:55:36Z", "load1": 1.0, "cpu_busy_pct": 24.6, "steal_pct": 0.0, "mem_available_mb": 15549, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:55:41Z", "load1": 1.0, "cpu_busy_pct": 24.3, "steal_pct": 0.1, "mem_available_mb": 15547, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:55:46Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15546, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:55:51Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15545, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:55:56Z", "load1": 1.0, "cpu_busy_pct": 23.3, "steal_pct": 0.0, "mem_available_mb": 15522, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:56:01Z", "load1": 1.0, "cpu_busy_pct": 23.5, "steal_pct": 0.05, "mem_available_mb": 15493, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:56:06Z", "load1": 1.0, "cpu_busy_pct": 23.8, "steal_pct": 0.0, "mem_available_mb": 15486, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:56:11Z", "load1": 1.0, "cpu_busy_pct": 24.4, "steal_pct": 0.0, "mem_available_mb": 15524, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:56:16Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15516, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:56:21Z", "load1": 1.0, "cpu_busy_pct": 24.7, "steal_pct": 0.0, "mem_available_mb": 15542, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:56:26Z", "load1": 1.0, "cpu_busy_pct": 24.2, "steal_pct": 0.05, "mem_available_mb": 15512, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:56:31Z", "load1": 1.0, "cpu_busy_pct": 25.0, "steal_pct": 0.0, "mem_available_mb": 15565, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:56:36Z", "load1": 1.0, "cpu_busy_pct": 24.3, "steal_pct": 0.1, "mem_available_mb": 15503, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:56:41Z", "load1": 1.0, "cpu_busy_pct": 25.0, "steal_pct": 0.0, "mem_available_mb": 15473, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:56:46Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15489, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:56:51Z", "load1": 1.0, "cpu_busy_pct": 24.1, "steal_pct": 0.0, "mem_available_mb": 15530, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:56:56Z", "load1": 1.0, "cpu_busy_pct": 23.2, "steal_pct": 0.05, "mem_available_mb": 15499, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:57:01Z", "load1": 1.0, "cpu_busy_pct": 23.5, "steal_pct": 0.0, "mem_available_mb": 15499, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:57:06Z", "load1": 1.0, "cpu_busy_pct": 23.9, "steal_pct": 0.05, "mem_available_mb": 15522, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:57:11Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15531, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:57:16Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15504, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:57:21Z", "load1": 1.0, "cpu_busy_pct": 24.1, "steal_pct": 0.05, "mem_available_mb": 15519, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:57:26Z", "load1": 1.0, "cpu_busy_pct": 24.9, "steal_pct": 0.05, "mem_available_mb": 15522, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:57:31Z", "load1": 1.0, "cpu_busy_pct": 24.6, "steal_pct": 0.0, "mem_available_mb": 15526, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:57:36Z", "load1": 1.0, "cpu_busy_pct": 24.1, "steal_pct": 0.15, "mem_available_mb": 15495, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:57:41Z", "load1": 1.0, "cpu_busy_pct": 24.9, "steal_pct": 0.1, "mem_available_mb": 15472, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:57:46Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15488, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:57:51Z", "load1": 1.0, "cpu_busy_pct": 24.4, "steal_pct": 0.0, "mem_available_mb": 15539, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:57:56Z", "load1": 1.0, "cpu_busy_pct": 23.4, "steal_pct": 0.05, "mem_available_mb": 15524, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:58:01Z", "load1": 1.0, "cpu_busy_pct": 23.3, "steal_pct": 0.15, "mem_available_mb": 15517, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:58:06Z", "load1": 1.0, "cpu_busy_pct": 23.6, "steal_pct": 0.05, "mem_available_mb": 15505, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:58:11Z", "load1": 1.0, "cpu_busy_pct": 24.6, "steal_pct": 0.05, "mem_available_mb": 15540, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:58:16Z", "load1": 1.0, "cpu_busy_pct": 25.0, "steal_pct": 0.05, "mem_available_mb": 15541, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:58:21Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15540, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:58:26Z", "load1": 1.0, "cpu_busy_pct": 24.4, "steal_pct": 0.05, "mem_available_mb": 15552, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:58:31Z", "load1": 1.0, "cpu_busy_pct": 24.8, "steal_pct": 0.05, "mem_available_mb": 15549, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:58:36Z", "load1": 1.0, "cpu_busy_pct": 24.9, "steal_pct": 0.05, "mem_available_mb": 15551, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:58:41Z", "load1": 1.0, "cpu_busy_pct": 24.4, "steal_pct": 0.05, "mem_available_mb": 15548, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:58:46Z", "load1": 1.0, "cpu_busy_pct": 24.9, "steal_pct": 0.1, "mem_available_mb": 15545, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:58:51Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15545, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:58:56Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.1, "mem_available_mb": 15545, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:59:01Z", "load1": 1.0, "cpu_busy_pct": 23.9, "steal_pct": 0.05, "mem_available_mb": 15530, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:59:06Z", "load1": 1.0, "cpu_busy_pct": 23.4, "steal_pct": 0.0, "mem_available_mb": 15512, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:59:11Z", "load1": 1.0, "cpu_busy_pct": 23.3, "steal_pct": 0.1, "mem_available_mb": 15504, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:59:16Z", "load1": 1.0, "cpu_busy_pct": 23.9, "steal_pct": 0.05, "mem_available_mb": 15531, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:59:21Z", "load1": 1.0, "cpu_busy_pct": 24.9, "steal_pct": 0.05, "mem_available_mb": 15540, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:59:26Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15540, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:59:31Z", "load1": 1.0, "cpu_busy_pct": 24.3, "steal_pct": 0.0, "mem_available_mb": 15547, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:59:36Z", "load1": 1.0, "cpu_busy_pct": 24.9, "steal_pct": 0.0, "mem_available_mb": 15544, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:59:41Z", "load1": 1.0, "cpu_busy_pct": 24.7, "steal_pct": 0.05, "mem_available_mb": 15546, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:59:46Z", "load1": 1.0, "cpu_busy_pct": 24.4, "steal_pct": 0.1, "mem_available_mb": 15544, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:59:51Z", "load1": 1.0, "cpu_busy_pct": 25.0, "steal_pct": 0.05, "mem_available_mb": 15542, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "05:59:56Z", "load1": 1.0, "cpu_busy_pct": 25.0, "steal_pct": 0.05, "mem_available_mb": 15542, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:00:01Z", "load1": 1.0, "cpu_busy_pct": 24.8, "steal_pct": 0.05, "mem_available_mb": 15549, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:00:06Z", "load1": 1.0, "cpu_busy_pct": 24.1, "steal_pct": 0.15, "mem_available_mb": 15512, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:00:11Z", "load1": 1.0, "cpu_busy_pct": 23.7, "steal_pct": 0.15, "mem_available_mb": 15494, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:00:16Z", "load1": 1.0, "cpu_busy_pct": 24.2, "steal_pct": 0.05, "mem_available_mb": 15488, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:00:21Z", "load1": 1.0, "cpu_busy_pct": 24.5, "steal_pct": 0.05, "mem_available_mb": 15524, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:00:26Z", "load1": 1.0, "cpu_busy_pct": 24.9, "steal_pct": 0.2, "mem_available_mb": 15528, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:00:31Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15514, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:00:36Z", "load1": 1.0, "cpu_busy_pct": 24.8, "steal_pct": 0.05, "mem_available_mb": 15544, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:00:41Z", "load1": 1.0, "cpu_busy_pct": 24.4, "steal_pct": 0.05, "mem_available_mb": 15513, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:00:46Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15516, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:00:51Z", "load1": 1.0, "cpu_busy_pct": 24.4, "steal_pct": 0.05, "mem_available_mb": 15502, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:00:56Z", "load1": 1.0, "cpu_busy_pct": 24.4, "steal_pct": 0.05, "mem_available_mb": 15474, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:01:01Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15442, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:01:06Z", "load1": 1.0, "cpu_busy_pct": 25.2, "steal_pct": 0.05, "mem_available_mb": 15484, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:01:11Z", "load1": 1.0, "cpu_busy_pct": 23.6, "steal_pct": 0.0, "mem_available_mb": 15512, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:01:16Z", "load1": 1.0, "cpu_busy_pct": 23.4, "steal_pct": 0.1, "mem_available_mb": 15485, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:01:21Z", "load1": 1.080078125, "cpu_busy_pct": 23.1, "steal_pct": 0.25, "mem_available_mb": 15493, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:01:26Z", "load1": 1.0732421875, "cpu_busy_pct": 23.7, "steal_pct": 0.1, "mem_available_mb": 15526, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:01:31Z", "load1": 1.06689453125, "cpu_busy_pct": 24.9, "steal_pct": 0.0, "mem_available_mb": 15503, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:01:36Z", "load1": 1.0615234375, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15507, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:01:41Z", "load1": 1.05615234375, "cpu_busy_pct": 24.4, "steal_pct": 0.05, "mem_available_mb": 15538, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:01:46Z", "load1": 1.05126953125, "cpu_busy_pct": 24.6, "steal_pct": 0.1, "mem_available_mb": 15511, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:01:51Z", "load1": 1.046875, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15503, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:01:56Z", "load1": 1.04296875, "cpu_busy_pct": 23.9, "steal_pct": 0.05, "mem_available_mb": 15500, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:02:01Z", "load1": 1.0390625, "cpu_busy_pct": 24.2, "steal_pct": 0.15, "mem_available_mb": 15471, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:02:06Z", "load1": 1.03564453125, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15449, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:02:11Z", "load1": 1.03271484375, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15486, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:02:16Z", "load1": 1.02978515625, "cpu_busy_pct": 24.3, "steal_pct": 0.0, "mem_available_mb": 15540, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:02:21Z", "load1": 1.02734375, "cpu_busy_pct": 23.1, "steal_pct": 0.05, "mem_available_mb": 15525, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:02:26Z", "load1": 1.02490234375, "cpu_busy_pct": 23.5, "steal_pct": 0.05, "mem_available_mb": 15514, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:02:31Z", "load1": 1.0224609375, "cpu_busy_pct": 23.6, "steal_pct": 0.15, "mem_available_mb": 15504, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:02:36Z", "load1": 1.0205078125, "cpu_busy_pct": 24.3, "steal_pct": 0.1, "mem_available_mb": 15538, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:02:41Z", "load1": 1.0185546875, "cpu_busy_pct": 24.9, "steal_pct": 0.05, "mem_available_mb": 15537, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:02:46Z", "load1": 1.0166015625, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15538, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:02:51Z", "load1": 1.01513671875, "cpu_busy_pct": 24.2, "steal_pct": 0.1, "mem_available_mb": 15549, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:02:56Z", "load1": 1.013671875, "cpu_busy_pct": 24.9, "steal_pct": 0.1, "mem_available_mb": 15547, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:03:01Z", "load1": 1.01220703125, "cpu_busy_pct": 24.9, "steal_pct": 0.0, "mem_available_mb": 15550, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:03:06Z", "load1": 1.0107421875, "cpu_busy_pct": 24.0, "steal_pct": 0.1, "mem_available_mb": 15548, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:03:11Z", "load1": 1.009765625, "cpu_busy_pct": 24.9, "steal_pct": 0.05, "mem_available_mb": 15544, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:03:16Z", "load1": 1.0087890625, "cpu_busy_pct": 25.0, "steal_pct": 0.0, "mem_available_mb": 15544, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:03:21Z", "load1": 1.0078125, "cpu_busy_pct": 23.7, "steal_pct": 0.05, "mem_available_mb": 15542, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:03:26Z", "load1": 1.0068359375, "cpu_busy_pct": 23.3, "steal_pct": 0.1, "mem_available_mb": 15513, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:03:31Z", "load1": 1.005859375, "cpu_busy_pct": 23.6, "steal_pct": 0.1, "mem_available_mb": 15508, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:03:36Z", "load1": 1.00537109375, "cpu_busy_pct": 24.1, "steal_pct": 0.0, "mem_available_mb": 15525, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:03:41Z", "load1": 1.0048828125, "cpu_busy_pct": 25.0, "steal_pct": 0.05, "mem_available_mb": 15540, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:03:46Z", "load1": 1.00439453125, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15540, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:03:51Z", "load1": 1.00390625, "cpu_busy_pct": 24.2, "steal_pct": 0.0, "mem_available_mb": 15551, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:03:56Z", "load1": 1.00341796875, "cpu_busy_pct": 24.9, "steal_pct": 0.0, "mem_available_mb": 15549, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:04:01Z", "load1": 1.0029296875, "cpu_busy_pct": 24.8, "steal_pct": 0.1, "mem_available_mb": 15552, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:04:06Z", "load1": 1.00244140625, "cpu_busy_pct": 24.4, "steal_pct": 0.05, "mem_available_mb": 15550, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:04:11Z", "load1": 1.001953125, "cpu_busy_pct": 24.8, "steal_pct": 0.05, "mem_available_mb": 15547, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:04:16Z", "load1": 1.00146484375, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15547, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:04:21Z", "load1": 1.0009765625, "cpu_busy_pct": 24.7, "steal_pct": 0.05, "mem_available_mb": 15546, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:04:26Z", "load1": 1.00048828125, "cpu_busy_pct": 23.3, "steal_pct": 0.2, "mem_available_mb": 15515, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:04:31Z", "load1": 1.0, "cpu_busy_pct": 23.5, "steal_pct": 0.15, "mem_available_mb": 15487, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:04:36Z", "load1": 1.0, "cpu_busy_pct": 23.6, "steal_pct": 0.05, "mem_available_mb": 15486, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:04:41Z", "load1": 1.0, "cpu_busy_pct": 24.4, "steal_pct": 0.15, "mem_available_mb": 15524, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:04:46Z", "load1": 1.0, "cpu_busy_pct": 25.0, "steal_pct": 0.0, "mem_available_mb": 15531, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:04:51Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15512, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:04:56Z", "load1": 1.0, "cpu_busy_pct": 24.6, "steal_pct": 0.05, "mem_available_mb": 15541, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:05:01Z", "load1": 1.0, "cpu_busy_pct": 24.5, "steal_pct": 0.05, "mem_available_mb": 15512, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:05:06Z", "load1": 1.0, "cpu_busy_pct": 25.0, "steal_pct": 0.0, "mem_available_mb": 15557, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:05:11Z", "load1": 1.0, "cpu_busy_pct": 24.2, "steal_pct": 0.1, "mem_available_mb": 15503, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:05:16Z", "load1": 1.0, "cpu_busy_pct": 24.8, "steal_pct": 0.05, "mem_available_mb": 15474, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:05:21Z", "load1": 1.0, "cpu_busy_pct": 25.0, "steal_pct": 0.05, "mem_available_mb": 15487, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:05:26Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.1, "mem_available_mb": 15460, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:05:31Z", "load1": 1.0, "cpu_busy_pct": 23.4, "steal_pct": 0.15, "mem_available_mb": 15523, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:05:36Z", "load1": 1.0, "cpu_busy_pct": 24.1, "steal_pct": 0.1, "mem_available_mb": 15494, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:05:41Z", "load1": 1.0, "cpu_busy_pct": 23.7, "steal_pct": 0.0, "mem_available_mb": 15496, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:05:46Z", "load1": 1.0, "cpu_busy_pct": 24.2, "steal_pct": 0.05, "mem_available_mb": 15533, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:05:51Z", "load1": 1.0, "cpu_busy_pct": 24.8, "steal_pct": 0.1, "mem_available_mb": 15530, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:05:56Z", "load1": 1.0, "cpu_busy_pct": 25.2, "steal_pct": 0.05, "mem_available_mb": 15503, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:06:01Z", "load1": 1.0, "cpu_busy_pct": 24.4, "steal_pct": 0.05, "mem_available_mb": 15516, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:06:06Z", "load1": 1.0, "cpu_busy_pct": 24.9, "steal_pct": 0.05, "mem_available_mb": 15522, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:06:11Z", "load1": 1.0, "cpu_busy_pct": 24.9, "steal_pct": 0.05, "mem_available_mb": 15540, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:06:16Z", "load1": 1.0, "cpu_busy_pct": 24.0, "steal_pct": 0.2, "mem_available_mb": 15503, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:06:21Z", "load1": 1.0, "cpu_busy_pct": 24.9, "steal_pct": 0.1, "mem_available_mb": 15473, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:06:26Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15489, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:06:31Z", "load1": 1.0, "cpu_busy_pct": 24.3, "steal_pct": 0.15, "mem_available_mb": 15526, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:06:36Z", "load1": 1.0, "cpu_busy_pct": 23.5, "steal_pct": 0.05, "mem_available_mb": 15509, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:06:41Z", "load1": 1.0, "cpu_busy_pct": 23.4, "steal_pct": 0.1, "mem_available_mb": 15502, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:06:46Z", "load1": 1.0, "cpu_busy_pct": 23.8, "steal_pct": 0.15, "mem_available_mb": 15546, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:06:51Z", "load1": 1.0, "cpu_busy_pct": 24.9, "steal_pct": 0.05, "mem_available_mb": 15537, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:06:56Z", "load1": 1.0, "cpu_busy_pct": 25.0, "steal_pct": 0.05, "mem_available_mb": 15538, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:07:01Z", "load1": 1.0, "cpu_busy_pct": 24.9, "steal_pct": 0.0, "mem_available_mb": 15551, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:07:06Z", "load1": 1.0, "cpu_busy_pct": 24.2, "steal_pct": 0.1, "mem_available_mb": 15549, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:07:11Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15548, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:07:16Z", "load1": 1.0, "cpu_busy_pct": 24.2, "steal_pct": 0.1, "mem_available_mb": 15548, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:07:21Z", "load1": 1.0, "cpu_busy_pct": 24.3, "steal_pct": 0.15, "mem_available_mb": 15545, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:07:26Z", "load1": 1.0, "cpu_busy_pct": 25.1, "steal_pct": 0.0, "mem_available_mb": 15545, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:07:31Z", "load1": 1.0, "cpu_busy_pct": 25.0, "steal_pct": 0.05, "mem_available_mb": 15548, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:07:36Z", "load1": 1.0, "cpu_busy_pct": 25.3, "steal_pct": 0.2, "mem_available_mb": 15546, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:07:41Z", "load1": 1.0, "cpu_busy_pct": 25.3, "steal_pct": 0.05, "mem_available_mb": 15517, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:07:46Z", "load1": 1.0, "cpu_busy_pct": 25.2, "steal_pct": 0.05, "mem_available_mb": 15548, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:07:51Z", "load1": 1.0, "cpu_busy_pct": 25.2, "steal_pct": 0.25, "mem_available_mb": 15534, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:07:56Z", "load1": 1.0, "cpu_busy_pct": 25.2, "steal_pct": 0.05, "mem_available_mb": 15532, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:08:01Z", "load1": 1.080078125, "cpu_busy_pct": 25.4, "steal_pct": 0.05, "mem_available_mb": 15534, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:08:06Z", "load1": 1.0732421875, "cpu_busy_pct": 25.4, "steal_pct": 0.15, "mem_available_mb": 15503, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:08:11Z", "load1": 1.06689453125, "cpu_busy_pct": 25.5, "steal_pct": 0.1, "mem_available_mb": 15461, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:08:16Z", "load1": 1.0615234375, "cpu_busy_pct": 25.6, "steal_pct": 0.15, "mem_available_mb": 15399, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:08:21Z", "load1": 1.05615234375, "cpu_busy_pct": 25.5, "steal_pct": 0.1, "mem_available_mb": 15342, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:08:26Z", "load1": 1.05126953125, "cpu_busy_pct": 25.5, "steal_pct": 0.1, "mem_available_mb": 15229, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:08:31Z", "load1": 1.046875, "cpu_busy_pct": 24.6, "steal_pct": 0.0, "mem_available_mb": 15541, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:08:36Z", "load1": 1.04296875, "cpu_busy_pct": 25.5, "steal_pct": 0.05, "mem_available_mb": 15540, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:08:41Z", "load1": 1.0390625, "cpu_busy_pct": 25.4, "steal_pct": 0.1, "mem_available_mb": 15543, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:08:46Z", "load1": 1.03564453125, "cpu_busy_pct": 25.4, "steal_pct": 0.05, "mem_available_mb": 15481, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:08:51Z", "load1": 1.03271484375, "cpu_busy_pct": 25.5, "steal_pct": 0.05, "mem_available_mb": 15432, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:08:56Z", "load1": 1.02978515625, "cpu_busy_pct": 25.6, "steal_pct": 0.1, "mem_available_mb": 15368, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:09:01Z", "load1": 1.02734375, "cpu_busy_pct": 25.3, "steal_pct": 0.05, "mem_available_mb": 15284, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:09:06Z", "load1": 1.02490234375, "cpu_busy_pct": 25.4, "steal_pct": 0.0, "mem_available_mb": 15131, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:09:11Z", "load1": 1.10302734375, "cpu_busy_pct": 24.9, "steal_pct": 0.1, "mem_available_mb": 15524, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:09:16Z", "load1": 1.0947265625, "cpu_busy_pct": 25.5, "steal_pct": 0.0, "mem_available_mb": 15519, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:09:21Z", "load1": 1.0869140625, "cpu_busy_pct": 25.5, "steal_pct": 0.05, "mem_available_mb": 15518, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:09:26Z", "load1": 1.07958984375, "cpu_busy_pct": 25.5, "steal_pct": 0.0, "mem_available_mb": 15516, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:09:31Z", "load1": 1.07275390625, "cpu_busy_pct": 25.3, "steal_pct": 0.05, "mem_available_mb": 15515, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:09:36Z", "load1": 1.06689453125, "cpu_busy_pct": 25.4, "steal_pct": 0.1, "mem_available_mb": 15520, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:09:41Z", "load1": 1.0615234375, "cpu_busy_pct": 25.4, "steal_pct": 0.0, "mem_available_mb": 15519, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:09:46Z", "load1": 1.05615234375, "cpu_busy_pct": 25.4, "steal_pct": 0.05, "mem_available_mb": 15521, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:09:51Z", "load1": 1.05126953125, "cpu_busy_pct": 25.5, "steal_pct": 0.0, "mem_available_mb": 15516, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:09:56Z", "load1": 1.046875, "cpu_busy_pct": 25.5, "steal_pct": 0.0, "mem_available_mb": 15515, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:10:01Z", "load1": 1.04296875, "cpu_busy_pct": 25.5, "steal_pct": 0.05, "mem_available_mb": 15513, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:10:06Z", "load1": 1.0390625, "cpu_busy_pct": 25.4, "steal_pct": 0.0, "mem_available_mb": 15512, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:10:11Z", "load1": 1.03564453125, "cpu_busy_pct": 25.6, "steal_pct": 0.05, "mem_available_mb": 15515, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:10:16Z", "load1": 1.03271484375, "cpu_busy_pct": 25.4, "steal_pct": 0.0, "mem_available_mb": 15509, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:10:21Z", "load1": 1.02978515625, "cpu_busy_pct": 25.3, "steal_pct": 0.05, "mem_available_mb": 15508, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:10:26Z", "load1": 1.02734375, "cpu_busy_pct": 25.6, "steal_pct": 0.0, "mem_available_mb": 15512, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:10:31Z", "load1": 1.02490234375, "cpu_busy_pct": 25.3, "steal_pct": 0.05, "mem_available_mb": 15505, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:10:36Z", "load1": 1.0224609375, "cpu_busy_pct": 25.5, "steal_pct": 0.05, "mem_available_mb": 15509, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:10:41Z", "load1": 1.0205078125, "cpu_busy_pct": 25.3, "steal_pct": 0.05, "mem_available_mb": 15502, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:10:46Z", "load1": 1.0185546875, "cpu_busy_pct": 25.4, "steal_pct": 0.05, "mem_available_mb": 15500, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:10:52Z", "load1": 1.0166015625, "cpu_busy_pct": 25.5, "steal_pct": 0.0, "mem_available_mb": 15505, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:10:57Z", "load1": 1.01513671875, "cpu_busy_pct": 25.4, "steal_pct": 0.0, "mem_available_mb": 15507, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:11:02Z", "load1": 1.013671875, "cpu_busy_pct": 25.3, "steal_pct": 0.05, "mem_available_mb": 15500, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:11:07Z", "load1": 1.01220703125, "cpu_busy_pct": 25.6, "steal_pct": 0.0, "mem_available_mb": 15499, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:11:12Z", "load1": 1.0107421875, "cpu_busy_pct": 25.5, "steal_pct": 0.05, "mem_available_mb": 15501, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:11:17Z", "load1": 1.009765625, "cpu_busy_pct": 25.5, "steal_pct": 0.0, "mem_available_mb": 15500, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:11:22Z", "load1": 1.0087890625, "cpu_busy_pct": 25.2, "steal_pct": 0.0, "mem_available_mb": 15498, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:11:27Z", "load1": 1.0078125, "cpu_busy_pct": 25.5, "steal_pct": 0.0, "mem_available_mb": 15497, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:11:32Z", "load1": 1.0068359375, "cpu_busy_pct": 25.7, "steal_pct": 0.05, "mem_available_mb": 15492, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:11:37Z", "load1": 1.005859375, "cpu_busy_pct": 26.6, "steal_pct": 0.05, "mem_available_mb": 15487, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:11:42Z", "load1": 1.00537109375, "cpu_busy_pct": 26.5, "steal_pct": 0.0, "mem_available_mb": 15496, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:11:47Z", "load1": 1.08544921875, "cpu_busy_pct": 26.3, "steal_pct": 0.05, "mem_available_mb": 15486, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:11:52Z", "load1": 1.078125, "cpu_busy_pct": 26.5, "steal_pct": 0.05, "mem_available_mb": 15503, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:11:57Z", "load1": 1.07177734375, "cpu_busy_pct": 26.5, "steal_pct": 0.05, "mem_available_mb": 15502, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:12:02Z", "load1": 1.06591796875, "cpu_busy_pct": 26.6, "steal_pct": 0.0, "mem_available_mb": 15495, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:12:07Z", "load1": 1.060546875, "cpu_busy_pct": 26.2, "steal_pct": 0.0, "mem_available_mb": 15495, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:12:12Z", "load1": 1.0556640625, "cpu_busy_pct": 26.2, "steal_pct": 0.05, "mem_available_mb": 15492, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:12:17Z", "load1": 1.13134765625, "cpu_busy_pct": 26.4, "steal_pct": 0.0, "mem_available_mb": 15498, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:12:22Z", "load1": 1.12060546875, "cpu_busy_pct": 26.3, "steal_pct": 0.0, "mem_available_mb": 15492, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:12:27Z", "load1": 1.11083984375, "cpu_busy_pct": 26.3, "steal_pct": 0.0, "mem_available_mb": 15491, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:12:32Z", "load1": 1.1015625, "cpu_busy_pct": 26.3, "steal_pct": 0.05, "mem_available_mb": 15481, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:12:37Z", "load1": 1.09326171875, "cpu_busy_pct": 26.3, "steal_pct": 0.05, "mem_available_mb": 15500, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:12:42Z", "load1": 1.08544921875, "cpu_busy_pct": 26.6, "steal_pct": 0.05, "mem_available_mb": 15491, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:12:47Z", "load1": 1.15869140625, "cpu_busy_pct": 26.6, "steal_pct": 0.0, "mem_available_mb": 15491, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:12:52Z", "load1": 1.1455078125, "cpu_busy_pct": 26.3, "steal_pct": 0.0, "mem_available_mb": 15487, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:12:57Z", "load1": 1.1337890625, "cpu_busy_pct": 26.6, "steal_pct": 0.05, "mem_available_mb": 15487, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:13:02Z", "load1": 1.123046875, "cpu_busy_pct": 26.2, "steal_pct": 0.0, "mem_available_mb": 15489, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:13:07Z", "load1": 1.11279296875, "cpu_busy_pct": 26.7, "steal_pct": 0.05, "mem_available_mb": 15496, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:13:12Z", "load1": 1.18408203125, "cpu_busy_pct": 26.4, "steal_pct": 0.0, "mem_available_mb": 15490, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:13:17Z", "load1": 1.1689453125, "cpu_busy_pct": 26.4, "steal_pct": 0.05, "mem_available_mb": 15501, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:13:22Z", "load1": 1.23583984375, "cpu_busy_pct": 26.6, "steal_pct": 0.0, "mem_available_mb": 15490, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:13:27Z", "load1": 1.216796875, "cpu_busy_pct": 26.3, "steal_pct": 0.05, "mem_available_mb": 15494, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:13:32Z", "load1": 1.19921875, "cpu_busy_pct": 26.4, "steal_pct": 0.05, "mem_available_mb": 15501, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:13:37Z", "load1": 1.263671875, "cpu_busy_pct": 26.5, "steal_pct": 0.0, "mem_available_mb": 15494, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:13:42Z", "load1": 1.2421875, "cpu_busy_pct": 26.5, "steal_pct": 0.0, "mem_available_mb": 15494, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:13:47Z", "load1": 1.22265625, "cpu_busy_pct": 26.3, "steal_pct": 0.0, "mem_available_mb": 15501, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:13:52Z", "load1": 1.20458984375, "cpu_busy_pct": 26.3, "steal_pct": 0.05, "mem_available_mb": 15502, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:13:57Z", "load1": 1.18798828125, "cpu_busy_pct": 25.9, "steal_pct": 0.0, "mem_available_mb": 15499, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:14:02Z", "load1": 1.1728515625, "cpu_busy_pct": 26.5, "steal_pct": 0.05, "mem_available_mb": 15475, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:14:07Z", "load1": 1.15869140625, "cpu_busy_pct": 26.6, "steal_pct": 0.0, "mem_available_mb": 15451, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:14:12Z", "load1": 1.1455078125, "cpu_busy_pct": 26.4, "steal_pct": 0.05, "mem_available_mb": 15487, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:14:17Z", "load1": 1.1337890625, "cpu_busy_pct": 26.4, "steal_pct": 0.05, "mem_available_mb": 15484, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:14:22Z", "load1": 1.123046875, "cpu_busy_pct": 26.5, "steal_pct": 0.05, "mem_available_mb": 15435, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:14:27Z", "load1": 1.11279296875, "cpu_busy_pct": 26.6, "steal_pct": 0.0, "mem_available_mb": 15434, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:14:32Z", "load1": 1.103515625, "cpu_busy_pct": 26.4, "steal_pct": 0.0, "mem_available_mb": 15393, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:14:37Z", "load1": 1.09521484375, "cpu_busy_pct": 26.5, "steal_pct": 0.05, "mem_available_mb": 15375, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:14:42Z", "load1": 1.08740234375, "cpu_busy_pct": 26.4, "steal_pct": 0.0, "mem_available_mb": 15357, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:14:47Z", "load1": 1.080078125, "cpu_busy_pct": 26.5, "steal_pct": 0.0, "mem_available_mb": 15311, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:14:52Z", "load1": 1.15380859375, "cpu_busy_pct": 26.3, "steal_pct": 0.05, "mem_available_mb": 15310, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:14:57Z", "load1": 1.14111328125, "cpu_busy_pct": 26.3, "steal_pct": 0.0, "mem_available_mb": 15307, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:15:02Z", "load1": 1.12939453125, "cpu_busy_pct": 26.2, "steal_pct": 0.0, "mem_available_mb": 15280, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:15:07Z", "load1": 1.11865234375, "cpu_busy_pct": 26.4, "steal_pct": 0.05, "mem_available_mb": 15254, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:15:12Z", "load1": 1.10888671875, "cpu_busy_pct": 26.1, "steal_pct": 0.0, "mem_available_mb": 15235, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:15:17Z", "load1": 1.10009765625, "cpu_busy_pct": 26.3, "steal_pct": 0.05, "mem_available_mb": 15208, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:15:22Z", "load1": 1.091796875, "cpu_busy_pct": 26.3, "steal_pct": 0.0, "mem_available_mb": 15190, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:15:27Z", "load1": 1.083984375, "cpu_busy_pct": 26.6, "steal_pct": 0.05, "mem_available_mb": 15171, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:15:32Z", "load1": 1.0771484375, "cpu_busy_pct": 26.3, "steal_pct": 0.05, "mem_available_mb": 15151, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:15:37Z", "load1": 1.07080078125, "cpu_busy_pct": 26.3, "steal_pct": 0.05, "mem_available_mb": 15138, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:15:42Z", "load1": 1.06494140625, "cpu_busy_pct": 26.1, "steal_pct": 0.0, "mem_available_mb": 15109, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:15:47Z", "load1": 1.0595703125, "cpu_busy_pct": 26.1, "steal_pct": 0.1, "mem_available_mb": 15085, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:15:52Z", "load1": 1.0546875, "cpu_busy_pct": 26.0, "steal_pct": 0.0, "mem_available_mb": 15072, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:15:57Z", "load1": 1.130859375, "cpu_busy_pct": 26.1, "steal_pct": 0.05, "mem_available_mb": 15040, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:16:02Z", "load1": 1.1201171875, "cpu_busy_pct": 26.2, "steal_pct": 0.1, "mem_available_mb": 15020, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:16:07Z", "load1": 1.1103515625, "cpu_busy_pct": 26.1, "steal_pct": 0.0, "mem_available_mb": 15003, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:16:12Z", "load1": 1.181640625, "cpu_busy_pct": 26.2, "steal_pct": 0.05, "mem_available_mb": 14973, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:16:17Z", "load1": 1.1669921875, "cpu_busy_pct": 26.0, "steal_pct": 0.05, "mem_available_mb": 14933, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:16:22Z", "load1": 1.1533203125, "cpu_busy_pct": 26.2, "steal_pct": 0.0, "mem_available_mb": 14918, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:16:27Z", "load1": 1.140625, "cpu_busy_pct": 23.3, "steal_pct": 0.0, "mem_available_mb": 15496, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:16:32Z", "load1": 1.12890625, "cpu_busy_pct": 24.4, "steal_pct": 0.05, "mem_available_mb": 15467, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:16:37Z", "load1": 1.1181640625, "cpu_busy_pct": 24.5, "steal_pct": 0.0, "mem_available_mb": 15446, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:16:42Z", "load1": 1.1083984375, "cpu_busy_pct": 24.6, "steal_pct": 0.0, "mem_available_mb": 15427, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:16:47Z", "load1": 1.099609375, "cpu_busy_pct": 24.4, "steal_pct": 0.0, "mem_available_mb": 15411, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:16:52Z", "load1": 1.09130859375, "cpu_busy_pct": 24.7, "steal_pct": 0.0, "mem_available_mb": 15399, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:16:57Z", "load1": 1.083984375, "cpu_busy_pct": 24.1, "steal_pct": 0.05, "mem_available_mb": 15374, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:17:02Z", "load1": 1.0771484375, "cpu_busy_pct": 25.0, "steal_pct": 0.0, "mem_available_mb": 15339, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:17:07Z", "load1": 1.07080078125, "cpu_busy_pct": 25.0, "steal_pct": 0.05, "mem_available_mb": 15315, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:17:12Z", "load1": 1.06494140625, "cpu_busy_pct": 24.7, "steal_pct": 0.0, "mem_available_mb": 15292, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:17:17Z", "load1": 1.0595703125, "cpu_busy_pct": 24.8, "steal_pct": 0.0, "mem_available_mb": 15266, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:17:22Z", "load1": 1.0546875, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15243, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:17:27Z", "load1": 1.05029296875, "cpu_busy_pct": 24.7, "steal_pct": 0.0, "mem_available_mb": 15223, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:17:32Z", "load1": 1.0458984375, "cpu_busy_pct": 24.9, "steal_pct": 0.0, "mem_available_mb": 15200, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:17:37Z", "load1": 1.0419921875, "cpu_busy_pct": 25.1, "steal_pct": 0.05, "mem_available_mb": 15174, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:17:42Z", "load1": 1.03857421875, "cpu_busy_pct": 24.2, "steal_pct": 0.0, "mem_available_mb": 15147, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:17:47Z", "load1": 1.03515625, "cpu_busy_pct": 23.5, "steal_pct": 0.05, "mem_available_mb": 15471, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:17:52Z", "load1": 1.0322265625, "cpu_busy_pct": 24.3, "steal_pct": 0.0, "mem_available_mb": 15481, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:17:57Z", "load1": 1.029296875, "cpu_busy_pct": 24.2, "steal_pct": 0.0, "mem_available_mb": 15472, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:18:02Z", "load1": 1.02685546875, "cpu_busy_pct": 24.4, "steal_pct": 0.05, "mem_available_mb": 15457, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:18:07Z", "load1": 1.0244140625, "cpu_busy_pct": 24.4, "steal_pct": 0.0, "mem_available_mb": 15462, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:18:12Z", "load1": 1.02197265625, "cpu_busy_pct": 23.9, "steal_pct": 0.0, "mem_available_mb": 15472, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:18:17Z", "load1": 1.02001953125, "cpu_busy_pct": 24.4, "steal_pct": 0.05, "mem_available_mb": 15465, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:18:22Z", "load1": 1.01806640625, "cpu_busy_pct": 23.8, "steal_pct": 0.0, "mem_available_mb": 15451, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:18:27Z", "load1": 1.0166015625, "cpu_busy_pct": 24.4, "steal_pct": 0.0, "mem_available_mb": 15449, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:18:32Z", "load1": 1.095703125, "cpu_busy_pct": 24.4, "steal_pct": 0.05, "mem_available_mb": 15448, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:18:37Z", "load1": 1.087890625, "cpu_busy_pct": 24.7, "steal_pct": 0.0, "mem_available_mb": 15450, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:18:42Z", "load1": 1.08056640625, "cpu_busy_pct": 24.8, "steal_pct": 0.0, "mem_available_mb": 15448, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:18:47Z", "load1": 1.07373046875, "cpu_busy_pct": 25.0, "steal_pct": 0.0, "mem_available_mb": 15446, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:18:52Z", "load1": 1.0673828125, "cpu_busy_pct": 25.0, "steal_pct": 0.05, "mem_available_mb": 15442, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:18:57Z", "load1": 1.0615234375, "cpu_busy_pct": 24.8, "steal_pct": 0.05, "mem_available_mb": 15446, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:19:02Z", "load1": 1.05615234375, "cpu_busy_pct": 25.0, "steal_pct": 0.0, "mem_available_mb": 15443, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:19:07Z", "load1": 1.05126953125, "cpu_busy_pct": 25.0, "steal_pct": 0.05, "mem_available_mb": 15439, "top_other": []}
+{"kind": "sample", "phase": "during", "utc": "06:19:12Z", "load1": 1.046875, "cpu_busy_pct": 16.5, "steal_pct": 0.0, "mem_available_mb": 15549, "top_other": []}
+{"kind": "sample", "phase": "after", "utc": "06:19:17Z", "load1": 0.962890625, "cpu_busy_pct": 0.1, "steal_pct": 0.0, "mem_available_mb": 15549, "top_other": []}
+{"kind": "sample", "phase": "after", "utc": "06:19:22Z", "load1": 0.8857421875, "cpu_busy_pct": 0.0, "steal_pct": 0.0, "mem_available_mb": 15549, "top_other": []}
+{"kind": "sample", "phase": "after", "utc": "06:19:27Z", "load1": 0.814453125, "cpu_busy_pct": 0.1, "steal_pct": 0.0, "mem_available_mb": 15549, "top_other": []}
+{"kind": "sample", "phase": "after", "utc": "06:19:32Z", "load1": 0.7490234375, "cpu_busy_pct": 0.0, "steal_pct": 0.0, "mem_available_mb": 15549, "top_other": []}
+{"kind": "sample", "phase": "after", "utc": "06:19:37Z", "load1": 0.68896484375, "cpu_busy_pct": 0.1, "steal_pct": 0.0, "mem_available_mb": 15548, "top_other": []}
+{"kind": "sample", "phase": "after", "utc": "06:19:42Z", "load1": 0.6337890625, "cpu_busy_pct": 0.0, "steal_pct": 0.0, "mem_available_mb": 15548, "top_other": []}
+{"kind": "sample", "phase": "after", "utc": "06:19:47Z", "load1": 0.5830078125, "cpu_busy_pct": 0.1, "steal_pct": 0.0, "mem_available_mb": 15548, "top_other": []}
+{"kind": "sample", "phase": "after", "utc": "06:19:52Z", "load1": 0.5361328125, "cpu_busy_pct": 0.0, "steal_pct": 0.0, "mem_available_mb": 15548, "top_other": []}
+{"kind": "sample", "phase": "after", "utc": "06:19:57Z", "load1": 0.4931640625, "cpu_busy_pct": 0.0, "steal_pct": 0.0, "mem_available_mb": 15548, "top_other": []}
+{"kind": "sample", "phase": "after", "utc": "06:20:02Z", "load1": 0.45361328125, "cpu_busy_pct": 0.1, "steal_pct": 0.0, "mem_available_mb": 15548, "top_other": []}
+{"kind": "sample", "phase": "after", "utc": "06:20:07Z", "load1": 0.4169921875, "cpu_busy_pct": 0.1, "steal_pct": 0.0, "mem_available_mb": 15548, "top_other": []}
+{"kind": "sample", "phase": "after", "utc": "06:20:12Z", "load1": 0.38330078125, "cpu_busy_pct": 0.1, "steal_pct": 0.0, "mem_available_mb": 15548, "top_other": []}
+{"kind": "end", "utc": "2026-12-30T06:20:12Z", "exit_code": 0}

@@ -6,8 +6,8 @@ home install needs (named volumes, loopback ports, memory ceilings, restart poli
 multi-tenant, and it does not add TLS (see [deployment.md](deployment.md)).
 
 **Collect now, label later.** That is the owner's decision for this install: ingest first, tag/label the data afterwards.
-The labelling tooling (WP-2.2) is **not built yet**. Today you can collect and search; nothing here lets you mark events as
-benign or malicious.
+The labelling tool (WP-2.2, `tools/alert_labeller.py`) works on exported **alerts**, see [labelling.md](labelling.md);
+nothing here lets you mark events as benign or malicious.
 
 ## Start, stop
 
@@ -17,10 +17,13 @@ From the source history, checked 2026-11-07: the `!override` tag first appears i
 stack on a throwaway run (2026-11-06, `docker stats --no-stream`, no data ingested): about **2.0 GiB**, of which OpenSearch
 1.6 GiB, OpenSearch Dashboards 0.17 GiB, each Python service 10-30 MiB, Redis 6 MiB. The evidence sealer (`ws10-sealer`,
 256 MiB) is on here, as in the base file: WS-3 feeds it one leaf per stored event or alert version (ADR-013 WP-3; an
-event's normalized and scored copies are two). It keeps its tree and checkpoints on disk, so in normal running its memory does not
-grow with the log: about 20 MiB per tenant for its dedupe window (`services/ws10-sealer/INTERFACE.md`, Capacity;
-measured with `tracemalloc` in `test_tile_store.py`). **The full check after a large backlog can need far more:** up to 3.2 GiB were
-seen (Redis memory cap, below). What grows is the `seal-log` volume, roughly 550 to 900 bytes per leaf as measured
+event's normalized and scored copies are two). It keeps its tree and checkpoints on disk, and keeps about 20 MiB
+per tenant in memory for its dedupe window. **Until pull request 432 (2026-12-29) its memory grew under load**, because data of finished
+checkpoints stayed until Python's full garbage collection. In a test under this 256 MiB limit it survived the leaves of about 14 hours at about 10 events/s, but at
+about 100 events/s the kernel killed it after the leaves of 15 to 23 minutes (`benchmark/loadtest.md` section 11h). The live service was not killed in 25 minutes at 300 events/s, but had filled 242 MB of the limit.
+That data is freed at once now: without Docker, after 1 million leaves the process held 78 MB of its own instead of 412 (section 11l). Neither test was repeated since, so watch the sealer if this profile is to take such a rate. **Still open: the memory for one checkpoint has no limit.** It
+grows with the leaves that wait for it (100,000: up to about 140 MB, 1 million: up to 1.3 GB), so a large backlog can still pass 256 MiB. Before the fix up to 3.2 GiB were
+seen in the full check after one (Redis memory cap, below). What also grows is the `seal-log` volume, roughly 550 to 900 bytes per leaf as measured
 at 100,000 leaves (about 1 GB a day or more at 10 events/s **[estimate]**), and the time it needs to vouch after a start:
 it takes leaves at once, but signs no checkpoint until a background verify has re-read every leaf and recomputed the
 per-document map, about 240 s of CPU per million leaves at 100,000 leaves on a development laptop, more for a larger log
@@ -144,7 +147,7 @@ empty volumes.
 | `ws3-data` | audit log, optional RBAC sqlite | audit trail / users |
 | `tenants` | per-tenant rule on/off files written by the console | rule toggles |
 | `inventory` | WS-6 device inventory | discovered assets |
-| `ws1-spool` | zero-loss syslog spool (enabled by this override) | events buffered while the bus was down |
+| `ws1-spool` | syslog and HTTP ingest spools (enabled by this override), 64 MiB each: a line that no longer fits is lost and counted | events buffered while the bus was down |
 | `seal-log` | the evidence sealer's log: hashes and signed checkpoints | the proof for everything sealed so far; evidence packages exported later no longer verify |
 | `seal-key` | the sealer's private signing key | the sealer cannot go on with its log; whoever **has** the key can sign checkpoints |
 
@@ -177,7 +180,7 @@ iptables rules and skip the host's `ufw`/`firewalld` INPUT rules, so a `ufw deny
 documented place for your own filtering is the `DOCKER-USER` chain. On Windows hosts the equivalent is Windows Defender
 Firewall inbound rules for Docker Desktop (also untested here). Either way, verify from another machine that the port is
 closed to addresses you did not allow. The listeners are on 5514/5515, not 514; point devices at those ports. RFC 6587 framing is `newline` by default; senders
-that use octet-counting (rsyslog `omfwd` with `TCP_Framing="octet-counting"`) need `SYSLOG_TCP_FRAMING=octet-counting` set on
+that use octet-counting (rsyslog `omfwd` with `TCP_Framing="octet-counted"`) need `SYSLOG_TCP_FRAMING=octet-counting` set on
 `ws1-collectors`, which then applies to every TCP sender.
 
 ## A second copy of the sealer's records (optional)
@@ -213,8 +216,7 @@ Tested on a throwaway Redis started from this override, filled with 100 KB strea
 `OOM command not allowed when used memory > 'maxmemory'` (1993 of 9000 attempts refused, memory stopped at 767.9 MiB),
 `XREADGROUP`, `XACK` and `XTRIM` still worked, trimming freed the memory (12 MiB), and writes succeeded again. The container
 was not killed. What the services do on that error was run for syslog (below); for HTTP it is from reading the code, **not
-run**: ws1's syslog and HTTP paths treat
-any bus write error like an outage (spool the line if a spool is on, else count it dropped / answer HTTP 503 so the shipper
+run**: ws1's syslog and HTTP paths treat any bus write error like an outage (spool the line if a spool is on, else count it dropped / answer HTTP 503 so the shipper
 retries); downstream services leave the message unacked, retry every 30 s at most, and count no redelivery for it. The cap is a
 safety net, not capacity planning: if you hit it, find the stalled consumer (`docker compose ... logs`) and put that right
 first; raising the limit alone only buys time (when a full Redis needs it for the catch-up: end of this section). One such
@@ -232,7 +234,7 @@ on top. The 50 per second row was measured on a running homelab stack, the other
 | Events per second | 1.7 KB per event | 4 KB per event |
 |---|---|---|
 | 1 | 4.9 days | 2 days |
-| 5 | 23 hours | 9.8 hours |
+| 5 | 23 hours | 9.9 hours |
 | 50 | 2.3 hours | 57 minutes |
 
 After that Redis refuses writes, the services before the indexer wait as well, and ws1 writes new lines to its spools (on in
@@ -336,7 +338,8 @@ enough: the sealer starts, but cannot write its receipts. Use the same steps, wi
 
 - **Leave the sealer its 4 GiB afterwards:** move those lines from `catch-up.yml` into an override file of your own that you always
   use. At every start and once a day the sealer checks its whole log again, and after a large backlog that check needs the memory
-  too. Start the other services with the normal settings as above.
+  too. Since pull request 432 it needs the memory of its largest checkpoint, no longer of all of them; how much that is after such a backlog
+  was not measured (1 million leaves in one checkpoint took up to 1.3 GB), so keep the 4 GiB. Start the other services with the normal settings as above.
 - **Do not count on stopping the senders instead.** It only helps while there is something left to clean up; if there is not, nothing
   moves (not run; this follows from how the clean-up works).
 
@@ -344,6 +347,7 @@ Seen on 2026-12-25 on a cloud machine ([report](../reports/second-copy-live-2026
 messages for the sealer, with no stored document behind them, while about 60 events per second came in. Only one run had all the steps,
 with 1 GiB for the sealer: all messages were through after 11 minutes, but 1 GiB was just too little. Started again with 4 GiB on the same log, the
 sealer had checked it after 4 minutes, used up to 3.2 GiB for that, and signed again. The whole recipe with 4 GiB from the start was not run.
+All of this was before pull request 432, which frees a finished checkpoint's memory at once; it was not repeated since.
 
 ## Retention
 
@@ -356,8 +360,9 @@ automatically by index-name pattern:
 | `events-common-*` (everything this install sends lands here) | `events-common-90d` | 90 days |
 | `events-dc-*` | `events-90d` | 90 days |
 | `events-bank-*` | `events-400d-pci` | 400 days |
-| `alerts-*`, `incidents-*`, `reports-*` | `*-365d` | 365 days |
+| `alerts-*`, `incidents-*`, `incident-members-*`, `reports-*` | `*-365d` | 365 days |
 | `entities-*.*.*`, `incident-graphs-*.*.*` | `*-365d` | 365 days (records still updated are moved first, see [sizing.md](sizing.md)) |
+| `seal-checkpoints-*`, `seal-receipts-*` (evidence sealing) | `seal-400d` | 400 days |
 
 ISM attaches a policy when an index is **created**, so an index created before `provision` finished would never expire. The
 base file therefore makes `ws3-indexer` (the only service that creates indexes) wait for `provision` to exit successfully
@@ -389,9 +394,7 @@ this repo adds no disk guard for it (`docs/guides/ops-lifecycle.md`).
 
 ## Sending your sources
 
-Recipes (config, parser, what each does and does not cover) live in `docs/guides/shipping/` and land with
-[PR #151](https://github.com/supermhel/fengarde/pull/151) (branch `wp/1.4-shipper-recipes`). **Until that PR merges the links
-below are dead on `main`.** Transport details: [ingest-http.md](ingest-http.md), [syslog-tcp.md](syslog-tcp.md),
+Recipes (config, parser, what each does and does not cover) live in `docs/guides/shipping/`. Transport details: [ingest-http.md](ingest-http.md), [syslog-tcp.md](syslog-tcp.md),
 [input-adapters.md](input-adapters.md).
 
 | Source | Recipe | Path |
@@ -504,11 +507,10 @@ migration, backup and restore on throwaway volumes, `ws3-indexer` starting after
 (minimal project), idle memory of the full stack.
 - **Not run:** any real shipper (Vector, Fluent Bit, Winlogbeat, rsyslog, syslog-ng) against this stack; LAN publication
   (`FENGARDE_*_BIND` was only config-validated, not tested from another machine); octet-counting framing through compose;
-  restore or migration of a large OpenSearch dataset (a small one was, on 2026-12-24); Docker-published ports versus `ufw`/`firewalld`; an ISM policy edit on this profile (it was run on the base stack, see Retention) and the real retention ages; the zero-loss spool actually draining after a bus outage (it is switched
-  on and the log shows it enabled, nothing more); `vm.max_map_count` preflight (not runnable on the Windows test host); a
+  restore or migration of a large OpenSearch dataset (a small one was, on 2026-12-24); Docker-published ports versus `ufw`/`firewalld`; an ISM policy edit on this profile (it was run on the base stack, see Retention) and the real retention ages; the HTTP spool draining after a bus outage (the syslog
+  spool did, on 2026-12-25); `vm.max_map_count` preflight (not runnable on the Windows test host); a
   long-running soak, disk growth, and memory ceilings under real load (limits are idle-measured plus margin).
 - **Unit/synthetic only:** the HTTP and TCP listeners (WP-1.1, WP-1.2) have unit tests and the synthetic runs quoted in their
-  docs; nothing here is evidence against real devices. The HTTP listener's own spool (`INGEST_HTTP_SPOOL_PATH`) has no drain
-  loop, so this profile does not enable it: with the bus down and no spool, HTTP records are answered 503 and the shipper must retry
-  (send `X-Fengarde-Idempotency-Key`).
-- **Labelling (WP-2.2): not built.**
+  docs; nothing here is evidence against real devices. This profile enables the HTTP listener's own spool
+  (`INGEST_HTTP_SPOOL_PATH`): with the bus down, HTTP records are answered 202 and sent on later; once the spool is full they are
+  answered 503 and the shipper must retry (send `X-Fengarde-Idempotency-Key`).

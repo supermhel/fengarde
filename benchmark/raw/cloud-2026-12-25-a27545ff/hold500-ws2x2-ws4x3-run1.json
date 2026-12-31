@@ -1,0 +1,235 @@
+{
+ "context": {
+  "start": {
+   "utc": "2026-12-25T11:54:37Z",
+   "sealer": {
+    "process_rss_mb": 46.0,
+    "started_at": "2026-12-25T11:54:16.938420381Z",
+    "metrics": [
+     "{\"service\": \"ws10-sealer\", \"topics\": {}, \"extra\": {\"seal.leaves.waiting_s\": 0, \"seal.catchup.waiting_s\": 0, \"seal.leaves.deadletter_depth\": 0, \"seal.catchup.deadletter_depth\": 0, \"map_bytes\": 0, \"leaves_appended\": 0, \"duplicates_suppressed\": 0, \"invalid_deadlettered\": 0, \"unsealable_deadlettered\": 0, \"receipts_published\": 0, \"checkpoints_written\": 0, \"checkpoints_published\": 0, \"poison_reopens\": 0, \"reopen_errors\": 0, \"tenant_errors\": 0, \"unknown_tenant_deadlettered\": 0, \"verify_runs\": 0, \"verify_failures\": 0, \"verify_errors\": 0, \"nodes_rebuild_reopens\": 0, \"tenant_list_errors\": 0, \"requeued_leaves\": 0, \"catchup_accepted\": 0, \"catchup_duplicate\": 0, \"catchup_gap\": 0, \"catchup_refused\": 0, \"catchup_invalid\": 0, \"catchup_no_log\": 0, \"tail_cut_leaves\": 0, \"tenants\": 0, \"leaves_total\": 0, \"leaves_pending_checkpoint\": 0, \"fatal\": false, \"store\": \"local\", \"warning\": \"local, not write-once: detects changes made through OpenSearch, not by the host admin\", \"ingesting\": true, \"vouching\": true, \"tenants_unvouched\": 0, \"tenants_awaiting_reopen\": 0, \"verify_progress_leaves\": 0, \"verify_total_leaves\": 0, \"last_full_verify_ms\": 0, \"tenants_allowed\": 1, \"tenant_list_stale\": 0, \"tenant_list_unsaved\": 0, \"verify_backoff_s\": 0.0}}"
+    ]
+   },
+   "commit": "a27545ff22a0a996f8de417f1fec51dd9c60319a",
+   "code_differs_from_commit": "",
+   "ws4": [
+    {
+     "container": "/fgloadtest-ws4-detection-3",
+     "rules_loaded": 60,
+     "of_these_off_by_default": 2,
+     "rules_dir": "/app/contracts/rules",
+     "main_py_sha256": "fda6c4a4659ba8445e9891e211bbfc55c5ccc5fb6ebfb0fc134017266d14f22c"
+    },
+    {
+     "container": "/fgloadtest-ws4-detection-2",
+     "rules_loaded": 60,
+     "of_these_off_by_default": 2,
+     "rules_dir": "/app/contracts/rules",
+     "main_py_sha256": "fda6c4a4659ba8445e9891e211bbfc55c5ccc5fb6ebfb0fc134017266d14f22c"
+    },
+    {
+     "container": "/fgloadtest-ws4-detection-1",
+     "rules_loaded": 60,
+     "of_these_off_by_default": 2,
+     "rules_dir": "/app/contracts/rules",
+     "main_py_sha256": "fda6c4a4659ba8445e9891e211bbfc55c5ccc5fb6ebfb0fc134017266d14f22c"
+    }
+   ],
+   "ws4_how": "The service does not report its rule count. Its own Detector class was started once more inside each running container, with that container's files and environment, and the rules it loaded were counted.",
+   "ws4_main_py_sha256_in_commit": "fda6c4a4659ba8445e9891e211bbfc55c5ccc5fb6ebfb0fc134017266d14f22c",
+   "replicas": {
+    "ws2-normalization": 2,
+    "ws3-indexer": 1,
+    "ws4-detection": 3,
+    "ws5-ai": 1,
+    "ws8-correlation": 1,
+    "ws9-resolver": 1,
+    "ws10-sealer": 1
+   },
+   "ws3_seal_leaves_env": "1",
+   "opensearch": {
+    "nodes": [
+     {
+      "name": "9aceef7cbcee",
+      "version": "2.13.0",
+      "process": {
+       "mlockall": false
+      }
+     }
+    ],
+    "note": "mlockall false = it runs without its memory lock"
+   },
+   "images": [
+    "fgloadtest-ws4-detection-3 fgloadtest-ws4-detection",
+    "fgloadtest-ws4-detection-2 fgloadtest-ws4-detection",
+    "fgloadtest-ws2-normalization-2 fgloadtest-ws2-normalization",
+    "fgloadtest-ws10-sealer-1 fgloadtest-ws10-sealer",
+    "fgloadtest-ws2-normalization-1 fgloadtest-ws2-normalization",
+    "fgloadtest-ws8-correlation-1 fgloadtest-ws8-correlation",
+    "fgloadtest-ws4-detection-1 fgloadtest-ws4-detection",
+    "fgloadtest-ws3-indexer-1 fgloadtest-ws3-indexer",
+    "fgloadtest-ws5-ai-1 fgloadtest-ws5-ai",
+    "fgloadtest-ws9-resolver-1 fgloadtest-ws9-resolver",
+    "fgloadtest-redis-1 redis:7-alpine",
+    "fgloadtest-opensearch-1 opensearchproject/opensearch:2.13.0"
+   ]
+  },
+  "end": {
+   "utc": "2026-12-25T12:11:01Z",
+   "sealer": {
+    "process_rss_mb": 287.7,
+    "started_at": "2026-12-25T11:54:16.938420381Z",
+    "metrics": [
+     "{\"service\": \"ws10-sealer\", \"topics\": {\"seal.leaves\": {\"acked\": 752738}}, \"extra\": {\"seal.leaves.waiting_s\": 0, \"seal.catchup.waiting_s\": 0, \"seal.leaves.deadletter_depth\": 0, \"seal.catchup.deadletter_depth\": 0, \"map_bytes\": 236019339, \"leaves_appended\": 752738, \"duplicates_suppressed\": 0, \"invalid_deadlettered\": 0, \"unsealable_deadlettered\": 0, \"receipts_published\": 113225, \"checkpoints_written\": 65, \"checkpoints_published\": 65, \"poison_reopens\": 0, \"reopen_errors\": 0, \"tenant_errors\": 0, \"unknown_tenant_deadlettered\": 0, \"verify_runs\": 0, \"verify_failures\": 0, \"verify_errors\": 0, \"nodes_rebuild_reopens\": 0, \"tenant_list_errors\": 0, \"requeued_leaves\": 0, \"catchup_accepted\": 0, \"catchup_duplicate\": 0, \"catchup_gap\": 0, \"catchup_refused\": 0, \"catchup_invalid\": 0, \"catchup_no_log\": 0, \"tail_cut_leaves\": 0, \"tenants\": 1, \"leaves_total\": 752738, \"leaves_pending_checkpoint\": 8379, \"fatal\": false, \"store\": \"local\", \"warning\": \"local, not write-once: detects changes made through OpenSearch, not by the host admin\", \"ingesting\": true, \"vouching\": true, \"tenants_unvouched\": 0, \"tenants_awaiting_reopen\": 0, \"verify_progress_leaves\": 0, \"verify_total_leaves\": 0, \"last_full_verify_ms\": 0, \"tenants_allowed\": 1, \"tenant_list_stale\": 0, \"tenant_list_unsaved\": 0, \"verify_backoff_s\": 0.0}}"
+    ]
+   }
+  }
+ },
+ "date_utc": "2026-12-25T11:58:39Z",
+ "run_tag": "2aa86d25",
+ "params": {
+  "redis_port": 16379,
+  "os_port": 19200,
+  "project": "fgloadtest",
+  "rates": [],
+  "step_s": 60,
+  "soak_rate": 500,
+  "soak_min": 12.0,
+  "sample_s": 3,
+  "drain_timeout_s": 900,
+  "out": "benchmark/raw/cloud-2026-12-25-a27545ff/hold500-ws2x2-ws4x3-run1"
+ },
+ "steps": [],
+ "drain": {
+  "backlog_msgs_at_stop": null,
+  "drain_seconds": 4.0
+ },
+ "soak": {
+  "offered_eps": 500,
+  "minutes": 12.0,
+  "events_sent": 360050,
+  "window_s": 711.1,
+  "produced_eps": 500.0,
+  "ws2_normalize_eps": 500.0,
+  "ws4_detect_eps": 500.0,
+  "ws3_index_msgs_per_s": 1324.0,
+  "os_events_docs_per_s": 484.2,
+  "os_alert_docs_per_s": 2.1,
+  "os_index_ops_per_s": 2103.2,
+  "lag_start": 86,
+  "lag_end": 24561,
+  "raw_lag_end": 0,
+  "norm_lag_end": 2,
+  "os_heap_pct_max": 76,
+  "os_heap_used_mb_max": 391,
+  "os_index_failed_end": 45349,
+  "os_write_rejected_end": null,
+  "redis_mem_mb_max": 641.0,
+  "redis_ops_per_s_mean": 23077,
+  "redis_ops_per_s_max": 27930,
+  "redis_slowlog_len_end": 16,
+  "container_cpu_pct": {
+   "redis": {
+    "mean": 52.8,
+    "max": 122.6
+   },
+   "opensearch": {
+    "mean": 51.0,
+    "max": 157.1
+   },
+   "ws2-normalization": {
+    "mean": 24.3,
+    "max": 37.1
+   },
+   "ws3-indexer": {
+    "mean": 60.3,
+    "max": 75.5
+   },
+   "ws4-detection": {
+    "mean": 51.5,
+    "max": 75.9
+   },
+   "ws5-ai": {
+    "mean": 0.9,
+    "max": 10.1
+   },
+   "ws8-correlation": {
+    "mean": 19.6,
+    "max": 29.0
+   },
+   "ws9-resolver": {
+    "mean": 22.5,
+    "max": 33.1
+   }
+  },
+  "per_minute": [
+   {
+    "os_events_docs_per_s": 498.9,
+    "ws4_detect_eps": 499.9,
+    "lag_end": 903,
+    "heap_pct_max": 75
+   },
+   {
+    "os_events_docs_per_s": 498.6,
+    "ws4_detect_eps": 500.0,
+    "lag_end": 685,
+    "heap_pct_max": 71
+   },
+   {
+    "os_events_docs_per_s": 501.1,
+    "ws4_detect_eps": 500.0,
+    "lag_end": 1300,
+    "heap_pct_max": 76
+   },
+   {
+    "os_events_docs_per_s": 511.2,
+    "ws4_detect_eps": 499.9,
+    "lag_end": 755,
+    "heap_pct_max": 71
+   },
+   {
+    "os_events_docs_per_s": 491.8,
+    "ws4_detect_eps": 499.8,
+    "lag_end": 1425,
+    "heap_pct_max": 71
+   },
+   {
+    "os_events_docs_per_s": 499.3,
+    "ws4_detect_eps": 499.9,
+    "lag_end": 2283,
+    "heap_pct_max": 75
+   },
+   {
+    "os_events_docs_per_s": 488.5,
+    "ws4_detect_eps": 499.9,
+    "lag_end": 4035,
+    "heap_pct_max": 69
+   },
+   {
+    "os_events_docs_per_s": 412.6,
+    "ws4_detect_eps": 499.8,
+    "lag_end": 13703,
+    "heap_pct_max": 72
+   },
+   {
+    "os_events_docs_per_s": 491.4,
+    "ws4_detect_eps": 500.1,
+    "lag_end": 15446,
+    "heap_pct_max": 76
+   },
+   {
+    "os_events_docs_per_s": 449.1,
+    "ws4_detect_eps": 499.5,
+    "lag_end": 21318,
+    "heap_pct_max": 68
+   },
+   {
+    "os_events_docs_per_s": 454.5,
+    "ws4_detect_eps": 500.0,
+    "lag_end": 27049,
+    "heap_pct_max": 75
+   }
+  ],
+  "post_drain_seconds": 18.0
+ },
+ "total_events_sent": 360050
+}

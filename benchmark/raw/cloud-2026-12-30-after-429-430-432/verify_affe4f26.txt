@@ -1,0 +1,86 @@
+date: 2026-12-30T07:52:53Z
+machine: shared cloud virtual machine; 4 x Intel(R) Xeon(R) Processor @ 2.10GHz; 15.7 GiB; Linux 6.18.44; Python 3.13.18; ext2/ext3
+code: affe4f26
+
+## repeat 1, loadavg 0.22 0.74 0.90
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 1000
+[bench-docs] 1000 leaves, 1 per document, 1 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 0.02 s, wall 0.02 s); full open (cpu 0.02 s, wall 0.02 s); 419 bytes/leaf, files {'tenant': 2, 'leaves.bin': 32000, 'nodes.bin': 31808, 'tail.sig': 8192, 'inputs.log': 147898, 'checkpoints.jsonl': 559, 'map.bin': 198774}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 10000
+[bench-docs] 10000 leaves, 1 per document, 1 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 0.30 s, wall 0.31 s); full open (cpu 0.34 s, wall 0.35 s); 412 bytes/leaf, files {'tenant': 2, 'leaves.bin': 320000, 'nodes.bin': 319840, 'tail.sig': 8192, 'inputs.log': 1488898, 'checkpoints.jsonl': 564, 'map.bin': 1982880}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 100000
+[bench-docs] 100000 leaves, 1 per document, 10 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 4.34 s, wall 4.35 s); full open (cpu 3.95 s, wall 3.96 s); 633 bytes/leaf, files {'tenant': 2, 'leaves.bin': 3200000, 'nodes.bin': 3199808, 'tail.sig': 8192, 'inputs.log': 14988898, 'checkpoints.jsonl': 5662, 'map.bin': 41848974}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 100000 --per 1200 --versions 2
+[bench-docs] 100000 leaves, 2 per document, 84 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 3.35 s, wall 3.37 s); full open (cpu 3.85 s, wall 3.86 s); 545 bytes/leaf, files {'tenant': 2, 'leaves.bin': 3200000, 'nodes.bin': 3199808, 'tail.sig': 8192, 'inputs.log': 14988898, 'checkpoints.jsonl': 47486, 'map.bin': 33008310}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 100000 --per 1000
+[bench-docs] 100000 leaves, 1 per document, 100 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 5.41 s, wall 5.44 s); full open (cpu 5.46 s, wall 5.47 s); 894 bytes/leaf, files {'tenant': 2, 'leaves.bin': 3200000, 'nodes.bin': 3199808, 'tail.sig': 8192, 'inputs.log': 14988898, 'checkpoints.jsonl': 56576, 'map.bin': 67954464}
+
+## repeat 2, loadavg 0.63 0.78 0.91
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 1000
+[bench-docs] 1000 leaves, 1 per document, 1 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 0.02 s, wall 0.02 s); full open (cpu 0.02 s, wall 0.02 s); 419 bytes/leaf, files {'tenant': 2, 'leaves.bin': 32000, 'nodes.bin': 31808, 'tail.sig': 8192, 'inputs.log': 147898, 'checkpoints.jsonl': 559, 'map.bin': 198774}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 10000
+[bench-docs] 10000 leaves, 1 per document, 1 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 0.22 s, wall 0.22 s); full open (cpu 0.21 s, wall 0.21 s); 412 bytes/leaf, files {'tenant': 2, 'leaves.bin': 320000, 'nodes.bin': 319840, 'tail.sig': 8192, 'inputs.log': 1488898, 'checkpoints.jsonl': 564, 'map.bin': 1982880}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 100000
+[bench-docs] 100000 leaves, 1 per document, 10 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 3.95 s, wall 3.96 s); full open (cpu 3.86 s, wall 3.86 s); 633 bytes/leaf, files {'tenant': 2, 'leaves.bin': 3200000, 'nodes.bin': 3199808, 'tail.sig': 8192, 'inputs.log': 14988898, 'checkpoints.jsonl': 5662, 'map.bin': 41848974}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 100000 --per 1200 --versions 2
+[bench-docs] 100000 leaves, 2 per document, 84 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 3.23 s, wall 3.25 s); full open (cpu 3.29 s, wall 3.30 s); 545 bytes/leaf, files {'tenant': 2, 'leaves.bin': 3200000, 'nodes.bin': 3199808, 'tail.sig': 8192, 'inputs.log': 14988898, 'checkpoints.jsonl': 47486, 'map.bin': 33008310}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 100000 --per 1000
+[bench-docs] 100000 leaves, 1 per document, 100 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 6.76 s, wall 6.78 s); full open (cpu 5.93 s, wall 5.96 s); 894 bytes/leaf, files {'tenant': 2, 'leaves.bin': 3200000, 'nodes.bin': 3199808, 'tail.sig': 8192, 'inputs.log': 14988898, 'checkpoints.jsonl': 56576, 'map.bin': 67954464}
+
+## repeat 3, loadavg 1.17 0.89 0.94
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 1000
+[bench-docs] 1000 leaves, 1 per document, 1 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 0.02 s, wall 0.02 s); full open (cpu 0.02 s, wall 0.02 s); 419 bytes/leaf, files {'tenant': 2, 'leaves.bin': 32000, 'nodes.bin': 31808, 'tail.sig': 8192, 'inputs.log': 147898, 'checkpoints.jsonl': 559, 'map.bin': 198774}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 10000
+[bench-docs] 10000 leaves, 1 per document, 1 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 0.36 s, wall 0.36 s); full open (cpu 0.36 s, wall 0.36 s); 412 bytes/leaf, files {'tenant': 2, 'leaves.bin': 320000, 'nodes.bin': 319840, 'tail.sig': 8192, 'inputs.log': 1488898, 'checkpoints.jsonl': 564, 'map.bin': 1982880}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 100000
+[bench-docs] 100000 leaves, 1 per document, 10 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 4.08 s, wall 4.09 s); full open (cpu 3.90 s, wall 3.92 s); 633 bytes/leaf, files {'tenant': 2, 'leaves.bin': 3200000, 'nodes.bin': 3199808, 'tail.sig': 8192, 'inputs.log': 14988898, 'checkpoints.jsonl': 5662, 'map.bin': 41848974}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 100000 --per 1200 --versions 2
+[bench-docs] 100000 leaves, 2 per document, 84 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 3.79 s, wall 3.82 s); full open (cpu 3.30 s, wall 3.30 s); 545 bytes/leaf, files {'tenant': 2, 'leaves.bin': 3200000, 'nodes.bin': 3199808, 'tail.sig': 8192, 'inputs.log': 14988898, 'checkpoints.jsonl': 47486, 'map.bin': 33008310}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 100000 --per 1000
+[bench-docs] 100000 leaves, 1 per document, 100 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 5.66 s, wall 5.67 s); full open (cpu 5.40 s, wall 5.41 s); 894 bytes/leaf, files {'tenant': 2, 'leaves.bin': 3200000, 'nodes.bin': 3199808, 'tail.sig': 8192, 'inputs.log': 14988898, 'checkpoints.jsonl': 56576, 'map.bin': 67954464}
+
+## repeat 4, loadavg 1.08 0.91 0.94
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 1000
+[bench-docs] 1000 leaves, 1 per document, 1 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 0.03 s, wall 0.03 s); full open (cpu 0.02 s, wall 0.02 s); 419 bytes/leaf, files {'tenant': 2, 'leaves.bin': 32000, 'nodes.bin': 31808, 'tail.sig': 8192, 'inputs.log': 147898, 'checkpoints.jsonl': 559, 'map.bin': 198774}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 10000
+[bench-docs] 10000 leaves, 1 per document, 1 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 0.23 s, wall 0.23 s); full open (cpu 0.21 s, wall 0.21 s); 412 bytes/leaf, files {'tenant': 2, 'leaves.bin': 320000, 'nodes.bin': 319840, 'tail.sig': 8192, 'inputs.log': 1488898, 'checkpoints.jsonl': 564, 'map.bin': 1982880}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 100000
+[bench-docs] 100000 leaves, 1 per document, 10 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 3.90 s, wall 3.90 s); full open (cpu 3.88 s, wall 3.88 s); 633 bytes/leaf, files {'tenant': 2, 'leaves.bin': 3200000, 'nodes.bin': 3199808, 'tail.sig': 8192, 'inputs.log': 14988898, 'checkpoints.jsonl': 5662, 'map.bin': 41848974}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 100000 --per 1200 --versions 2
+[bench-docs] 100000 leaves, 2 per document, 84 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 3.18 s, wall 3.18 s); full open (cpu 3.61 s, wall 3.61 s); 545 bytes/leaf, files {'tenant': 2, 'leaves.bin': 3200000, 'nodes.bin': 3199808, 'tail.sig': 8192, 'inputs.log': 14988898, 'checkpoints.jsonl': 47486, 'map.bin': 33008310}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 100000 --per 1000
+[bench-docs] 100000 leaves, 1 per document, 100 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 5.66 s, wall 5.67 s); full open (cpu 5.43 s, wall 5.44 s); 894 bytes/leaf, files {'tenant': 2, 'leaves.bin': 3200000, 'nodes.bin': 3199808, 'tail.sig': 8192, 'inputs.log': 14988898, 'checkpoints.jsonl': 56576, 'map.bin': 67954464}
+
+## repeat 5, loadavg 1.04 0.93 0.95
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 1000
+[bench-docs] 1000 leaves, 1 per document, 1 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 0.02 s, wall 0.02 s); full open (cpu 0.02 s, wall 0.02 s); 419 bytes/leaf, files {'tenant': 2, 'leaves.bin': 32000, 'nodes.bin': 31808, 'tail.sig': 8192, 'inputs.log': 147898, 'checkpoints.jsonl': 559, 'map.bin': 198774}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 10000
+[bench-docs] 10000 leaves, 1 per document, 1 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 0.25 s, wall 0.25 s); full open (cpu 0.21 s, wall 0.21 s); 412 bytes/leaf, files {'tenant': 2, 'leaves.bin': 320000, 'nodes.bin': 319840, 'tail.sig': 8192, 'inputs.log': 1488898, 'checkpoints.jsonl': 564, 'map.bin': 1982880}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 100000
+[bench-docs] 100000 leaves, 1 per document, 10 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 3.87 s, wall 3.87 s); full open (cpu 3.80 s, wall 3.80 s); 633 bytes/leaf, files {'tenant': 2, 'leaves.bin': 3200000, 'nodes.bin': 3199808, 'tail.sig': 8192, 'inputs.log': 14988898, 'checkpoints.jsonl': 5662, 'map.bin': 41848974}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 100000 --per 1200 --versions 2
+[bench-docs] 100000 leaves, 2 per document, 84 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 3.10 s, wall 3.10 s); full open (cpu 3.14 s, wall 3.15 s); 545 bytes/leaf, files {'tenant': 2, 'leaves.bin': 3200000, 'nodes.bin': 3199808, 'tail.sig': 8192, 'inputs.log': 14988898, 'checkpoints.jsonl': 47486, 'map.bin': 33008310}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 100000 --per 1000
+[bench-docs] 100000 leaves, 1 per document, 100 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 5.42 s, wall 5.43 s); full open (cpu 5.22 s, wall 5.23 s); 894 bytes/leaf, files {'tenant': 2, 'leaves.bin': 3200000, 'nodes.bin': 3199808, 'tail.sig': 8192, 'inputs.log': 14988898, 'checkpoints.jsonl': 56576, 'map.bin': 67954464}
+
+## repeat 6, loadavg 1.02 0.94 0.95
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 1000
+[bench-docs] 1000 leaves, 1 per document, 1 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 0.02 s, wall 0.02 s); full open (cpu 0.02 s, wall 0.02 s); 419 bytes/leaf, files {'tenant': 2, 'leaves.bin': 32000, 'nodes.bin': 31808, 'tail.sig': 8192, 'inputs.log': 147898, 'checkpoints.jsonl': 559, 'map.bin': 198774}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 10000
+[bench-docs] 10000 leaves, 1 per document, 1 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 0.22 s, wall 0.22 s); full open (cpu 0.21 s, wall 0.22 s); 412 bytes/leaf, files {'tenant': 2, 'leaves.bin': 320000, 'nodes.bin': 319840, 'tail.sig': 8192, 'inputs.log': 1488898, 'checkpoints.jsonl': 564, 'map.bin': 1982880}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 100000
+[bench-docs] 100000 leaves, 1 per document, 10 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 3.86 s, wall 3.87 s); full open (cpu 3.92 s, wall 3.92 s); 633 bytes/leaf, files {'tenant': 2, 'leaves.bin': 3200000, 'nodes.bin': 3199808, 'tail.sig': 8192, 'inputs.log': 14988898, 'checkpoints.jsonl': 5662, 'map.bin': 41848974}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 100000 --per 1200 --versions 2
+[bench-docs] 100000 leaves, 2 per document, 84 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 3.19 s, wall 3.19 s); full open (cpu 3.15 s, wall 3.15 s); 545 bytes/leaf, files {'tenant': 2, 'leaves.bin': 3200000, 'nodes.bin': 3199808, 'tail.sig': 8192, 'inputs.log': 14988898, 'checkpoints.jsonl': 47486, 'map.bin': 33008310}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 100000 --per 1000
+[bench-docs] 100000 leaves, 1 per document, 100 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 5.23 s, wall 5.23 s); full open (cpu 5.39 s, wall 5.39 s); 894 bytes/leaf, files {'tenant': 2, 'leaves.bin': 3200000, 'nodes.bin': 3199808, 'tail.sig': 8192, 'inputs.log': 14988898, 'checkpoints.jsonl': 56576, 'map.bin': 67954464}
+## cold page cache
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 100000 --cold
+[bench-docs] 100000 leaves, 1 per document, 10 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s, read from disk 0.1 MB); verify ok (cpu 3.96 s, wall 3.98 s, read from disk 63.2 MB); full open (cpu 3.84 s, wall 3.87 s, read from disk 63.3 MB); 633 bytes/leaf, files {'tenant': 2, 'leaves.bin': 3200000, 'nodes.bin': 3199808, 'tail.sig': 8192, 'inputs.log': 14988898, 'checkpoints.jsonl': 5662, 'map.bin': 41848974}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 100000 --cold
+[bench-docs] 100000 leaves, 1 per document, 10 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s, read from disk 0.1 MB); verify ok (cpu 3.84 s, wall 3.86 s, read from disk 63.2 MB); full open (cpu 3.88 s, wall 3.91 s, read from disk 63.3 MB); 633 bytes/leaf, files {'tenant': 2, 'leaves.bin': 3200000, 'nodes.bin': 3199808, 'tail.sig': 8192, 'inputs.log': 14988898, 'checkpoints.jsonl': 5662, 'map.bin': 41848974}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 100000 --cold
+[bench-docs] 100000 leaves, 1 per document, 10 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s, read from disk 0.1 MB); verify ok (cpu 4.02 s, wall 4.04 s, read from disk 63.2 MB); full open (cpu 3.86 s, wall 3.88 s, read from disk 63.3 MB); 633 bytes/leaf, files {'tenant': 2, 'leaves.bin': 3200000, 'nodes.bin': 3199808, 'tail.sig': 8192, 'inputs.log': 14988898, 'checkpoints.jsonl': 5662, 'map.bin': 41848974}
+## one million leaves, one run
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 1000000
+[bench-docs] 1000000 leaves, 1 per document, 100 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 57.90 s, wall 57.96 s); full open (cpu 61.09 s, wall 61.22 s); 894 bytes/leaf, files {'tenant': 2, 'leaves.bin': 32000000, 'nodes.bin': 31999776, 'tail.sig': 8192, 'inputs.log': 150888898, 'checkpoints.jsonl': 57076, 'map.bin': 678803490}
+end: 2026-12-30T08:00:57Z

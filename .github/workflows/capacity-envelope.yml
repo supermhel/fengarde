@@ -10,7 +10,7 @@
 #
 # The numbers are labelled "CI runner envelope (GitHub-hosted runner, <specs>),
 # not server hardware": a shared, virtualised runner is not a server, so this
-# lane never settles a server-sizing claim (docs/claims.yml perf-live stays open).
+# lane never settles a server-sizing claim (none exists in docs/claims.yml).
 #
 # workflow_dispatch only: never on a schedule, never part of the PR gate.
 # Results ride the per-run capacity-envelope artifact and the job summary; they

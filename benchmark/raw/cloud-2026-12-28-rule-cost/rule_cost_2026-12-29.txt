@@ -1,0 +1,6 @@
+{"tree": "a27545ff", "ws2_cpu_us_per_event": [56, 52, 64, 88, 77], "ws4_cpu_us_per_event": [126, 122, 181, 153, 115], "rule_matches": [4666, 4666, 4666, 4666, 4666]}
+{"tree": "ef2a7020", "ws2_cpu_us_per_event": [71, 57, 64, 58, 63], "ws4_cpu_us_per_event": [136, 114, 144, 143, 128], "rule_matches": [4666, 4666, 4666, 4666, 4666]}
+{"tree": "a27545ff", "ws2_cpu_us_per_event": [67, 55, 46, 47, 53], "ws4_cpu_us_per_event": [104, 105, 120, 110, 92], "rule_matches": [4666, 4666, 4666, 4666, 4666]}
+{"tree": "ef2a7020", "ws2_cpu_us_per_event": [59, 50, 66, 86, 91], "ws4_cpu_us_per_event": [101, 101, 205, 221, 208], "rule_matches": [4666, 4666, 4666, 4666, 4666]}
+{"tree": "a27545ff", "ws2_cpu_us_per_event": [61, 72, 52, 57, 59], "ws4_cpu_us_per_event": [117, 141, 134, 120, 118], "rule_matches": [4666, 4666, 4666, 4666, 4666]}
+{"tree": "ef2a7020", "ws2_cpu_us_per_event": [62, 61, 47, 51, 57], "ws4_cpu_us_per_event": [91, 107, 108, 176, 113], "rule_matches": [4666, 4666, 4666, 4666, 4666]}
