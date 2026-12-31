@@ -1,8 +1,8 @@
 """What reading the date costs WS-2, by kind of line: python ws2_dates.py TREE NAME
 
 CPU us per event through WS-2's normalize_one, the fastest of seven passes, with the lines of the live harness's mix
-(20,000 events) and the same sshd lines with other dates. The harness gives its sshd lines 36 date texts, all in one minute of 10 June: the best case for
-a tree that remembers them. So:
+(20,000 events) and the same sshd lines with other dates. The harness gives its sshd lines 36
+date texts, all in one minute of 10 June: the best case for a tree that remembers them. So:
 
   sshd                       as the harness writes them
   sshd, 20 a second          today's date, 20 lines share a second
@@ -55,9 +55,13 @@ def bsd(at):
     return time.strftime("%b %d %H:%M:%S", time.gmtime(at))
 
 
+def iso(i, at):
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(at - 1 - i)) + f".{i:06d}+00:00"
+
+
 cases = {"sshd": ssh, "sshd, 20 a second": dated(lambda i, at: bsd(at - 1 - i // 20)),
          "sshd, all different": dated(lambda i, at: bsd(at - 1 - i)),
-         "sshd, ISO, all different": dated(lambda i, at: time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(at - 1 - i)) + f".{i:06d}+00:00"),
+         "sshd, ISO, all different": dated(iso),
          "sshd, no date": [dict(e, raw=e["raw"][e["raw"].index("sshd["):]) for e in ssh],
          "cef, rt all different": [dict(e, source_type="cef", raw="CEF:0|Acme|Firewall|1.0|100|Auth failure|5|rt="
                                         f"{int(e['meta']['received_at']) * 1000 - i} suser=admin src=203.0.113.5 outcome=failure")
