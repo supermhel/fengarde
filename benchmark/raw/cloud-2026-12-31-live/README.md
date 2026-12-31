@@ -41,3 +41,24 @@ Run 4 and the steps above 300 decide no row. They are reported as they come out,
 kept, and it is named: the harness ended with an error or the machine restarted (`CUT`), it offered less than 95% of the rate, or the machine was not idle
 in the minute before the load (below 90% on average). A slow or shared physical host, which cannot be seen from inside, is no such reason.
 If the second try is no measurement either, the row stays INSUFFICIENT.
+
+## What came out (written after the runs)
+
+Six runs in the planned order on commit `7dadc7e4`, none cut off, none repeated; `verdict.py` prints this:
+
+```
+hold100-ws2x1-ws4x3-sealer: held (100.0 of 100 a second, at most 34 waiting at a full minute, empty after 2.0 s)
+soak150-ws4x1-run1: held (150.0 of 150 a second, at most 35 waiting at a full minute, empty after 4.0 s)
+soak150-ws4x1-run2: held (150.1 of 150 a second, at most 45 waiting at a full minute, empty after 2.0 s)
+hold500-ws2x2-ws4x3-run1: did not hold, 2: 13334 messages waiting at a full minute (497.9 of 500 a second, at most 13334 waiting at a full minute, empty after 8.0 s)
+ramp300-ws4x3-run1: 300 held, 400 held, 500 held, 600 held
+ramp300-ws4x3-run2: 300 held, 400 held, 500 held, 600 not held
+perf-live: PASS
+perf-measured-capacity: PASS
+```
+
+- `7dadc7e4` differs from `f6af3e96`, the commit with the rule, only in the raw files of the other directory. The images were built from it with an
+  overlay that adds the certificate of the session's network to the same base image, as on 2026-12-24 and 25.
+- Idle before each load: 29 samples over the last minute, 96 to 97% on average. During the runs steal was 1.6% at most.
+- During the first run the session that made the runs read files and computed the zero-infra tables, at the lowest priority. During the others it was quiet.
+- The second-by-second samples (`*.samples.jsonl`, `*.streams.jsonl`) are packed in `timeseries.tar.xz`.
