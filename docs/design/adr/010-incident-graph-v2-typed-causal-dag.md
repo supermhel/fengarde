@@ -74,6 +74,9 @@ alert itself supports.
   baseline `null` → real number) grades against the v2 graph.
 - **No transitive inference remains the immutable rule.** A typed kind is a
   richer label, never a join license.
+  Checked 2026-12-25: ADR-012 (accepted 2026-11-13, built) added one exception:
+  `links[]` joins two alerts that hold the same causal key.
+  An edge still comes from one alert.
 
 ## Status
 

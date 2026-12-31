@@ -46,7 +46,7 @@ only in the repository's own Compose files, not in an override file of yours.
 ## Passing the variables through compose
 
 `infra/docker-compose.yml` forwards `FENGARDE_PROFILE` to every gated service
-(ws1, ws2, ws3, ws4, ws5, ws6, ws8, ws9; `${FENGARDE_PROFILE:-}`, so unset
+(ws1, ws2, ws3, ws4, ws5, ws6, ws8, ws9, ws10; `${FENGARDE_PROFILE:-}`, so unset
 renders empty and the demo is unchanged) and, for ws3,
 `FENGARDE_RBAC_DB`, `FENGARDE_ADMIN_PASSWORD` and `FENGARDE_FIRST_BOOT_FILE`
 (also `${VAR:-}`). The HA overlay inherits them (compose merges `environment`
@@ -145,8 +145,9 @@ Safety rails:
 | ws3-indexer daemon (`main.py`) and triage API `serve()` | full surface (API key, RBAC DB, admin credential, Redis password) | authenticated write/RBAC surface |
 | ws6-inventory `serve()` | prod needs at least one provisioned per-tenant key (else it serves open writes) + Redis password | own hashed keystore, no RBAC DB / admin password |
 | ws2, ws4, ws5, ws8, ws9 `main` | Redis-bus password only | bus consumers/producers with a health port, no authenticated API |
+| ws10-sealer `main` | Redis-bus password, a signing key file that only its owner can read, and no OpenSearch setting | signs the evidence log; no API |
 | ws1 `main` | Redis-bus password, and `FENGARDE_INGEST_DEV_LOOPBACK` not set | the switch opens the HTTP ingest without a token |
-| ws1 HTTP ingest without any token | not the prod gate: ws1 starts, the ingest listener does not | own token; hardened profile requires one |
+| ws1 HTTP ingest without any token | not the prod gate: ws1 starts, the ingest listener does not | own token; hardened profile requires one; the shipped compose files do not pass the switch |
 | ws7 dashboard | not wired: nginx image, no Python entrypoint (basic-auth via its own template) | out of scope |
 
 **`FENGARDE_PROFILE=prod` does NOT secure OpenSearch or OpenSearch Dashboards.** Both still run
@@ -210,3 +211,4 @@ crash losers with "duplicate column name").
 
 The `config.js` route that handed the API key to the browser was not part of
 this work. WP-6.1 removed it later: see [SECURITY.md](../../SECURITY.md#dashboard-session-gate-wp-61-replaces-gap-hunt-r4-52).
+The console signs in with a session only.

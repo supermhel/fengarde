@@ -196,8 +196,8 @@ device itself: a SCALANCE line names no program, and a RUGGEDCOM line names none
 auth, authpriv or daemon. (The two names are those of this repository's synthetic lines; if your device writes
 another one, declare the port as `siemens_netsyslog`.) A plain SCALANCE sentence such as `Console: User <u> logged in.`
 is claimed only if all four hold: the line names no program, the parser fully parses
-it, its PRI facility is local0, and its interface word is one the documented templates use (Console, WBM, UDP, TCP,
-Telnet, SSH, PNIO, PB, OPC). Anything else stays a generic event. The parser reads the event messages listed in
+it, its PRI facility, when the line has a PRI, is local0, and its interface word is one the documented templates use
+(Console, WBM, UDP, TCP, Telnet, SSH, PNIO, PB, OPC). Anything else stays a generic event. The parser reads the event messages listed in
 Siemens Industry Online Support doc 109805218 ("Syslog Security Events - SCALANCE & RUGGEDCOM Network components",
 V1.0, 12/2021). `services/ws2-normalization/test_siemens_syslog_e2e.py` proves the whole path in-process: lines
 handed to ws1's syslog dispatcher come out of WS-4 as alerts from both rules.
@@ -287,7 +287,7 @@ alert), not on real firmware output.
 
 ## Surviving a ws1 outage (measured, not in the committed configs)
 
-The committed rsyslog and syslog-ng configs lose data in an outage (see Delivery guarantees in [README.md](README.md)). These variants were run on 2026-11-11 against a ws1 listener stopped for 60 s, with and without a restart of the daemon, and lost nothing; they are test copies of the forward configs, not tested on the relay configs.
+The committed rsyslog and syslog-ng configs lose data in an outage (see Delivery guarantees in [README.md](README.md)). These variants of the forward configs were run on 2026-11-11 and 2026-12-25 against a ws1 listener stopped for 60 s, with and without a restart of the daemon, and lost nothing. **They do not help when the network silently drops packets:** then both lost all 30 records of the outage, like the committed configs, because the daemon hands a record to its kernel and counts it as sent. With `SYSLOG_TCP_IDLE_TIMEOUT_S=600` on ws1 they arrived. Not tested on the relay configs.
 
 ```
 # rsyslog (global() workDirectory must exist and be writable)
@@ -301,4 +301,4 @@ destination d_fengarde { network("192.0.2.10" port(5515) transport("tcp")
     disk-buffer(reliable(yes) mem-buf-size(1000000) disk-buf-size(50000000) dir("/var/lib/syslog-ng/fgbuf"))); };
 ```
 
-The run used `workDirectory="/tmp"` and `dir("/tmp/ngdb")`. Without the disk buffer syslog-ng delivered everything but 61-120 s late and lost the buffer on a restart. Black-holed networks and overflow were not tested.
+The runs used `dir("/tmp/ngdb")`. Without the disk buffer syslog-ng delivered everything once it reconnected (it tries every 60 s) and lost the buffer on a restart. Overflow was not tested.

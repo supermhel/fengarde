@@ -58,4 +58,5 @@ additively, without colliding with OCSF's own fields — see
   decision introduces is itself now permanent CI infrastructure.
 - A `docs/posts/ocsf-native.md` draft write-up expanded on this rationale for
   a public audience; it was never published and moved out of this repo's
-  working tree in the 2026-07-31 doc audit (SSOT.md §4).
+  working tree in the 2026-07-31 doc audit
+  (`docs/status/log/2026-07-31-doc-debt-public-repo-doc-rule.md`).

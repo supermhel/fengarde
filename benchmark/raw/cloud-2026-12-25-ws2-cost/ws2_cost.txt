@@ -1,0 +1,6 @@
+{"tree": "dfacdb69", "cpu_us_per_event": [85, 64, 60, 58, 57], "stats": {"normalized": 100000, "dropped": 0}}
+{"tree": "joined, with 261436f6", "cpu_us_per_event": [97, 84, 97, 80, 96], "stats": {"normalized": 100000, "dropped": 0}}
+{"tree": "dfacdb69", "cpu_us_per_event": [78, 64, 65, 74, 63], "stats": {"normalized": 100000, "dropped": 0}}
+{"tree": "joined, with 261436f6", "cpu_us_per_event": [91, 67, 75, 73, 103], "stats": {"normalized": 100000, "dropped": 0}}
+{"tree": "dfacdb69", "cpu_us_per_event": [99, 73, 90, 95, 100], "stats": {"normalized": 100000, "dropped": 0}}
+{"tree": "joined, with 261436f6", "cpu_us_per_event": [130, 80, 83, 81, 94], "stats": {"normalized": 100000, "dropped": 0}}

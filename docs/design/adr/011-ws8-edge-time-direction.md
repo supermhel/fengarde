@@ -6,7 +6,12 @@ end were NOT ticked one by one and stay unticked: they are the open sub-decision
 the conditions the text above attaches to option C (notably item 2, the n gap, and
 item 4, that the four edge fields alone probably cannot reach the 0.5 gate). Accepting
 does not change any file in `services/`, `contracts/` or `eval/`; each of those
-changes still needs its own work package and PR. **Date:** 2026-11-06. **Amends, if accepted:** the
+changes still needs its own work package and PR. **Checked 2026-12-25:** the four edge
+fields are built and live (`services/ws8-correlation/correlator.py`,
+`test_edge_intervals.py`), and so are the timed metric and its controls
+(`eval/twin/causal_order.py`, `eval/adversarial/order_controls.py`). The metric is
+not wired into the report, the ratchet or the scorecard, so the README gate below is
+not shown as met. **Date:** 2026-11-06. **Amends, if accepted:** the
 `incident.graph` v2 payload of ADR-010 (additive optional edge fields only;
 `version` stays 2). Everything else in ADR-009 / ADR-010 (no transitive
 inference, tracks never merge, the `incidents` payload, partition key) is kept.
@@ -27,7 +32,8 @@ computed inside the scripts only. The first draft of this ADR ran no code.
 
 ### What the README says versus what the graph does
 
-`README.md:61` says "Incidents carry a typed causal graph". The graph's edges
+`README.md:61` says "Incidents carry a typed causal graph" (Checked 2026-12-25: it now
+says "typed graph"). The graph's edges
 are entity links. `correlator._edge_spec` fixes the direction from the two
 entity *types* (`actor -> ip`, `actor -> device`, `device -> ip`;
 `services/ws8-correlation/correlator.py:166-182`), and an edge exists iff ONE
