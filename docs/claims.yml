@@ -2834,7 +2834,7 @@ claims:
   claim: "The doc index says which document is current, which is dated and which is historical."
   source: SSOT.md
   anchor: "File | Purpose | Trust level"
-  table_rows: 27
+  table_rows: 28
   quote: "what each file is for, and its trust level"
   status: PASS
   runs_in: gate
