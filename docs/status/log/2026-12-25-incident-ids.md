@@ -22,7 +22,8 @@ track that began in that gap took it over. The step that creates a track now del
 
 **Tested** in memory and on a Redis stand-in (`services/ws8-correlation/test_incident_id.py`,
 `services/ws3-indexer/test_incident_members.py`): 4,160 pairs of tracks around midnight, a crash before every call to
-Redis, another replica for every alert, tracks of an older ws8, long and hostile names.
+Redis, another replica for every alert, tracks of an older ws8, long and hostile names. Since 2027-01-01 also the margin
+of 10 minutes at the end of a day, to the millisecond and with two replicas whose clocks are 5 minutes apart.
 
 **Run live on 2026-12-25** with `tools/ws8_returning_attack_live.py` (Redis 7.4.12, OpenSearch 2.13.0, three ws8
 replicas; 300 made-up alerts per part, put on the bus and not made from raw logs):
@@ -43,5 +44,6 @@ because the user of ws8 has no right to `DEL`. The long run and the upgrade from
 
 **Not run:** a whole day of waiting (the horizon was shortened), the hardened and HA profiles.
 
-**Still open:** lost Redis state, or an older ws8 beside a new one, can still give an id twice. Old alerts sent again
-after their track expired now make a second incident.
+**Still open:** after lost Redis state an attack that goes on gets its short id again and replaces its incident; if the
+id ends with a creation time, before or after the loss, it becomes a second incident. An older ws8 beside a new one can
+still give an id twice. Old alerts sent again after their track expired now make a second incident.

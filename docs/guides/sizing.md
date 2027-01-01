@@ -365,7 +365,9 @@ measured under load.
 Limits: if you shorten the delete age below 330 days, lower
 `canonical.REHOME_AFTER_DAYS` too, or live records are deleted with their bucket
 and only come back with their next update. Until the old index is gone,
-OpenSearch Dashboards can show both copies of a moved record. One bucket per day
+OpenSearch Dashboards can show both copies of such a record. With several ws3 replicas
+an entity can be stored twice, if two messages with different first-seen days are written
+within about a second. One bucket per day
 and tenant adds shards; count them on a small cluster. The live OpenSearch CI
 lane (`storage/test_opensearch_live.py`, 2.13.0) tests that the policy patterns
 (`entities-*.*.*`, `incident-graphs-*.*.*`) attach to day buckets and not to

@@ -14,9 +14,15 @@ id (evidence package, report, graph check) then read the older one, for good.
 had (`services/ws3-indexer/canonical.py`). Reads by id take the same document that updates go to. The change is the
 incident part of the branch `fix/event-date-index-2`, in the same words.
 
+**Two ws3 replicas** still stored an incident twice when a late alert came within a second of the one before it, because
+a search does not find a write of the last second. Found in review. ws8 now puts the day in the incident id into the
+incident and its graph (`incident_day`, as in the member records), and ws3 takes the index from it. So both replicas
+write to one index, whatever `first_seen` says. An incident made from old logs is filed under the day they arrived.
+
 **Tested:** `services/ws3-indexer/test_canonical_bucketing.py` with the real ws8 handler, on the per-document path, the
 batch path and `run()`, with a restart of ws3 after every message; on a real OpenSearch 2.13
-(`services/ws3-indexer/storage/test_opensearch_live.py`). All of them fail on the code before.
+(`services/ws3-indexer/storage/test_opensearch_live.py`). All of them fail on the code before. The look-ups of an
+incident are tested beside its graph, which has the same id, so a search pattern that is too wide turns a test red.
 
 **Run live on 2026-12-25** (Redis 7.4.12, OpenSearch 2.13.0, three ws8 replicas, one ws3; made-up alerts put on the
 bus, `tools/ws8_member_records_live.py --late`):
@@ -34,6 +40,23 @@ newest state, the earlier one stays as it was.
 The first three rows were run again on 2026-12-30 on the main that gives every service its own Redis user, passwords on:
 the same results.
 
-**Not solved:** documents stored twice before the upgrade stay (`docs/guides/upgrade.md`, "One document per incident").
-Several ws3 replicas can still store one incident twice when two messages with different days are written within the
-second before a search sees the first one, as for entities and graphs.
+**Two ws3 replicas live on 2027-01-01** (three ws8 replicas, one Redis user per service; 20 actors with an address each
+per run, three alerts a third of a second apart, the last one a day late):
+
+| Code | Runs | Incidents stored twice | Graphs stored twice |
+|---|---|---|---|
+| without `incident_day` | 5 | 72 of 200; a look-up by id returned the older state of all 72 | 79 of 200 |
+| with it, horizon one day | 5 | 0 of 200 | 0 of 200 |
+| with it, horizon 60 s | 3 | 0 of 120 | 0 of 120 |
+
+Also once with one ws3 and one ws8 replica killed on the way (5 actors x 300 alerts): each incident stored once, newest
+state. And an upgrade from the code without `incident_day`, with 40 open incidents, 18 of them stored twice: the next
+alert reached the document that reads by id return for all 40, and no third one appeared.
+
+**Not solved:**
+
+- Documents stored twice before the upgrade stay (`docs/guides/upgrade.md`, "One document per incident").
+- An incident that still gets alerts 330 days after its day goes on in today's index, and its old document stays for up
+  to about 35 days. The console lists both until then (`docs/guides/sizing.md`).
+- Two ws3 replicas can still write two messages of one incident in the wrong order.
+- Entities have the first-seen day only, so two ws3 replicas can store one twice as before.
