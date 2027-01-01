@@ -158,8 +158,12 @@ def run():
     check("proxy_set_header X-Api-Key $ws6_inventory_key;" in inv,
           "inventory: does not send the server-side inventory key upstream")
     m = tpl.find("map $http_x_api_key $ws6_inventory_key")
-    check(m >= 0 and "${WS6_INVENTORY_KEY}" in tpl[m:m + 400] and "default $http_x_api_key;" in tpl[m:m + 400],
-          "inventory: key map must prefer the caller's key and fall back to WS6_INVENTORY_KEY")
+    check(m >= 0 and re.search(r'""\s+\$ws6_server_key;', tpl[m:m + 400]) and "default $http_x_api_key;" in tpl[m:m + 400],
+          "inventory: key map must prefer the caller's key and fall back to the server's")
+    # ADR-014: beside a login cookie the server-side key is not sent (it would hide the user from ws6).
+    s = tpl[tpl.find("map $http_cookie $ws6_server_key"):][:200]
+    check(re.search(r'default\s+"\$\{WS6_INVENTORY_KEY\}";\s+"~fengarde_session"\s+"";', s),
+          "inventory: the server's key must be dropped exactly when the login cookie is there")
     check("limit_except GET HEAD" in inv, "inventory: lost its GET/HEAD-only restriction")
     check("proxy_pass" in inv, "inventory: lost its proxy_pass")
     compose = (HERE.parents[1] / "infra" / "docker-compose.yml").read_text(encoding="utf-8")

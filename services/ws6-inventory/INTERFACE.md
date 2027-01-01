@@ -32,7 +32,7 @@ The same gate, list, variables and order as ws3-indexer and ws4-detection
   with `BUS_BACKEND` set).
 - **The HTTP API is not checked against the list**, as the WS-3 triage API's writes are not: a `*` admin
   key (or auth off) can `POST /assets/upsert` any well-formed `tenant_id`, and a key bound to a tenant
-  writes into that tenant whether or not it is listed. Revoke the keys of a tenant you remove.
+  writes into that tenant whether or not it is listed (another `tenant_id` is refused, 403). Revoke the keys of a tenant you remove.
 - Devices already on file for a tenant that is not listed stay, and stay readable.
 
 ## Produces
@@ -70,12 +70,47 @@ The same gate, list, variables and order as ws3-indexer and ws4-detection
   current credential keeps working unchanged after upgrading. `manage_keys.py`
   CLI for provisioning/rotation/revocation — a raw key is shown exactly once,
   never logged or stored. `app.py::_check_auth` is a single
-  `TenantKeyStore.verify()` call. **Deliberately not built**: no cookie-session
-  RBAC (login flow, roles, CSRF) — this is a headless service with no
-  browser client; a static per-tenant secret was judged the right-sized
-  control. See `SSOT.md`'s "WS-6 inventory: keystore hardened" rows for the
+  `TenantKeyStore.verify()` call for a key. See `SSOT.md`'s "WS-6 inventory: keystore hardened" rows for the
   full security history (this is the 3rd iteration after two earlier ones
   were found insufficient by independent review).
+
+### Login sessions (roadmap C11, ADR-014, `session_access.py`, on with `WS3_AUTH_URL`)
+- WS-6 has no users and no secret for sessions. It sends the cookie `fengarde_session` to WS-3 `GET /auth/me` and takes
+  role, customer and CSRF token from the answer, on every request, with no cache: a logout, a new password, a disabled account or a new
+  role counts on the next request. A write asks again once its body is there.
+  This is an exception to bus-only coupling (`tools/test_bus_only_coupling.py`).
+- A request with `X-Api-Key` is judged by the key alone, as before, and before a write the key too is looked up again
+  once the body is there. If the customer of the key or login changed in between, the write is refused (401).
+  A write with a key that names another customer is refused (403, `this API key belongs to another customer`) and stores
+  nothing. An empty keystore means open only while WS-3 answers that it has no users (RBAC off).
+- **How old an answer can be.** A new password, a new role, another customer, a disabled account and a logout end the
+  session in WS-3, and WS-6 sees that on its next question. One answer counts for at most 3 s from the question
+  (`MAX_ANSWER_AGE_S`), then: a write that waited longer for the store asks again before it writes (503 after three
+  such waits), a read that found something answers 503 (one that found nothing says 404). So a change can be up to 3 s late for a request that was already running, never for
+  a new one. Only SQLite's own file lock can add to that for a write, when another process (`manage_keys.py`) is
+  writing at that moment. All of this holds for an API key too, counted from before its lookup.
+- Rights (the table `RIGHTS`), with the existing roles:
+
+  | Right | Routes | Smallest role | Which customer |
+  |---|---|---|---|
+  | read devices and key metadata | every `GET` | `read_only` | the own one; `admin`: any |
+  | change a device | `POST /assets/upsert` | `admin` | the own one |
+  | write a device under another customer | the same, with another `tenant_id` | `admin` | any |
+
+  A read that names another customer is answered for the own one, as with a key; a write is refused (403). No route moves
+  a stored device from one customer to another: the store's key is `(tenant_id, mac)`.
+- 401 no valid session; 403 role too low, wrong `X-CSRF-Token` on a write, another customer's device, or an admin without
+  the second factor while `FENGARDE_REQUIRE_ADMIN_MFA` is on; **503 when WS-3 does not answer within 2 s,
+  or with anything but a complete identity** (never open; redirects are not followed). That includes WS-3's own 503 while
+  its session store (Redis) is away: nobody is logged out, and the login works again when it is back. WS-6 itself asks no
+  Redis for a request. Through the console, nginx asks WS-3 `/auth/check` first, which answers 401 when its
+  session store refuses the connection. When WS-3 or Redis hangs instead, nginx gives up after 5 s and answers 500.
+- At start, a `WS3_AUTH_URL` that is no plain `http(s)://host:port` ends the process with one sentence. WS-3 need not run yet.
+- To WS-3 every login request comes from WS-6's address: with `RATE_LIMIT_REQUESTS_PER_MIN` on (off by default) WS-3 counts
+  them as one client, and past the limit WS-6 answers 503.
+- A device written by a login is in WS-6's log (`device written by a login session`), not in WS-3's audit trail; one added
+  in the console goes through WS-3 and is audited.
+- Tests: `test_session_roles.py`, `tools/test_shared_login.py` (WS-3 and WS-6 together).
 
 ## MFA — MOVED OUT of this service (2026-08-11)
 - The stdlib-only RFC 6238 TOTP primitive now lives at `services/shared/mfa.py`.
@@ -174,6 +209,7 @@ The same gate, list, variables and order as ws3-indexer and ws4-detection
   restarts it.
 - `FENGARDE_API_KEY` / `FENGARDE_API_KEYS` / `FENGARDE_API_KEY_PEPPER` — auth;
   `FENGARDE_API_KEYS` is the per-tenant map (`tenant:key,...`, `*:key` admin).
+- `WS3_AUTH_URL` (Compose: `http://ws3-indexer:8013`) — where WS-6 asks who is logged in; unset = API keys only.
 - `FENGARDE_REQUIRE_AUTH` (`1`/`true`/`yes`) — fail-loud boot guard (`authz.py`, `require_auth_or_die`):
   with an empty keystore (no key ever provisioned) WS-6 exits 1 instead of serving every
   request unauthenticated. Honored independently of WS-3's check of the same variable.

@@ -12,8 +12,9 @@ Only WS-3's session RBAC knows the role. This route therefore:
   3. validates the body strictly (unknown fields, MAC, IP, hostname, sector,
      type, tenant_id) at this trust boundary;
   4. calls WS-6 `POST /assets/upsert` server-side (INVENTORY_URL, optional
-     INVENTORY_API_KEY) and maps its failures to clean 400/502;
-  5. audits `inventory_asset_upsert` on success.
+     INVENTORY_API_KEY) and maps its failures to clean 400/502; a key of another
+     customer is one of them, so a 200 always means "stored for that customer";
+  5. audits `inventory_asset_upsert` on success, under the customer WS-6 stored it for.
 
 Route function takes the same `self` as triage_api's `route_*` functions (the
 Handler, or a test double exposing the same helpers).
@@ -41,6 +42,8 @@ SECTORS = ("bank", "datacenter", "common")
 # AA:BB:CC:DD:EE:FF, aa-bb-cc-dd-ee-ff or aabbccddeeff (one separator style throughout).
 _MAC_SHAPE = re.compile(r"^[0-9a-f]{2}([:-]?)[0-9a-f]{2}(?:\1[0-9a-f]{2}){4}$")
 _HOSTNAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,251}[A-Za-z0-9])?$")
+# WS-6's refusal of a device for a customer that the key is not for (services/ws6-inventory/app.py OTHER_CUSTOMER).
+_KEY_OF_ANOTHER_CUSTOMER = "this API key belongs to another customer"
 _TYPE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$")
 
 
@@ -105,13 +108,17 @@ def _upsert(obs: dict) -> tuple[int, dict]:
             raise ValueError("non-object response")
         return 200, asset
     except urllib.error.HTTPError as e:
+        try:
+            reason = json.loads(e.read()).get("error")
+        except Exception:  # noqa: BLE001 - unreadable error body
+            reason = None
         if e.code == 400:
-            try:
-                reason = json.loads(e.read()).get("error")
-            except Exception:  # noqa: BLE001 - unreadable error body
-                reason = None
             return 400, {"error": str(reason or "rejected by the inventory service")}
         _LOG.warn("inventory upsert failed", status=e.code, mac=obs.get("mac"))
+        if e.code == 403 and reason == _KEY_OF_ANOTHER_CUSTOMER:
+            return 502, {"error": f"not stored: the inventory key of this server is not for the customer {obs['tenant_id']}. "
+                                  "Set INVENTORY_API_KEY to a key for all customers "
+                                  "(in ws6-inventory: python manage_keys.py provision '*')"}
         if e.code in (401, 403):
             return 502, {"error": "inventory service refused WS-3's credentials (check INVENTORY_API_KEY)"}
         return 502, {"error": f"inventory service error (HTTP {e.code})"}
@@ -136,7 +143,10 @@ def route_post_inventory_asset(self):
     obs["tenant_id"] = self._list_tenant_filter(session, body.get("tenant_id") or None) or session.tenant_id
     status, payload = _upsert(obs)
     if status == 200:
-        self._audit("inventory_asset_upsert", actor=self._audit_actor(session),
-                    tenant_id=obs["tenant_id"],
+        stored_for = payload.get("tenant_id")
+        self._audit("inventory_asset_upsert", actor=self._audit_actor(session), tenant_id=stored_for,
                     detail={"mac": obs["mac"], "new_device": payload.get("new_device")})
+        if stored_for != obs["tenant_id"]:      # a WS-6 from before it refused this
+            return self._send(502, {"error": f"the inventory service stored the device for the customer {stored_for}, not "
+                                             f"{obs['tenant_id']}: update ws6-inventory together with ws3-indexer"})
     return self._send(status, payload)

@@ -379,7 +379,10 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   - `POST /inventory/assets {mac,hostname?,ip?,sector?,type?,tenant_id?}` —
     validates strictly, then calls WS-6 `POST /assets/upsert` server-side
     (`INVENTORY_URL`, optional `INVENTORY_API_KEY`); WS-6 400 is relayed, any
-    other WS-6 failure is a 502. nginx's `/api/inventory/` stays GET-only.
+    other WS-6 failure is a 502. `FENGARDE_API_KEY` is WS-6's key for the
+    customer `default`: with it alone, a device for another customer is refused
+    (502, the error names `INVENTORY_API_KEY` and how to make a key for all
+    customers), never stored under `default`. nginx's `/api/inventory/` stays GET-only.
 - Outbound webhooks (M4.4, `services/ws3-indexer/webhooks.py`) run in a
   separate thread on their OWN consumer group (`cg-webhook`) on the `alerts`
   topic — a slow/down receiver can never delay or duplicate indexing itself.

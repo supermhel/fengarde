@@ -44,7 +44,7 @@ class H(BaseHTTPRequestHandler):
         elif self.path.startswith("/auth/check"):
             ok = key in ("admin-key", "analyst-key", "machine-key") or "fg_session=ok" in (self.headers.get("Cookie") or "")
             code = 200 if ok else 401
-        body = json.dumps({"stub": NAME, "path": self.path, "key": key}).encode()
+        body = json.dumps({"stub": NAME, "path": self.path, "key": key, "cookie": self.headers.get("Cookie")}).encode()
         self.send_response(code); self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def log_message(self, *a): pass
@@ -167,6 +167,17 @@ def main() -> None:
         code, body = get(port, inv, "machine-key")
         check(code == 200 and stub_of(body).get("key") == "machine-key",
               f"/api/inventory machine client's own key must be forwarded unchanged: {code} {body[:160]}")
+        # ADR-014: beside the login cookie, however it is written, ws6 gets the cookie and NOT the server's key
+        for cookie, expected in (("fg_session=ok", "server-inv-key"), ("fg_session=ok; fengarde_session=t", None),
+                                 ("fengarde_session=t; fg_session=ok", None), ('fg_session=ok;fengarde_session="t"', None),
+                                 ("fg_session=ok; fengarde_session", None)):
+            code, body = get(port, inv, cookie=cookie)
+            got = stub_of(body)
+            check(code == 200 and got.get("key") == expected and got.get("cookie") == cookie,
+                  f"/api/inventory with Cookie {cookie!r}: {code} {body[:160]}")
+        code, body = get(port, inv, "machine-key", cookie="fg_session=ok; fengarde_session=t")
+        check(code == 200 and stub_of(body).get("key") == "machine-key",
+              f"/api/inventory: a caller's own key must pass beside a cookie: {code} {body[:160]}")
     finally:
         for c in containers:
             docker("rm", "-f", c, check_rc=False)
