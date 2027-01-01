@@ -258,6 +258,9 @@ leaves you more time to unblock the index and needs more memory. Two cases have 
 takes for good, the pile itself grows and refused messages may stay in it, and when nothing else gets through, refused
 messages stay. From the dead letters, `tools/dlq_peek.py --requeue` brings the messages back once the index takes writes.
 
+The same variable sets the wait for the evidence sealer (`ws10-sealer`), when it cannot use the log of one tenant. Dead letters
+stay in Redis until you put them back, without a limit of their own, so they take room too.
+
 **If Redis is already full when OpenSearch comes back, the indexer can stand still**: before it may release a message it
 has to write a small sealing record to Redis, which is refused too. Nothing is lost. Do not count
 on it getting through by itself: with almost empty spools one run did in 11 minutes, another had done 3 % after 16. If the
