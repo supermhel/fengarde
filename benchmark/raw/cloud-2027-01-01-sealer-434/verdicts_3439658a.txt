@@ -1,0 +1,341 @@
+## a start
+a leaf under a checkpoint changed | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a waiting leaf changed | bob: not acked (LogStopped); the others: sealed | must be: stopped
+the last leaf cut off | bob: not acked (LogStopped); the others: sealed | must be: stopped
+leaves.bin missing | bob: not acked (LogStopped); the others: sealed | must be: stopped
+leaves.bin empty | bob: not acked (LogStopped); the others: sealed | must be: stopped
+the last input line cut off | bob: not acked (LogStopped); the others: sealed | must be: stopped
+the header of inputs.log changed | bob: not acked (LogStopped); the others: sealed | must be: stopped
+inputs.log missing | bob: not acked (LogStopped); the others: sealed | must be: stopped
+the last checkpoint line cut off | bob: not acked (LogStopped); the others: sealed | must be: stopped
+the last checkpoint line replaced by an earlier one | bob: not acked (LogStopped); the others: sealed | must be: stopped
+checkpoints.jsonl missing | bob: not acked (LogStopped); the others: sealed | must be: stopped
+checkpoints.jsonl is one line of 1 MB | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a map record changed | bob: not acked (LogStopped); the others: sealed | must be: stopped
+map.bin missing | bob: not acked (LogStopped); the others: sealed | must be: stopped
+tail.sig missing | bob: not acked (LogStopped); the others: sealed | must be: stopped
+tail.sig all zeros | bob: not acked (LogStopped); the others: sealed | must be: stopped
+tail.sig cut | bob: not acked (LogStopped); the others: sealed | must be: stopped
+tail.sig holds only the record before the last checkpoint | bob: sealed; the others: sealed | must be: older record
+the tenant file missing | bob: not acked (LogStopped); the others: sealed | must be: stopped
+the tenant file names another tenant | bob: not acked (LogStopped); the others: sealed | must be: stopped
+the tenant file is no text | bob: not acked (LogStopped); the others: sealed | must be: stopped
+HALT | bob: not acked (LogStopped); the others: sealed | must be: stopped
+HALT, empty: the crash came before its reason | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a file in place of the directory | bob: not acked (LogStopped); the others: sealed | must be: stopped
+the directory's name in upper case | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a directory in place of leaves.bin | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a directory in place of inputs.log | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a directory in place of checkpoints.jsonl | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a directory in place of map.bin | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a directory in place of catchup.log | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a directory in place of tail.sig | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a directory in place of tenant | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a node changed | bob: sealed; the others: sealed | must be: sealed
+nodes.bin missing | bob: sealed; the others: sealed | must be: sealed
+published missing | bob: sealed; the others: sealed | must be: sealed
+published half-written | bob: sealed; the others: sealed | must be: sealed
+published is no number | bob: sealed; the others: sealed | must be: sealed
+a batch that ended inside a leaf | bob: sealed; the others: sealed | must be: sealed
+half a checkpoint line more | bob: sealed; the others: sealed | must be: sealed
+half a catch-up line | bob: sealed; the others: sealed | must be: sealed
+half a map record more | bob: sealed; the others: sealed | must be: sealed
+an empty .tail.sig.new | bob: sealed; the others: sealed | must be: sealed
+half a .tail.sig.new | bob: sealed; the others: sealed | must be: sealed
+.tail.sig.new with an earlier record | bob: sealed; the others: sealed | must be: sealed
+half a .tenant.new | bob: sealed; the others: sealed | must be: sealed
+half a .inputs.log.new | bob: sealed; the others: sealed | must be: sealed
+half a .nodes.bin.rebuild | bob: sealed; the others: sealed | must be: sealed
+a FIFO in place of leaves.bin | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of inputs.log | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of checkpoints.jsonl | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of map.bin | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of tail.sig | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of tenant | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of HALT | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of nodes.bin | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of published | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a link to itself in place of leaves.bin | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a link to nothing in place of HALT | bob: not acked (LogStopped); the others: sealed | must be: stopped
+## a start, with a second copy
+a leaf under a checkpoint changed | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a waiting leaf changed | bob: not acked (LogStopped); the others: sealed | must be: stopped
+the last leaf cut off | bob: not acked (LogStopped); the others: sealed | must be: stopped
+leaves.bin missing | bob: not acked (LogStopped); the others: sealed | must be: stopped
+leaves.bin empty | bob: not acked (LogStopped); the others: sealed | must be: stopped
+the last input line cut off | bob: not acked (LogStopped); the others: sealed | must be: stopped
+the header of inputs.log changed | bob: not acked (LogStopped); the others: sealed | must be: stopped
+inputs.log missing | bob: not acked (LogStopped); the others: sealed | must be: stopped
+the last checkpoint line cut off | bob: not acked (LogStopped); the others: sealed | must be: stopped
+the last checkpoint line replaced by an earlier one | bob: not acked (LogStopped); the others: sealed | must be: stopped
+checkpoints.jsonl missing | bob: not acked (LogStopped); the others: sealed | must be: stopped
+checkpoints.jsonl is one line of 1 MB | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a map record changed | bob: not acked (LogStopped); the others: sealed | must be: stopped
+map.bin missing | bob: not acked (LogStopped); the others: sealed | must be: stopped
+tail.sig missing | bob: sealed; the others: sealed | must be: stopped
+tail.sig all zeros | bob: sealed; the others: sealed | must be: stopped
+tail.sig cut | bob: not acked (LogStopped); the others: sealed | must be: stopped
+tail.sig holds only the record before the last checkpoint | bob: sealed; the others: sealed | must be: older record
+the tenant file missing | bob: not acked (LogStopped); the others: sealed | must be: stopped
+the tenant file names another tenant | bob: not acked (LogStopped); the others: sealed | must be: stopped
+the tenant file is no text | bob: not acked (LogStopped); the others: sealed | must be: stopped
+HALT | bob: not acked (LogStopped); the others: sealed | must be: stopped
+HALT, empty: the crash came before its reason | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a file in place of the directory | bob: not acked (LogStopped); the others: sealed | must be: stopped
+the directory's name in upper case | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a directory in place of leaves.bin | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a directory in place of inputs.log | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a directory in place of checkpoints.jsonl | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a directory in place of map.bin | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a directory in place of catchup.log | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a directory in place of tail.sig | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a directory in place of tenant | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a node changed | bob: sealed; the others: sealed | must be: sealed
+nodes.bin missing | bob: sealed; the others: sealed | must be: sealed
+published missing | bob: sealed; the others: sealed | must be: sealed
+published half-written | bob: sealed; the others: sealed | must be: sealed
+published is no number | bob: sealed; the others: sealed | must be: sealed
+a batch that ended inside a leaf | bob: sealed; the others: sealed | must be: sealed
+half a checkpoint line more | bob: sealed; the others: sealed | must be: sealed
+half a catch-up line | bob: sealed; the others: sealed | must be: sealed
+half a map record more | bob: sealed; the others: sealed | must be: sealed
+an empty .tail.sig.new | bob: sealed; the others: sealed | must be: sealed
+half a .tail.sig.new | bob: sealed; the others: sealed | must be: sealed
+.tail.sig.new with an earlier record | bob: sealed; the others: sealed | must be: sealed
+half a .tenant.new | bob: sealed; the others: sealed | must be: sealed
+half a .inputs.log.new | bob: sealed; the others: sealed | must be: sealed
+half a .nodes.bin.rebuild | bob: sealed; the others: sealed | must be: sealed
+a FIFO in place of leaves.bin | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of inputs.log | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of checkpoints.jsonl | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of map.bin | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of tail.sig | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of tenant | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of HALT | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of nodes.bin | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of published | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a link to itself in place of leaves.bin | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a link to nothing in place of HALT | bob: not acked (LogStopped); the others: sealed | must be: stopped
+## while it runs
+a leaf under a checkpoint changed (verify) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a waiting leaf changed (tick) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+leaves.bin one byte longer (batch) | bob: sealed; the others: sealed | must be: sealed
+the last leaf cut off (batch) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+leaves.bin missing (batch) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+inputs.log missing (batch) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a waiting input line changed (tick) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a map record changed (tick) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+map.bin missing (tick) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+checkpoints.jsonl missing (verify) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a checkpoint line changed (verify) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+tail.sig replaced by a copy of itself (batch) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+tail.sig missing (batch) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+the whole directory gone (batch) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of leaves.bin, found by the batch (batch) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of leaves.bin, found by the tick (tick) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of leaves.bin, found by the verify (verify) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of inputs.log, found by the batch (batch) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of inputs.log, found by the tick (tick) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of inputs.log, found by the verify (verify) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of map.bin, found by the batch (batch) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of map.bin, found by the tick (tick) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of map.bin, found by the verify (verify) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of checkpoints.jsonl, found by the batch (batch) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of checkpoints.jsonl, found by the tick (tick) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+a FIFO in place of checkpoints.jsonl, found by the verify (verify) | bob: not acked (LogStopped); the others: sealed | must be: stopped
+## each name while it runs
+a directory in place of leaves.bin, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/leaves.bin is not a regular file
+a directory in place of leaves.bin, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/leaves.bin is not a regular file
+a directory in place of leaves.bin, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/leaves.bin is not a regular file; HALT written: the log refuses to open until an operator removes it
+a FIFO in place of leaves.bin, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/leaves.bin is not a regular file
+a FIFO in place of leaves.bin, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/leaves.bin is not a regular file
+a FIFO in place of leaves.bin, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/leaves.bin is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to a file in place of leaves.bin, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/leaves.bin is not a regular file
+a link to a file in place of leaves.bin, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/leaves.bin is not a regular file
+a link to a file in place of leaves.bin, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/leaves.bin is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to nothing in place of leaves.bin, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/leaves.bin is not a regular file
+a link to nothing in place of leaves.bin, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/leaves.bin is not a regular file
+a link to nothing in place of leaves.bin, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/leaves.bin is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to itself in place of leaves.bin, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/leaves.bin is not a regular file
+a link to itself in place of leaves.bin, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/leaves.bin is not a regular file
+a link to itself in place of leaves.bin, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/leaves.bin is not a regular file; HALT written: the log refuses to open until an operator removes it
+a directory in place of nodes.bin, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/nodes.bin is not a regular file
+a directory in place of nodes.bin, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/nodes.bin is not a regular file
+a directory in place of nodes.bin, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/nodes.bin is not a regular file; HALT written: the log refuses to open until an operator removes it
+a FIFO in place of nodes.bin, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/nodes.bin is not a regular file
+a FIFO in place of nodes.bin, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/nodes.bin is not a regular file
+a FIFO in place of nodes.bin, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/nodes.bin is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to a file in place of nodes.bin, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/nodes.bin is not a regular file
+a link to a file in place of nodes.bin, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/nodes.bin is not a regular file
+a link to a file in place of nodes.bin, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/nodes.bin is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to nothing in place of nodes.bin, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/nodes.bin is not a regular file
+a link to nothing in place of nodes.bin, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/nodes.bin is not a regular file
+a link to nothing in place of nodes.bin, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/nodes.bin is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to itself in place of nodes.bin, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/nodes.bin is not a regular file
+a link to itself in place of nodes.bin, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/nodes.bin is not a regular file
+a link to itself in place of nodes.bin, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/nodes.bin is not a regular file; HALT written: the log refuses to open until an operator removes it
+a directory in place of checkpoints.jsonl, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/checkpoints.jsonl is not a regular file
+a directory in place of checkpoints.jsonl, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/checkpoints.jsonl is not a regular file
+a directory in place of checkpoints.jsonl, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/checkpoints.jsonl is not a regular file; HALT written: the log refuses to open until an operator removes it
+a FIFO in place of checkpoints.jsonl, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/checkpoints.jsonl is not a regular file
+a FIFO in place of checkpoints.jsonl, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/checkpoints.jsonl is not a regular file
+a FIFO in place of checkpoints.jsonl, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/checkpoints.jsonl is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to a file in place of checkpoints.jsonl, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/checkpoints.jsonl is not a regular file
+a link to a file in place of checkpoints.jsonl, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/checkpoints.jsonl is not a regular file
+a link to a file in place of checkpoints.jsonl, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/checkpoints.jsonl is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to nothing in place of checkpoints.jsonl, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/checkpoints.jsonl is not a regular file
+a link to nothing in place of checkpoints.jsonl, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/checkpoints.jsonl is not a regular file
+a link to nothing in place of checkpoints.jsonl, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/checkpoints.jsonl is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to itself in place of checkpoints.jsonl, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/checkpoints.jsonl is not a regular file
+a link to itself in place of checkpoints.jsonl, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/checkpoints.jsonl is not a regular file
+a link to itself in place of checkpoints.jsonl, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/checkpoints.jsonl is not a regular file; HALT written: the log refuses to open until an operator removes it
+a directory in place of inputs.log, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/inputs.log is not a regular file
+a directory in place of inputs.log, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/inputs.log is not a regular file
+a directory in place of inputs.log, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/inputs.log is not a regular file; HALT written: the log refuses to open until an operator removes it
+a FIFO in place of inputs.log, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/inputs.log is not a regular file
+a FIFO in place of inputs.log, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/inputs.log is not a regular file
+a FIFO in place of inputs.log, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/inputs.log is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to a file in place of inputs.log, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/inputs.log is not a regular file
+a link to a file in place of inputs.log, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/inputs.log is not a regular file
+a link to a file in place of inputs.log, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/inputs.log is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to nothing in place of inputs.log, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/inputs.log is not a regular file
+a link to nothing in place of inputs.log, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/inputs.log is not a regular file
+a link to nothing in place of inputs.log, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/inputs.log is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to itself in place of inputs.log, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/inputs.log is not a regular file
+a link to itself in place of inputs.log, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/inputs.log is not a regular file
+a link to itself in place of inputs.log, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/inputs.log is not a regular file; HALT written: the log refuses to open until an operator removes it
+a directory in place of catchup.log, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/catchup.log is not a regular file
+a directory in place of catchup.log, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/catchup.log is not a regular file
+a directory in place of catchup.log, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/catchup.log is not a regular file; HALT written: the log refuses to open until an operator removes it
+a FIFO in place of catchup.log, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/catchup.log is not a regular file
+a FIFO in place of catchup.log, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/catchup.log is not a regular file
+a FIFO in place of catchup.log, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/catchup.log is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to a file in place of catchup.log, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/catchup.log is not a regular file
+a link to a file in place of catchup.log, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/catchup.log is not a regular file
+a link to a file in place of catchup.log, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/catchup.log is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to nothing in place of catchup.log, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/catchup.log is not a regular file
+a link to nothing in place of catchup.log, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/catchup.log is not a regular file
+a link to nothing in place of catchup.log, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/catchup.log is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to itself in place of catchup.log, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/catchup.log is not a regular file
+a link to itself in place of catchup.log, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/catchup.log is not a regular file
+a link to itself in place of catchup.log, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/catchup.log is not a regular file; HALT written: the log refuses to open until an operator removes it
+a directory in place of map.bin, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/map.bin is not a regular file
+a directory in place of map.bin, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/map.bin is not a regular file
+a directory in place of map.bin, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/map.bin is not a regular file; HALT written: the log refuses to open until an operator removes it
+a FIFO in place of map.bin, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/map.bin is not a regular file
+a FIFO in place of map.bin, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/map.bin is not a regular file
+a FIFO in place of map.bin, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/map.bin is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to a file in place of map.bin, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/map.bin is not a regular file
+a link to a file in place of map.bin, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/map.bin is not a regular file
+a link to a file in place of map.bin, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/map.bin is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to nothing in place of map.bin, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/map.bin is not a regular file
+a link to nothing in place of map.bin, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/map.bin is not a regular file
+a link to nothing in place of map.bin, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/map.bin is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to itself in place of map.bin, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/map.bin is not a regular file
+a link to itself in place of map.bin, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/map.bin is not a regular file
+a link to itself in place of map.bin, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/map.bin is not a regular file; HALT written: the log refuses to open until an operator removes it
+a directory in place of tenant, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/tenant is not a regular file
+a directory in place of tenant, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/tenant is not a regular file
+a directory in place of tenant, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/tenant is not a regular file; HALT written: the log refuses to open until an operator removes it
+a FIFO in place of tenant, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/tenant is not a regular file
+a FIFO in place of tenant, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/tenant is not a regular file
+a FIFO in place of tenant, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/tenant is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to a file in place of tenant, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/tenant is not a regular file
+a link to a file in place of tenant, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/tenant is not a regular file
+a link to a file in place of tenant, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/tenant is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to nothing in place of tenant, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/tenant is not a regular file
+a link to nothing in place of tenant, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/tenant is not a regular file
+a link to nothing in place of tenant, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/tenant is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to itself in place of tenant, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/tenant is not a regular file
+a link to itself in place of tenant, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/tenant is not a regular file
+a link to itself in place of tenant, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/tenant is not a regular file; HALT written: the log refuses to open until an operator removes it
+a directory in place of published, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/published is not a regular file
+a directory in place of published, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/published is not a regular file
+a directory in place of published, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/published is not a regular file; HALT written: the log refuses to open until an operator removes it
+a FIFO in place of published, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/published is not a regular file
+a FIFO in place of published, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/published is not a regular file
+a FIFO in place of published, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/published is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to a file in place of published, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/published is not a regular file
+a link to a file in place of published, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/published is not a regular file
+a link to a file in place of published, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/published is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to nothing in place of published, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/published is not a regular file
+a link to nothing in place of published, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/published is not a regular file
+a link to nothing in place of published, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/published is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to itself in place of published, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/published is not a regular file
+a link to itself in place of published, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/published is not a regular file
+a link to itself in place of published, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/published is not a regular file; HALT written: the log refuses to open until an operator removes it
+a directory in place of .tail.sig.new, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tail.sig.new is not a regular file
+a directory in place of .tail.sig.new, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tail.sig.new is not a regular file
+a directory in place of .tail.sig.new, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tail.sig.new is not a regular file; HALT written: the log refuses to open until an operator removes it
+a FIFO in place of .tail.sig.new, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tail.sig.new is not a regular file
+a FIFO in place of .tail.sig.new, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tail.sig.new is not a regular file
+a FIFO in place of .tail.sig.new, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tail.sig.new is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to a file in place of .tail.sig.new, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tail.sig.new is not a regular file
+a link to a file in place of .tail.sig.new, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tail.sig.new is not a regular file
+a link to a file in place of .tail.sig.new, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tail.sig.new is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to nothing in place of .tail.sig.new, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tail.sig.new is not a regular file
+a link to nothing in place of .tail.sig.new, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tail.sig.new is not a regular file
+a link to nothing in place of .tail.sig.new, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tail.sig.new is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to itself in place of .tail.sig.new, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tail.sig.new is not a regular file
+a link to itself in place of .tail.sig.new, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tail.sig.new is not a regular file
+a link to itself in place of .tail.sig.new, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tail.sig.new is not a regular file; HALT written: the log refuses to open until an operator removes it
+a directory in place of .tenant.new, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tenant.new is not a regular file
+a directory in place of .tenant.new, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tenant.new is not a regular file
+a directory in place of .tenant.new, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tenant.new is not a regular file; HALT written: the log refuses to open until an operator removes it
+a FIFO in place of .tenant.new, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tenant.new is not a regular file
+a FIFO in place of .tenant.new, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tenant.new is not a regular file
+a FIFO in place of .tenant.new, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tenant.new is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to a file in place of .tenant.new, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tenant.new is not a regular file
+a link to a file in place of .tenant.new, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tenant.new is not a regular file
+a link to a file in place of .tenant.new, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tenant.new is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to nothing in place of .tenant.new, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tenant.new is not a regular file
+a link to nothing in place of .tenant.new, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tenant.new is not a regular file
+a link to nothing in place of .tenant.new, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tenant.new is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to itself in place of .tenant.new, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tenant.new is not a regular file
+a link to itself in place of .tenant.new, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tenant.new is not a regular file
+a link to itself in place of .tenant.new, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.tenant.new is not a regular file; HALT written: the log refuses to open until an operator removes it
+a directory in place of .inputs.log.new, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.inputs.log.new is not a regular file
+a directory in place of .inputs.log.new, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.inputs.log.new is not a regular file
+a directory in place of .inputs.log.new, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.inputs.log.new is not a regular file; HALT written: the log refuses to open until an operator removes it
+a FIFO in place of .inputs.log.new, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.inputs.log.new is not a regular file
+a FIFO in place of .inputs.log.new, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.inputs.log.new is not a regular file
+a FIFO in place of .inputs.log.new, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.inputs.log.new is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to a file in place of .inputs.log.new, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.inputs.log.new is not a regular file
+a link to a file in place of .inputs.log.new, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.inputs.log.new is not a regular file
+a link to a file in place of .inputs.log.new, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.inputs.log.new is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to nothing in place of .inputs.log.new, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.inputs.log.new is not a regular file
+a link to nothing in place of .inputs.log.new, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.inputs.log.new is not a regular file
+a link to nothing in place of .inputs.log.new, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.inputs.log.new is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to itself in place of .inputs.log.new, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.inputs.log.new is not a regular file
+a link to itself in place of .inputs.log.new, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.inputs.log.new is not a regular file
+a link to itself in place of .inputs.log.new, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.inputs.log.new is not a regular file; HALT written: the log refuses to open until an operator removes it
+a directory in place of .nodes.bin.rebuild, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.nodes.bin.rebuild is not a regular file
+a directory in place of .nodes.bin.rebuild, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.nodes.bin.rebuild is not a regular file
+a directory in place of .nodes.bin.rebuild, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.nodes.bin.rebuild is not a regular file; HALT written: the log refuses to open until an operator removes it
+a FIFO in place of .nodes.bin.rebuild, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.nodes.bin.rebuild is not a regular file
+a FIFO in place of .nodes.bin.rebuild, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.nodes.bin.rebuild is not a regular file
+a FIFO in place of .nodes.bin.rebuild, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.nodes.bin.rebuild is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to a file in place of .nodes.bin.rebuild, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.nodes.bin.rebuild is not a regular file
+a link to a file in place of .nodes.bin.rebuild, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.nodes.bin.rebuild is not a regular file
+a link to a file in place of .nodes.bin.rebuild, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.nodes.bin.rebuild is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to nothing in place of .nodes.bin.rebuild, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.nodes.bin.rebuild is not a regular file
+a link to nothing in place of .nodes.bin.rebuild, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.nodes.bin.rebuild is not a regular file
+a link to nothing in place of .nodes.bin.rebuild, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.nodes.bin.rebuild is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to itself in place of .nodes.bin.rebuild, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.nodes.bin.rebuild is not a regular file
+a link to itself in place of .nodes.bin.rebuild, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.nodes.bin.rebuild is not a regular file
+a link to itself in place of .nodes.bin.rebuild, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.nodes.bin.rebuild is not a regular file; HALT written: the log refuses to open until an operator removes it
+a directory in place of .published.tmp, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.published.tmp is not a regular file
+a directory in place of .published.tmp, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.published.tmp is not a regular file
+a directory in place of .published.tmp, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.published.tmp is not a regular file; HALT written: the log refuses to open until an operator removes it
+a FIFO in place of .published.tmp, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.published.tmp is not a regular file
+a FIFO in place of .published.tmp, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.published.tmp is not a regular file
+a FIFO in place of .published.tmp, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.published.tmp is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to a file in place of .published.tmp, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.published.tmp is not a regular file
+a link to a file in place of .published.tmp, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.published.tmp is not a regular file
+a link to a file in place of .published.tmp, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.published.tmp is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to nothing in place of .published.tmp, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.published.tmp is not a regular file
+a link to nothing in place of .published.tmp, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.published.tmp is not a regular file
+a link to nothing in place of .published.tmp, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.published.tmp is not a regular file; HALT written: the log refuses to open until an operator removes it
+a link to itself in place of .published.tmp, batch | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.published.tmp is not a regular file
+a link to itself in place of .published.tmp, tick | bob: not acked (LogStopped); the others: sealed | tenant 'bob': tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.published.tmp is not a regular file
+a link to itself in place of .published.tmp, verify | bob: not acked (LogStopped); the others: sealed | periodic verify failed: tenant 'bob': TMP/case-N/81b637d8fcd2c6da6359e6963113a117/.published.tmp is not a regular file; HALT written: the log refuses to open until an operator removes it

@@ -3,7 +3,8 @@
 
 Every refusal is asserted with the exact aggregated failure list; the demo
 path (no FENGARDE_PROFILE) is asserted byte-for-byte no-op. Env manipulation
-uses os.environ save/restore in-process (no subprocesses, no timing).
+uses os.environ save/restore in-process; the entrypoint checks start the
+real services as subprocesses.
 
 Run: python tools/test_prodcheck.py
 """

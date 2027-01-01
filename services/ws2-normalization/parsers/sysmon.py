@@ -97,13 +97,12 @@ or this repo's own EVTX/Splunk-XML extractor produces), e.g.::
 from __future__ import annotations
 
 import json
-import time
 from typing import Optional
 
 from .base import Parser, SEV_INFO, SEV_MEDIUM
 from shared.ocsf import valid_ip, safe_str
 from shared.causal_keys import canon_guid
-from .timeutil import to_epoch_ms
+from .timeutil import receipt_ms, to_epoch_ms
 from .proc_launch import launch_info
 
 _CLS_PROC = 1002    # Kernel / Process
@@ -127,6 +126,12 @@ _LSASS_TRUSTED_SOURCES = frozenset(chr(92).join(("", "windows", "system32", n)) 
     "wininit.exe", "csrss.exe", "lsm.exe", "services.exe", "smss.exe")) | {
     chr(92).join(("", "program files", "windows defender", "msmpeng.exe"))}
 _DEFENDER_PLATFORM = chr(92).join(("", "programdata", "microsoft", "windows defender", "platform", ""))
+
+
+def _host(value) -> Optional[str]:
+    """A host name, without Sysmon's ``-`` for "no reverse lookup result" (seen in a real EventID 3): not a host."""
+    text = safe_str(value)
+    return None if text is None or text.strip() in ("", "-") else text
 
 
 def _dump_capable(access: str) -> bool:
@@ -194,7 +199,7 @@ class SysmonParser(Parser):
             return None
         class_uid, activity_id, severity_id, verb = mapping
 
-        time_ms = to_epoch_ms(rec.get("TimeCreated")) or self._epoch_ms(meta.get("received_at"))
+        time_ms = to_epoch_ms(rec.get("TimeCreated")) or receipt_ms(meta)
         host = safe_str(rec.get("Computer"))
         user = safe_str(rec.get("User"))
         image = safe_str(rec.get("Image"))
@@ -222,7 +227,7 @@ class SysmonParser(Parser):
             severity_id=severity_id,
             time_ms=time_ms,
             ingest_id=meta.get("ingest_id"),
-            logged_time=self._epoch_ms(meta.get("received_at")) if meta.get("received_at") else None,
+            logged_time=to_epoch_ms(meta.get("received_at")),
             status="Success",
             message=message,
             meta=meta,
@@ -268,7 +273,7 @@ class SysmonParser(Parser):
         if class_uid == _CLS_NET:
             src: dict = {}
             src_ip = valid_ip(rec.get("SourceIp"))
-            src_host = safe_str(rec.get("SourceHostname")) or host
+            src_host = _host(rec.get("SourceHostname")) or host
             if src_ip:
                 src["ip"] = src_ip
             if src_host:
@@ -281,7 +286,7 @@ class SysmonParser(Parser):
 
             dst: dict = {}
             dst_ip = valid_ip(rec.get("DestinationIp"))
-            dst_host = safe_str(rec.get("DestinationHostname"))
+            dst_host = _host(rec.get("DestinationHostname"))
             if dst_ip:
                 dst["ip"] = dst_ip
             if dst_host:
@@ -332,10 +337,6 @@ class SysmonParser(Parser):
             if isinstance(k, str) and k.lower() == low:
                 return v
         return None
-
-    @staticmethod
-    def _epoch_ms(value) -> int:
-        return to_epoch_ms(value) or int(time.time() * 1000)
 
     @staticmethod
     def _parse_pid(value) -> Optional[int]:

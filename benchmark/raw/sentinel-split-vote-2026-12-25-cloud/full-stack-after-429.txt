@@ -1,0 +1,22 @@
+Wed Dec 30 05:18:05 UTC 2026
+406f4a34e5d9904c3b81ed1af8037d46756572d3
+build 0
+up 0
+healthy 26/26 after 7 s
+fresh: 5000 5000 7000 | master 172.28.0.11 | roles master slave slave
+[host] starting probe in infra-ws4-detection-1
+[host] killing current master siem-bus-ha-1 (172.28.0.11)
+[phase1] master=('172.28.0.11', 6379) count=5
+READY-FOR-KILL
+[phase2] master moved ('172.28.0.11', 6379) -> ('172.28.0.13', 6379) (transient write failure seen: False)
+
+[OK] RedisWindowCounter survived a live Sentinel primary failover (('172.28.0.11', 6379) -> ('172.28.0.13', 6379)): one long-lived master_for() client followed the promotion and the pre-failover window state was preserved
+[OK] promotion took 5.67 s (container exit (daemon clock) to +switch-master), under the 8 s bound and inside the 5-7 s seen so far.
+[host] restarting siem-bus-ha-1
+failover tool exit 0
+after the kill: 5000 5000 7000 | master 172.28.0.13 | roles slave slave master
+down, volumes kept: 0; containers left: 0
+up 0
+healthy 26/26 after 7 s
+after the full restart: 5000 5000 7000 | master 172.28.0.13 | roles slave slave master
+Wed Dec 30 05:20:45 UTC 2026

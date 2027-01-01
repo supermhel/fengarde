@@ -28,6 +28,9 @@ The contract validator rejects any event where this does not hold.
 | 6 (App)      | 6003      | API Activity            | hypervisor API, k8s API, REST              |
 | 6 (App)      | 6005      | Datastore Activity      | DB query/audit (Oracle, DB2, Postgres)     |
 
+"Used for" is what a class is meant for, not a list of built parsers: there is no parser for auditd, LDAP/RADIUS or
+NetFlow/IPFIX. The parsers behind each class are in `contracts/detection-coverage.md`.
+
 ## Common activity_id values
 
 File System Activity (1001): `1` Create (sysmon EID 11)
@@ -127,5 +130,5 @@ the WS-8 / WS-9 consumers and the fixtures that select on the current ids in the
 ## siem.* routing namespace
 
 OCSF describes *what* happened; the `siem.*` block describes *how we route it*.
-It never overlaps OCSF field names. `sector` and `source_type` drive index selection
-(Contract E) and rule scoping (Contract D). `score` is added later by WS-4.
+It never overlaps OCSF field names. `sector` drives index selection (Contract E);
+`sector` and `source_type` drive rule scoping (Contract D). `score` is added later by WS-4.

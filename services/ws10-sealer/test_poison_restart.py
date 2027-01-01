@@ -65,6 +65,7 @@ sys.path.insert(0, str(HERE.parent))
 
 from shared import sealing  # noqa: E402
 from shared.bus import Bus  # noqa: E402
+from shared.dependency import DependencyUnavailable  # noqa: E402
 
 import fault_disk  # noqa: E402
 import insecure_test_signer  # noqa: E402
@@ -76,7 +77,7 @@ import sealer as sl  # noqa: E402
 import tail_file  # noqa: E402
 import service as svc  # noqa: E402
 from ed25519_signer import Ed25519Signer, TrustedKeys  # noqa: E402
-from sealer import KeyMap  # noqa: E402
+from sealer import KeyMap, LogStopped  # noqa: E402
 from store_lock import StoreLock, StoreLocked  # noqa: E402
 
 FAILS: list[str] = []
@@ -179,7 +180,8 @@ def tenant_file_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> None
         p = Proc(tmp / name, signer, now)
         with mock.patch.object(tail_file, "open", failing, create=True):
             err = send(p, "gamma")
-        check(isinstance(err, OSError), f"{name}: the tenant file is not written, the message not acked ({err!r})")
+        check(isinstance(getattr(err, "__cause__", None), OSError),
+              f"{name}: the tenant file is not written, the message not acked ({err!r})")
         p.stop()
         p = Proc(tmp / name, signer, now)
         check(send(p, "gamma") is None and not p.fatal, f"{name}: after a restart the tenant is sealed ({p.fatal})")
@@ -323,7 +325,7 @@ def first_message_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> No
         before = {f.name: f.read_bytes() for f in d.iterdir()}
         err = send(p, "delta", "e1")
         halt = d / log_store.HALT
-        check(isinstance(err, log_store.LogIntegrityError) and len(p.fatal) == 1 and halt.exists()
+        check(isinstance(getattr(err, "__cause__", None), log_store.LogIntegrityError) and len(p.fatal) == 1 and halt.exists()
               and "only create" in halt.read_text() and p.service.tick()["written"] == 0
               and before == {f.name: f.read_bytes() for f in d.iterdir() if f != halt},
               f"{names} placed while running: refused with HALT, nothing else changed ({err!r}, {p.fatal})")
@@ -338,21 +340,23 @@ def first_message_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> No
     shutil.copytree(d_from, log_store.tenant_dir(halted, "delta"))
     (log_store.tenant_dir(halted, "delta") / log_store.HALT).write_text("the first reason")
     err = send(p, "delta", "e1")
-    check("is halted" in str(err) and "the first reason" in str(err), f"an existing HALT keeps its reason ({err})")
+    why = str(getattr(err, "__cause__", None))
+    check("is halted" in why and "the first reason" in why, f"an existing HALT keeps its reason ({why})")
     p.stop()
     # a creation that failed halfway (no leaf, no checkpoint) goes on, also with its empty files
     half = tmp / "half"
     p = Proc(half, signer, now)
     d = log_store.tenant_dir(half, "delta")
     with mock.patch.object(seal_index, "create", side_effect=OSError(28, "No space left on device")):
-        check(isinstance(send(p, "delta"), OSError), "creating the index fails: not acked")
+        check(isinstance(send(p, "delta").__cause__, OSError), "creating the index fails: not acked")
     (d / log_store.LEAVES).write_bytes(b"")
     (d / log_store.CHECKPOINTS).write_bytes(b"")
     check(send(p, "delta") is None and not p.fatal, f"and the next message creates the log ({p.fatal})")
     # a reopen, and its retry after one that failed, is no first message
     p.sealer.tenant("delta")._poisoned = "test"
     with mock.patch.object(log_store.TenantLog, "_open_dir", side_effect=OSError(5, "Input/output error")):
-        check(isinstance(send(p, "delta", "e1"), log_store.LogPoisoned), "poisoned, and the reopen fails")
+        check(isinstance(send(p, "delta", "e1").__cause__, log_store.LogPoisoned), "poisoned, and the reopen fails")
+    over(p, "delta")
     check(send(p, "delta", "e1") is None and not p.fatal, f"the retry opens the log again ({p.fatal})")
     p.stop()
 
@@ -363,6 +367,249 @@ def failing_open_of(tenant: str, real: Any) -> Any:
             raise OSError(5, "Input/output error")
         real(log)
     return open_dir
+
+
+def over(p: Proc, tenant: str) -> None:
+    """The back-off of this tenant has run out; its length is kept."""
+    p.service._backoff[tenant] = (p.service._backoff.get(tenant, (0.0, 0.0))[0], 0.0)
+
+
+def calm(p: Proc, tenant: str) -> None:
+    """The tenant's writes have worked for `CALM_S`."""
+    p.service._recovered[tenant] = {what: (wait, at - svc.CALM_S) for what, (wait, at) in p.service._recovered[tenant].items()}
+
+
+def now_and_then_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> None:
+    """A write that fails now and then and works in between: the pause grows all the same, up to a limit."""
+    p = Proc(tmp / "flaky", signer, now)
+    send(p, "gamma")
+
+    def fail(doc_id: str) -> float:
+        p.sealer.tenant("gamma")._poisoned = "test: a failed write"
+        check(isinstance(send(p, "gamma", doc_id), Exception), f"{doc_id} fails")
+        return p.service._backoff.get("gamma", (0.0, 0.0))[0]
+    waits = []
+    for i in range(10):
+        waits.append(fail(f"f{i}"))
+        if waits[-1]:
+            check(isinstance(send(p, "gamma", f"f{i}"), LogStopped), f"f{i} waits")
+        over(p, "gamma")
+        check(send(p, "gamma", f"f{i}") is None and send(p, "gamma", f"g{i}") is None, f"f{i} is sealed after the pause")
+        check(p.service.verify_all(reverify_s=60.0) == {"gamma": "not-due"} and p.service.metrics()["verify_backoff_s"] == 0.0,
+              f"f{i}: nothing is said to wait while the write works")
+    check(waits == [0.0, 5.0, 10.0, 20.0, 40.0, 80.0, 160.0, 300.0, 300.0, 300.0], f"the pause grows to 300 s ({waits})")
+    # failing without a break goes past that, and one write that works leads back to it
+    more = [fail("h")]
+    for _ in range(5):
+        over(p, "gamma")
+        more.append(fail("h"))
+    over(p, "gamma")
+    check(send(p, "gamma", "h") is None and more == [300.0, 600.0, 1200.0, 2400.0, 3600.0, 3600.0] and fail("i") == 300.0,
+          f"at most an hour while nothing works, 300 s once something did ({more})")
+    over(p, "gamma")
+    check(send(p, "gamma", "i") is None, "sealed")
+    calm(p, "gamma")
+    check([fail("j"), send(p, "gamma", "j"), fail("k")] == [0.0, None, 5.0], "after ten good minutes a failure starts anew")
+    p.stop()
+
+    # a verify that passes, or a reopen by the verify thread, says nothing about the write: the pause goes on
+    p = Proc(tmp / "passed", signer, now)
+    send(p, "gamma")
+    fail("e1")
+    fail("e2")
+    for _ in range(2):
+        res = [p.service.verify_all(periodic=True), p.service.verify_all(reverify_s=0.0)]
+        check(res == [{"gamma": "ok"}] * 2 and p.service._backoff.get("gamma", (0.0, 0.0))[0] == 5.0
+              and isinstance(send(p, "gamma", "e2"), LogStopped), f"a passed verify leaves the pause ({res}, {p.service._backoff})")
+    p.sealer.drop("gamma")
+    res = [p.service.verify_all()]
+    check(res == [{"gamma": "reopened"}] and isinstance(send(p, "gamma", "e2"), LogStopped),
+          f"and so does a reopen that works ({res}, {p.service._backoff})")
+    p.stop()
+
+    # the verify thread's reopen fails, and a message gets the lock the moment it is free: it waits, no second open
+    p = Proc(tmp / "race", signer, now)
+    send(p, "gamma")
+    opens: list[str] = []
+
+    def broken(log: log_store.TenantLog) -> None:
+        opens.append(log.tenant_id)
+        raise OSError(5, "Input/output error")
+    with mock.patch.object(log_store.TenantLog, "_open_dir", broken):
+        fail("e1")
+        over(p, "gamma")
+        opens.clear()
+        got: list[Any] = []
+
+        class Lock:
+            """The service lock; the first time it is free after an open, a message comes."""
+            real, depth = p.service.lock, 0
+
+            def __enter__(self) -> None:
+                self.real.acquire()
+                self.depth += 1
+
+            def __exit__(self, *_: Any) -> None:
+                self.depth -= 1
+                self.real.release()
+                if opens and not got and not self.depth:
+                    got.append(None)
+                    got.append(send(p, "gamma", "e1"))
+        p.service.lock = Lock()                              # type: ignore[assignment]
+        res = [p.service.verify_all(reverify_s=60.0)]
+        check(res == [{"gamma": "error"}] and len(got) == 2 and isinstance(got[1], LogStopped) and opens == ["gamma"]
+              and p.service._backoff["gamma"][0] == 10.0, f"one open, not two ({res}, {got}, {opens}, {p.service._backoff})")
+    p.stop()
+
+
+def in_turn_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> None:
+    """The writes of one tenant share its pause, but each has its own memory."""
+    p = Proc(tmp / "in-turn", signer, now)
+    for t in ("gamma", "alpha"):
+        send(p, t)
+
+    def fail(what: str) -> float:
+        with p.service.lock:
+            p.service._poisoned("gamma", log_store.LogPoisoned("test"), what)
+        return p.service._backoff.get("gamma", (0.0, 0.0))[0]
+
+    def works(*writes: str) -> None:
+        for what in writes:
+            p.service._worked("gamma", what)
+
+    def ago(seconds: float) -> None:
+        p.service._recovered["gamma"] = {k: (w, at - seconds) for k, (w, at) in p.service._recovered["gamma"].items()}
+    # each works again only after the next one has failed, so one is always failing, but none twice in a row
+    for kinds in (svc.WRITES[:2], svc.WRITES):
+        waits = []
+        for i in range(30):
+            waits.append(fail(kinds[i % len(kinds)]))
+            works(kinds[(i - 1) % len(kinds)])
+        check(max(waits) == waits[-1] == 300.0, f"{kinds} fail in turn: at most 300 s ({waits})")
+        works(*svc.WRITES)
+        p.service._recovered.clear()
+    # ten minutes, not less and not more
+    for seconds, wait in ((590.0, 5.0), (610.0, 0.0)):
+        fail(svc.LEAVES)
+        works(svc.LEAVES)
+        ago(seconds)
+        check(fail(svc.LEAVES) == wait, f"a failure {seconds} s after the write worked: a pause of {wait} s")
+        works(svc.LEAVES)
+        p.service._recovered.clear()
+    # the memory of one write does not shorten the pause that another one has reached
+    check([fail(svc.CATCHUP), fail(svc.CATCHUP)] == [0.0, 5.0], "a memory of 5 s")
+    works(svc.CATCHUP)
+    waits = [fail(svc.LEAVES) for _ in range(5)]
+    check((waits, fail(svc.CATCHUP)) == ([0.0, 5.0, 10.0, 20.0, 40.0], 80.0), f"the pause of another write goes on ({waits})")
+    # used once, and a success of a write that did not fail is no memory: its first failure is tried again at once
+    check(svc.CATCHUP not in p.service._recovered["gamma"], f"the memory is used once ({p.service._recovered})")
+    works(svc.CHECKPOINT)
+    check(fail(svc.CHECKPOINT) == 80.0, f"a first failure adds no pause ({p.service._backoff})")
+    # a halted log is done with: nothing is remembered
+    works(svc.LEAVES)
+    with p.service.lock:
+        p.service._stop_tenant("gamma", "test")
+    check(all("gamma" not in d for d in (p.service._recovered, p.service._failing, p.service._backoff)),
+          f"nothing is kept after a halt ({p.service._recovered})")
+    p.stop()
+
+
+def failing_write_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> None:
+    """A write that keeps failing reads the whole log again only as often as the
+    back-off allows, whether the reopen works or not."""
+    real_open, real_fsync = log_store.TenantLog._open_dir, os.fsync
+    opens: list[str] = []
+
+    def counted(log: log_store.TenantLog) -> None:
+        opens.append(log.tenant_id)
+        real_open(log)
+    # not leaves.bin: if none of its fsyncs works, the cut-back fails too, and the log is halted
+    for name in (seal_index.st.INPUTS, log_store.CHECKPOINTS):
+        for reopen_works in (False, True):
+            who = f"every fsync of {name} fails, reopen {'works' if reopen_works else 'fails'}"
+            p = Proc(tmp / f"{name}-{reopen_works}", signer, now)
+            send(p, "gamma")
+            send(p, "alpha")
+            path = log_store.tenant_dir(p.sealer.root, "gamma") / name
+            opening = [False]
+
+            def fsync(fd: Any) -> None:
+                n = fd if isinstance(fd, int) else fd.fileno()
+                if path.exists() and os.path.samestat(os.fstat(n), path.stat()) and not (reopen_works and opening[0]):
+                    raise OSError(5, "Input/output error")
+                real_fsync(fd)
+            real_reopen = p.sealer.reopen
+
+            def reopen(tenant: str) -> Any:
+                opening[0] = True
+                try:
+                    return real_reopen(tenant)
+                finally:
+                    opening[0] = False
+
+            def attempt(i: int) -> Any:
+                now[0] += 3_600_000                              # a checkpoint is due
+                if name == log_store.CHECKPOINTS:
+                    send(p, "gamma", f"c{i}")
+                    return p.service.tick()["errors"].get("gamma")
+                return send(p, "gamma", f"w{i}")
+            opens.clear()
+            with mock.patch.object(log_store.TenantLog, "_open_dir", counted), mock.patch.object(p.sealer, "reopen", reopen):
+                os.fsync = fsync
+                try:
+                    for i in range(12):
+                        attempt(i)
+                        p.service.verify_all(reverify_s=60.0)
+                        check(send(p, "alpha", f"a{i}") is None, f"{who}: another tenant is sealed")
+                    check(1 <= opens.count("gamma") <= 2, f"{who}: 12 tries read the log again {opens.count('gamma')} times")
+                    waits = []
+                    for i in range(12, 16):
+                        over(p, "gamma")
+                        attempt(i)
+                        attempt(i)
+                        waits.append(p.service._backoff.get("gamma", (0.0, 0.0))[0])
+                    check(waits == [10.0, 20.0, 40.0, 80.0] and not p.fatal and not p.sealer.stopped(),
+                          f"{who}: the pause doubles ({waits}, {p.fatal})")
+                finally:
+                    os.fsync = real_fsync
+            over(p, "gamma")
+            check(send(p, "gamma", "good") is None, f"{who}: sealed once the disk works")
+            p.service.verify_all(reverify_s=60.0)
+            if name == log_store.CHECKPOINTS:
+                now[0] += 3_600_000
+                check(p.service.tick()["errors"] == {}, f"{who}: signed once the disk works")
+            check("gamma" not in p.service._backoff and "gamma" not in p.service._failing, f"{who}: a new failure starts anew")
+            p.service.verify_all(reverify_s=60.0)
+            check(p.service.metrics()["verify_backoff_s"] == 0.0 and p.service.vouching(), f"{who}: and nothing is said to wait")
+            p.stop()
+
+    # catch-up records whose write fails wait as well, but not the leaves, whose write works
+    p = Proc(tmp / "catch-up", signer, now)
+    send(p, "gamma")
+    rec = {**leaf_msg("gamma", "e0"), "leaf_index": 0}
+    with mock.patch.object(p.sealer, "add_catchup", side_effect=log_store.LogPoisoned("test")) as adds:
+        acks = [p.service.handle_catchup_batch([rec])[0] for _ in range(6)]
+        check(all(isinstance(e, Exception) for e in acks) and adds.call_count == 2 == p.service.counters["poison_reopens"],
+              f"six failing catch-up batches read the log again twice ({adds.call_count}, {acks})")
+        check(send(p, "gamma", "e1") is None and p.service._backoff.get("gamma", (0.0, 0.0))[0] == 5.0, "leaves are sealed meanwhile")
+    over(p, "gamma")
+    with mock.patch.object(p.sealer, "add_catchup", return_value=["accepted"]):
+        check(p.service.handle_catchup_batch([rec]) == [None] and not p.service._backoff and not p.service._failing,
+              "the back-off ends when one is taken")
+    p.stop()
+
+    # a verify that ran meanwhile and is overtaken by the reopen ("stale") does not end the back-off
+    p = Proc(tmp / "stale", signer, now)
+    send(p, "gamma")
+    p.sealer.tenant("gamma")._poisoned = "test"
+    with mock.patch.object(log_store.TenantLog, "_open_dir", side_effect=OSError(5, "Input/output error")):
+        send(p, "gamma", "e1")
+        with mock.patch.object(p.sealer, "awaiting_reopen", return_value=[]), \
+                mock.patch.object(p.sealer, "tenants", return_value=["gamma"]):
+            res = p.service.verify_all()
+    check(res == {"gamma": "stale"} and p.service._backoff.get("gamma", (0.0, 0.0))[0] == 5.0,
+          f"a stale verify leaves the back-off ({res}, {p.service._backoff})")
+    p.stop()
 
 
 def reopen_retry_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> None:
@@ -398,15 +645,38 @@ def reopen_retry_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> Non
     p = Proc(tmp / "permanent", signer, now)
     send(p, "gamma")
     poisoned(p, "e1", read_error())
+    over(p, "gamma")                                          # the 5 s that the failed reopen started
     with read_error():
         first = p.service.verify_all(reverify_s=60.0, retry_s=5.0)
         second = p.service.verify_all(reverify_s=60.0, retry_s=5.0)
     m = p.service.metrics()
-    check(p.service.health_info() == {"ingesting": True, "vouching": False} and not m["vouching"]
+    check(p.service.health_info() == {"ingesting": True, "vouching": False, "tenants_halted": 0,
+                                       "tenants_unreadable": 0} and not m["vouching"]
           and (m["tenants_unvouched"], m.get("tenants_awaiting_reopen")) == (1, 1) and not p.fatal,
           f"a log that is not open is not vouched for ({p.service.health_info()}, {m['tenants_unvouched']})")
-    check((first, second, m["verify_backoff_s"]) == ({"gamma": "error"}, {"gamma": "backing-off"}, 5.0),
+    check((first, second, m["verify_backoff_s"]) == ({"gamma": "error"}, {"gamma": "backing-off"}, 10.0),
           f"the verify thread's retry backs off ({first}, {second}, {m['verify_backoff_s']})")
+    # a message does not open the log again while that runs, and after it one does; each failed one makes the wait longer
+    opens: list[str] = []
+    real_open = log_store.TenantLog._open_dir
+
+    def counted(log: log_store.TenantLog) -> None:
+        opens.extend(t for t in ("gamma",) if t == log.tenant_id)
+        real_open(log)
+    send(p, "alpha", "b")
+    with mock.patch.object(log_store.TenantLog, "_open_dir", counted):
+        with read_error():
+            waits = [send(p, "gamma", f"w{i}") for i in range(3)]
+            check(all(isinstance(e, LogStopped) for e in waits) and opens == [] and send(p, "alpha", "a") is None,
+                  f"no open of the whole log while the back-off runs, and another tenant is sealed ({waits}, {opens})")
+            opens.clear()
+            p.service._backoff["gamma"] = (5.0, 0.0)
+            waits = [send(p, "gamma", f"w{i}") for i in range(3)]
+            check(all(isinstance(e, LogStopped) for e in waits) and opens == ["gamma"] and p.service._backoff["gamma"][0] == 10.0,
+                  f"one message tries when it has ended, the next ones wait longer ({opens}, {p.service._backoff})")
+        p.service._backoff["gamma"] = (10.0, 0.0)
+        check(send(p, "gamma", "e1") is None and "gamma" not in p.service._backoff and p.service.vouching(),
+              "and a message opens it once the error is gone")
     p.stop()
 
     # --- 21. the verify thread reopens by itself, and the leaves get signed ------
@@ -430,7 +700,8 @@ def reopen_retry_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> Non
               f"and the acked leaves are signed ({written})")
         time.sleep(0.2)                                       # the thread now sleeps until the next re-check
         send_result = poisoned(p, "e4", read_error())
-        check(isinstance(send_result, log_store.LogPoisoned) and wait_for(lambda: p.sealer.open_log("gamma") and p.service.vouching()),
+        check(isinstance(send_result.__cause__, log_store.LogPoisoned)
+              and wait_for(lambda: p.sealer.open_log("gamma") and p.service.vouching()),
               "a message's failed reopen wakes the sleeping thread")
         stop.set()
         th.join(timeout=5)
@@ -454,6 +725,7 @@ def reopen_retry_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> Non
     p = Proc(tmp / "open", signer, now)
     send(p, "gamma")
     poisoned(p, "e1", mock.patch.object(tail_file, "open", side_effect=eio, create=True))
+    over(p, "gamma")
     check(not p.fatal and p.service.counters["reopen_errors"] == 1 and send(p, "gamma", "e1") is None,
           f"a failing open() at a reopen is retried ({p.fatal})")
     p.stop()
@@ -468,16 +740,20 @@ def reopen_retry_checks(tmp: Path, signer: Ed25519Signer, now: list[int]) -> Non
     acks = catchup.handle_batch([rec])
     check(isinstance(acks[0], RuntimeError) and p.service.counters["catchup_no_log"] == 0,
           f"catch-up records of a log that waits for its reopen are not acked ({acks})")
+    over(p, "gamma")
     send(p, "gamma", "e1")
     check(catchup.handle_batch([rec]) == [None] and p.service.counters["catchup_no_log"] == 0, "they are once it is open")
 
-    # --- 23b. a log healed by a message starts its back-off anew -----------------
-    for doc_id in ("e2", "e3"):
+    # --- 23b. a log healed by a message goes on with its back-off if it fails soon again, later it starts anew
+    for doc_id, wait in (("e2", 10.0), ("e3", 20.0), ("e4", 5.0)):
+        if wait == 5.0:
+            calm(p, "gamma")
         poisoned(p, doc_id, read_error())
         with read_error():
             res = p.service.verify_all(reverify_s=60.0, retry_s=5.0)
-        check((res, p.service.metrics()["verify_backoff_s"]) == ({"gamma": "error"}, 5.0),
-              f"the back-off of an earlier failure is gone ({res}, {p.service.metrics()['verify_backoff_s']})")
+        check((res, p.service.metrics()["verify_backoff_s"]) == ({"gamma": "backing-off"}, wait),
+              f"{doc_id}: a back-off of {wait} s ({res}, {p.service.metrics()['verify_backoff_s']})")
+        over(p, "gamma")
         check(send(p, "gamma", doc_id) is None, "a message opens the log again")
 
     # --- 23c. an unverified log dropped between the reads of vouching() ----------
@@ -521,7 +797,8 @@ def main() -> None:
         err = p.service.handle_batch([leaf_msg("acme", "e1")])[0]
     finally:
         os.fsync = real
-    check(isinstance(err, log_store.LogPoisoned), f"a failed fsync fails the message, so it is not acked ({err!r})")
+    check(isinstance(getattr(err, "__cause__", None), log_store.LogPoisoned),
+          f"a failed fsync fails the message, so it is not acked ({err!r})")
     check(unread(p.bus, svc.TOPIC_RECEIPTS) == [], "no receipt for a leaf whose fsync failed")
     acme_leaves = log_store.tenant_dir(store, "acme") / log_store.LEAVES
     check(acme_leaves.stat().st_size == 32,
@@ -552,7 +829,8 @@ def main() -> None:
         err = p.service.handle_batch([leaf_msg("beta", "b1")])[0]
     finally:
         os.fsync = real
-    check(isinstance(err, OSError), f"a new tenant whose first write fails: the message is not acked ({err!r})")
+    check(isinstance(getattr(err, "__cause__", None), OSError),
+          f"a new tenant whose first write fails: the message is not acked ({err!r})")
     check(p.service.handle_batch([leaf_msg("beta", "b1")]) == [None], "and its redelivery is sealed")
     unread(p.bus, svc.TOPIC_RECEIPTS)
 
@@ -600,13 +878,24 @@ def main() -> None:
         refused = str(exc)
     check(refused is not None and "one writer" in refused, f"a second sealer on the store refuses to start ({refused})")
 
-    # --- 5. a log that fails verification on reopen is fatal -------------------
+    # --- 5. a log that fails verification on reopen stops, the others go on; without another the service stops
     acme_dir = log_store.tenant_dir(store, "acme")
     flip_byte(acme_dir / log_store.LEAVES, 5)                  # a covered leaf, changed behind the sealer's back
     q.sealer.tenant("acme")._poisoned = "test: acme's write failed"
     err = q.service.handle_batch([leaf_msg("acme", "e9")])[0]
-    check(isinstance(err, log_store.LogPoisoned) and q.fatal and "does not verify" in q.fatal[0],
-          f"a reopen that finds a changed log is fatal and calls on_fatal ({q.fatal})")
+    why = q.sealer.stopped()
+    check(isinstance(getattr(err, "__cause__", None), log_store.LogPoisoned) and not q.fatal
+          and [(x.tenant_id, x.halted) for x in why] == [("acme", True)]
+          and "does not verify" in why[0].reason, f"a reopen that finds a changed log halts it ({q.fatal}, {why})")
+    check(q.service.handle_batch([leaf_msg("beta", "b2"), leaf_msg("gamma", "g1")]) == [None, None]
+          and isinstance(q.service.handle_batch([leaf_msg("acme", "e9")])[0], DependencyUnavailable),
+          "the other tenants are sealed, and the messages of this one wait")
+    q.sealer.halt("gamma", "test: so that beta is the last one")
+    flip_byte(log_store.tenant_dir(store, "beta") / log_store.LEAVES, 5)
+    q.sealer.tenant("beta")._poisoned = "test: beta's write failed"
+    q.service.handle_batch([leaf_msg("beta", "b3")])
+    check(bool(q.fatal) and "does not verify" in q.fatal[0], f"without a good log the service stops ({q.fatal})")
+    flip_byte(log_store.tenant_dir(store, "beta") / log_store.LEAVES, 5)
     later = q.service.handle_batch([leaf_msg("beta", "b2"), leaf_msg("gamma", "g1")])
     check(all(isinstance(e, RuntimeError) and "sealer stopped" in str(e) for e in later),
           f"after a fatal error every message fails, so nothing more is acked ({later})")
@@ -619,17 +908,19 @@ def main() -> None:
     # --- 6. restart on the tampered store -------------------------------------
     # a full open refuses it, and the lock is released
     try:
-        ws10.open_sealer(store, q.keys, defer_verify=False)
-        refused = None
+        lock6, sealer6 = ws10.open_sealer(store, q.keys, defer_verify=False)
+        lock6.release()
+        refused = str(([(x.tenant_id, x.halted) for x in sealer6.stopped()], sealer6.tenants()))
+        sealer6.close()
     except ws10.StartupRefused as exc:
         refused = str(exc)
-    check(refused is not None and "does not verify" in refused, f"a full start refuses the changed log ({refused})")
+    check(refused == str(([("acme", True)], ["beta", "gamma"])), f"a full start halts the changed log, and only it ({refused})")
     try:
         StoreLock(store).release()
         released = True
     except StoreLocked:
         released = False
-    check(released, "a refused start releases the store lock")
+    check(released, "the store lock is free again")
     # the service's fast start opens it, but the background verify halts before anything is signed
     pristine = tmp / "store-changed-copy"
     shutil.copytree(store, pristine, ignore=shutil.ignore_patterns(".lock"))
@@ -643,18 +934,24 @@ def main() -> None:
                    f"only the background verify can catch it ({f6})")
     if started:
         s6 = svc.SealerService(sealer6, Bus(), clock=lambda: now[0], on_fatal=f6.append)
-        check(s6.tick()["written"] == 0, "nothing is signed before the full verify")
+        covered = len(sealer6.tenant("acme").checkpoints)
+        s6.tick()                                   # gamma is not signed yet, so its open was a full one
+        check(len(sealer6.tenant("acme").checkpoints) == covered, "nothing is signed before the full verify")
         res6 = s6.verify_all()
         lock6.release()
-        check(res6.get("acme") == "halted" and f6 and "start-up verify failed" in f6[0]
+        f6 += [x.reason for x in sealer6.stopped()]
+        check(res6 == {"acme": "halted", "beta": "ok", "gamma": "skipped"} and f6 and "start-up verify failed" in f6[0]
               and (log_store.tenant_dir(store, "acme") / log_store.HALT).exists(),
               f"the background verify halts on the changed log and writes HALT ({res6}, {f6})")
         try:
-            ws10.open_sealer(store, q.keys)
-            refused = None
+            sealer6.close()
+            lock6, sealer6 = ws10.open_sealer(store, q.keys)
+            lock6.release()
+            refused = "; ".join(x.reason for x in sealer6.stopped())
+            sealer6.close()
         except ws10.StartupRefused as exc:
             refused = str(exc)
-        check(refused is not None and "is halted" in refused, f"the next start refuses the halted log ({refused})")
+        check("is halted" in refused, f"the next start keeps the log halted ({refused})")
     else:
         check("does not verify" in f6[0], f"a fast start that falls back refuses the changed log ({f6})")
 
@@ -782,6 +1079,7 @@ def main() -> None:
     # --- 10. the tick loop survives a failing tick and stops on shutdown -------
     class Flaky:
         calls = 0
+        backlog = False
 
         def tick(self) -> dict:
             Flaky.calls += 1
@@ -807,7 +1105,7 @@ def main() -> None:
         err = c.service.handle_batch([leaf_msg("acme", "c1")])[0]
     finally:
         os.fsync = real
-    check(isinstance(err, log_store.LogPoisoned) and c.fatal and "cutting" in c.fatal[0]
+    check(isinstance(getattr(err, "__cause__", None), log_store.LogPoisoned) and c.fatal and "cutting" in c.fatal[0]
           and c.service.counters["poison_reopens"] == 0,
           f"a cut-back that fails is fatal and the log is not reopened ({c.fatal})")
     check(unread(c.bus, svc.TOPIC_RECEIPTS)[1:] == [], "and no receipt goes out for the unsynced leaf")
@@ -842,10 +1140,11 @@ def main() -> None:
     with mock.patch.object(log_store.TenantLog, "_open_dir", autospec=True,     # acme's open fails, not other's
                            side_effect=failing_open_of("acme", log_store.TenantLog._open_dir)):
         res = n1.service.handle_batch([leaf_msg("acme", "a3"), leaf_msg("other", "o1")])
-    check(isinstance(res[0], log_store.LogPoisoned) and res[1] is None and not n1.fatal
+    check(isinstance(getattr(res[0], "__cause__", None), log_store.LogPoisoned) and res[1] is None and not n1.fatal
           and n1.service.counters["reopen_errors"] == 1,
           f"the tenant's message fails (unacked), the other tenant is sealed, the service keeps running ({res})")
     check(n1.service.tick()["errors"] == {}, "the tick skips the tenant that has no open log")
+    over(n1, "acme")
     check(n1.service.handle_batch([leaf_msg("acme", "a3")]) == [None] and n1.sealer.tenant("acme").size == 4,
           "the tenant's next message opens its log again and is sealed")
     n1.stop()
@@ -902,14 +1201,14 @@ def main() -> None:
         os.fsync = real
     check(refused is not None and "Input/output error" in refused,
           f"a log whose fsync fails at open is not used: exit 2, tried again at the next start ({refused})")
-    real_exists = Path.exists
+    real_lstat = os.lstat
 
-    def eio_on_halt(self: Path, *a: Any, **kw: Any) -> bool:
-        if self.name == log_store.HALT:
+    def eio_on_halt(path: Any, *a: Any, **kw: Any) -> os.stat_result:
+        if Path(path).name == log_store.HALT:
             raise OSError(5, "Input/output error")
-        return real_exists(self, *a, **kw)
+        return real_lstat(path, *a, **kw)
 
-    with mock.patch.object(Path, "exists", eio_on_halt):
+    with mock.patch.object(os, "lstat", eio_on_halt):
         try:
             lock, _ = ws10.open_sealer(pub, KeyMap(signer, ws10.load_trusted(signer).verify))
             lock.release()
@@ -924,7 +1223,7 @@ def main() -> None:
           "fail closed: the runner never dead-letters a valid seal.leaves message after failed deliveries")
 
     for part in (tenant_file_checks, held_checks, first_message_checks, checkpoint_line_checks,
-                 reopen_retry_checks):
+                 failing_write_checks, now_and_then_checks, in_turn_checks, reopen_retry_checks):
         part(tmp / part.__name__, signer, now)
 
     if FAILS:

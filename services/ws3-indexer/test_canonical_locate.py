@@ -7,6 +7,7 @@ Run: python services/ws3-indexer/test_canonical_locate.py
 """
 from __future__ import annotations
 
+import fnmatch
 import io
 import sys
 import urllib.error
@@ -163,6 +164,37 @@ def test_opensearch_wire_format():
         pass
 
 
+def test_opensearch_incident_beside_its_graph():
+    """Roadmap E34 on the OpenSearch store: an incident is found by both searches, and only the incident. Its graph has
+    the same _id, in an index whose name begins the same way and here with a later day, so a search pattern that is too
+    wide takes the graph's index for the incident's, or its document for the incident."""
+    iid = "default:actor:mallory:20254"
+    stored = {f"incidents-{RECENT}": {"incident_id": iid, "member_count": 2},
+              f"incident-graphs-{BUCKET}": graph(iid),
+              f"incident-members-{BUCKET}": {"incident_id": iid, "alert_id": "a1"}}
+
+    def reply(_m, path, _b):
+        pattern = path.split("/")[1]
+        hits = [{"_id": iid, "_index": i, "_source": doc} for i, doc in stored.items() if fnmatch.fnmatchcase(i, pattern)]
+        return {"hits": {"total": {"value": len(hits), "relation": "eq"}, "hits": hits}}
+
+    try:
+        got = _store(reply).locate_canonical("incidents", [iid])
+    except ValueError as exc:
+        got = exc
+    check(got == {iid: f"incidents-{RECENT}"}, f"the batch search finds the incident, and nothing else: {got}")
+    found = _store(reply).find_incident(iid)
+    check(found == (f"incidents-{RECENT}", stored[f"incidents-{RECENT}"]), f"the search by id: {found}")
+    found = _store(reply).find_incident_graph(iid)
+    check(found == (f"incident-graphs-{BUCKET}", stored[f"incident-graphs-{BUCKET}"]), f"the graph's own search: {found}")
+    for index, want in ((f"incidents-{BUCKET}", f"incidents-{RECENT}"),
+                        (f"incident-graphs-{RECENT}", f"incident-graphs-{BUCKET}")):
+        canonical._LOCATORS.clear()
+        check(canonical.place_many(_store(reply), [(index, iid)]) == [want], f"{index}: the batch path writes elsewhere")
+        canonical._LOCATORS.clear()
+        check(canonical.place(_store(reply), index, iid) == want, f"{index}: the single path writes elsewhere")
+
+
 def test_opensearch_truncated_page_falls_back():
     def reply(_m, _p, body):
         if "terms" in body["query"]:  # more copies than the page holds
@@ -245,7 +277,7 @@ def test_opensearch_transient_failure_retried_in_place():
 def run() -> int:
     for t in (test_batch_makes_one_lookup_per_family, test_failed_lookup_fails_the_family_only,
               test_place_many_without_locate, test_opensearch_wire_format,
-              test_opensearch_truncated_page_falls_back, test_opensearch_errors,
+              test_opensearch_incident_beside_its_graph, test_opensearch_truncated_page_falls_back, test_opensearch_errors,
               test_opensearch_transient_failure_retried_in_place):
         t()
     if FAILS:
@@ -255,7 +287,8 @@ def run() -> int:
         return 1
     print("[OK] canonical locate (S7b F2): one placement lookup per family per batch, cache hits skip it, a failed "
           "lookup fails its family only, OpenSearch: one terms search per 500 ids, no _source, truncated page falls "
-          "back per id, missing index is empty, one transient 429/5xx is retried in place, other errors raise")
+          "back per id, an incident is never taken for its graph, "
+          "missing index is empty, one transient 429/5xx is retried in place, other errors raise")
     return 0
 
 

@@ -1,0 +1,13 @@
+    34s old log ready 2000000 0
+    38s lines taken 200000 still to apply 200000
+    45s lines taken 400000 still to apply 340000
+    54s lines taken 600000 still to apply 490000
+    62s lines taken 800000 still to apply 640000
+    70s lines taken 1000000 still to apply 780000
+    78s lines taken 1200000 still to apply 920000
+    86s lines taken 1400000 still to apply 1060000
+    95s lines taken 1600000 still to apply 1190000
+   102s lines taken 1800000 still to apply 1330000
+   110s lines taken 2000000 still to apply 1470000
+   301s DONE 2000000 catch-up lines applied in 267 s, checkpoints 201 new leaves 53200 longest wait of a batch of new leaves 1.6 s, anon peak MB 78
+CHAIN2-DONE

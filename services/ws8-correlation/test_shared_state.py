@@ -135,6 +135,7 @@ class FakeRedis:
         if added and len(self.d[side]) == 1:
             if fs is None:
                 self.hset(meta, "recorded", str(int(now)))
+                self.d.pop(cid, None)
             else:
                 self.hdel(meta, "recorded")
         self.hset(meta, "rev", str(int(self.hget(meta, "rev") or 0) + 1))

@@ -29,10 +29,10 @@ stdout-transport entries (the sample has it; it comes from the syslog transport)
 entries; in the same live test it delivered 0 of the 4 entries written after start (the cause was not determined, so `On` is unverified rather than known broken). The `DB` directory (`/var/lib/fluent-bit/` above) must exist and be
 writable by the Fluent Bit user before it starts; Fluent Bit does not create it. Without a working `DB`, a restart re-reads from the beginning (`Off`).
 
-**Event time of sshd events is the receipt time, so backfill and replay are stamped "now".** The `linux_ssh` parser stamps every event with `meta.received_at` (the repo's clock-skew policy: the sender's clock is not
-trusted), not with the time inside the line. The journald adapter rebuilds the RFC 3164 date from `_SOURCE_REALTIME_TIMESTAMP`, but that date never reaches an sshd event. Probe: a 2023 journal entry delivered in 2026 became a 2026 event.
-Consequences: the first start with `Read_From_Tail Off` (history), a restart without the `DB`, and anything replayed after a ws1 outage all arrive with the time they were received, not the time they happened, which distorts time-window
-detections and any forensic timeline. The parser's time policy is deliberately unchanged. To keep history out of the timeline, start with `Read_From_Tail On` (unverified, see above) and accept that earlier entries are not shipped.
+**Event time of sshd events is the date in the line**, when it lies at most 7 days before and 1 day after receipt, else the time of receipt. The journald adapter rebuilds that date from `_SOURCE_REALTIME_TIMESTAMP` in UTC, so an outage of a few days
+keeps its times. A first start with `Read_From_Tail Off` ships older history too: that arrives with the time it was received, and because the rebuilt date has no year, an entry from an earlier year whose day falls into those 8 days gets this year's date.
+Detection counts every sshd event when it arrives, so a backlog can look like one burst. Rules and settings: [../syslog-tcp.md](../syslog-tcp.md#which-time-an-event-gets). To keep history out of the timeline, start with `Read_From_Tail On` (unverified, see above) and
+accept that earlier entries are not shipped.
 
 **Backfill and the ingest body cap.** ws1 rejects a request body over `INGEST_HTTP_MAX_BODY_BYTES` (default 1 MiB, counted as `body_over_cap`). A large first batch, which `Read_From_Tail Off` on a host with a big journal can produce, may exceed it
 and be dropped by ws1 with Fluent Bit logging a flush failure. This was measured only for the Windows recipe; for journald it is a risk, not an observation. Raise the cap before a backfill.
@@ -101,7 +101,7 @@ Vendor docs: <https://vector.dev/docs/reference/configuration/sources/journald/>
 # `session-cN.scope` entry (post-login lines); include_units has no wildcard. The identifier match below delivered all 33.
 # `sshd-auth` produced no journal entry in those runs (harmless to keep). The remap below hardcodes the sshd[pid] label for every delivered record, which is why the
 # selection must stay restricted to the sshd identifiers: an unrestricted journald source would label every unit's lines sshd.
-# Outage behaviour (measured 2026-11-11, README 'Delivery guarantees'): the TCP socket sink discards the events in flight when the connection drops (3 of 24 in a 60 s outage; a disk buffer did not help). The http sink with a disk buffer lost nothing. Use the http-based recipes (or a syslog-ng / rsyslog relay) if loss matters.
+# Outage behaviour (measured 2026-12-25, README 'Delivery guarantees'): the TCP socket sink keeps the records when ws1 refuses connections (at most one in flight is lost), but loses the whole outage when packets are silently dropped, with a disk buffer too, unless ws1's SYSLOG_TCP_IDLE_TIMEOUT_S is longer than the outage. The http sink with a disk buffer lost nothing. Use the http-based recipes if loss matters.
 [sources.journal]
 type = "journald"
 

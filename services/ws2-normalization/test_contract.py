@@ -9,6 +9,7 @@ mocks/class_samples.json has one sample per kind of record a parser knows, with 
 activity (run_class_samples). A parser's known wrong class is marked there, with the reason. For parsers that keep
 their kinds in a table, run_tables_have_samples proves that every entry has a sample. Not seen: a new kind of record in
 a parser without such a table that no test contains.
+run_windows_captures holds the records captured on a real Windows against the same values.
 Also runs the full bus loop and checks normalized.events output.
 """
 from __future__ import annotations
@@ -16,6 +17,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -28,6 +30,7 @@ os.environ["BUS_BACKEND"] = "memory"
 
 from shared.bus import Bus  # noqa: E402
 from shared.ocsf import validate  # noqa: E402
+from adapters import adapt_record  # noqa: E402
 from parsers import get_parser, known_sources  # noqa: E402
 import main as ws2  # noqa: E402
 
@@ -281,7 +284,7 @@ def run_ruggedcom_ros():
         if line.startswith(_ROS_HDR):
             check(ev["unmapped"]["siemens"].get("device") == "rsg-cell2", f"ruggedcom_ros: device lost for {line!r}")
     for line, act, event in _ROS_PORT:
-        ev, errs = ws2.normalize_one({"source_type": "generic_syslog", "raw": line, "meta": {}})
+        ev, errs = ws2.normalize_one({"source_type": "generic_syslog", "raw": line, "meta": {"received_at": 1750000700000}})
         check(not errs and ev is not None and validate(ev) == [], f"ruggedcom_ros: {line!r} rejected: {errs}")
         if ev is None:
             continue
@@ -290,7 +293,7 @@ def run_ruggedcom_ros():
         check(ev.get("src_endpoint") == {"mac": "00:0A:DC:12:30:00"} and "actor" not in ev,
               f"ruggedcom_ros: MAC only, no account, for {line!r}: {ev.get('src_endpoint')} {ev.get('actor')}")
     for source, line, cls, act in _SIEMENS_STATE:
-        ev, errs = ws2.normalize_one({"source_type": "generic_syslog", "raw": line, "meta": {}})
+        ev, errs = ws2.normalize_one({"source_type": "generic_syslog", "raw": line, "meta": {"received_at": 1750000700000}})
         check(not errs and ev is not None and validate(ev) == [], f"{source}: {line!r} rejected: {errs}")
         if ev is not None:
             check((ev["siem"]["source_type"], ids(ev)) == (source, [_CATEGORY[cls], cls, act]),
@@ -300,11 +303,11 @@ def run_ruggedcom_ros():
         check(ev is None, f"ruggedcom_ros: must return None for {line[:90]!r}, got {ev and ev['type_uid']}")
     # Through the real WS-2 path from the label the ws1 syslog listener stamps: a documented ROS line is routed to
     # ruggedcom_ros; a look-alike that does not fully parse stays generic_syslog.
-    ev, errs = ws2.normalize_one({"source_type": "generic_syslog", "raw": _ROS_MAPPED[4][0], "meta": {}})
+    ev, errs = ws2.normalize_one({"source_type": "generic_syslog", "raw": _ROS_MAPPED[4][0], "meta": {"received_at": 1750000700000}})
     check(not errs and ev is not None and ev["siem"]["source_type"] == "ruggedcom_ros",
           f"ruggedcom_ros: generic_syslog line not routed: {errs} {ev and ev['siem']['source_type']}")
     look_alike = _ROS_HDR + "app[12]: Failed SSH user 'mallory' login attempt from the jump host"
-    ev, errs = ws2.normalize_one({"source_type": "generic_syslog", "raw": look_alike, "meta": {}})
+    ev, errs = ws2.normalize_one({"source_type": "generic_syslog", "raw": look_alike, "meta": {"received_at": 1750000700000}})
     check(ev is not None and ev["siem"]["source_type"] == "generic_syslog",
           f"ruggedcom_ros: look-alike claimed: {ev and ev['siem']['source_type']}")
 
@@ -398,12 +401,40 @@ def run_tables_have_samples():
         check(len(left) < len(samples) and gap in table_gaps(left), f"table_gaps does not name {gap!r}")
 
 
+def run_windows_captures():
+    """The records that Fluent Bit and Winlogbeat read on a real Windows, through the real WS-2 path: each gives the
+    category, class and activity that mocks/class_samples.json records for its event number."""
+    samples = json.loads((HERE / "mocks" / "class_samples.json").read_text(encoding="utf-8"))["samples"]
+    by_event = {(s["source_type"], s["raw"]["EventID"]): s for s in samples
+                if s["source_type"] in ("windows_eventlog", "active_directory", "sysmon")}
+    seen = set()
+    for path in sorted((ROOT / "docs" / "guides" / "shipping" / "samples").glob("windows-*capture.json")):
+        shipper = "winlogbeat" if ".winlogbeat-" in path.name else "fluentbit-winevtlog"
+        record = adapt_record({"source_type": "windows_eventlog", "raw": json.loads(path.read_text(encoding="utf-8")),
+                               "meta": {"shipper": shipper, "received_at": 1750000000000}})
+        ev, errs = ws2.normalize_one(record)
+        check(ev is not None and not errs and validate(ev) == [], f"{path.name}: {errs or 'not parsed'}")
+        if ev is None:
+            continue
+        number = re.search(r"-(\d+)\.", path.name)
+        key = (ev["siem"]["source_type"], int(number[1]) if number else None)
+        check(key in by_event, f"{path.name}: no sample in mocks/class_samples.json for {key}")
+        if key in by_event:
+            problem = class_problem(ids(ev), by_event[key])
+            check(problem is None, f"{path.name}: category/class/activity {problem}")
+            seen.add(key)
+    want = {("windows_eventlog", 4624), ("windows_eventlog", 4688), ("windows_eventlog", 7045),
+            ("active_directory", 4625), ("sysmon", 1), ("sysmon", 3), ("sysmon", 5), ("sysmon", 11)}
+    check(want <= seen, f"no real Windows record compared for {sorted(want - seen)}")
+
+
 def main():
     run()
     run_ruggedcom_ros()
     run_rfc5424()
     run_class_samples()
     run_tables_have_samples()
+    run_windows_captures()
     if FAILS:
         print(f"[FAIL] WS-2: {len(FAILS)} problem(s)")
         for f in FAILS:

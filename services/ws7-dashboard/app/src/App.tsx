@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { api, setCsrf, type Session } from "./data/api";
+import { api, onSessionEnd, setCsrf, type Session } from "./data/api";
 import { DEMO } from "./demo/flag";
 import { AlarmShape, Icon, Shield } from "./hmi/hmi";
 import { askAgain, authFrom, RETRY_MS, type Auth } from "./lib/session";
@@ -42,6 +42,11 @@ export function App() {
   const setSession = useCallback((s: Session | null) => {
     if (!s) { setCsrf(null); setAuth({ state: "login" }); }
   }, []);
+
+  useEffect(() => {
+    onSessionEnd(() => setSession(null));
+    return () => onSessionEnd(null);
+  }, [setSession]);
 
   if (auth.state === "checking") return null;
   if (auth.state === "login") return <Login error={auth.error} down={auth.down} onIn={(s) => { setCsrf(s.csrf_token || null); setAuth({ state: "in", session: s, rbac: true }); }} />;

@@ -1,0 +1,85 @@
+{
+  "@timestamp": "2026-12-25T05:35:06.830Z",
+  "@metadata": {
+    "beat": "winlogbeat",
+    "type": "_doc",
+    "version": "8.19.3"
+  },
+  "log": {
+    "level": "information"
+  },
+  "message": "An account was successfully logged on.\n\nSubject:\n\tSecurity ID:\t\tS-1-0-0\n\tAccount Name:\t\t-\n\tAccount Domain:\t\t-\n\tLogon ID:\t\t0x0\n\nLogon Information:\n\tLogon Type:\t\t3\n\tRestricted Admin Mode:\t-\n\tRemote Credential Guard:\t-\n\tVirtual Account:\t\tNo\n\tElevated Token:\t\tNo\n\nImpersonation Level:\t\tImpersonation\n\nNew Logon:\n\tSecurity ID:\t\tS-1-5-21-1000000000-2000000000-3000000000-1003\n\tAccount Name:\t\tfgtest\n\tAccount Domain:\t\tWIN-RUNNER01\n\tLogon ID:\t\t0x289556\n\tLinked Logon ID:\t\t0x0\n\tNetwork Account Name:\t-\n\tNetwork Account Domain:\t-\n\tLogon GUID:\t\t{00000000-0000-0000-0000-000000000000}\n\nProcess Information:\n\tProcess ID:\t\t0x0\n\tProcess Name:\t\t-\n\nNetwork Information:\n\tWorkstation Name:\tWIN-RUNNER01\n\tSource Network Address:\t127.0.0.1\n\tSource Port:\t\t60472\n\nDetailed Authentication Information:\n\tLogon Process:\t\tNtLmSsp \n\tAuthentication Package:\tNTLM\n\tTransited Services:\t-\n\tPackage Name (NTLM only):\tNTLM V2\n\tKey Length:\t\t128",
+  "host": {
+    "name": "WIN-RUNNER01"
+  },
+  "winlog": {
+    "version": 3,
+    "process": {
+      "pid": 960,
+      "thread": {
+        "id": 612
+      }
+    },
+    "keywords": [
+      "Audit Success"
+    ],
+    "event_data": {
+      "ImpersonationLevel": "%%1833",
+      "ProcessName": "-",
+      "IpAddress": "127.0.0.1",
+      "VirtualAccount": "%%1843",
+      "TargetLogonId": "0x289556",
+      "IpPort": "60472",
+      "LogonType": "3",
+      "SubjectUserSid": "S-1-0-0",
+      "TargetUserSid": "S-1-5-21-1000000000-2000000000-3000000000-1003",
+      "TargetOutboundDomainName": "-",
+      "TargetUserName": "fgtest",
+      "TargetDomainName": "WIN-RUNNER01",
+      "LogonProcessName": "NtLmSsp ",
+      "RestrictedAdminMode": "-",
+      "TargetOutboundUserName": "-",
+      "ElevatedToken": "%%1843",
+      "WorkstationName": "WIN-RUNNER01",
+      "LmPackageName": "NTLM V2",
+      "LogonGuid": "{00000000-0000-0000-0000-000000000000}",
+      "TransmittedServices": "-",
+      "KeyLength": "128",
+      "SubjectDomainName": "-",
+      "ProcessId": "0x0",
+      "TargetLinkedLogonId": "0x0",
+      "AuthenticationPackageName": "NTLM",
+      "SubjectLogonId": "0x0",
+      "RemoteCredentialGuard": "-",
+      "SubjectUserName": "-"
+    },
+    "activity_id": "{00000000-0000-0000-0000-000000000000}",
+    "record_id": 592980,
+    "api": "wineventlog",
+    "computer_name": "WIN-RUNNER01",
+    "event_id": "4624",
+    "task": "Process Creation",
+    "channel": "Security",
+    "provider_name": "Microsoft-Windows-Security-Auditing",
+    "provider_guid": "{54849625-5478-4994-a5ba-3e3b0328c30d}",
+    "opcode": "Info"
+  },
+  "event": {
+    "outcome": "success",
+    "action": "Process Creation",
+    "created": "2026-12-25T05:35:32.936Z",
+    "code": "4624",
+    "kind": "event",
+    "provider": "Microsoft-Windows-Security-Auditing"
+  },
+  "agent": {
+    "type": "winlogbeat",
+    "version": "8.19.3",
+    "ephemeral_id": "00000000-0000-0000-0000-000000000000",
+    "id": "00000000-0000-0000-0000-000000000000",
+    "name": "WIN-RUNNER01"
+  },
+  "ecs": {
+    "version": "8.0.0"
+  }
+}

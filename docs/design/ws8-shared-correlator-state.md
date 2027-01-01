@@ -60,9 +60,11 @@ Design (`services/ws8-correlation/track_state.py`):
   candidate, SET NX picks one, both read it back. `first_seen` in the payload stays the true min.
   Since 2026-12-24 the id is bound at the first departure of a member if that comes before the promotion, so the
   records carry the id the incident will get.
-- One id, two tracks: a track that expired and a later one with event times in the same bucket get the same id, and the
-  later incident replaces the older document. `members_recorded` is false whenever that is possible
-  (`Correlator._members_recorded`); the replacing itself is open (`docs/design/proposals/2026-12-incident-members.md`).
+- One id per track (2026-12-25): a track that expired and a later one with event times in the same bucket used to get
+  the same id, and the later incident replaced the older document. Where that is possible, the id now ends with the
+  time the track began (`recorded` in the meta hash, set once by the same atomic step that creates the track, so every
+  replica and every redelivery reads the same one) in place of the bucket. That step also deletes the bound id of the
+  expired track, which lives a moment longer than the track (`_RECORD_LUA`).
 - Trade-off: the id is now fixed by the FIRST promotion's `first_seen` bucket, not by the final min, so it is
   order-dependent across different arrival orders of the same alert set (it was already, between promotions);
   it is identical across replicas and redeliveries, which is what WS-3's CAS needs. A track that goes idle past
@@ -276,6 +278,8 @@ until the new master accepts a write (includes ~3-4 s of `docker exec` probe ove
 | 5000 / 5000 (candidate, unproven) | 9.9 | 10.65 | 11.9 | 22.6 | 3 log lines (rounds not counted) | not counted |
 
 What this shows and does not show: the 44.9 s, 45.5 s and 50.8 s outliers fit a split vote (Sentinels reach ODOWN within milliseconds of each other, nobody is elected, the retry is gated at 2x failover-timeout = 40 s at 20000). The abort lines were counted in total, not per round, so which rounds aborted is not established; the script now counts aborts and TILTs per round. A 20-round rerun per config was started and aborted because another session's load stretched every round to 2-3 minutes. With 12 rounds each the median is the same and the worst round was shorter with 5000 (22.6 s vs 50.8 s), which is not enough to claim an improvement; the shipped default therefore stays failover-timeout 20000 and 5000 is an unproven candidate (it also bounds replica reconfiguration time, untested with large datasets). ws8's reconnect is not the limiter (it follows the master change).
+
+**Since 2026-12-29** the outliers are explained and one Sentinel has a later down-after (6500), so that the votes do not split three ways: [report](../reports/sentinel-split-vote-2026-12-29.md).
 
 Remaining limits: other hardware (cannot be closed on this host); the 400 alerts/s target (229.4 reached); whether failover-timeout 5000 beats 20000; more than 8 replicas.
 

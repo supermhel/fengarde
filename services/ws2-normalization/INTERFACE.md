@@ -22,7 +22,7 @@
   `entries: [{cidr, country}]` shape holding your own egress prefixes to change that (gap-hunt R4-129). Lookups scan the
   list (behind a bounded LRU), so it suits tens to thousands of prefixes, not a full GeoIP database.
 
-Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by default) makes the `fluentbit-winevtlog` adapter read Fluent Bit's printed `TimeCreated` wall clock in that zone with correct DST instead of trusting the printed UTC offset, which Fluent Bit takes from the current date, not the event's (see `docs/guides/shipping/windows.md`). Read per record; an invalid zone is ignored with one warning.
+Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by default) makes the `fluentbit-winevtlog` adapter read Fluent Bit's printed `TimeCreated` wall clock in that zone with correct DST instead of trusting the printed UTC offset, which Fluent Bit takes from the current date, not the event's; the printed offset only chooses between the two times of the repeated autumn hour (see `docs/guides/shipping/windows.md`). A `TimeCreated` in UTC, as the shipped recipe sends it, is not touched. Read per record; an invalid zone is ignored with one warning.
 
 ## Routing (`parsers/__init__.py::resolve`)
 - A registered `source_type` is authoritative: an explicit product label (e.g.
@@ -64,6 +64,12 @@ Optional: `FENGARDE_WINEVTLOG_TZ` (IANA zone, e.g. `Europe/Berlin`; unset by def
   `type_uid` is always derived by `base_event`. Regression test:
   `test_syslog_udp_routing.py` (incl. a UDP-shaped sshd burst → brute-force
   alert through WS-2 → WS-4).
+
+- **Event time:** from the record, else `meta.received_at`, never this service's clock; a record with neither is
+  dead-lettered (`contracts/bus-topics.md`, "Event time comes from the record"). `test_no_clock_in_parsers.py` fails
+  when a parser, adapter or enrichment step reads a clock. `linux_ssh`, `cef`, `dns_query`, `siemens_netsyslog` and
+  `ruggedcom_ros` take it from the date in the line and set `siem.time_from_line` (`parsers/line_time.py`,
+  `test_date_in_the_line.py`; rules in `docs/guides/syslog-tcp.md`).
 
 ## Produces
 - Topic `normalized.events` — OCSF event (Contract A), partition key = `src_endpoint.ip`.

@@ -19,10 +19,10 @@ provenance:
   pipeline_run_before_authoring: false
   basis: "rule description/detection/siem blocks and parser docstrings only"
   rules_read: 
-    agent_credential_file_access: "637afec32d45498bd8a711a4eceb0c558d42d1512096eae05321ee355fdcf61c"
+    agent_credential_file_access: "8446f701a399b477ded91a9c5b58cd20cd0291684cacd0c03554101c2a4a4523"   # re-read + re-pinned 2027-01-01: description only (a .key file counts when a path names it); the step reads ~/.aws/credentials, still covered
     agent_tool_call_burst: "db5c2d02211d5b52c6630593c2a92984192efa16398c9c5ddc17cd8228053f5b"
     agent_egress_non_allowlisted_domain: "039182013fb63db1e79b01dc4380949ad8822b0b49bc135ab8c7e3d79625bd92"
-    agent_destructive_command: "e88e34a5b94e61c3735beb4f0b2dfbb73b59f3a1ece63219d93b1dec0f9634fe"
+    agent_destructive_command: "fb113d9cf011d116615b431604ee3dca85e02df1d7b426ae2cef2d8bdce1655e"   # re-read + re-pinned 2027-01-01: description only (when DELETE FROM and TRUNCATE count); the step runs rm -rf, still covered
     dc_privileged_container: "ea6c15972b263d17fdedae8d3297be3bb800c0b6c6b51c4a3f15a61eba48d3a1"
 
 expected_sequence:

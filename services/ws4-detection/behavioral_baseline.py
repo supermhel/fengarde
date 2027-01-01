@@ -84,6 +84,7 @@ from __future__ import annotations
 
 from typing import Optional, Tuple
 
+from shared.event_time import receipt_of_line_date  # noqa: E402
 from shared.window import DequeWindowCounter  # noqa: E402
 
 # Mirror shared/window.py's idle-sweep cadence: every _SWEEP_EVERY observes
@@ -154,9 +155,11 @@ def _hour_of(event: dict, now_ms: int) -> int:
 
     Uses the OCSF ``time`` (epoch ms, UTC by OCSF convention) when present,
     else the caller-supplied arrival ``now_ms``. 24 fixed slots make the
-    learned hour-set naturally bounded (at most 24 members ever).
+    learned hour-set naturally bounded (at most 24 members ever). An event dated
+    by the text of its line counts at its receipt: its sender must not pick the hour.
     """
-    t = event.get("time")
+    received = receipt_of_line_date(event)
+    t = event.get("time") if received is None else received
     if isinstance(t, bool) or not isinstance(t, (int, float)):
         # bool is an int subclass in Python (isinstance(True, int) is True),
         # so a bare `not isinstance(t, (int, float))` silently accepted

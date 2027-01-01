@@ -37,6 +37,8 @@ if added == 1 and redis.call('HLEN', KEYS[1]) == 1 then
     redis.call('HDEL', KEYS[2], 'recorded')
   else
     redis.call('HSET', KEYS[2], 'recorded', ARGV[6])
+    -- a new track: the id of the expired one lives a moment longer than it. 0 seconds deletes; ws8 has no right to DEL.
+    redis.call('EXPIRE', KEYS[4], 0)
   end
 end
 redis.call('HINCRBY', KEYS[2], 'rev', 1)  -- every change of the track, see Correlator.superseded

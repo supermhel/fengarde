@@ -132,9 +132,9 @@ def test_single_alert_cooccurrence_yields_edge_with_provenance():
     check(graph["tactic_sources"] == {"TA0001": ["p1"], "TA0002": ["p2"]},
           f"a: tactic_sources must attribute each tactic to its member "
           f"alerts, got {graph['tactic_sources']}")
-    check(set(graph) == {"version", "incident_id", "tenant_id", "nodes",
+    check(set(graph) == {"version", "incident_id", "tenant_id", "incident_day", "nodes",
                          "edges", "tactic_sources", "links", "links_truncated"},
-          f"a: the v2 payload must have the six documented keys plus the ADR-012 additive links/links_truncated, "
+          f"a: the v2 payload must have the six documented keys plus the additive links/links_truncated (ADR-012) and incident_day, "
           f"got {sorted(graph)}")
 
 
@@ -292,7 +292,10 @@ def test_redelivery_emits_identical_graph():
                 time_ms=1000, event_ids=["ev-1"])
     r2 = _alert("r2", tactic="TA0002", actor="frank", time_ms=2000, event_ids=["ev-2"])
 
-    c = _new_correlator()
+    def clock():
+        return 5.0                  # fixed: the id of an incident from old alerts names the time its track began
+
+    c = _new_correlator(now_fn=clock)
     c.ingest_alert(r1)
     incs = c.ingest_alert(r2)
     iid = incs[0]["incident_id"]
@@ -313,7 +316,7 @@ def test_redelivery_emits_identical_graph():
     check(c.incident_graph(iid) == g1, "c: full replay must keep the same graph")
 
     # a FRESH, independently-constructed correlator re-derives the same graph
-    c2 = _new_correlator()
+    c2 = _new_correlator(now_fn=clock)
     c2.ingest_alert(dict(r1))
     incs_new = c2.ingest_alert(dict(r2))
     check(c2.incident_graph(incs_new[0]["incident_id"]) == g1,

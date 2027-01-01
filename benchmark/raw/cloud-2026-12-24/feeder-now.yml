@@ -1,0 +1,5 @@
+# NOT as shipped: gives the demo feeder a current base time, so its alert falls inside the console's time range.
+services:
+  devkit-feeder:
+    environment:
+      - FEEDER_BASE_S=${FEEDER_BASE_S:?epoch seconds}

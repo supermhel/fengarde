@@ -8,7 +8,8 @@ Every detection rule evaluates independently against its own short window
 (`services/shared/window.py`, originally `services/ws4-detection/window.py`; moved the same day, see below). A low-and-slow attacker who paces each
 technique under its own rule's threshold produces N isolated alerts, never
 one aggregated incident — the top remaining detection-architecture gap named
-by the 2026-07-29 adversarial design review (Design-C, `SSOT.md` §2), which
+by the 2026-07-29 adversarial design review (Design-C,
+`docs/status/log/2026-08-18-ws-8-cross-alert-correlation-shipped-live.md`), which
 was deliberately deferred rather than rushed same-pass: building a real
 cross-alert correlation engine needs a new long-horizon stateful consumer, a
 new "incident" shape, its own scoring model, and a test suite — a genuine
@@ -50,8 +51,8 @@ The design doc says WS-8 "reuses `services/ws4-detection/window.py`'s
 existing primitive" (its path when the doc was written) for its per-entity sliding-window state, but a literal
 `from window import ...` sourced from `services/ws4-detection/` into
 `services/ws8-correlation/` would itself be a cross-workstream source
-import — the exact thing ADR 004 and `SSOT.md`'s "Bus-only coupling...
-Proven... grepped, zero hits" row exist to prevent, and the whole point of
+import — the exact thing ADR 004 and the "Bus-only coupling... Proven" row
+(now in `docs/status/log/2026-08-13-claim-bus-only-coupling.md`) exist to prevent, and the whole point of
 making WS-8 a separate service in the first place.
 
 Resolved the same day, before any WS-8 code shipped: `window.py` (and the
