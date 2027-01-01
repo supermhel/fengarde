@@ -359,7 +359,8 @@ checkpoint needs still has no limit ("Open", below).
 - **Before pull request 432 (2026-12-29)** each checkpoint left its map records in reference cycles, and only a full pass of Python's
   garbage collector freed them: 46 to 268-346 MB in 12 minutes at 500 events/s on the live stack, 46 to 96 MB at 100, and a test at about
   100 events/s under a 256 MiB limit was killed (`benchmark/loadtest.md` section 11h). Without Docker, after 1 million leaves in 100 checkpoints the process held 412 MB of its own before the fix and
-  78 MB with it (section 11l). The live stack was not measured again since.
+  78 MB with it (section 11l). In the live runs of 2026-12-31 the process
+  grew from 46 to 74 MB in 12 minutes at 100 events/s and from 46 to 102 MB at 500 (section 11n, one run each, none longer).
 - **Per tenant in memory:** the tree's frontier (at most 64 hashes), the last checkpoint and one file offset per
   256 checkpoints (the one part that still grows: about 100 KB a year at one checkpoint a minute). The dedupe map takes about 200 bytes per remembered leaf, up to `SEAL_DEDUPE_WINDOW`: about
   19 MiB per active tenant at the default.

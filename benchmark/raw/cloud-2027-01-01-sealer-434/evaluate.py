@@ -1,10 +1,17 @@
-"""Medians, spread and the rule of README.md for every cost, as the table of benchmark/loadtest.md, section 11o: python evaluate.py"""
+"""Medians, spread and the rule of README.md for every cost, as the table of benchmark/loadtest.md, section 11o:
+
+    python evaluate.py          be24e6e3 and c50832da
+    python evaluate.py limit    c50832da and 82f3cfd4
+"""
 import json
 import re
+import sys
 from pathlib import Path
 from statistics import median
 
-here, OLD, NEW = Path(__file__).resolve().parent, "be24e6e3", "c50832da"
+here = Path(__file__).resolve().parent
+FILES, OLD, NEW = ((("limit_cost.txt", "limit_memory.txt"), "c50832da", "82f3cfd4") if sys.argv[1:] == ["limit"] else
+                   (("sealer_cost.txt", "sealer_memory.txt"), "be24e6e3", "c50832da"))
 PER = {10: "10,000", 84: "1,200", 100: "1,000"}
 
 
@@ -14,7 +21,7 @@ def series():
 
     def put(cost, tree, value):
         out.setdefault(cost, {}).setdefault(tree, []).append(value)
-    for line in "\n".join((here / f).read_text(encoding="utf-8") for f in ("sealer_cost.txt", "sealer_memory.txt")).splitlines():
+    for line in "\n".join((here / f).read_text(encoding="utf-8") for f in FILES).splitlines():
         if line.startswith("{"):
             d = json.loads(line)
             if "own_peak_mb" in d:

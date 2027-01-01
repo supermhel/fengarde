@@ -1099,8 +1099,8 @@ their `.host.jsonl`, `zero_infra.txt`; the rule in `README.md`).
 
 ## 11. Live stack with 60 rules and evidence sealing, on a shared cloud machine (2026-12-24)
 
-All runs of this section came before pull requests 429 (one Redis user per service, Lua scripts by EVALSHA), 430 (the date in the line) and
-432 (the sealer's memory). The live stack was not measured again since; what the three cost without Docker is in section 11l.
+The runs of sections 11a to 11k came before pull requests 429 (one Redis user per service, Lua scripts by EVALSHA), 430 (the date in the line) and
+432 (the sealer's memory). What the three cost without Docker is in section 11l; **the live stack was measured again with them on 2026-12-31: section 11n.**
 
 The harness of section 2 against the current stack: 60 rules, and evidence sealing on in WS-3, which is the
 default since 2026-12-15. **A shared cloud virtual machine, not a server and not the laptop of sections 1-7.** The
@@ -1376,8 +1376,8 @@ machine, same tool, mix, services and replicas: WS-4 x3, evidence sealing on, `w
 ### 11h. What holds the sealer's memory
 
 **Fixed afterwards: pull request 432 (2026-12-29) frees a finished checkpoint's data at once.** All figures, causes and line numbers in this
-section, and the sealer's memory in 11d, 11g and 11k, are from before it and stay as history. Before and after it without Docker: section 11l. The live stack was not measured again since. Still
-open: the memory for one checkpoint has no limit (`services/ws10-sealer/INTERFACE.md`, Capacity).
+section, and the sealer's memory in 11d, 11g and 11k, are from before it and stay as history. Before and after it without Docker: section 11l. In the
+live stack since: section 11n. Still open: the memory for one checkpoint has no limit (`services/ws10-sealer/INTERFACE.md`, Capacity).
 
 **The duplicate check is bounded; old checkpoint data is what grows.** Each checkpoint builds the new records of the per-document
 map in a list (`services/ws10-sealer/seal_index.py:126`, filled at `:134`). The functions that fill it call each other
@@ -1550,7 +1550,7 @@ memory 12,760 MB.
 events cost WS-2 and WS-4 the same CPU time before and after, with the same rule matches (`raw/cloud-2026-12-28-rule-cost/`, fastest pass of
 each process: WS-2 60 to 67 us per event before and 61 to 68 after, WS-4 123 to 136 and 122 to 132). Pull request 425 then rewrote the Cisco ASA parser, and about a fifth of the events are ASA lines. The same
 check on 2026-12-29 with `main` at `c055a3c3`: WS-2 46 to 52 us before and 47 to 57 after, WS-4 92 to 117 and 91 to 114, same rule matches.
-The live stack was not run on either change.
+Section 11n is the first live run with both changes.
 
 Not known: why 500 events/s varies that much; whether one WS-4 replica holds more than 150 events/s, whether 300 to 500 hold for longer than
 40 seconds with one WS-2, runs longer than 12 minutes, other machines.
@@ -1648,7 +1648,7 @@ for each run. **The rule for pass and fail was committed on its own before the f
 stored, less than two seconds of input waited at every full minute, all consumers were done within 10 seconds, and OpenSearch counted exactly the
 events sent. Six runs in the planned order, none cut off and none repeated.
 
-**100 and 150 events/s held for 12 minutes, 500 did not.** By the rule `perf-live` and `perf-measured-capacity` pass.
+**100 and 150 events/s held for 12 minutes, 500 did not.** By the rule `perf-live` and `perf-measured-capacity` passed; pull request 434, merged later, is in 11o.
 
 | Run (12 minutes) | Commit | Stored/s | Backlog at the end | Empty after | Sealer memory, start / end |
 |---|---|---|---|---|---|
@@ -1687,8 +1687,60 @@ and 1.6% at most; lowest free memory 12,965 MB. During the first run this sessio
 * **The sealer needs less memory in the live stack as well** since pull request 432: 74 MB instead of 96 at the end of the run at 100 events/s, 102 instead of
   171 to 346 at 500.
 
-Not known: why 500 events/s varies that much, runs longer than 12 minutes, other machines, the login per service (these runs set no Redis password).
+**Not covered:**
+
+* The login per service: these runs set no Redis password.
+* The date in the sshd lines: the harness writes 10 June into all of them, too far from the time of receipt to be used. With today's date WS-4 cost about 5% more
+  per event, which counts as moved by the rule of section 11l.
+
+Not known: why 500 events/s varies that much, runs longer than 12 minutes, other machines.
 Raw files, scripts and the rule: `raw/cloud-2026-12-31-live/` (`verdict.py` applies the rule).
+
+### 11o. What pull request 434 costs the sealer, without Docker (2027-01-01)
+
+Pull request 434 (a damaged or unreadable log stops its own tenant only) reached `main` after the live runs of 11n. `be24e6e3` is `main` before it, with the
+WS-10 of those runs; `c50832da` is `main` with it. In turn, eight rounds (memory: three), on a machine of the same kind (idle before, steal at most 0.35%). The
+rule is that of 11l and was committed before the runs, with what follows from it: a cost moved when the medians differ by more than 5% and three
+quarters of the rounds agree.
+
+**Sealing small batches got dearer, nothing else moved.** By that rule `perf-live` and `perf-measured-capacity` are INSUFFICIENT until the live stack
+has run with 434; `sealer-verify-time-linux` keeps its figures.
+
+| Median (lowest to highest) | Before, `be24e6e3` | After, `c50832da` | Difference | Rounds that agree | Moved |
+|---|---|---|---|---|---|
+| Sealing 200,000 leaves, 200 a batch, CPU s | 13.93 (13.67 to 14.39) | 14.13 (14.01 to 14.77) | +1.5% | 8 of 8 | no |
+| Sealing 60,000 leaves, 20 a batch, CPU s | 5.01 (4.75 to 5.51) | 5.45 (5.32 to 6.29) | +8.8% | 7 of 8 | **yes** |
+| Verify 100,000 leaves, 10,000 per checkpoint, CPU s | 4 (3.95 to 5.45) | 3.965 (3.89 to 4) | -0.9% | 5 of 8 | no |
+| Full open of the same, 10,000 per checkpoint, CPU s | 3.985 (3.92 to 4.43) | 3.93 (3.87 to 4.2) | -1.4% | 7 of 8 | no |
+| Verify 100,000 leaves, 1,200 per checkpoint, CPU s | 3.28 (3.16 to 3.43) | 3.215 (3.19 to 3.65) | -2.0% | 5 of 8 | no |
+| Full open of the same, 1,200 per checkpoint, CPU s | 3.25 (3.18 to 3.49) | 3.235 (3.21 to 3.42) | -0.5% | 4 of 8 | no |
+| Verify 100,000 leaves, 1,000 per checkpoint, CPU s | 5.535 (5.41 to 5.69) | 5.44 (5.38 to 6.02) | -1.7% | 6 of 8 | no |
+| Full open of the same, 1,000 per checkpoint, CPU s | 5.515 (5.42 to 5.71) | 5.5 (5.48 to 5.8) | -0.3% | 6 of 8 | no |
+| Own memory to sign 100,000 leaves, peak, MB | 52 (51 to 58) | 58 (51 to 58) | +11.5% | 1 of 3 | no |
+
+**Cause, looked for afterwards:** before every append and every sync WS-10 now asks for the type of 13 files of the log, 26 calls per batch whatever its size
+(`log_store.py`, `check_files`). Eight more rounds with 20 a batch: 4.94 s before, 5.63 with 434, 5.19 with 434 and this check switched
+off, so the check is about two thirds of it. The rest was not looked for. Per batch it is 0.15 to 0.23 ms in all.
+
+**Compared, not yet on `main`:** `82f3cfd4` (branch `feat/sealer-checkpoint-limit`) limits one checkpoint to 10,000 leaves. Second series, same rule:
+
+| Median (lowest to highest) | Before, `c50832da` | After, `82f3cfd4` | Difference | Rounds that agree | Moved |
+|---|---|---|---|---|---|
+| Sealing 200,000 leaves, 200 a batch, CPU s | 14.75 (14.31 to 17.95) | 14.84 (14.48 to 15.39) | +0.6% | 4 of 8 | no |
+| Sealing 60,000 leaves, 20 a batch, CPU s | 5.675 (5.27 to 6.83) | 5.835 (5.58 to 6.19) | +2.8% | 5 of 8 | no |
+| Verify 100,000 leaves, 10,000 per checkpoint, CPU s | 4.08 (3.95 to 4.27) | 4.03 (3.95 to 4.4) | -1.2% | 4 of 8 | no |
+| Full open of the same, 10,000 per checkpoint, CPU s | 4.015 (3.92 to 4.73) | 4.065 (3.99 to 4.56) | +1.2% | 7 of 8 | no |
+| Verify 100,000 leaves, 1,200 per checkpoint, CPU s | 3.34 (3.24 to 3.53) | 3.355 (3.24 to 4.14) | +0.4% | 5 of 8 | no |
+| Full open of the same, 1,200 per checkpoint, CPU s | 3.29 (3.25 to 3.51) | 3.335 (3.24 to 3.74) | +1.4% | 5 of 8 | no |
+| Verify 100,000 leaves, 1,000 per checkpoint, CPU s | 5.57 (5.43 to 6.06) | 5.855 (5.47 to 7.05) | +5.1% | 5 of 8 | no |
+| Full open of the same, 1,000 per checkpoint, CPU s | 5.77 (5.53 to 6.18) | 5.625 (5.56 to 5.83) | -2.5% | 6 of 8 | no |
+| Own memory to sign 100,000 leaves, peak, MB | 53 (51 to 58) | 19 (18 to 19) | -64.2% | 3 of 3 | **yes** |
+
+Only the memory moved, for the better, but not for the same work: with the limit that one checkpoint covers 10,000 of the 100,000 leaves. What the limit
+costs when more than 10,000 leaves wait is not in this series.
+
+Not known: how many leaves a batch has in the live stack at 100 events/s, and what 434 changes there. Raw files, scripts and the rule:
+`raw/cloud-2027-01-01-sealer-434/`.
 
 ## What this does and does not show
 

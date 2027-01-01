@@ -237,7 +237,9 @@ per stored event and alert version (ADR-013 WP-3, `WS3_SEAL_LEAVES`, on by defau
   in the background before it signs a checkpoint again (about 240 s of CPU per million leaves at 100,000 leaves on a development
   laptop, more for a larger log: at 10 events/s at least 1.75 days after a year **[estimate]**); it takes leaves meanwhile. In memory it keeps about 20 MiB per tenant on purpose. Before
   pull request 432 (2026-12-29) its process grew on top of that: from 46 to 96 MB in 12 minutes at 100 events/s, from 46 to 268-346 MB at
-  500, still rising at the end. The cause is fixed (`benchmark/loadtest.md` section 11l); the live stack was not measured again. **Still open: the memory for one checkpoint has no
+  500, still rising at the end. The cause is fixed (`benchmark/loadtest.md` section 11l); in the
+  live runs of 2026-12-31 the process grew from 46 to 74 MB in 12 minutes at 100 events/s and from 46 to 102 MB at 500 (section 11n, one run each, none
+  longer). **Still open: the memory for one checkpoint has no
   limit** and grows with the leaves that wait for it, and this profile sets no memory limit on the sealer. Size it
   from `docs/guides/sizing.md` ("Sealing") and watch `leaves_total`.
 
