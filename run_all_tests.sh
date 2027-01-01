@@ -328,6 +328,12 @@ echo
 echo "== admin API: users CRUD + last-admin guard + session revocation, redacted webhooks, rule on/off (real HTTP) =="; LAST_HEADER="== admin API: users CRUD + last-admin guard + session revocation, redacted webhooks, rule on/off (real HTTP) =="
 $PY services/ws3-indexer/test_admin_api.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
+echo "== account changes end the open sessions, both session stores (real HTTP) =="; LAST_HEADER="== account changes end the open sessions, both session stores (real HTTP) =="
+$PY services/ws3-indexer/test_session_end.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== WS-3 checks access again when the body of a write has arrived (real HTTP) =="; LAST_HEADER="== WS-3 checks access again when the body of a write has arrived (real HTTP) =="
+$PY services/ws3-indexer/test_late_write.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
 echo "== admin add-device: POST /inventory/assets -> fake WS-6 (MAC normalise, 400/502, admin-only, audit) =="; LAST_HEADER="== admin add-device: POST /inventory/assets -> fake WS-6 (MAC normalise, 400/502, admin-only, audit) =="
 $PY services/ws3-indexer/test_inventory_write.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo

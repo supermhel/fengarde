@@ -328,7 +328,12 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
 - `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` (M4.2, RBAC — see
   Auth below) — session cookie + `csrf_token`. Every session-authenticated
   `POST` (including `/alerts/{id}/triage` and `/alerts/{id}/report`) must echo
-  the token back as `X-CSRF-Token` or gets 403.
+  the token back as `X-CSRF-Token` or gets 403. Every route that changes
+  something checks the whole access (session or key, role, customer, CSRF
+  token, second factor) again once the request body is there and right before
+  the write, after the last read from a store; only that answer counts
+  (`Handler._check_write`, `test_late_write.py`). `/auth/me` answers 503 when
+  the session store does not answer: only a 401 means "not logged in".
 - `POST /auth/mfa/enable`, `POST /auth/mfa/verify` (E3, 2026-08-06, opt-in
   per-user TOTP) — both require the acting user's own current password in
   the body (session cookie alone is not sufficient to touch MFA config),
@@ -340,7 +345,9 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   included, answers 403 `{"error": "mfa_setup_required"}` until the code is
   verified. The second factor is per session: only a login with a code, or
   the session that verified the enrolment, becomes a full admin session;
-  verify ends the account's other sessions. While TOTP is active, `enable`
+  verify ends the account's other sessions. If they could not be ended,
+  `enable` answers 503 (send the same request again) and `verify` 200 with a
+  `warning`, because its code is used up. While TOTP is active, `enable`
   answers 409 unless the body carries a current `totp_code` (own account) or
   `"reset": true` (an admin resetting another user); wrong codes at enable
   and verify lock out per account (429). Login and `/auth/me` return
@@ -356,7 +363,9 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   - `GET /users`, `POST /users {username,password,role,tenant_id?}`,
     `PATCH /users/{name} {role?,password?,disabled?}` — password min. 12
     characters (`shared/users.py password_problem`); a role change, reset or
-    disable ends that user's live sessions; the last active admin cannot be
+    disable ends that user's live sessions (503 if they could not be ended: send
+    the same change again). Admins who set their own password keep the session
+    they do it in, their other sessions end; the last active admin cannot be
     demoted or disabled (409); `password_hash`/`totp_secret` never leave the
     store; the audit entry names the changed fields, never a password.
   - `GET /webhooks` — `contracts/webhooks/*.yml` reduced to scheme + host,
