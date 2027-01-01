@@ -15,7 +15,8 @@ Additive fields on each link (only when the graph has links):
   id (WS-8's rule: the first ``event_ids`` element, else the alert id) equals
   the link's endpoint.
 - ``keys``: the hashed keys of the link's namespace that BOTH endpoints hold
-  with the roles WS-8 links on (``proc``: from ``self`` -> to ``parent``;
+  with the roles WS-8 links on (``process_tree``: from ``self`` -> to ``parent``;
+  ``same_process``: ``self`` on both sides;
   ``flow``/``agent``: ``self`` or ``member`` on both sides), as
   ``{ns, h, from_role, to_role, from_trust, to_trust}``. ``h`` is already the
   16-hex sha256 prefix WS-4 wrote; no raw key value exists on the alert.
@@ -35,9 +36,10 @@ from evidence_kind import provenance_event_id  # noqa: F401  (re-exported: test_
 
 # Same map as services/ws8-correlation/correlator.py::_KEY_BASIS (ws3 cannot
 # import ws8). "logon" has no basis: logon keys never produce a link.
-BASIS_NS = {"process_tree": "proc", "network_flow": "flow", "agent_session": "agent"}
-_FROM_ROLES = {"proc": ("self",), "flow": ("self", "member"), "agent": ("self", "member")}
-_TO_ROLES = {"proc": ("parent",), "flow": ("self", "member"), "agent": ("self", "member")}
+BASIS_NS = {"process_tree": "proc", "network_flow": "flow", "agent_session": "agent", "same_process": "proc"}
+_EITHER = ("self", "member")
+_FROM_ROLES = {"process_tree": ("self",), "network_flow": _EITHER, "agent_session": _EITHER, "same_process": ("self",)}
+_TO_ROLES = {"process_tree": ("parent",), "network_flow": _EITHER, "agent_session": _EITHER, "same_process": ("self",)}
 _TRUST = ("observed", "asserted", "declared")
 
 
@@ -52,16 +54,17 @@ def _alert_keys(alert: dict, ns: str):
         yield h, role, (trust if trust in _TRUST else "asserted")
 
 
-def _shared_keys(from_alerts: list, to_alerts: list, ns: str) -> list:
+def _shared_keys(from_alerts: list, to_alerts: list, basis: str) -> list:
+    ns = BASIS_NS[basis]
     froms: dict = {}
     for a in from_alerts:
         for h, role, trust in _alert_keys(a, ns):
-            if role in _FROM_ROLES[ns]:
+            if role in _FROM_ROLES[basis]:
                 froms.setdefault(h, (role, trust))
     out = {}
     for a in to_alerts:
         for h, role, trust in _alert_keys(a, ns):
-            if role in _TO_ROLES[ns] and h in froms and h not in out:
+            if role in _TO_ROLES[basis] and h in froms and h not in out:
                 fr, ft = froms[h]
                 out[h] = {"ns": ns, "h": h, "from_role": fr, "to_role": role,
                           "from_trust": ft, "to_trust": trust}
@@ -89,6 +92,6 @@ def annotate_links(graph: dict, alerts: list) -> dict:
         ta = by_event.get(str(lk.get("to_event_id")), [])
         lk["from_alert_ids"] = sorted(str(a.get("alert_id")) for a in fa if a.get("alert_id"))
         lk["to_alert_ids"] = sorted(str(a.get("alert_id")) for a in ta if a.get("alert_id"))
-        ns = BASIS_NS.get(str(lk.get("basis")))
-        lk["keys"] = _shared_keys(fa, ta, ns) if ns else []
+        basis = str(lk.get("basis"))
+        lk["keys"] = _shared_keys(fa, ta, basis) if basis in BASIS_NS else []
     return out

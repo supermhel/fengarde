@@ -1615,7 +1615,9 @@ def _trust_census(alerts: list, links: list) -> dict:
     lk: dict = {}
     agent_lk: dict = {}
     by_basis: dict = {}
+    ungraded = 0
     for link in links:
+        ungraded += link.get("basis") in causal_links.SAME_PROGRAM_BASES
         t = str(link.get("trust"))
         target = agent_lk if link.get("basis") == "agent_session" else lk
         target[t] = target.get(t, 0) + 1
@@ -1625,7 +1627,8 @@ def _trust_census(alerts: list, links: list) -> dict:
     # ADR-012 s.1): counted apart, never part of the scope check (``scope_verified``).
     return {"keys": dict(sorted(keys.items())), "links": dict(sorted(lk.items())),
             "agent_keys": dict(sorted(agent_keys.items())), "agent_links": dict(sorted(agent_lk.items())),
-            "links_by_basis": {b: dict(sorted(v.items())) for b, v in sorted(by_basis.items())}}
+            "links_by_basis": {b: dict(sorted(v.items())) for b, v in sorted(by_basis.items())},
+            "ungraded_same_process_links": ungraded}
 
 
 def _forge_specs(items_all: list) -> dict:
@@ -1959,6 +1962,9 @@ def causal_links_pooled(per_story: dict, scope: str = "asserted") -> dict:
         "keyed_coverage_consistent": keyed_coverage.check_consistent(kc_pool, n_keyed, n_alerts) is None,
         "trust": {"keys": dict(sorted(key_t.items())), "links": dict(sorted(link_t.items())),
                   "agent_keys_declared": dict(sorted(agent_t.items())),
+                  # same_process links among those: emitted by ws8, never graded (shown apart by the scorecard).
+                  "ungraded_same_process_links": sum(v["trust_census"]["ungraded_same_process_links"]
+                                                     for v in graded.values()),
                   "scope_verified": bool(link_t) and set(link_t) == {scope} and set(key_t) == {scope}},
         "controls": controls,
         "order_controls": order,
