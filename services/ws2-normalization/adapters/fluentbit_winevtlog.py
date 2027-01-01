@@ -36,13 +36,19 @@ default mode Fluent Bit renders the event text under ``Message`` and the event
 data only as ``StringInserts``, which this adapter does not attempt to
 reverse-engineer (honest scope, see docs/guides/input-adapters.md).
 
-Known limit (DST): Fluent Bit prints ``TimeCreated`` with the host's CURRENT UTC offset, not the offset in force when the
-event happened. The Windows 11 capture below reads ``2026-08-11 21:21:44 +0100`` while the host's own event log says
-``2026-08-11T21:21:44+02:00`` (W. Europe Standard Time, DST): the wall clock is right, the offset is not, so by default an
-event from the other side of a DST switch is dated one hour off (the capture lands at 20:21:44Z instead of 19:21:44Z).
-Opt-in fix: set ``FENGARDE_WINEVTLOG_TZ`` to the host's IANA zone; the printed offset is then ignored and the wall clock is
-resolved in that zone with correct DST (an ambiguous fall-back hour resolves to its first occurrence). Where DST accuracy
-matters, prefer Winlogbeat, which emits UTC.
+The shipped recipe sends ``TimeCreated`` in UTC since 2026-12-25 (``2026-10-25T01:30:00.016Z``, taken from the event's XML by
+``windows_utc.lua``). That form is left as it is, for the parser's own ISO reader, whatever ``FENGARDE_WINEVTLOG_TZ`` says.
+
+Known limit (DST), for a config without that filter: Fluent Bit prints ``TimeCreated`` with the host's CURRENT UTC offset,
+not the offset in force when the event happened. The Windows 11 capture below reads ``2026-08-11 21:21:44 +0100`` while the
+host's own event log says ``2026-08-11T21:21:44+02:00`` (W. Europe Standard Time, DST): the wall clock is right, the offset
+is not, so by default an event from the other side of a DST switch is dated one hour off (the capture lands at 20:21:44Z
+instead of 19:21:44Z).
+Opt-in fix: set ``FENGARDE_WINEVTLOG_TZ`` to the host's IANA zone; the wall clock is then
+resolved in that zone with correct DST, whatever offset is printed. Only in the repeated autumn hour, when the zone knows two
+times, does the printed offset choose: it is right for a record read live, and a guess for one read afterwards, when Fluent
+Bit prints the same text for both (the second time is then taken, unless the record was received before it). Nothing in such
+a record tells the two apart; the shipped recipe and Winlogbeat send UTC.
 """
 from __future__ import annotations
 
@@ -52,8 +58,11 @@ from datetime import datetime, timezone
 from typing import Optional
 from zoneinfo import ZoneInfo
 
+from parsers.timeutil import NO_TIME, receipt_ms
+
 #: Optional IANA zone (e.g. ``Europe/Berlin``) in which the printed TimeCreated wall clock is interpreted. Read at call time.
 TZ_ENV = "FENGARDE_WINEVTLOG_TZ"
+_CLOCK_TOLERANCE_MS = 300_000   # how far the host's clock may run ahead of WS-1's
 
 _SYSMON_PROVIDER = "microsoft-windows-sysmon"
 #: Sysmon EventIDs are provider-scoped low numbers; if the provider is unnamed
@@ -212,7 +221,19 @@ CAPTURED_WIN11_APPLICATION = {
 SOURCE_TYPES = frozenset({"windows_eventlog", "sysmon"})  # active_directory is an output-only re-route
 
 
-def _to_epoch_ms(value) -> Optional[int]:
+def _in_zone(dt: datetime, zone, received_ms: int) -> datetime:
+    """``dt``'s wall clock in ``zone``. Fluent Bit prints the CURRENT UTC offset, not the one in force at the event time
+    (see TZ_ENV), so the offset is used only to choose between the two times of a repeated hour, and never for a time
+    that had not come yet when the record was received."""
+    first, second = dt.replace(tzinfo=zone), dt.replace(tzinfo=zone, fold=1)
+    if dt.utcoffset() != second.utcoffset() or first.utcoffset() <= second.utcoffset():
+        return first    # no repeated hour (in the skipped spring hour the second offset is the larger one)
+    if received_ms != NO_TIME and second.timestamp() * 1000 > received_ms + _CLOCK_TOLERANCE_MS:
+        return first
+    return second
+
+
+def _to_epoch_ms(value, received_ms: int = NO_TIME) -> Optional[int]:
     """Fluent Bit's TimeCreated string -> epoch ms, or None when it is not the plugin's rendering.
 
     Accepts ``%Y-%m-%d %H:%M:%S %z`` (the plugin's rendering), optional
@@ -239,9 +260,7 @@ def _to_epoch_ms(value) -> Optional[int]:
     if dt.tzinfo is not None:
         zone = _configured_zone()
         if zone is not None:
-            # Fluent Bit prints the CURRENT UTC offset, not the one in force at the event time (see TZ_ENV): trust only the
-            # wall clock and let the zone database supply the offset valid on that date.
-            dt = dt.replace(tzinfo=zone)
+            dt = _in_zone(dt, zone, received_ms)
     else:
         dt = dt.replace(tzinfo=timezone.utc)
     return int(dt.timestamp() * 1000)
@@ -290,7 +309,7 @@ def adapt(payload: dict) -> dict:
         for k, v in ed.items():
             if isinstance(k, str):
                 out.setdefault(k, v)
-    ts = _to_epoch_ms(out.get("TimeCreated"))
+    ts = _to_epoch_ms(out.get("TimeCreated"), receipt_ms(meta))
     if ts is not None:
         out["TimeCreated"] = ts
     provider = str(out.get("ProviderName") or "").strip().lower()

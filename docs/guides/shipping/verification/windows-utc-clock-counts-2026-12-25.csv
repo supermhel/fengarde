@@ -1,0 +1,95 @@
+fluent_bit,recipe,read,zone_setting,channel,result,count
+4,local,after,Europe/Berlin,Application,exact,17
+4,local,after,Europe/Berlin,Application,off by -3600 s,3
+4,local,after,Europe/Berlin,Microsoft-Windows-Sysmon/Operational,exact,104
+4,local,after,Europe/Berlin,Microsoft-Windows-Sysmon/Operational,off by -3600 s,12
+4,local,after,Europe/Berlin,Security,exact,61
+4,local,after,Europe/Berlin,Security,off by -3600 s,2
+4,local,after,Europe/Berlin,System,exact,13
+4,local,after,Europe/Berlin,System,off by -3600 s,9
+4,local,after,unset,Application,exact,18
+4,local,after,unset,Application,off by 3600 s,2
+4,local,after,unset,Microsoft-Windows-Sysmon/Operational,exact,99
+4,local,after,unset,Microsoft-Windows-Sysmon/Operational,off by 3600 s,17
+4,local,after,unset,Security,exact,52
+4,local,after,unset,Security,off by 3600 s,11
+4,local,after,unset,System,exact,16
+4,local,after,unset,System,off by 3600 s,6
+4,local,live,Europe/Berlin,Application,exact,17
+4,local,live,Europe/Berlin,Application,off by -3600 s,3
+4,local,live,Europe/Berlin,Microsoft-Windows-Sysmon/Operational,exact,104
+4,local,live,Europe/Berlin,Microsoft-Windows-Sysmon/Operational,off by -3600 s,12
+4,local,live,Europe/Berlin,Security,exact,61
+4,local,live,Europe/Berlin,Security,off by -3600 s,2
+4,local,live,Europe/Berlin,System,exact,13
+4,local,live,Europe/Berlin,System,off by -3600 s,9
+4,local,live,unset,Application,exact,20
+4,local,live,unset,Microsoft-Windows-Sysmon/Operational,exact,115
+4,local,live,unset,Microsoft-Windows-Sysmon/Operational,off by 3600 s,1
+4,local,live,unset,Security,exact,63
+4,local,live,unset,System,exact,22
+4,utc,after,Europe/Berlin,Application,exact,20
+4,utc,after,Europe/Berlin,Microsoft-Windows-Sysmon/Operational,exact,116
+4,utc,after,Europe/Berlin,Security,exact,63
+4,utc,after,Europe/Berlin,System,exact,22
+4,utc,after,unset,Application,exact,20
+4,utc,after,unset,Microsoft-Windows-Sysmon/Operational,exact,116
+4,utc,after,unset,Security,exact,63
+4,utc,after,unset,System,exact,22
+4,utc,live,Europe/Berlin,Application,exact,20
+4,utc,live,Europe/Berlin,Microsoft-Windows-Sysmon/Operational,exact,116
+4,utc,live,Europe/Berlin,Security,exact,63
+4,utc,live,Europe/Berlin,System,exact,22
+4,utc,live,unset,Application,exact,20
+4,utc,live,unset,Microsoft-Windows-Sysmon/Operational,exact,116
+4,utc,live,unset,Security,exact,63
+4,utc,live,unset,System,exact,22
+5,local,after,Europe/Berlin,Application,exact,17
+5,local,after,Europe/Berlin,Application,off by -3600 s,3
+5,local,after,Europe/Berlin,Microsoft-Windows-Sysmon/Operational,exact,104
+5,local,after,Europe/Berlin,Microsoft-Windows-Sysmon/Operational,off by -3600 s,12
+5,local,after,Europe/Berlin,Security,exact,61
+5,local,after,Europe/Berlin,Security,off by -3600 s,2
+5,local,after,Europe/Berlin,System,exact,13
+5,local,after,Europe/Berlin,System,off by -3600 s,9
+5,local,after,unset,Application,exact,18
+5,local,after,unset,Application,off by 3600 s,2
+5,local,after,unset,Microsoft-Windows-Sysmon/Operational,exact,99
+5,local,after,unset,Microsoft-Windows-Sysmon/Operational,off by 3600 s,17
+5,local,after,unset,Security,exact,52
+5,local,after,unset,Security,off by 3600 s,11
+5,local,after,unset,System,exact,16
+5,local,after,unset,System,off by 3600 s,6
+5,local,live,Europe/Berlin,Application,exact,17
+5,local,live,Europe/Berlin,Application,off by -3600 s,3
+5,local,live,Europe/Berlin,Microsoft-Windows-Sysmon/Operational,exact,104
+5,local,live,Europe/Berlin,Microsoft-Windows-Sysmon/Operational,off by -3600 s,12
+5,local,live,Europe/Berlin,Security,exact,61
+5,local,live,Europe/Berlin,Security,off by -3600 s,2
+5,local,live,Europe/Berlin,System,exact,13
+5,local,live,Europe/Berlin,System,off by -3600 s,9
+5,local,live,unset,Application,exact,20
+5,local,live,unset,Microsoft-Windows-Sysmon/Operational,exact,115
+5,local,live,unset,Microsoft-Windows-Sysmon/Operational,off by 3600 s,1
+5,local,live,unset,Security,exact,63
+5,local,live,unset,System,exact,22
+5,utc,after,Europe/Berlin,Application,exact,20
+5,utc,after,Europe/Berlin,Microsoft-Windows-Sysmon/Operational,exact,116
+5,utc,after,Europe/Berlin,Security,exact,63
+5,utc,after,Europe/Berlin,System,exact,22
+5,utc,after,unset,Application,exact,20
+5,utc,after,unset,Microsoft-Windows-Sysmon/Operational,exact,116
+5,utc,after,unset,Security,exact,63
+5,utc,after,unset,System,exact,22
+5,utc,live,Europe/Berlin,Application,exact,20
+5,utc,live,Europe/Berlin,Microsoft-Windows-Sysmon/Operational,exact,116
+5,utc,live,Europe/Berlin,Security,exact,63
+5,utc,live,Europe/Berlin,System,exact,22
+5,utc,live,unset,Application,exact,20
+5,utc,live,unset,Microsoft-Windows-Sysmon/Operational,exact,116
+5,utc,live,unset,Security,exact,63
+5,utc,live,unset,System,exact,22
+truth,-,-,-,Application,records,20
+truth,-,-,-,Microsoft-Windows-Sysmon/Operational,records,116
+truth,-,-,-,Security,records,63
+truth,-,-,-,System,records,22
