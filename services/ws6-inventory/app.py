@@ -76,7 +76,11 @@ _AUTH_WAS_ENABLED = False
 # How long the answer about a caller (WS-3's, or the key list's) counts while the request waits for the store. Above
 # session_access.TIMEOUT_S, and inside nginx's 5 s.
 MAX_ANSWER_AGE_S = 3.0
-_WAITED = {"error": "the inventory is busy and the login could not be checked again in time: try again"}
+_WAITED = {"error": "the inventory is busy and the login or key could not be checked again in time: try again"}
+# WS-3 (inventory_write.py) knows this refusal by its "error".
+OTHER_CUSTOMER = {"error": "this API key belongs to another customer",
+                  "detail": "nothing is stored: leave tenant_id out, name the key's own customer, or use a key for all "
+                            "customers (manage_keys.py provision '*')"}
 # WS-3, which knows the logins (session_access.login_service_or_die), set by serve(); None = API keys only. While it
 # is set and WS-3 has users, a request without a credential is refused even with an empty keystore.
 LOGINS = None
@@ -140,15 +144,15 @@ class Handler(BaseHTTPRequestHandler):
     timeout = 15
     # The login session this request is judged by; None = API key, or auth off.
     session = None
-    # time.monotonic() when WS-3 was asked about the caller, or the key was looked up: the answer is not older.
+    # time.monotonic() before the key list or WS-3 was asked about the caller: the answer is not older than this.
     asked_at = 0.0
 
     def _too_old(self) -> bool:
         return time.monotonic() - self.asked_at > MAX_ANSWER_AGE_S
 
     def _send(self, code: int, payload):
-        if self.command == "GET" and self.session is not None and code < 500 and self._too_old():
-            code, payload = 503, _WAITED    # the store kept the request waiting; the login may have ended since
+        if self.command == "GET" and code < 400 and self._too_old():
+            code, payload = 503, _WAITED    # the store kept the request waiting; the login or key may have ended since
         body = json.dumps(payload).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
@@ -181,6 +185,8 @@ class Handler(BaseHTTPRequestHandler):
         instead of silently serving unauthenticated traffic again."""
         global _AUTH_WAS_ENABLED
         self.session = None
+        # Before the first question to the key list or WS-3: each may wait after it has looked (a lock, a slow answer).
+        self.asked_at = time.monotonic()
         if KEYSTORE.count() > 0:
             _AUTH_WAS_ENABLED = True
         keys_off = KEYSTORE.count() == 0 and not _AUTH_WAS_ENABLED
@@ -188,7 +194,6 @@ class Handler(BaseHTTPRequestHandler):
         # A request with a key is judged by the key alone. But an empty keystore means "open" only while WS-3 has no
         # users, so then WS-3 is asked whatever the request carries.
         if LOGINS is not None and (keys_off or (not key and session_access.session_token(self.headers))):
-            self.asked_at = time.monotonic()
             try:
                 session = LOGINS.who(self.headers)
                 keys_off = False
@@ -198,10 +203,8 @@ class Handler(BaseHTTPRequestHandler):
             except session_access.NoUsers:
                 pass
         if keys_off:
-            self.asked_at = time.monotonic()
             return True, None, None
         ok, bound, scope = KEYSTORE.verify(self.headers.get("X-Api-Key", ""))
-        self.asked_at = time.monotonic()    # verify() may wait for the store's lock itself
         if not ok:
             if self._note_auth_failure():
                 return False, None, None  # 429 already sent
@@ -390,12 +393,11 @@ class Handler(BaseHTTPRequestHandler):
         with STORE.write_lock:
             if self._too_old():
                 return None
-            # F1 follow-up: a per-tenant-key caller (bound_tenant is not
-            # None) has its own tenant_id forced into the body, silently
-            # overriding whatever tenant_id it tried to upsert as -- a
-            # scoped key must not be able to WRITE into another tenant's
-            # inventory any more than it can read one.
+            # A key of one customer writes for that customer only (F1). Naming another one is refused, not redirected:
+            # the sender would take the 200 for the customer it named.
             if bound_tenant is not None:
+                if body.get("tenant_id") not in (None, "", bound_tenant):
+                    return 403, OTHER_CUSTOMER
                 body = {**body, "tenant_id": bound_tenant}
             if self.session is not None:
                 body = {**body, "tenant_id": session_access.write_tenant(self.session, body.get("tenant_id"))}

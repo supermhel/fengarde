@@ -32,7 +32,7 @@ The same gate, list, variables and order as ws3-indexer and ws4-detection
   with `BUS_BACKEND` set).
 - **The HTTP API is not checked against the list**, as the WS-3 triage API's writes are not: a `*` admin
   key (or auth off) can `POST /assets/upsert` any well-formed `tenant_id`, and a key bound to a tenant
-  writes into that tenant whether or not it is listed. Revoke the keys of a tenant you remove.
+  writes into that tenant whether or not it is listed (another `tenant_id` is refused, 403). Revoke the keys of a tenant you remove.
 - Devices already on file for a tenant that is not listed stay, and stay readable.
 
 ## Produces
@@ -81,13 +81,14 @@ The same gate, list, variables and order as ws3-indexer and ws4-detection
   This is an exception to bus-only coupling (`tools/test_bus_only_coupling.py`).
 - A request with `X-Api-Key` is judged by the key alone, as before, and before a write the key too is looked up again
   once the body is there. If the customer of the key or login changed in between, the write is refused (401).
+  A write with a key that names another customer is refused (403, `this API key belongs to another customer`) and stores
+  nothing. An empty keystore means open only while WS-3 answers that it has no users (RBAC off).
 - **How old an answer can be.** A new password, a new role, another customer, a disabled account and a logout end the
   session in WS-3, and WS-6 sees that on its next question. One answer counts for at most 3 s from the question
   (`MAX_ANSWER_AGE_S`), then: a write that waited longer for the store asks again before it writes (503 after three
   such waits), a read answers 503. So a change can be up to 3 s late for a request that was already running, never for
   a new one. Only SQLite's own file lock can add to that for a write, when another process (`manage_keys.py`) is
-  writing at that moment.
-  An empty keystore means open only while WS-3 answers that it has no users (RBAC off).
+  writing at that moment. All of this holds for an API key too, counted from before its lookup.
 - Rights (the table `RIGHTS`), with the existing roles:
 
   | Right | Routes | Smallest role | Which customer |
@@ -102,7 +103,8 @@ The same gate, list, variables and order as ws3-indexer and ws4-detection
   the second factor while `FENGARDE_REQUIRE_ADMIN_MFA` is on; **503 when WS-3 does not answer within 2 s,
   or with anything but a complete identity** (never open; redirects are not followed). That includes WS-3's own 503 while
   its session store (Redis) is away: nobody is logged out, and the login works again when it is back. WS-6 itself asks no
-  Redis for a request. Through the console, nginx asks WS-3 `/auth/check` first, which answers 401 in that case.
+  Redis for a request. Through the console, nginx asks WS-3 `/auth/check` first, which answers 401 when its
+  session store refuses the connection. When WS-3 or Redis hangs instead, nginx gives up after 5 s and answers 500.
 - At start, a `WS3_AUTH_URL` that is no plain `http(s)://host:port` ends the process with one sentence. WS-3 need not run yet.
 - To WS-3 every login request comes from WS-6's address: with `RATE_LIMIT_REQUESTS_PER_MIN` on (off by default) WS-3 counts
   them as one client, and past the limit WS-6 answers 503.

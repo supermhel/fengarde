@@ -39,7 +39,8 @@ components:
     Unauthorized: { description: "no valid key or session (only when auth is on)" }
     Forbidden:
       description: >
-        read-only key; or a session whose role is too low, whose X-CSRF-Token is missing or wrong, which names another
+        read-only key; a write with a key that names another customer (error: this API key belongs to another customer;
+        nothing is stored); or a session whose role is too low, whose X-CSRF-Token is missing or wrong, which names another
         customer it may not write for, or which is an admin's without the second factor while
         FENGARDE_REQUIRE_ADMIN_MFA is on (error: mfa_setup_required)
     TooMany: { description: "too many failed attempts from this address" }

@@ -92,6 +92,7 @@ memory (the default). With users (RBAC on), if
 | update ws7 but not ws6 | the same |
 | update ws6 but not ws7 | nothing fails, but every login still sees the devices of the one server key |
 | have no inventory key (`FENGARDE_API_KEY`, `FENGARDE_API_KEYS`, `INVENTORY_API_KEY`) | adding a device in the console fails (502), and so do scripts without a key (401): set one |
+| add devices for a customer other than `default` in the console | refused (502) while WS-3 has only `FENGARDE_API_KEY`, which is the inventory key of `default`. Make a key for all customers (in ws6-inventory: `python manage_keys.py provision '*'`) and set it as `INVENTORY_API_KEY`. Earlier, the device was stored under `default` |
 
 Alerts, incidents, rules, triage, detection and indexing do not depend on this step.
 `tools/check_open_surfaces.py` shows the state as `inventory-user-scope`.

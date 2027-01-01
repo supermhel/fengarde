@@ -511,14 +511,14 @@ paths:
                 ip: { type: string }
                 sector: { type: string, enum: [bank, datacenter, common] }
                 type: { type: string }
-                tenant_id: { type: string, description: "defaults to the caller's own tenant; WS-6 replaces it when WS-3's inventory key belongs to one tenant" }
+                tenant_id: { type: string, description: "defaults to the caller's own tenant; refused (502) when WS-3's inventory key belongs to another tenant" }
       responses:
-        "200": { description: the asset as WS-6 returned it }
+        "200": { description: "the asset as WS-6 returned it, stored for the tenant that was asked for" }
         "400": { description: "invalid or unknown field, or rejected by WS-6" }
         "401": { description: no session }
         "403": { description: missing or wrong X-CSRF-Token }
         "404": { description: caller role below admin }
-        "502": { description: "WS-6 is unreachable, refused WS-3's key or answered with an error" }
+        "502": { description: "WS-6 is unreachable, answered with an error or refused WS-3's key, also because that key belongs to another tenant (the error says what to set)" }
 components:
   schemas:
     User:

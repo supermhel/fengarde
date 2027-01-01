@@ -8,6 +8,7 @@ Run: python tools/test_shared_login.py
 from __future__ import annotations
 
 import json
+import os
 import statistics
 import sys
 import threading
@@ -88,6 +89,9 @@ class Stack:
                 return r.status, json.loads(r.read() or b"null"), r.headers
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read() or b"null"), e.headers
+
+    def url(self, service: str) -> str:
+        return f"http://127.0.0.1:{self.servers[service].server_address[1]}"
 
     def login(self, name: str) -> dict:
         code, body, headers = self.call("ws3", "POST", "/auth/login", body={"username": name, "password": PASSWORDS[name]})
@@ -181,6 +185,31 @@ def test_ws3_without_users_keeps_the_demo():
         check(s.sees({}) == 200, "no users, no keys: the demo stays open")
         ws6.KEYSTORE.provision("acme", "acme-key")
         check(s.sees({}) == 401 and s.sees({"X-Api-Key": "acme-key"}) == 200, "no users, one key: the key is needed")
+
+
+def test_a_device_added_in_the_console():
+    """WS-3 writes with the server's inventory key: a 200 means that the named customer has the device."""
+    def add(s, who, tenant):
+        with mock.patch.dict(os.environ, {"INVENTORY_URL": s.url("ws6"), "INVENTORY_API_KEY": "the-key"}):
+            body = {"mac": "CC:00:00:00:00:03", **({"tenant_id": tenant} if tenant else {})}
+            return s.call("ws3", "POST", "/inventory/assets", who, body)[:2]
+
+    for key_for, tenant, want in (("default", "acme", 502), ("default", None, 200), ("*", "acme", 200)):
+        with Stack() as s:
+            with mock.patch.dict(os.environ, {"FENGARDE_API_KEY": "the-key", "FENGARDE_API_KEYS": ""}):
+                if key_for == "*":
+                    ws6.KEYSTORE.provision("*", "the-key")
+                else:       # as WS-6 takes the shared key over at its first start
+                    ws6.ensure_legacy_keys_migrated(ws6.KEYSTORE)
+            code, body = add(s, s.login("root"), tenant)
+            where = [t for t in ("default", "acme", "globex") if ws6.STORE.get("CC:00:00:00:00:03", tenant_id=t)]
+            audited = [e["tenant_id"] for e in s.audit.entries if e.get("event") == "inventory_asset_upsert"]
+            expected = [tenant or "default"] if want == 200 else []
+            check(code == want, f"key for {key_for}, device for {tenant}: {code} {body}")
+            check(where == expected and audited == expected, f"key for {key_for}, device for {tenant}: stored {where},"
+                  f" audited {audited}")
+            check(want == 200 or "INVENTORY_API_KEY" in body["error"] and "acme" in body["error"],
+                  f"the refusal says what to do: {body}")
 
 
 def test_session_store_away():

@@ -52,7 +52,8 @@ server, and every caller sees what that key sees; with the default key that is t
 - Through the console, whose gates ask those two checks: the operator metrics and the inventory.
 - In WS-6, by default: reading and writing the inventory of tenant `default`. At its first start WS-6 takes the value over
   as a read-write key, unless `FENGARDE_API_KEYS` names keys per tenant. It is also the inventory key that WS-3 and the
-  console use, unless `INVENTORY_API_KEY` is set.
+  console use, unless `INVENTORY_API_KEY` is set. So a device for another tenant can be added in the console only with an
+  `INVENTORY_API_KEY` for all tenants (`manage_keys.py provision '*'`); without one it is refused.
 
 ### Actions on the WS-3 API by role
 

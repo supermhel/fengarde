@@ -384,6 +384,66 @@ def test_no_old_answer_after_a_wait_for_the_store():
         check(s.call("/assets", s.login("analyst", "acme"))[0] == 200, "the next read works")
 
 
+def test_a_key_revoked_while_its_lookup_waits():
+    """The lookup of a key waits for the store a second time (last use): that wait counts into the age of the answer."""
+    for label, change, want in (("nothing changed", lambda key_id: None, 200),
+                                ("revoked", lambda key_id: ws6.KEYSTORE.revoke(key_id), 401)):
+        with Service() as s:
+            touch, calls = ws6.KEYSTORE._touch_last_used, []
+
+            def busy(key_id, touch=touch, calls=calls, change=change):
+                calls.append(key_id)
+                if len(calls) == 2:     # the check after the body: the key was found valid, now the store is busy
+                    change(key_id)
+                    time.sleep(0.4)
+                touch(key_id)
+
+            with mock.patch.object(ws6, "MAX_ANSWER_AGE_S", 0.2), mock.patch.object(ws6.KEYSTORE, "_touch_last_used", busy):
+                code, _ = s.call("/assets/upsert", {"X-Api-Key": "acme-key"}, device(NEW))
+            check(code == want, f"key, {label}: {code}, not {want}")
+            check((NEW in stored("acme")) == (want == 200), f"key, {label}: stored {stored('acme')}")
+
+
+def test_the_clock_starts_with_the_question():
+    """The time WS-3 takes to answer is part of the answer's age: the session may have ended right after WS-3 looked."""
+    with Service() as s:
+        me, answer = s.login("admin", "acme"), (200, s.ws3.users["tok-0"])
+        rbac_off = (404, json.dumps(RBAC_OFF[1]))
+
+        def slowly(status: int, text: str):
+            def send(conn):
+                time.sleep(0.4)
+                conn.sendall(b"HTTP/1.0 %d X\r\nContent-Length: %d\r\n\r\n%s" % (status, len(text), text.encode()))
+            return send
+
+        with mock.patch.object(ws6, "MAX_ANSWER_AGE_S", 0.2):
+            s.ws3.answer = slowly(answer[0], json.dumps(answer[1]))
+            check(s.call("/assets", me)[0] == 503, "a read on an answer that is too old when it arrives")
+            check(s.call("/assets/upsert", me, device(NEW))[0] == 503, "a write on one")
+            ws6.KEYSTORE = ws6.TenantKeyStore(":memory:")
+            ws6._AUTH_WAS_ENABLED = False
+            s.ws3.answer = slowly(*rbac_off)
+            check(s.call("/assets/upsert", {}, device(NEW, tenant_id="acme"))[0] == 503, "the open demo's write on one")
+        check(NEW not in stored("acme"), "nothing is stored on an old answer")
+
+
+def test_a_key_never_writes_for_another_customer():
+    """Refused, not stored under the key's own customer: the sender would take the 200 for the customer it named."""
+    with Service() as s:
+        ws6.KEYSTORE.provision("default", "shared-key")
+        ws6.KEYSTORE.provision("*", "all-key")
+        for key, tenant, want, customer in (("shared-key", "acme", 403, None), ("acme-key", "globex", 403, None),
+                                            ("acme-key", 5, 403, None),
+                                            ("shared-key", None, 200, "default"), ("acme-key", "", 200, "acme"),
+                                            ("acme-key", "acme", 200, "acme"), ("all-key", "globex", 200, "globex")):
+            ws6.STORE = ws6.InventoryStore(":memory:")
+            code, body = s.call("/assets/upsert", {"X-Api-Key": key}, device(NEW, tenant_id=tenant))
+            where = [t for t in ("acme", "globex", "default") if NEW in stored(t)]
+            check(code == want and where == ([customer] if customer else []),
+                  f"{key} for {tenant!r}: {code} {body}, stored for {where}")
+            check(code != 403 or body["error"] == ws6.OTHER_CUSTOMER["error"], f"the refusal names the reason: {body}")
+
+
 def test_one_request_counts_once():
     """The limit for failed logins sees one request, whether it fails at its headers or after its body."""
     with Service() as s:
@@ -536,7 +596,7 @@ def test_api_keys_work_as_before():
     with Service() as s:
         key, ro = {"X-Api-Key": "acme-key"}, {"X-Api-Key": "acme-ro-key"}
         check([a["mac"] for a in s.call("/assets?tenant_id=globex", key)[1]] == [MAC_A], "a key stays in its customer")
-        code, body = s.call("/assets/upsert", key, device("CC:00:00:00:00:03", tenant_id="globex"))
+        code, body = s.call("/assets/upsert", key, device("CC:00:00:00:00:03"))
         check(code == 200 and body["tenant_id"] == "acme", f"a key's write needs no CSRF token: {code} {body}")
         check(s.call("/assets/upsert", ro, device(MAC_A)) == (403, {"error": "this key is read-only"}), "read-only key")
         # a key beside a session: the key decides, so an admin's cookie does not widen it
