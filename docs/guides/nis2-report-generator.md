@@ -31,7 +31,7 @@ zero AI/network dependency.
 ## What this is
 
 - `contracts/nis2-de-schema.json` — the field schema, with citations to the
-  directive and its German implementation in every field's description.
+  directive and its German implementation in the descriptions of the reporting fields.
 - `services/ws3-indexer/nis2_template.py` — a deterministic renderer, zero
   LLM, zero paid dependency. `POST /alerts/{id}/report?template=nis2&stage=
   <stage>&lang=<de|en>` (see `contracts/reporting.md`'s "NIS2 template
@@ -87,8 +87,7 @@ FENGARDE alert's `score`/`level` inform that judgment but never
 substitute for it — always rendered as a placeholder, never auto-derived.
 
 **Not PDF.** Markdown only. A PDF renderer (e.g. weasyprint) is a real,
-heavier dependency decision explicitly deferred to the project owner —
-see the combined plan's M5 section.
+heavier dependency decision explicitly deferred to the project owner.
 
 **Not the `fengarde-sec` paid layer.** `contracts/reporting.md`'s frozen
 seam still has an `http` backend for a legally-mapped, cited, RAG-backed

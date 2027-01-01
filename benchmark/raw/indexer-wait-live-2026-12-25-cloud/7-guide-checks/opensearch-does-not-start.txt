@@ -1,0 +1,64 @@
+# 2026-12-25 07:36 to 07:41 UTC, commit ee1ef943, base file plus the machine's overlay, empty volumes.
+# exits: overlay for service opensearch, environment OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx256m (Java refuses to start)
+# unhealthy: overlay for service opensearch, environment http.port=9201 (runs, but the health check asks port 9200)
+# Shown: exit code and last 3 lines of `up -d`, `logs provision`, the last 20 lines of `logs opensearch` (cut at 220
+# characters), `ps -a`, the end of the health check's own log.
+=== exits
+exit 1 after 3 s
+ Container infra-ws10-sealer-1 not started: condition "service_healthy" of service "redis" not reached: interrupted by the unmet condition "service_healthy" of service "opensearch" 
+ Container infra-ws8-correlation-1 not started: condition "service_healthy" of service "redis" not reached: interrupted by the unmet condition "service_healthy" of service "opensearch" 
+dependency failed to start: container siem-store exited (1)
+[logs provision]
+[logs opensearch]
+siem-store  | Disabling OpenSearch Security Plugin
+siem-store  | Enabling execution of OPENSEARCH_HOME/bin/opensearch-performance-analyzer/performance-analyzer-agent-cli for OpenSearch Performance Analyzer Plugin
+siem-store  | Error occurred during initialization of VM
+siem-store  | Initial heap size set to a larger value than the maximum heap size
+siem-store  | Exception in thread "main" java.lang.RuntimeException: starting java failed with [1]
+siem-store  | output:
+siem-store  | Error occurred during initialization of VM
+siem-store  | Initial heap size set to a larger value than the maximum heap size
+siem-store  | error:
+siem-store  | 
+siem-store  | 	at org.opensearch.tools.launchers.JvmErgonomics.flagsFinal(JvmErgonomics.java:125)
+siem-store  | 	at org.opensearch.tools.launchers.JvmErgonomics.finalJvmOptions(JvmErgonomics.java:87)
+siem-store  | 	at org.opensearch.tools.launchers.JvmErgonomics.choose(JvmErgonomics.java:70)
+siem-store  | 	at org.opensearch.tools.launchers.JvmOptionsParser.jvmOptions(JvmOptionsParser.java:150)
+siem-store  | 	at org.opensearch.tools.launchers.JvmOptionsParser.main(JvmOptionsParser.java:108)
+ws3-indexer created Created
+provision created Created
+opensearch exited Exited (1) Less than a second ago
+ws3-indexer-init exited Exited (0) 1 second ago
+[]
+=== unhealthy
+exit 1 after 272 s
+ Container siem-provision not started: condition "service_healthy" of service "opensearch" not met 
+ Container infra-ws3-indexer-1 not started: condition "service_healthy" of service "opensearch" not met 
+dependency failed to start: container siem-store is unhealthy
+[logs provision]
+[logs opensearch]
+siem-store  | [2026-12-25T07:36:55,656][INFO ][o.o.p.PluginsService     ] [e82de3978c6d] PluginService:onIndexModule index:[.plugins-ml-config/Kq7y904ATRe5WRGT3Zo6qg]
+siem-store  | [2026-12-25T07:36:55,667][INFO ][o.o.a.u.d.DestinationMigrationCoordinator] [e82de3978c6d] Detected cluster change event for destination migration
+siem-store  | [2026-12-25T07:36:55,708][INFO ][o.o.c.r.a.AllocationService] [e82de3978c6d] Cluster health status changed from [YELLOW] to [GREEN] (reason: [shards started [[.plugins-ml-config][0]]]).
+siem-store  | [2026-12-25T07:36:55,727][INFO ][o.o.a.u.d.DestinationMigrationCoordinator] [e82de3978c6d] Detected cluster change event for destination migration
+siem-store  | [2026-12-25T07:36:55,729][INFO ][o.o.m.e.i.MLIndicesHandler] [e82de3978c6d] create index:.plugins-ml-config
+siem-store  | [2026-12-25T07:36:55,764][INFO ][o.o.m.c.MLSyncUpCron     ] [e82de3978c6d] ML configuration initialized successfully
+siem-store  | [2026-12-25T07:37:35,604][INFO ][o.o.i.i.ManagedIndexCoordinator] [e82de3978c6d] Performing move cluster state metadata.
+siem-store  | [2026-12-25T07:37:35,607][INFO ][o.o.i.i.MetadataService  ] [e82de3978c6d] ISM config index not exist, so we cancel the metadata migration job.
+siem-store  | [2026-12-25T07:37:35,608][INFO ][o.o.i.i.ManagedIndexCoordinator] [e82de3978c6d] Performing ISM template migration.
+siem-store  | [2026-12-25T07:37:35,609][INFO ][o.o.i.i.m.ISMTemplateService] [e82de3978c6d] Doing ISM template migration 1 time.
+siem-store  | [2026-12-25T07:37:35,609][INFO ][o.o.i.i.m.ISMTemplateService] [e82de3978c6d] Use 2026-12-25T06:36:35.601Z as migrating ISM template last_updated_time
+siem-store  | [2026-12-25T07:37:35,610][INFO ][o.o.i.i.m.ISMTemplateService] [e82de3978c6d] ISM templates: {}
+siem-store  | [2026-12-25T07:37:35,610][INFO ][o.o.i.i.m.ISMTemplateService] [e82de3978c6d] Policies to update: []
+siem-store  | [2026-12-25T07:37:35,614][INFO ][o.o.i.i.m.ISMTemplateService] [e82de3978c6d] Failure experienced when migrating ISM Template and update ISM policies: {}
+siem-store  | [2026-12-25T07:37:35,656][INFO ][o.o.c.s.ClusterSettings  ] [e82de3978c6d] updating [plugins.index_state_management.template_migration.control] from [0] to [-1]
+siem-store  | [2026-12-25T07:37:35,658][INFO ][o.o.a.u.d.DestinationMigrationCoordinator] [e82de3978c6d] Detected cluster change event for destination migration
+siem-store  | [2026-12-25T07:37:35,662][INFO ][o.o.i.i.m.ISMTemplateService] [e82de3978c6d] Successfully update template migration setting
+siem-store  | [2026-12-25T07:38:35,605][INFO ][o.o.i.i.ManagedIndexCoordinator] [e82de3978c6d] Cancel background move metadata process.
+siem-store  | [2026-12-25T07:38:35,606][INFO ][o.o.i.i.ManagedIndexCoordinator] [e82de3978c6d] Performing move cluster state metadata.
+siem-store  | [2026-12-25T07:38:35,606][INFO ][o.o.i.i.MetadataService  ] [e82de3978c6d] Move metadata has finished.
+ws3-indexer created Created
+provision created Created
+opensearch running Up 4 minutes (unhealthy)
+ws3-indexer-init exited Exited (0) 4 minutes ago
+T07:40:34.0155523Z","End":"2026-12-25T07:40:34.102898298Z","ExitCode":1,"Output":""},{"Start":"2026-12-25T07:40:44.103556125Z","End":"2026-12-25T07:40:44.187736091Z","ExitCode":1,"Output":""},{"Start":"2026-12-25T07:40:54.189379435Z","End":"2026-12-25T07:40:54.264318271Z","ExitCode":1,"Output":""}]

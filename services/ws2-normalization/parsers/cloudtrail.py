@@ -20,11 +20,10 @@ contracts/rules/cloud_root_console_login.yml (root login, no MFA).
 """
 from __future__ import annotations
 
-import time
 from typing import Optional
 
 from .base import Parser, SEV_BY_CATEGORY, SEV_HIGH, SEV_INFO, status_from_outcome
-from .timeutil import to_epoch_ms
+from .timeutil import receipt_ms, to_epoch_ms
 from shared.ocsf import valid_ip, safe_str
 
 _CLASS_AUTH = 3002
@@ -89,9 +88,9 @@ class CloudTrailParser(Parser):
             sector=self.resolve_sector(meta),
         )
 
-        arn_or_account = safe_str(user_identity.get("arn") or user_identity.get("accountId"))
-        if arn_or_account:
-            event["actor"] = {"user": {"name": arn_or_account}}
+        name = self._actor_name(user_identity)
+        if name:
+            event["actor"] = {"user": {"name": name}}
 
         src_ip = valid_ip(rec.get("sourceIPAddress"))
         if src_ip:
@@ -109,6 +108,23 @@ class CloudTrailParser(Parser):
         return event
 
     @staticmethod
+    def _actor_name(identity: dict) -> str:
+        """``arn`` when the record has one. AWS's record of a failed IAM sign-in has none, only
+        ``accountId`` and ``userName``: build the user's ARN from them, so one user has one name
+        (an IAM path is not in the record). A hidden user name names nobody: AWS replaces it when
+        the typed name is not a user. Otherwise the account id."""
+        arn = safe_str(identity.get("arn"))
+        if arn:
+            return arn
+        account = safe_str(identity.get("accountId"))
+        user = safe_str(identity.get("userName"))
+        if user == "HIDDEN_DUE_TO_SECURITY_REASONS":
+            return ""
+        if account and user and identity.get("type") == "IAMUser":
+            return f"arn:aws:iam::{account}:user/{user}"
+        return account or ""
+
+    @staticmethod
     def _time_ms(rec: dict, meta: dict) -> int:
         # FIX 15: numeric fallback now also routes through to_epoch_ms so
         # FILETIME / epoch-seconds / ms normalize identically (the old
@@ -116,7 +132,6 @@ class CloudTrailParser(Parser):
         ts = rec.get("eventTime")
         if isinstance(ts, str) and ts:
             parsed = to_epoch_ms(ts)
-            if parsed is not None:
+            if parsed:
                 return parsed
-        parsed = to_epoch_ms(meta.get("received_at"))
-        return parsed if parsed is not None else int(time.time() * 1000)
+        return receipt_ms(meta)

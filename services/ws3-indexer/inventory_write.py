@@ -122,10 +122,12 @@ def _upsert(obs: dict) -> tuple[int, dict]:
 
 def route_post_inventory_asset(self):
     """POST /inventory/assets {mac, hostname?, ip?, sector?, type?, tenant_id?}."""
-    session = self._require_role("admin")
-    if session is None:
+    if self._require_role("admin") is None:
         return
     body = self._read_json_body(_MAX_BODY_BYTES)
+    session = self._check_write("admin")
+    if session is None:
+        return
     obs, err = validate(body)
     if err:
         return self._send(400, {"error": err})

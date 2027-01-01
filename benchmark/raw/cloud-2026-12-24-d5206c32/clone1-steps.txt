@@ -1,0 +1,6 @@
+clone                              4.3 s  exit 0
+commit d5206c323986245a536f2c796ca9ec5fac19fd49
+pull-third-party-images           17.6 s  exit 0
+base-images-plus-proxy-ca          8.2 s  exit 0
+build                             20.0 s  exit 0
+clone start to the demo command: 50.178 s

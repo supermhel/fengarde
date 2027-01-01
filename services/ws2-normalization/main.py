@@ -23,7 +23,7 @@ from shared.sanitize import strip_ansi_and_control  # noqa: E402
 from shared.sender_auth import load_key as _sender_auth_key, verified_sender_auth  # noqa: E402
 from parsers import resolve, resolve_declined  # noqa: E402
 from adapters import adapt_record  # noqa: E402
-from parsers.timeutil import to_epoch_ms  # noqa: E402
+from parsers.timeutil import NO_TIME, receipt_ms  # noqa: E402
 from enrichment import enrich  # noqa: E402
 
 
@@ -205,11 +205,21 @@ def normalize_one(raw_payload: dict):
                 unmapped["declared_source_type"] = raw_payload.get("source_type")
     if event is None:
         return None, ["parser returned None"]
+    if not _settle_time(event, raw_payload):
+        return None, ["no usable time: neither the record nor meta.received_at has one"]
     event = _sanitize_free_text(event)
     _stamp_clock_skew(event, raw_payload)
     _stamp_sender(event, raw_payload, sender_auth)
     event = enrich(event)
     return event, validate(event)
+
+
+def _settle_time(event: dict, raw_payload: dict) -> bool:
+    """False when the record has no usable time: then no event, because a time taken from this service's clock would
+    differ each time the record is parsed. A parser (a plugin one included) leaves ``NO_TIME`` when it found none."""
+    if event.get("time") == NO_TIME:
+        event["time"] = receipt_ms(raw_payload.get("meta"))
+    return event.get("time") != NO_TIME
 
 
 def _stamp_clock_skew(event: dict, raw_payload: dict) -> None:
@@ -218,10 +228,10 @@ def _stamp_clock_skew(event: dict, raw_payload: dict) -> None:
     Absent stamp == within tolerance or not measurable (no usable receipt time).
     Parsers that take ``time`` FROM received_at can never be stamped."""
     meta = raw_payload.get("meta") if isinstance(raw_payload, dict) else None
-    received = to_epoch_ms(meta.get("received_at")) if isinstance(meta, dict) else None
+    received = receipt_ms(meta)
     t = event.get("time")
     siem = event.get("siem")
-    if received is None or isinstance(t, bool) or not isinstance(t, int) or not isinstance(siem, dict):
+    if received == NO_TIME or isinstance(t, bool) or not isinstance(t, int) or not isinstance(siem, dict):
         return
     siem["received_ms"] = received  # Q12: trusted receipt clock for FENGARDE_WINDOW_TIME_SOURCE=ingest
     skew = t - received

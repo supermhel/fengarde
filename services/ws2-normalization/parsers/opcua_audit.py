@@ -21,7 +21,8 @@ real OPC UA server validates the shape later.
 
 Mapping (Contract A / ocsf-classes.md):
     Session/activate/certificate audit events -> 3002 Authentication
-        (activity 1 Logon / 2 Logoff, per the event's action)
+        (activity 1 Logon / 2 Logoff, per the event's action; 99 Other for a rejected certificate or a
+         refused CreateSession: no user is known there, so neither is a failed logon)
     Write/method-call audit events            -> 6003 API Activity
         (activity 3 Update for a value write, 1 Create for a method call
          that provisions something new -- see _classify_api)
@@ -36,11 +37,10 @@ Raw bus payload ``raw`` is one JSON audit-log record, e.g.::
 from __future__ import annotations
 
 import json
-import time
 from typing import Optional
 
 from .base import Parser, SEV_HIGH, SEV_INFO, SEV_MEDIUM, status_from_outcome
-from .timeutil import to_epoch_ms
+from .timeutil import receipt_ms, to_epoch_ms
 from shared.ocsf import valid_ip, safe_str
 
 _CLASS_AUTH = 3002       # Authentication
@@ -64,6 +64,16 @@ def _pick(rec: dict, *keys):
         if k in rec and rec[k] is not None:
             return rec[k]
     return None
+
+
+def _status_ok(rec: dict) -> bool:
+    """The outcome of an audit event. The standard's ``Status`` is a boolean. A number there is read as an OPC UA
+    status code: 0 is Good, and the top bit set (0x80......, or negative if signed) is Bad."""
+    status = rec.get("status")
+    if isinstance(status, int) and not isinstance(status, bool) and (status <= 0 or status >= 0x80000000):
+        return status == 0
+    # a string "false" or a 4xx code is a Failure
+    return status_from_outcome(rec, keys=("status", "success")) == "Success"
 
 
 class OpcUaAuditParser(Parser):
@@ -98,15 +108,18 @@ class OpcUaAuditParser(Parser):
         user = safe_str(_pick(rec, "clientUserId", "userId"))
         client_ip = valid_ip(_pick(rec, "clientAddress", "clientIp") or meta.get("ip"))
         server_id = _pick(rec, "serverId", "server")
-        # Robust outcome parse: a string "false" or 4xx code is a Failure; naive
-        # bool(_pick(...)) treated any non-empty value as truthy -> Success.
-        status_ok = status_from_outcome(rec, keys=("status", "success")) == "Success"
+        status_ok = _status_ok(rec)
 
         if event_type in _CLOSE_EVENTS:
             activity_id, severity_id = 2, SEV_INFO
         else:
             activity_id = 1
             severity_id = SEV_INFO if status_ok else SEV_HIGH
+        if not status_ok and (event_type in _CERT_EVENTS or event_type == "AuditCreateSessionEventType"):
+            # Other, not a failed logon. A server writes both events for one rejected certificate (OPC 10000-4, 6.5.6),
+            # often an expired one that is retried. CreateSession has no user yet (its name is always
+            # "System/CreateSession"); a wrong password fails at ActivateSession.
+            activity_id = 99
         if event_type in _CERT_EVENTS:
             severity_id = SEV_HIGH if not status_ok else SEV_MEDIUM
 
@@ -136,7 +149,7 @@ class OpcUaAuditParser(Parser):
         client_ip = valid_ip(_pick(rec, "clientAddress", "clientIp") or meta.get("ip"))
         server_id = _pick(rec, "serverId", "server")
         node_id = _pick(rec, "nodeId", "targetNodeId") or ""
-        status_ok = status_from_outcome(rec, keys=("status", "success")) == "Success"
+        status_ok = _status_ok(rec)
 
         activity_id = 1 if event_type in _METHOD_EVENTS else 3  # Create : Update
         is_config = any(marker.lower() in str(node_id).lower() for marker in _CONFIG_NODE_MARKERS)
@@ -170,8 +183,7 @@ class OpcUaAuditParser(Parser):
     def _time_ms(rec: dict, meta: dict) -> int:
         return (to_epoch_ms(rec.get("time"))
                 or to_epoch_ms(rec.get("timestamp"))
-                or to_epoch_ms(meta.get("received_at"))
-                or int(time.time() * 1000))
+                or receipt_ms(meta))
 
     @staticmethod
     def _logged_time(rec: dict, meta: dict) -> Optional[int]:

@@ -41,6 +41,8 @@ Run: python tools/test_check_open_surfaces.py
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import re
 import shutil
@@ -135,7 +137,7 @@ def test_hardened() -> None:
     opened = [s for s, x in f.items() if x.status == "OPEN"]
     check(not opened, f"hardened profile must have no OPEN surface, got {opened}")
     for s in ("opensearch-security", "dashboards-security", "console-login", "triage-api-auth", "prod-gate",
-              "redis-auth", "inventory-api-auth", "api-key-pepper", "tls-edge", "syslog-udp",
+              "redis-auth", "redis-users", "inventory-api-auth", "api-key-pepper", "tls-edge", "syslog-udp",
               "grafana-default-credential", "published-on-all-interfaces", "session-cookie-secure", "console-mfa",
               "dashboards-cookie-password", "dashboards-password-option", "volumes-from-demo"):
         check(f[s].status == "CLOSED", f"hardened {s} should be CLOSED, got {f[s].status}: {f[s].detail}")
@@ -164,10 +166,14 @@ def test_hardened() -> None:
     guard = svcs.get(cos.VOLUME_GUARD) or {}
     check(guard.get("image") == "busybox:1.36", "the volume guard reuses the stack's busybox image")
     check(guard.get("entrypoint") == ["sh", "/hardened-volume-guard.sh"], "the guard runs its own script")
-    check(sorted(str(v) for v in guard.get("volumes") or []) == sorted(
+    check(sorted(str(v) for v in guard.get("volumes") or [] if not isinstance(v, dict)) == sorted(
         ["./hardened-volume-guard.sh:/hardened-volume-guard.sh:ro", "hardened-profile-state:/state"]
         + [f"{v}:/check/{v}:ro" for v in cos.DATA_VOLUMES]),
           f"guard mounts are pinned (script, /state, each data volume read-only at /check/<name>): {guard.get('volumes')}")
+    check([v for v in guard.get("volumes") or [] if isinstance(v, dict)] == [
+        {"type": "bind", "source": "./hardened-volume-guard.sh", "target": "/check/seal-copy", "read_only": True,
+         "bind": {"create_host_path": False}}],
+          f"and the sealer's second copy, a file that is always there without one: {guard.get('volumes')}")
     check(cos._guard_problems(guard) == [], f"guard wiring: {cos._guard_problems(guard)}")
     for name in ("redis", "opensearch", "ws3-indexer", "ws3-indexer-init", "ws6-inventory", "grafana",
                  "ws1-spool-init", "goatcounter"):
@@ -528,6 +534,13 @@ def test_mutations() -> None:
     cases = {
         "redis on all interfaces": (lambda c: c["services"]["redis"].__setitem__("ports", ["6379:6379"]),
                                     "published-on-all-interfaces"),
+        "ws4 logs in as the operator": (lambda c: env_of(c, "ws4-detection").__setitem__("REDIS_USERNAME", "admin"),
+                                        "redis-users"),
+        "ws4 has no user of its own": (lambda c: env_of(c, "ws4-detection").__setitem__("REDIS_USERNAME", ""), "redis-users"),
+        "ws4 has ws5's Redis password": (lambda c: env_of(c, "ws4-detection").__setitem__(
+            "REDIS_PASSWORD", env_of(c, "ws5-ai")["REDIS_PASSWORD"]), "redis-users"),
+        "two Redis users share a password": (lambda c: env_of(c, "redis").__setitem__(
+            "REDIS_FEEDER_PASSWORD", env_of(c, "redis")["REDIS_HEALTH_PASSWORD"]), "redis-users"),
         "OpenSearch security off": (lambda c: env_of(c, "opensearch").__setitem__("DISABLE_SECURITY_PLUGIN", "true"),
                                     "opensearch-security"),
         "Dashboards security off": (lambda c: env_of(c, "dashboards").__setitem__(
@@ -725,9 +738,11 @@ def test_volume_guard() -> None:
         r = run(chk, state)
         check(r.returncode == 0, "marked volumes pass on the next start")
     for vol, name in (("grafana-data", "grafana.db"), ("inventory-data", "inventory.db"),
-                      ("ws3-indexer-data", "rbac.sqlite"), ("redis-data", "appendonlydir")):
+                      ("ws3-indexer-data", "rbac.sqlite"), ("redis-data", "appendonlydir"), ("seal-copy", "copy.mark")):
         with tempfile.TemporaryDirectory() as t:
-            chk, state = layout(Path(t), {vol: [name]})
+            chk, state = layout(Path(t), {})
+            (chk / vol).mkdir(exist_ok=True)
+            (chk / vol / name).write_text("x", encoding="utf-8")
             r = run(chk, state)
             check(r.returncode == 1, f"{vol}/{name} alone must be refused")
     with tempfile.TemporaryDirectory() as t:
@@ -912,6 +927,74 @@ def test_client_cert_ingest() -> None:
           "rotate_hardened --mtls keeps the overlay on restart (else ws1 would lose its certificate listeners)")
 
 
+def test_seal_copy_overlay() -> None:
+    """infra/docker-compose.seal-copy.yml (ADR-013 Amendment 4) on each profile: the second copy is mounted into
+    ws10-sealer only (and read-only into the volume guard), no missing directory is created, and nothing starts
+    without the variable."""
+    overlay = ROOT / "infra" / "docker-compose.seal-copy.yml"
+    for name, files, env in (("demo", cos.PROFILES["demo"], {}), ("hardened", cos.PROFILES["hardened"], secrets_env()),
+                             ("homelab", ["docker-compose.yml", "docker-compose.homelab.yml"], {})):
+        paths = [ROOT / "infra" / f for f in files] + [overlay]
+        try:
+            cos.render_yaml(paths, env, set())
+            check(False, f"seal-copy on {name}: no SEAL_COPY_HOST_DIR must be refused")
+        except cos.RenderError as exc:
+            check("SEAL_COPY_HOST_DIR" in str(exc), f"seal-copy on {name}: the message names the variable: {exc}")
+        cfg = cos.render_yaml(paths, {**env, "SEAL_COPY_HOST_DIR": "/mnt/other/seal-copy"}, set())
+        ws10 = cfg["services"]["ws10-sealer"]
+        check(ws10["environment"].get("SEAL_COPY_DIR") == "/var/lib/fengarde/seal-copy"
+              and ws10["environment"].get("SEAL_STORE_DIR") == "/var/lib/fengarde/seal", f"seal-copy on {name}: the setting")
+        # Docker does not start a container that asks for more than the host's hard limit, so the overlay asks for no more
+        # than the base file, and one variable sets both
+        limits = {n: [int(v) for v in cos.render_yaml(f, {**env, "SEAL_COPY_HOST_DIR": "/mnt/x", **more}, set())
+                      ["services"]["ws10-sealer"]["ulimits"]["nofile"].values()]
+                  for n, f, more in (("base", paths[:-1], {}), ("copy", paths, {}), ("raised", paths, {"SEAL_NOFILE": "32768"}))}
+        check(limits == {"base": [16384] * 2, "copy": [16384] * 2, "raised": [32768] * 2},
+              f"seal-copy on {name}: open files: {limits}")
+        holders = {s: v for s, svc in cfg["services"].items() for v in svc.get("volumes") or []
+                   if "/mnt/other/seal-copy" in str(v)}
+        check(set(holders) == ({"ws10-sealer", cos.VOLUME_GUARD} if name == "hardened" else {"ws10-sealer"}),
+              f"seal-copy on {name}: who mounts it: {sorted(holders)}")
+        check(all(isinstance(v, dict) and v["bind"] == {"create_host_path": False} for v in holders.values()),
+              f"seal-copy on {name}: a directory that is missing is not created: {holders}")
+        check(any("seal-log:/var/lib/fengarde/seal" == v for v in ws10["volumes"]), f"seal-copy on {name}: the store stays")
+    # its drive is not mounted: `make up-hardened` says so before Docker does, because the volume guard needs the directory
+    hardened = [ROOT / "infra" / f for f in cos.PROFILES["hardened"]]
+    with tempfile.TemporaryDirectory() as tmp:
+        place = Path(tmp).resolve() / "seal-copy"
+        env_file = Path(tmp) / "hardened.env"
+        env_file.write_text("".join(f"{k}={v}\n" for k, v in {**secrets_env(), "SEAL_COPY_HOST_DIR": str(place)}.items()),
+                            encoding="utf-8")
+        argv = ["--profile", "hardened", "--renderer", "yaml", "--env-file", str(env_file)]
+        # SEAL_COPY=1 forgotten: the sealer would refuse to start while everything else runs and Redis fills up
+        place.mkdir()
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said), contextlib.redirect_stdout(io.StringIO()):
+            code = cos.main(argv)
+        check(code == 2 and "make up-hardened SEAL_COPY=1" in said.getvalue(), f"SEAL_COPY=1 forgotten: {code} {said.getvalue()}")
+        place.rmdir()
+        for there in (False, True):
+            if there:
+                place.mkdir()
+            found = cos.missing_binds(cos.render_yaml(hardened, {**secrets_env(), "SEAL_COPY_HOST_DIR": str(place)}, set()))
+            check(found == ([] if there else [f"{place} (mounted into {cos.VOLUME_GUARD})"]), f"missing_binds: {found}")
+            said = io.StringIO()
+            with contextlib.redirect_stderr(said), contextlib.redirect_stdout(io.StringIO()):
+                code = cos.main([*argv, "--seal-copy"])
+            check(code == (0 if there else 2) and ("Is its drive mounted" in said.getvalue()) != there,
+                  f"up-hardened's check: {code} {said.getvalue()}")
+    check(cos.missing_binds(cos.render_yaml(hardened, secrets_env(), set())) == [], "missing_binds: nothing without a second copy")
+    mk = (ROOT / "Makefile").read_text(encoding="utf-8")
+    check("$(if $(SEAL_COPY),-f infra/docker-compose.seal-copy.yml)" in mk.split("HARDENED_COMPOSE :=", 1)[1].split("\n", 1)[0]
+          and all("$(if $(SEAL_COPY),--seal-copy)" in mk.split(f"\n{target}:", 1)[1].split("\n\n", 1)[0]
+                  for target in ("up-hardened", "rotate-hardened", "check-surfaces")),
+          "Makefile: SEAL_COPY=1 adds the overlay, and the check before a start and the rotation know it")
+    import rotate_hardened  # noqa: PLC0415
+    for on in (True, False):
+        files = rotate_hardened.Rotation(Path("x.env"), None, seal_copy=on).compose
+        check(any(a.endswith(overlay.name) for a in files) == on, "rotate_hardened --seal-copy keeps the overlay on restart")
+
+
 def test_wiring() -> None:
     check("infra/hardened.env" in (ROOT / ".gitignore").read_text(encoding="utf-8"), ".gitignore must cover infra/hardened.env")
     mk = (ROOT / "Makefile").read_text(encoding="utf-8")
@@ -969,7 +1052,7 @@ TABLE = {
     "Grafana (observability profile)": {"grafana-default-credential"},
     "Console login (C1)": {"console-login", "console-mfa", "session-cookie-secure"},
     "Prod start-up gate": {"prod-gate"},
-    "Redis `AUTH`": {"redis-auth"},
+    "Redis `AUTH`": {"redis-auth", "redis-users"},
     "HTTP ingest (WS-1)": {"http-ingest-auth"},
     "Sender ids on the bus (ADR-012 S2)": {"sender-auth-integrity", "sender-tokens"},
     "Client-certificate ingest (ADR-012 S2-M)": {"client-cert-ingest"},
@@ -1058,7 +1141,7 @@ def test_table_of_surfaces() -> None:
                      ("(48 random characters from", "(32 random characters from"),
                      ("48 random characters, letter", "64 random characters, letter"),
                      ("| 7 | Triage API", "| 6 | Triage API"), ("Prometheus `127.0.0.1:9090`", "Prometheus"),
-                     ("| off | required (`REDIS_PASSWORD`)", "| off | unchanged (`REDIS_PASSWORD`)"),
+                     ("| off | required, one user and password per service", "| off | unchanged, one user and password per service"),
                      ("| Webhooks | none configured | unchanged", "| Webhooks | none configured | closed")):
         check(old in page and len(table_gaps(page.replace(old, new), security)) >= 1, f"control: {old!r} -> {new!r} not noticed")
     check(table_gaps(page, security.replace("\n## Out of scope", "\n### 14. New\n\n## Out of scope")) != [],
@@ -1071,8 +1154,8 @@ if __name__ == "__main__":
                test_mutations, test_strict_exit_codes, test_docker_agrees, test_name_only_environment,
                test_opensearch_entrypoint,
                test_provision_auth, test_opensearch_tls, test_certs_script_run, test_compose_unique_keys,
-               test_hardened_env, test_dashboards_conf, test_volume_guard, test_sender_auth_integrity, test_wiring,
-               test_client_cert_ingest, test_table_of_surfaces, test_dev_switch_any_value):
+               test_hardened_env, test_dashboards_conf, test_volume_guard, test_sender_auth_integrity, test_seal_copy_overlay,
+               test_wiring, test_client_cert_ingest, test_table_of_surfaces, test_dev_switch_any_value):
         fn()
     if FAILS:
         print("[FAIL] hardened profile / open-surface check:", *FAILS, sep="\n  - ")

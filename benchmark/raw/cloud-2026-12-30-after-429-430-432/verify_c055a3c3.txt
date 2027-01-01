@@ -1,0 +1,14 @@
+date: 2026-12-30T08:00:57Z
+machine: shared cloud virtual machine; 4 x Intel(R) Xeon(R) Processor @ 2.10GHz; 15.7 GiB; Linux 6.18.44; Python 3.13.18; ext2/ext3
+code: c055a3c3
+## cold page cache
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 100000 --cold
+[bench-docs] 100000 leaves, 1 per document, 10 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s, read from disk 0.1 MB); verify ok (cpu 4.38 s, wall 4.40 s, read from disk 63.2 MB); full open (cpu 4.66 s, wall 4.69 s, read from disk 63.3 MB); 633 bytes/leaf, files {'tenant': 2, 'leaves.bin': 3200000, 'nodes.bin': 3199808, 'tail.sig': 8192, 'inputs.log': 14988898, 'checkpoints.jsonl': 5662, 'map.bin': 41848974}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 100000 --cold
+[bench-docs] 100000 leaves, 1 per document, 10 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s, read from disk 0.1 MB); verify ok (cpu 4.58 s, wall 4.61 s, read from disk 63.2 MB); full open (cpu 4.24 s, wall 4.26 s, read from disk 63.3 MB); 633 bytes/leaf, files {'tenant': 2, 'leaves.bin': 3200000, 'nodes.bin': 3199808, 'tail.sig': 8192, 'inputs.log': 14988898, 'checkpoints.jsonl': 5662, 'map.bin': 41848974}
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 100000 --cold
+[bench-docs] 100000 leaves, 1 per document, 10 checkpoints: open mode fast (cpu 0.00 s, wall 0.01 s, read from disk 0.1 MB); verify ok (cpu 4.17 s, wall 4.19 s, read from disk 63.2 MB); full open (cpu 4.19 s, wall 4.21 s, read from disk 63.3 MB); 633 bytes/leaf, files {'tenant': 2, 'leaves.bin': 3200000, 'nodes.bin': 3199808, 'tail.sig': 8192, 'inputs.log': 14988898, 'checkpoints.jsonl': 5662, 'map.bin': 41848974}
+## one million leaves, one run
+$ python3 services/ws10-sealer/test_tile_store.py --bench-docs 1000000
+[bench-docs] 1000000 leaves, 1 per document, 100 checkpoints: open mode fast (cpu 0.00 s, wall 0.00 s); verify ok (cpu 57.74 s, wall 57.79 s); full open (cpu 57.39 s, wall 57.45 s); 894 bytes/leaf, files {'tenant': 2, 'leaves.bin': 32000000, 'nodes.bin': 31999776, 'tail.sig': 8192, 'inputs.log': 150888898, 'checkpoints.jsonl': 57076, 'map.bin': 678803490}
+end: 2026-12-30T08:04:44Z

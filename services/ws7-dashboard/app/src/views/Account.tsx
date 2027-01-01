@@ -31,6 +31,7 @@ export function Account() {
     setBusy(false);
     if (!r.ok) return setErr(r.status === 429 ? t.tooMany : r.reason);
     setDone(true); setPassword(""); setSecret(null);
+    if (r.data.warning) { setErr(r.data.warning); window.alert(r.data.warning); } // the page may reload below
     // S3b: this session presented the code, so it is a full one now (WS-3 ended the account's other
     // sessions); reload so /auth/me and the data refetch.
     if (session?.mfa_setup_required || active) { location.hash = "#/overview"; location.reload(); }

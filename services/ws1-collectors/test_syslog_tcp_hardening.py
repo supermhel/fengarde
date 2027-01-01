@@ -156,7 +156,8 @@ main.main()
                  "`SYSLOG_TCP_MAX_EVENTS_PER_SEC` apply only when TCP runs alone.",
                  "`SYSLOG_MAX_EVENTS_PER_SEC`, or `SYSLOG_TCP_MAX_EVENTS_PER_SEC` when TCP runs alone)",
                  "(`SYSLOG_SPOOL_PATH`, or `SYSLOG_TCP_SPOOL_PATH` when TCP runs alone); without one, or when it is full, dropped",
-                 "`SYSLOG_TCP_MAX_FRAME_BYTES` (65536)", "`SYSLOG_TCP_MAX_CONN_PER_PEER` (16)", "default 2000/s per source",
+                 "`SYSLOG_TCP_MAX_FRAME_BYTES` (65536)", "`SYSLOG_TCP_MAX_CONN_PER_PEER` (16)",
+                 "default 2000/s for the tenant as a whole",
                  "| `SYSLOG_TCP_MAX_CONNECTIONS` | `64` |", "| `SYSLOG_TCP_IDLE_TIMEOUT_S` | `30` |"):
         check(text in guide, f"docs/guides/syslog-tcp.md no longer says {text!r}")
 

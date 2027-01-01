@@ -8,7 +8,7 @@ fastest, highest-value contribution is **adding a parser**.
 ## The zero-infra inner loop
 
 **You do NOT need Docker or OpenSearch to add a parser.** The entire inner loop is
-one command that runs in seconds on plain Python:
+one command that runs in seconds on Python with PyYAML (`pip install pyyaml`):
 
 ```sh
 cd services/ws2-normalization && python test_contract.py
@@ -19,13 +19,14 @@ OCSF schema (Contract A), and runs the full bus loop on the in-memory bus — no
 no OpenSearch, no containers. Write your parser, run that command, see it pass. That's
 the whole loop.
 
-The repo-wide gate is just as light:
+The repo-wide gate needs no Docker either, but it takes longer (the full run is about half an hour) and needs Node.js and
+the Python packages in `.github/ci-requirements/yaml-hypothesis-redis.txt`:
 
 ```sh
 make test          # or: ./run_all_tests.sh
 ```
 
-It runs the contract validator plus every workstream's `test_contract.py` on the
+It runs the contract validator, every workstream's tests and the evaluation harness on the
 memory bus / in-memory stores / stub LLM. No infrastructure required.
 
 Want to watch the whole pipeline produce a real alert end-to-end (still no Docker)?
@@ -53,8 +54,8 @@ touches an existing parser. Good candidates still open:
 - NetFlow *(binary format — bigger lift)*
 - Proxy / web-gateway logs *(DNS query log already ships — this is the HTTP-proxy sibling)*
 - Custom JSON
-- S7/PROFINET *(deferred on an access gap, not a doc gap — the vocabulary needed sits behind a
-  Siemens support login; see `docs/archive/superpowers/specs/2026-07-21-s7-profinet-decision-gate.md`)*
+- S7/PROFINET *(deferred: S7-1200/1500 messages are defined in each PLC program, so there is no fixed
+  vocabulary to parse; see the [capability table](docs/guides/capabilities.md#not-done))*
 
 **Step-by-step walkthrough:** [docs/guides/adding-a-parser.md](docs/guides/adding-a-parser.md).
 
@@ -173,9 +174,10 @@ Artifacts move between jobs with `actions/upload-artifact` / `download-artifact`
 `eval/twin/fingerprint.py`, so a stale one fails loudly. The eval jobs run when the diff (both sides of a
 rename) touches anything `eval/twin/fingerprint.py` hashes (`contracts/` data, `services/**/*.py`, `eval/`
 sources, `tools/validate_contract.py`, `tools/validate_rules.py`, `tools/check_rule_producers.py`, ...), the whole
-`eval/` tree, `README.md` / `SSOT.md` (linted by the scorecard), `tools/generate_scorecard.py`,
-`run_all_tests.sh`, the CI workflow, or the filter itself. The list is DERIVED from the fingerprint in
-`tools/ci_eval_filter.py`, and its test fails if they diverge. A PR that touches none of those (docs, console
+`eval/` tree, `README.md` / `SSOT.md` / `docs/guides/capabilities.md` (linted by the scorecard),
+`contracts/detection-coverage.md`, `tools/generate_scorecard.py`, `run_all_tests.sh`, the CI workflow and its
+`.github/ci-requirements/`, or the filter itself. The list is DERIVED from the fingerprint in
+`tools/ci_eval_filter.py`, and its test fails if they diverge. A PR that touches none of those (other docs, console
 sources, tests outside `eval/`) skips them and `contract-tests` still goes green; `main` runs the
 full gate regardless. Run one tier locally with `GATE_TIER=eval-layers bash run_all_tests.sh`
 (tiers `eval-report` and `eval-gates` need the earlier tiers' artifacts in the same checkout).
@@ -216,12 +218,42 @@ and `eval-twin` were run side by side in one checkout when this was written (PR 
 `~/.fengarde-gate.lock`, is no longer needed for correctness. Keep it only to limit CPU load when several runs would
 start at once.
 
+### Monthly upgrade of the CI tools
+
+The tools CI installs (ruff, mypy, pytest and others) are locked in `.github/ci-requirements/` and upgraded by hand;
+automatic version updates are off there. On the 2nd of each month the workflow `tool-lock-age.yml` turns red when the
+last upgrade is more than 30 days old (`MAX_AGE_DAYS` in `tools/check_lock_markers.py`). It blocks no pull request. You
+need [uv](https://docs.astral.sh/uv/) and the network. On a new branch from `main`:
+
+```sh
+python tools/check_lock_markers.py --upgrade
+python -m venv .venv && . .venv/bin/activate
+pip install --require-hashes -r .github/ci-requirements/quality.txt
+ruff check services/ tools/
+# now mypy, with the loop from ci.yml's "quality" job
+pip install --require-hashes -r .github/ci-requirements/yaml-hypothesis-redis.txt
+GATE_TIER=fast bash run_all_tests.sh
+```
+
+Keep that order: with `redis` installed, mypy checks more than it does in CI. `--upgrade` prints every version that
+changed; put that list in the pull request.
+
+- It takes no release younger than 14 days, so that a hijacked release has time to be noticed. A pin that is already
+  younger stays as it is; no pin moves back.
+- **A fix for a known vulnerability does not wait 14 days:** take that one package with the command under
+  [Dependabot relocks](#dependabot-relocks) and name the advisory in the pull request.
+- PyYAML, redis and cryptography do not move: their `.in` files pin them to the version the services ship.
+  `cffi` and `pycparser` can move; `tools/check_lane_coverage.py` then turns red until the services follow (next section).
+- `--upgrade` writes today's date into `uv-markers.lst`, also when nothing newer exists. Bumping one package does not.
+  Do not edit the date by hand: nothing can detect that.
+- Fix what a newer tool finds. Do not silence it.
+
 ### Dependabot relocks
 
 The locks in `.github/ci-requirements/` are written by uv; line 2 of each records the command. Dependabot relocks them
 with its own resolver, which has dropped environment markers and a whole marked pin. Its routine version PRs are
-therefore off for this folder (`open-pull-requests-limit: 0` in `.github/dependabot.yml`): a maintainer bumps these
-tools by hand, about once a month. Nothing reminds you or checks that it happened. The limit does not cover security
+therefore off for this folder (`open-pull-requests-limit: 0` in `.github/dependabot.yml`): a maintainer
+[upgrades these tools once a month](#monthly-upgrade-of-the-ci-tools). The limit does not cover security
 updates, but Dependabot opens those PRs only when "Dependabot security updates" is on in the repository settings. It was
 off on 2026-12-22; while it is off, an advisory shows only as an alert under Security > Dependabot.
 `tools/check_lock_markers.py` (in the fast tier) compares the locks' markers with
@@ -234,20 +266,21 @@ off on 2026-12-22; while it is off, an advisory shows only as an alert under Sec
    uv pip compile <f>.in --universal --python-version 3.12 --generate-hashes --no-annotate -o <f>.txt --upgrade-package <name>
    ```
 
-   For the monthly bump, use `--upgrade` instead of `--upgrade-package <name>`: it takes the newest version of
-   everything that the `.in` file does not pin. PyYAML and redis are pinned there on purpose, because they must match
-   the services: bump them in the `.in` files and all `requirements.txt` files in one PR. Without `-o`, uv only prints
-   the result and the lock stays as it was.
+   PyYAML and redis are pinned in the `.in` files on purpose, because they must match the services: bump them in the
+   `.in` files and all `requirements.txt` files in one PR. Without `-o`, uv only prints the result and the lock stays
+   as it was.
 
-   `cryptography` is pinned in `yaml-hypothesis-redis.in` too, at the version ws10-sealer ships, and
+   `cryptography` is pinned in `yaml-hypothesis-redis.in` too, at the version ws10-sealer and ws3-indexer ship, and
    `tools/check_lane_coverage.py` (A6) fails when a CI lock and a service differ on any package both pin. So a PR
-   that bumps it in ws10-sealer alone is red until the CI lock follows: `--upgrade-package` cannot move a pin that
+   that bumps it in one service alone is red until the other service and the CI lock follow:
+   `--upgrade-package` cannot move a pin that
    stands in the `.in` file. Edit the version in `yaml-hypothesis-redis.in` and regenerate
    `services/ws10-sealer/requirements.txt` in the same PR, then relock. The command in that file's header writes
    the versions out itself (`printf 'cryptography==...\nredis==...\n' | uv pip compile -`), so change
    `cryptography==` there first, or it resolves the old version again. It has no `-o` and only prints the result:
    replace the pins below the header with the printed pins and hashes, keep the header (with its new version), and
-   keep redis's two hash lines in the order the header asks for.
+   keep redis's two hash lines in the order the header asks for. Then copy the `cffi`, `cryptography` and
+   `pycparser` pins with their hashes into `services/ws3-indexer/requirements.txt`.
 
    `cffi` and `pycparser` come with `cryptography`. Neither is pinned in the `.in` file or named in that command, so
    each lock resolves them on its own. When one differs, relock the CI lock with `--upgrade-package cffi` or
@@ -303,7 +336,7 @@ files are not uv locks and are not covered.
 State of 2026-12-24. FENGARDE uses few outside packages on purpose: HTTP servers, password hashing, TOTP and webhook
 signatures come from the Python standard library.
 
-**What is used at runtime.** The Python services need `redis` and, where they read YAML, `PyYAML`. WS-10 also needs
+**What is used at runtime.** The Python services need `redis` and, where they read YAML, `PyYAML`. WS-10 and WS-3 also need
 `cryptography` (with `cffi` and `pycparser`). The console needs `react`, `react-dom` and two font packages.
 
 **How a dependency is chosen.** These six rules apply to every new dependency; the owner approved them on 2026-12-24:
@@ -320,8 +353,8 @@ No automatic check enforces all six: the author and the reviewer of the pull req
 heavy dependency, ask the maintainer first ([docs/design/adr/README.md](docs/design/adr/README.md)).
 
 What was in use before that date was **not** checked against the rules one by one. Known gaps, described below: the
-ready-made images and one GitHub Action are pinned by tag (rule 5), and the SBOM and the audit cover only the Python
-packages of the services (rule 6).
+ready-made images and one GitHub Action are pinned by tag (rule 5), the SBOM covers only the Python packages of the
+services, and the audits cover those and the npm packages, but not the CI tools or the images (rule 6).
 
 **How it is obtained.**
 
@@ -340,12 +373,15 @@ packages of the services (rule 6).
   npm packages and the images are not in it.
 - CI runs `pip-audit --strict` over every `services/*/requirements.txt`, so a pinned version with a known vulnerability
   turns the build red.
+- CI runs `npm audit` over every tracked `package-lock.json` (`tools/check_npm_audit.py`, job `npm-audit`), on each pull
+  request and once a week. A known vulnerability of any severity turns the job red, in dev packages too. So does a
+  registry that gives no usable answer. The job is not a required check. If it is red and your pull request changes no
+  npm package, that is not your fault and not yours to fix.
 - Dependabot proposes updates each week for the service requirements, `eval/` and GitHub Actions. `PyYAML` and `redis`
   are left out, because every file must pin the same version (`tools/check_lane_coverage.py`); a maintainer bumps them by
-  hand. For the CI tools see "Dependabot relocks" above.
-- Not covered by any check in CI today: licences, and vulnerabilities in the npm packages and the images. New versions
-  of npm packages and images are not proposed either. A known vulnerability in an npm package can show up as a GitHub
-  Dependabot alert, which only the maintainer sees.
+  hand. The CI tools are upgraded by hand too, with a monthly reminder: see "Monthly upgrade of the CI tools" above.
+- Not covered by any check in CI today: licences, and vulnerabilities in the images. New versions of npm packages and
+  images are not proposed either.
 
 ---
 

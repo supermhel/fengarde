@@ -1,0 +1,8 @@
+{
+  "path": "/var/lib/docker/containers/309a21c4a4ed167c587bd6dc860672b1990d986387d9d6d635a1412be9a2eb0e/309a21c4a4ed167c587bd6dc860672b1990d986387d9d6d635a1412be9a2eb0e-json.log",
+  "log": "Failed password for invalid user realone from 127.0.0.1 port 36270 ssh2\r\n",
+  "docker_id": "309a21c4a4ed167c587bd6dc860672b1990d986387d9d6d635a1412be9a2eb0e",
+  "stream": "stderr",
+  "docker_name": "309a21c4a4ed",
+  "time": "2026-12-25T06:15:02.118509995Z"
+}

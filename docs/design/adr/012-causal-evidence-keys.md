@@ -4,7 +4,9 @@
 ("PRs oeffnen, Status Accepted"), together with ADR-011, which this ADR depends on. The
 sign-off checklist at the end was NOT ticked item by item and stays open as the
 list of sub-decisions and conditions. Accepting changes no file in `services/`,
-`contracts/` or `eval/`; each of those changes needs its own work package and PR. **Date:** 2026-11-06 (statements below that call PR #152 or PR #153 open or unmerged were true on that date; **merged since: both on 2026-11-19**). **Builds on:** ADR-011 (event-time ordering of
+`contracts/` or `eval/`; each of those changes needs its own work package and PR. **Checked 2026-12-25:** built and live since
+(`services/shared/causal_keys.py`, `services/ws4-detection/causal_alert.py` and `lineage.py`, `links[]` in
+`services/ws8-correlation/correlator.py`); `logon_session` keys still make no links. **Date:** 2026-11-06 (statements below that call PR #152 or PR #153 open or unmerged were true on that date; **merged since: both on 2026-11-19**). **Builds on:** ADR-011 (event-time ordering of
 graph evidence; Accepted 2026-11-13). **Amends, if
 accepted:** the no-transitive-inference rule of ADR-009 / ADR-010 by adding ONE
 narrowly defined exception (cross-alert link on an equal causal key), and the
@@ -568,6 +570,10 @@ CI lane (not local).
 
 ## Amendment S2 (2026-12-02): sender identity by credential, never by address
 
+**Checked 2026-12-25:** step 1 is merged (PR #245) and live: `observed` needs a sender that ws1 verified by credential
+(`services/ws4-detection/causal_alert.py`), and `FENGARDE_WS1_DIRECT` has no effect. The status line below is from
+before the merge.
+
 **Status: Proposed, owner decides.** The owner set the direction on 2026-12-02 ("identity by credential":
 `observed` must be reachable on real deployments, including behind NAT and Docker Desktop's gateway, and never
 granted on an address). The PR that adds this section (roadmap S2) also implements step 1 below; merging that PR is
@@ -613,6 +619,7 @@ outside sender reaches ws1's HTTP listener as the gateway `172.21.0.1`, so `FENG
    (one token per shipper, mounted read-only into ws1). This is correct behaviour, not a regression, but the profile
    should provision the file, or at least document the step, so `observed` can actually be reached there. Owned by
    the S3 work package; not changed here.
+   Checked 2026-12-25: done. The profile mounts the file into ws1, and `tools/hardened_env.py --add-sender` issues the tokens.
 
 **Credentials and what each proves.**
 
@@ -831,7 +838,7 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
    When a start of that PID arrives at or before a held exit, the held exit closes it (oldest first,
    `lineage_exit_held_applied_total`); a held exit naming another image tombstones the PID, as an in-order exit does.
    A held exit is only applied within `EXIT_HOLD_MS` of the host's present: a clock step back forgets the held exits
-   dated past the new present and expiry works on both sides (external review of PR #325, F1: before that, an exit
+   dated past the new present and expiry works on both sides (review of PR #325 by a separate AI session, F1: before that, an exit
    held from the clock left behind, or dated a day ahead, closed the next start of its PID in the new epoch far too
    late, its real exit was then held and expired, and a child long after the real exit linked `lifetime_tracked`).
    Two more rules make the bound hold for every exit, not only held ones: an exit EARLIER than the one a lifetime was
@@ -1058,6 +1065,8 @@ damaged capture that would count stops the run; a later damaged one is listed.
 
 **Effect on earlier results: none changes its verdict.** The synthetic pool has 61 of 61 (lower bound 0.941, recall and
 direction 1.0; per basis 40 of 40 `process_tree` and 21 of 21 `network_flow`) and stays `pass`. The one real capture (2026-12-10) stays `insufficient_n`.
+Checked 2026-12-25: a real network recording was graded since (`docs/reports/network-recording-2026-12.md`): 36 of 36
+planned `network_flow` links, none wrong, verdict still `insufficient_n`. There is no Windows recording beside it yet.
 
 **Windows storylines (owner decision 2026-12-23, second the same day).** The kit's five storylines were one process tree
 run five times, so by decision 2 they were one storyline. The owner decided to add three clearly different attacks before
@@ -1084,6 +1093,7 @@ collapses (design note, section 4). Planned and simulated only: the Windows capt
 5. Sender authentication: is `siem.sender.ip` (direct ws1, no proxy) enough for
    `observed`, or does the owner want per-host ingest credentials mapped to a
    source id? The former ships sooner; the latter is the only fix behind a proxy.
+   Checked 2026-12-25: answered by Amendment S2 as built: credentials, never the address.
 
 ## Owner sign-off checklist
 
@@ -1130,6 +1140,7 @@ may be called what" and the outcome table). (2) Ties: `concurrent` keeps causal 
 (`evidence.ts`, #220/#222) implement both.
 **Proposed 2026-12-02 (S2, owner decides):** sender identity by credential, never by address; `FENGARDE_WS1_DIRECT`
 retired. See "Amendment S2" above; it replaces the `observed` row of the section 1 "Scope trust" table if accepted.
+(Checked 2026-12-25: step 1 is merged and live.)
 No code, contract, schema or eval file is changed by this document.
 **Amendment S13 (accepted 2026-12-02, PR #243; implemented 2026-12-09):** the `reconstructed` tier for Windows
 4688 / 4689 process links, never causal. See "Amendment S13" above for what is built, the synthetic grade and the
@@ -1202,3 +1213,46 @@ Limits:
 
 `logon_session` stays unclaimed: no parser, contract or `links[].basis` changes here, and whether this observation
 satisfies the boot-epoch condition of section 1 is the owner's decision.
+
+**Measured on real recordings 2026-12-25 (no decision changed).** Label: real recording, own lab, not independent
+(Windows Sandbox, owner's PC) and real recording, own cloud lab, not independent (network, 2026-12-24). Report:
+`docs/reports/windows-recording-2026-12-25.md`; aggregate: `eval/real/storyline-gate-2026-12-25.json`.
+The grader stamped the sender token itself and ws1 was not in
+the path; without a token the same process links come out as `asserted`, which section 1 does not allow to be called
+causal. `eval/real/storyline_gate.py` gives `pass`: 118 gradable links (82 `process_tree`, 36 `network_flow`), 5 storylines,
+largest share 0.3051, precision, recall and direction accuracy 118/118 (Wilson 95 % lower bound 0.9685), `key_shuffle`
+precision 0.1136 and recall 0.0847, no order control failed. The first complete Windows capture counts (the second
+attempt); the incomplete first one and the third (planned variant without exit records) are listed, graded on their
+own (`insufficient_n` each) and not pooled.
+
+Keyed coverage per basis and source (section 3), never pooled: `process_tree`, Windows: 110 of 222 alerts carry any key
+(49.5 %), 102 (45.9 %) a process key; the other 8 are logon keys from event 4672, which never link. Security 4688
+alerts carry no key, so every process link runs between Sysmon alerts. `network_flow`, Zeek: 222 of 222. How hard the
+test was: a guess by process number alone gets 82 right of 83 drawn on the storylines, and the 82 links are 41
+different ones, each run twice. Only direct parent-child pairs count.
+
+What it licenses, by section 3's outcome table. The row applied is "Precision gate passes on a basis, controls collapse,
+coverage reported", with the wording "key-linked causal links for <basis> on sources that emit <key> (coverage X %)".
+Both bases meet it, each only where every sender has its own ingest token:
+"key-linked causal links for process_tree on sources that emit ProcessGuid (Sysmon)" (coverage 45.9 % with a process
+key) and "key-linked causal links for network_flow on sources that emit a Zeek uid", within one sensor (coverage
+100 %). The label "real recording, own lab, not independent" goes with both. The rows "n below minimum" and "scope is only `asserted`" do not apply.
+
+What it does not license:
+
+- Section 1 says "`causal` requires scope trust `observed`". `observed` here comes from a per-capture sender token that
+  the grader stamps itself, as in the twin; ws1 is not in the path. No real deployment is shown to issue tokens.
+- No statement about direction on `network_flow`: the basis is symmetric and its order is the time order. Only
+  `process_tree` is evidence for direction.
+- Nothing about `logon_session`, `agent_session` or Suricata as the counted sensor (reported beside: 36 of 36, never
+  pooled), nothing about reconstructed links, no rate for new attacks, not "the first alert caused the second", and not
+  "independent".
+- `key_drop`, `key_collide` and `key_forge` were not run on the recordings.
+- Self-made attacks, one PC, one sandbox image, one network lab, and no attacker who avoids or forges keys.
+
+**Reconstructed links (S13) on the same PC.** With exit records (`eval/real/rd1-grade-2026-12-25.json`): 1396 emitted,
+all correct, 1397 gradable. Without exit records (`eval/real/rd1-grade-2026-12-25-noexit.json`): 1397 emitted, 1396
+correct (the other has no Sysmon partner record), 1396 gradable, Wilson 95 % lower bound 0.996. Verdict
+`insufficient_n` for one reason, one host; `pid_compress` is the one control not met, for lack of a graded cell. S13
+limit 2 reads differently here than on the twin: on both captures the precision gate holds up to 1 s of arrival jitter
+only.
