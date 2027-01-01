@@ -298,8 +298,8 @@ curl -X POST 'localhost:9200/_plugins/_ism/add/<index>' \
 
 ### Entities and incident graphs (day-bucketed since S7b)
 
-These two are **one document per id, updated in place**, so they need a rule on
-top of the policy:
+These two are **one document per id, updated in place** (incidents follow the same
+rule, by `first_seen`), so they need a rule on top of the policy:
 
 - A new id goes into the day bucket of its first-seen time (`first_seen_ms` of
   the entity; the oldest edge of the graph; today if neither is usable).
@@ -349,7 +349,7 @@ Dashboards may show a field as conflicting across old and new buckets.
 
 **Placement lookups (S7b follow-up F2).** WS-3 looks up where each id already
 lives once per batch: one `terms` search on `_id` over `entities*` (or
-`incident-graphs*`) per 500 ids that its 300-second cache does not know. That
+`incident-graphs*`, `incidents*`) per 500 ids that its 300-second cache does not know. That
 replaced one search per id. A 429 or 5xx answer is retried once in place; a
 second failure fails every uncached message of that family in the batch, so two
 versions of one id still fail together. Each search still fans out to every

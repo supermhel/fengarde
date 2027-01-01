@@ -9,14 +9,14 @@ Index selection (Contract E):
     incident's member list, 2026-12-24; day = `incident_day`, the same for every delivery)
   * incident graphs -> incident-graphs-{YYYY.MM.DD}, entities -> entities-{YYYY.MM.DD}
     (S7b: day = first-seen, so an age-based retention policy can apply). These two
-    are one-document-per-id records: the day here is only where a NEW id goes;
+    and incidents are one-document-per-id records: the day here is only where a NEW id goes;
     canonical.py keeps an existing record where it already lives.
 Doc id (idempotency, Contract B at-least-once):
   * events -> siem.ingest_id
   * alerts -> alert_id
   * incident members -> sha256 of (tenant, incident_id, alert_id)
   * incidents -> incident_id (deterministic, see correlator.py -- a
-    growing incident re-routes to the SAME (index, doc_id) so WS-3's
+    growing incident keeps its doc id, and canonical.py its index, so WS-3's
     existing OCC/CAS path updates one document rather than duplicating)
 
 M4 multi-tenancy (combined roadmap): a non-"default" tenant_id
@@ -204,7 +204,8 @@ def route_with_tenant(doc: dict) -> tuple[str, str, str]:
         # re-emissions -- first_seen never changes once set, unlike
         # last_seen, which would otherwise route a long-lived incident's
         # later updates into a different day's index than its first write
-        # and silently fork it into two documents.
+        # and silently fork it into two documents. A late alert can still
+        # lower first_seen, so canonical.py keeps a stored incident where it is.
         return f"{base}-{_date_suffix(doc.get('first_seen'))}", str(doc["incident_id"]), tenant
 
     # alert?
