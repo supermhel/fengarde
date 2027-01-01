@@ -22,7 +22,7 @@ help:
 	@echo "  make check-surfaces - list open surfaces of the demo and hardened profiles (reads config, starts nothing)"
 	@echo "  make console-readable - for developers: build the console unminified, with source maps (Node 22; docs/guides/console-debugging.md)"
 	@echo "  make down       - stop the stack and remove volumes"
-	@echo "  make ha-up      - OPT-IN: Sentinel + 3-node OpenSearch HA profile (needs REDIS_PASSWORD)"
+	@echo "  make ha-up      - OPT-IN: Sentinel + 3-node OpenSearch HA profile (needs the Redis passwords, docs/guides/redis-users.md)"
 	@echo "  make ha-recovery - kill and restart the HA stack under traffic, count losses (about 40 min)"
 	@echo "  make ha-down    - stop the HA profile and remove its volumes"
 	@echo "  make chaos      - M1 correctness gate: kill each service mid-replay,"
@@ -44,9 +44,12 @@ preflight:
 demo: preflight
 	@echo ""
 	@echo "=================================================================="
-	@echo " Bringing up the full stack. Within ~30-60s of every service being"
-	@echo " healthy, a real SSH brute-force alert appears in the dashboard --"
-	@echo " http://localhost:8080 -- no manual step needed (devkit-feeder)."
+	@echo " Bringing up the full stack. A real SSH brute-force alert appears in"
+	@echo " the console -- http://localhost:8080 -- no manual step (devkit-feeder)."
+	@echo " Measured with images built and the machine not overloaded: 42-61 s on a"
+	@echo " quiet Windows laptop, 20-22 s on a cloud machine (one start of 18: 51 s);"
+	@echo " on a page that is already open 47-68 s and 20-31 s. The first start also"
+	@echo " builds the images; a busy machine can take several minutes."
 	@echo " Zero-Docker proof of the same pipeline logic: make e2e"
 	@echo "=================================================================="
 	@echo ""
@@ -105,10 +108,13 @@ up: preflight
 HARDENED_ENV ?= infra/hardened.env
 # ADR-012 S2-M: MTLS=1 adds ws1's client-certificate listeners (infra/docker-compose.mtls.yml, needs FENGARDE_MTLS_DIR).
 MTLS ?=
-HARDENED_COMPOSE := docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml -f infra/docker-compose.hardened.yml $(if $(MTLS),-f infra/docker-compose.mtls.yml) --env-file $(HARDENED_ENV)
+# ADR-013: SEAL_COPY=1 adds the sealer's second copy (infra/docker-compose.seal-copy.yml, needs SEAL_COPY_HOST_DIR). Once
+# the copy is set up, every target below needs it: without it ws10-sealer refuses to start (up and rotate say so first).
+SEAL_COPY ?=
+HARDENED_COMPOSE := docker compose -f infra/docker-compose.yml -f infra/docker-compose.tls.yml -f infra/docker-compose.hardened.yml $(if $(MTLS),-f infra/docker-compose.mtls.yml) $(if $(SEAL_COPY),-f infra/docker-compose.seal-copy.yml) --env-file $(HARDENED_ENV)
 
 up-hardened: preflight
-	$(PYTHON) tools/check_open_surfaces.py --profile hardened --env-file $(HARDENED_ENV) --observability $(if $(MTLS),--mtls) --strict
+	$(PYTHON) tools/check_open_surfaces.py --profile hardened --env-file $(HARDENED_ENV) --observability $(if $(MTLS),--mtls) $(if $(SEAL_COPY),--seal-copy) --strict
 	$(HARDENED_COMPOSE) up -d
 
 down-hardened:
@@ -118,12 +124,12 @@ down-hardened:
 # Grafana through its API, then the env file and a restart). ROTATE_ARGS="--dry-run" or
 # ROTATE_ARGS="--only FENGARDE_INGEST_TOKEN"; see tools/rotate_hardened.py.
 rotate-hardened:
-	$(PYTHON) tools/rotate_hardened.py --env-file $(HARDENED_ENV) $(if $(MTLS),--mtls) $(ROTATE_ARGS)
+	$(PYTHON) tools/rotate_hardened.py --env-file $(HARDENED_ENV) $(if $(MTLS),--mtls) $(if $(SEAL_COPY),--seal-copy) $(ROTATE_ARGS)
 
 check-surfaces:
 	$(PYTHON) tools/check_open_surfaces.py --profile demo
 	@echo
-	$(PYTHON) tools/check_open_surfaces.py --profile hardened --env-file $(HARDENED_ENV) $(if $(MTLS),--mtls)
+	$(PYTHON) tools/check_open_surfaces.py --profile hardened --env-file $(HARDENED_ENV) $(if $(MTLS),--mtls) $(if $(SEAL_COPY),--seal-copy)
 
 down:
 	$(COMPOSE) down -v
@@ -181,6 +187,7 @@ test-live:
 # the kill from the host, because the HA Redis nodes are not host-published and
 # the defect classes both need ONE long-lived client spanning the promotion.
 ha-verify:
+	@$(PYTHON) tools/test_redis_rights_live.py --compose siem-bus-ha-1
 	@$(PYTHON) tools/sentinel_failover_live.py
 	@$(PYTHON) tools/chaos_failover_test.py
 

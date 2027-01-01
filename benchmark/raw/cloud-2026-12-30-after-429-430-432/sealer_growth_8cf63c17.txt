@@ -1,0 +1,17 @@
+# date: 2026-12-30T06:17:47Z; 4 x Intel(R) Xeon(R) Processor @ 2.10GHz; Linux 6.18.44-fc-v5796; Python 3.13.18; load 1.04 1.07 1.01
+# mem.py 8cf63c17 1000000 --split, 860 leaves/s of simulated time
+start {'VmRSS': 33, 'RssAnon': 17, 'RssFile': 15}
+100000 {'VmRSS': 62, 'RssAnon': 46, 'RssFile': 15} checkpoints 10 full gc runs 0 dedupe 100000 7s  ('highest total', {'VmRSS': 102, 'RssAnon': 52, 'RssFile': 49}, 'highest anonymous', 60) map.bin MB 39
+200000 {'VmRSS': 78, 'RssAnon': 62, 'RssFile': 16} checkpoints 20 full gc runs 1 dedupe 100000 15s  ('highest total', {'VmRSS': 168, 'RssAnon': 67, 'RssFile': 100}, 'highest anonymous', 72) map.bin MB 94
+300000 {'VmRSS': 78, 'RssAnon': 62, 'RssFile': 16} checkpoints 30 full gc runs 1 dedupe 100000 23s  ('highest total', {'VmRSS': 228, 'RssAnon': 69, 'RssFile': 159}, 'highest anonymous', 78) map.bin MB 154
+400000 {'VmRSS': 80, 'RssAnon': 64, 'RssFile': 16} checkpoints 40 full gc runs 1 dedupe 100000 32s  ('highest total', {'VmRSS': 289, 'RssAnon': 70, 'RssFile': 219}, 'highest anonymous', 78) map.bin MB 218
+500000 {'VmRSS': 91, 'RssAnon': 75, 'RssFile': 16} checkpoints 50 full gc runs 1 dedupe 100000 40s  ('highest total', {'VmRSS': 369, 'RssAnon': 81, 'RssFile': 287}, 'highest anonymous', 82) map.bin MB 285
+600000 {'VmRSS': 90, 'RssAnon': 74, 'RssFile': 16} checkpoints 60 full gc runs 1 dedupe 100000 49s  ('highest total', {'VmRSS': 437, 'RssAnon': 82, 'RssFile': 354}, 'highest anonymous', 82) map.bin MB 354
+700000 {'VmRSS': 91, 'RssAnon': 75, 'RssFile': 16} checkpoints 70 full gc runs 1 dedupe 100000 57s  ('highest total', {'VmRSS': 508, 'RssAnon': 83, 'RssFile': 425}, 'highest anonymous', 83) map.bin MB 425
+800000 {'VmRSS': 92, 'RssAnon': 75, 'RssFile': 16} checkpoints 80 full gc runs 1 dedupe 100000 66s  ('highest total', {'VmRSS': 583, 'RssAnon': 83, 'RssFile': 499}, 'highest anonymous', 83) map.bin MB 498
+900000 {'VmRSS': 91, 'RssAnon': 75, 'RssFile': 16} checkpoints 90 full gc runs 1 dedupe 100000 75s  ('highest total', {'VmRSS': 641, 'RssAnon': 83, 'RssFile': 557}, 'highest anonymous', 84) map.bin MB 572
+1000000 {'VmRSS': 94, 'RssAnon': 78, 'RssFile': 16} checkpoints 100 full gc runs 1 dedupe 100000 83s  ('highest total', {'VmRSS': 725, 'RssAnon': 87, 'RssFile': 637}, 'highest anonymous', 87) map.bin MB 647
+peak ['750648']
+gc freed 0 {'VmRSS': 94, 'RssAnon': 78, 'RssFile': 16}
+after malloc_trim {'VmRSS': 68, 'RssAnon': 52, 'RssFile': 16}
+# end: 2026-12-30T06:19:10Z; load 1.05 1.06 1.01

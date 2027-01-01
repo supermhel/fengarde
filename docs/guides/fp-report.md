@@ -22,7 +22,8 @@ replay of the `alerts` topic). The tool never mutates anything.
 # then append each hit._source on its own line to alerts.ndjson.
 
 # Or replay the bus topic (redis-cli, verbose output):
-#   docker exec siem-bus redis-cli xrange alerts - + | \
+#   docker exec siem-bus redis-cli xrange alerts - + | \        # without a Redis password
+#   docker exec siem-bus sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user admin xrange alerts - +' | \   # with one
 #     awk '/^payload$/{getline; print}' > alerts.ndjson
 # (for the actual storage doc incl. ws3-indexer envelope fields, prefer the
 #  OpenSearch export — the aggregates only read rule_id/time/src_endpoint.*)
@@ -33,7 +34,7 @@ replay of the `alerts` topic). The tool never mutates anything.
 ```bash
 python tools/alert_fp_report.py --jsonl alerts.ndjson
 python tools/alert_fp_report.py --jsonl alerts.ndjson --since 2026-10-01 --until 2026-10-07
-python tools/alert_fp_report.py --jsonl alerts.ndjson --rule common_bruteforce --json
+python tools/alert_fp_report.py --jsonl alerts.ndjson --rule 6f1c8a2e-0d3b-4c11-9a21-7b5e2f9a1c01 --json
 python tools/alert_fp_report.py --jsonl alerts.ndjson --out eval/real/out/fp-report.md
 ```
 
@@ -43,8 +44,8 @@ never `| tee docs/guides/fp-report.md`). The sample below is the only committed 
 and is SYNTHETIC.
 
 `--since`/`--until` (inclusive, strict zero-padded `YYYY-MM-DD`, UTC day;
-anything else, a bad calendar date, or since > until exits 2), `--rule` (filter before
-aggregation), `--top N` (default 10), `--json` (machine-readable aggregates),
+anything else, a bad calendar date, or since > until exits 2), `--rule` (the rule's `id`, a UUID in real
+alerts, not its file name; filters before aggregation), `--top N` (default 10), `--json` (machine-readable aggregates),
 `-` reads stdin. Days are UTC calendar days of `time` (epoch ms), so an alert
 at 23:59:59.999Z and one at 00:00:00.000Z fall on different days. `--json`
 emits `per_day` as `{rule_id: {day: n}}`. Malformed lines are counted and
@@ -62,7 +63,8 @@ count desc, ip asc) so report diffs are stable for tuning.
 
 SYNTHETIC sample (seeded generator, 60 dated alerts + 1 undated over two
 days, two deliberately noisy hosts `10.0.0.9`/`10.0.0.41`) — the shape is
-what a real dump produces; the numbers are not from a real network:
+what a real dump produces; the numbers are not from a real network, and the
+generator puts rule names where a real alert's `rule_id` holds the rule's UUID:
 
 ```markdown
 # Alert FP-tuning report — window: all time

@@ -17,7 +17,7 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
-from urllib.parse import unquote, urlparse
+from urllib.parse import urlparse
 
 from shared.envelope import valid_tenant_id
 from shared.log import get_logger
@@ -91,11 +91,10 @@ def route_create_user(self):
     return self._send(201, _user_view(self.deps.users_db.get_user(username)))
 
 
-def route_update_user(self, raw_name: str):
+def route_update_user(self, name: str):
     session = self._require_role("admin")
     if session is None:
         return
-    name = unquote(raw_name)
     body = self._read_json_body(_MAX_BODY_BYTES)
     # No username-format check here: the store lookup is exact, an unknown name
     # gets 404 from it, and an account stored under an older, looser create check
@@ -155,11 +154,10 @@ def route_list_webhooks(self):
     return self._send(200, {"webhooks": hooks, "count": len(hooks)})
 
 
-def route_set_rule_enabled(self, raw_rule_id: str):
+def route_set_rule_enabled(self, rule_id: str):
     session = self._require_role("admin")
     if session is None:
         return
-    rule_id = unquote(raw_rule_id)
     body = self._read_json_body(_MAX_BODY_BYTES)
     err = _unknown(body, _TOGGLE_FIELDS)
     enabled = body.get("enabled")

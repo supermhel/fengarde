@@ -134,6 +134,7 @@ simulated) and which code wins when a request has two faults. The guide listed t
 only `1`, `true` and `yes` as set, so with `0` it reports a listener that refuses to start (fixed the same day: it now
 reads any value as set, as ws1 does). The gate was not changed: that is a task of its own. The shipped Compose files do
 not pass the variable, and in them the listener binds `0.0.0.0`, where the switch has no effect.
+`tools/test_prodcheck.py` repeated the four starts.
 
-**Changed since (pull request 413):** `prod` refuses every value of the switch, so the two starts marked above now
-exit 1 before a listener opens. `tools/test_prodcheck.py` tests that in place of the four starts.
+**Changed on 2026-12-25 (pull request 413):** under `FENGARDE_PROFILE=prod` ws1 now exits 1 when the variable is set, to any
+value. The table above is the state before that; `tools/test_prodcheck.py` tests the new one.

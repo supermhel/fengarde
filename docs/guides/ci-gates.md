@@ -53,6 +53,7 @@ proven the same way. A plant in brackets was made for another row and turned thi
 | `quality`, coverage step | a parser suite that crashes | (the k8s_audit plant) | yes | 153315531222 |
 | `env-file-acl-windows` | the strict open-surface check | (the hardened port plant) | yes | 153315531465 |
 | `ot-new-device-live-e2e` | an image that doesn't build | (the ws9 Dockerfile plant) | yes | 153313796929 |
+| `npm-audit` (`npm-audit.yml`, also weekly; added 2026-12-25, after the audit) | an npm package with a known weakness, dev packages included; a registry that gives no usable answer | `lodash` 4.17.20 as a dev package in the console's lock file; npm in offline mode; a registry that is unreachable; one that answers with an empty body, `{}`, `null`, `[]` or an unknown format; a lock file of version 1; a tracked `yarn.lock`; `lodash` in the lock file without a version, with `null` and with `latest` | yes, run locally, not in CI | `python tools/check_npm_audit.py`: exit 1 `GHSA-35jh-r3h4-6jhm` for the package, exit 2 `could not be checked` for all others. Plain `npm audit` exits 0 with "found 0 vulnerabilities" offline. The logic is held by `tools/test_check_npm_audit.py` (fast tier) |
 
 `one-minute-path`, `redis-legacy`, `opensearch-integration`, `ws3-mfa-live-e2e` and `ha-compose-config` got no plant
 of their own and stayed green in all three runs.
@@ -63,7 +64,7 @@ Each fix comes with a control that plants the defect, and the control must fail.
 
 | Gate | What let it pass | Fix | Control that plants the defect |
 |---|---|---|---|
-| Scorecard freshness (`tools/generate_scorecard.py --check`, eval-gates) | It compared file mtimes. git does not keep them, so on a CI checkout the check judged nothing, and `touch` defeated it locally. | Each artifact's recorded input fingerprint (`eval/twin/fingerprint.py`) must equal the fingerprint of the tree being checked. An artifact without one is refused. The fingerprint's inputs are narrower than the old mtime globs: `services/**/*.py`, `contracts/**`, and eval/{twin,adversarial,attack}, not every `services/**/*.{yml,yaml,json}` or all of `eval/**/*.py`. None of the dropped files is read by the seven producers today, but a data file a producer starts reading under `services/` would not be stamped until it is added to `_FINGERPRINT_GLOBS`. | `tools/test_generate_scorecard.py::test_freshness_is_by_content_not_mtime`: an input changes after stamping, then every artifact is touched into the year 2100. All seven artifacts must be STALE. |
+| Scorecard freshness (`tools/generate_scorecard.py --check`, eval-gates) | It compared file mtimes. git does not keep them, so on a CI checkout the check judged nothing, and `touch` defeated it locally. | Each artifact's recorded input fingerprint (`eval/twin/fingerprint.py`) must equal the fingerprint of the tree being checked. An artifact without one is refused. The fingerprint's inputs are narrower than the old mtime globs: `services/**/*.py`, `contracts/**`, eval/{twin,adversarial,attack} and four files under `tools/`, not every `services/**/*.{yml,yaml,json}` or all of `eval/**/*.py`. None of the dropped files is read by the seven producers today, but a data file a producer starts reading under `services/` would not be stamped until it is added to `_FINGERPRINT_GLOBS`. | `tools/test_generate_scorecard.py::test_freshness_is_by_content_not_mtime`: an input changes after stamping, then every artifact is touched into the year 2100. All seven artifacts must be STALE. |
 | Fuzz scoping (`tools/ci_fuzz_matrix.py`) | The dynamic-import fallback was a list of call names, and `sys.modules[...]`, `getattr(importlib, ...)`, `find_spec`, `runpy` and `exec` got around it. The test did not pin that the stop token is random. | A wider list of capability names decides. A parser module runs the full matrix when it imports a loader module or `builtins`, names `__builtins__` or a code-running builtin, reads `sys.modules`, or uses `sys` (or an alias) other than as a plain public attribute (`getattr(sys, ...)`, `vars(sys)`, `sys.__dict__`, `s = sys`). It is still a list of names. Not caught: a loader reached through an object graph, via another module (`os.sys`, `from os import sys`), through `globals()['__builtins__']`, or through sys import machinery (`meta_path`, `path_importer_cache`); the nightly `--all` run fuzzes such a parser within a day. The stop token must come from `secrets.token_hex(>=16)`. | `tools/test_ci_fuzz_matrix.py`: each bypass form (nine more after the #339 review, all missed by the first capability list), and a fixed token. The previous filter, the first capability list, and `stop=fixedtoken` all fail it. |
 | `ha-live` (OpenSearch node kill) | It was flaky, not vacuous: red on main 714f6f0e, on PR #335 and in canary run 3 (job 153323758230), which planted nothing for it. The kill came 0.34 s after the index was created, while the replica was still recovering from the killed node. The shard had no started copy, and the cluster stayed RED. | Wait for green with at least one replica before the kill (fail, never skip, if that never comes). Then check that the survivors still hold every acknowledged document. | `services/ws3-indexer/storage/test_opensearch_ha_failover_order.py` (fast tier): it reports 6 failures against the old test. |
 | `container-smoke`, Prometheus wait (`ci.yml`) and the console panel test (`tools/console_e2e/prom.mjs`) | The expected target count came from a pattern that required the line to end after `host:port`. A target with a trailing comment or quotes dropped out of the count, so the wait printed `7 of 7 configured` and passed with one of eight targets down. The first fix, a wider pattern, still missed single quotes and flow lists (`targets: ['a:1']`), reported by kubbsdev. | No line pattern: both take the list from `tools/prom_targets.py`, a YAML parse that exits non-zero on an empty list or a target that is not `host:port`. | `tools/test_prometheus_target_count.py` (fast tier) runs the helper on the real file and on planted jobs (a trailing comment, double quotes, single quotes, flow lists), checks, with comments removed, that the wait step's one assignment to `want` is exactly the helper line ending `|| exit 1` and that `prom.mjs` assigns `TARGETS` once, by exactly the helper call wrapped in `Object.freeze`, and never changes it. Node runs that statement and every write to the list (`TARGETS.length = 0`, `Object.assign(TARGETS, {length: 1})`, `push`, an index write, `splice`) must throw; without the freeze none of them does. It plants nine bypasses to prove that check goes red, among them `|| want=0`, a later `want=7` and a hard-coded list naming the helper in a comment (#339 review L2). IP-literal targets (`10.0.0.5:9100`, `[::1]:9100`) are accepted. Left to code review, not checked: other ways a shell step can change `want` or weaken the wait (`(( want-- ))`, `printf -v want`, a function with a parameter that shadows it, a loop that tests `-ge 1` instead of `-ge "$want"`). The previous `ci.yml` and `prom.mjs`, a grep after the helper call, a line-reading helper, and a helper that exits 0 on no targets each fail it. |
@@ -92,7 +93,7 @@ warning. Open proposal for the owner: require a current stamp when a release is 
 A red job is never routine. When a job fails without a code defect, there are three ways out:
 
 1. **Fix it.** A flake is a defect in the test or the job, so it gets a root cause and a control that reproduces
-   it. The two flakes above went this way.
+   it. The three flakes above went this way.
 2. **Quarantine it, with a name and a date.** Add an entry to
    [`.github/flaky-quarantine.yml`](../../.github/flaky-quarantine.yml) within one working day of the red run. The
    entry needs the job or test, an owner, the failing line, the run ids, the PR that fixes it, and an expiry at most
@@ -114,7 +115,7 @@ counts a skipped job as passing for a required check, so requiring it costs thos
 
 ## Nightly checks
 
-Neither workflow is a required check: a red run is a finding under the policy above.
+No nightly workflow is a required check: a red run is a finding under the policy above.
 
 - **Rule health** (`nightly-eval.yml`, `tools/rule_health_check.py`): every rule WS-4 loads, default-off rules
   included, is replayed with real parser output through `Detector.process`. A companion rule is replayed without
@@ -136,7 +137,13 @@ Neither workflow is a required check: a red run is a finding under the policy ab
   id. `fetch_corpora.py` fails on a missing pin and on a checkout that is not the pinned commit. To move a pin on,
   change it there and publish the new numbers in the same change.
 
-`tools/test_nightly_checks.py` (in the gate) checks that all three can go red. The ratchet's `trend-diff`
+- **The sealer's second copy** (`nightly-sealer.yml`, `services/ws10-sealer/test_copy_run.py` and
+  `test_copy_command.py`): the gate stops WS-10 in one way at each call to the copy and at every second call to the
+  store. The nightly stops it in every way at every call, and compares 600 random runs with a model. Their seed is the
+  date, and the job prints it. A failed check turns the job red. It runs on one file system of a Linux runner, never on
+  a real second drive.
+
+`tools/test_nightly_checks.py` (in the gate) checks that all of these can go red. The ratchet's `trend-diff`
 subcommand still exits 0 on a difference; no workflow calls it now.
 
 ## Monthly check

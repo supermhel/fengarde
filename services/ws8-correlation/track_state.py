@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import json
 
+from shared.redis_scripts import run_script
+
 NAMESPACE = "ws8:state"
 
 #: One atomic record step. KEYS: side hash, meta hash, tactics set.
@@ -126,9 +128,8 @@ class RedisTrackState:
 
     def record(self, key: str, member: str, entry: dict, now_ms: int) -> None:
         payload = json.dumps(entry, separators=(",", ":"), sort_keys=True)
-        self.r.eval(_RECORD_LUA, 4, self._k("side", key), self._k("meta", key),
-                    self._k("tac", key), self._k("cid", key), member, payload, entry["tactic"] or "",
-                    int(entry["time"]), self.ttl_s, int(now_ms))
+        run_script(self.r, _RECORD_LUA, [self._k(kind, key) for kind in ("side", "meta", "tac", "cid")],
+                   [member, payload, entry["tactic"] or "", int(entry["time"]), self.ttl_s, int(now_ms)])
 
     def revision(self, key: str) -> int:
         """How often the track was changed; 0 when it is gone."""

@@ -38,6 +38,7 @@ $PY tools/validate_contract.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_validate_contract.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_homelab_compose.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_published_ports.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_indexer_waits_for_setup.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== S6: OCSF profile (metadata.version 1.10.0, declared class/activity pairs, deviations recomputed from captions, doc wording) =="; LAST_HEADER="== S6: OCSF profile =="
 $PY tools/test_ocsf_profile.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -48,6 +49,8 @@ $PY tools/check_counts.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_claims.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 # H1: repo facts behind rows callout-opensearch, notdone-parsers, notdone-s7, cap-static-demo, intro-limits.
 $PY tools/test_claim_guards.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_failed_logon_page.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_measured_figures.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }  # speed, outage and visit-counter figures
 echo
 echo "== P1: project site generated from the repo (strings EN+DE complete, counts, no third-party loads) =="; LAST_HEADER="== P1: project site generator =="
 $PY tools/build_site.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -90,6 +93,7 @@ $PY tools/test_check_flaky_quarantine.py || { fail=1; FAILED="${FAILED} ${LAST_H
 echo "== CI gate self-checks: the failure summary names whole sections; container-smoke counts every Prometheus target; the timing wrapper keeps the exit code =="; LAST_HEADER="== CI gate self-checks =="
 $PY tools/test_gate_summary.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_gate_timing.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_check_npm_audit.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_prometheus_target_count.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== B4: rule validation gate (schema, condition parse, operator safety) =="; LAST_HEADER="== B4: rule validation gate (schema, condition parse, operator safety) =="
@@ -231,6 +235,9 @@ $PY services/ws3-indexer/test_evidence_package.py || { fail=1; FAILED="${FAILED}
 echo
 echo "== Phase 5 (2026-09-04): entity/causal-graph/evidence read path =="; LAST_HEADER="== Phase 5 (2026-09-04): entity/causal-graph/evidence read path =="
 $PY services/ws3-indexer/test_phase5_read_path.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== ws3: an id in a path may hold any character (slash, percent, dot segment, UTF-8) =="; LAST_HEADER="== ws3: an id in a path may hold any character (slash, percent, dot segment, UTF-8) =="
+$PY services/ws3-indexer/test_ids_in_path.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ADR-012 WP 9: graph route names the hashed keys behind each link (response-only) =="; LAST_HEADER="== ADR-012 WP 9: graph route names the hashed keys behind each link (response-only) =="
 $PY services/ws3-indexer/test_graph_links.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -386,8 +393,12 @@ echo "== ws10 poison/restart (ADR-013 WP-2b: poisoned log reopened, fatal on a c
 $PY services/ws10-sealer/test_poison_restart.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 tile store (ADR-013: tree and checkpoints on disk, restart restores, nodes.bin rebuilt at open, bounded memory) =="; LAST_HEADER="== ws10 tile store (ADR-013) =="
 $PY services/ws10-sealer/test_tile_store.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 checkpoint limit: a backlog is signed in steps (ADR-013 Part 6) =="; LAST_HEADER="== ws10 checkpoint limit =="
+$PY services/ws10-sealer/test_checkpoint_limit.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 deferred verify + tenant allow-list (owner decisions 2026-12-15: fast open, nothing signed before the full verify, periodic re-check halts, unknown tenants dead-lettered) =="; LAST_HEADER="== ws10 deferred verify + tenant allow-list =="
 $PY services/ws10-sealer/test_deferred_verify.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 a damaged or unreadable log stops its own tenant only (start, running, crash remnants, catch-up) =="; LAST_HEADER="== ws10 damaged log stops its own tenant only =="
+$PY services/ws10-sealer/test_damaged_log.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 seal index (ADR-013 Amendment 1: per-document map on disk = reference, replay + tamper refusal, crash cuts, gap-free catch-up) =="; LAST_HEADER="== ws10 seal index (ADR-013 Amendment 1) =="
 $PY services/ws10-sealer/test_seal_index.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 tail record (ADR-013 Amendment 3: signed bytes, slot states, newer record, no checkpoint passes as one) =="; LAST_HEADER="== ws10 tail record (ADR-013 Amendment 3) =="
@@ -400,6 +411,14 @@ echo "== ws10 signed tail: a crash at every call =="; LAST_HEADER="== ws10 signe
 $PY services/ws10-sealer/test_tail_crash.py --part steps || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws10 signed tail: disk errors and random runs =="; LAST_HEADER="== ws10 signed tail: disk errors and random runs =="
 $PY services/ws10-sealer/test_tail_crash.py --part errors || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 second copy of the tail records: what a start does (ADR-013 Amendment 4) =="; LAST_HEADER="== ws10 second copy: starts =="
+$PY services/ws10-sealer/test_copy_start.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 second copy: a crash or an error at the calls to both places (all ways: nightly-sealer.yml) =="; LAST_HEADER="== ws10 second copy: a crash at every call =="
+$PY services/ws10-sealer/test_copy_run.py --part crashes || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 second copy: it fails, hangs or is slow while running (random runs: nightly-sealer.yml) =="; LAST_HEADER="== ws10 second copy: failures while running =="
+$PY services/ws10-sealer/test_copy_run.py --part failures || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo "== ws10 second copy: set-up, stop, and accepting a log that lacks entries =="; LAST_HEADER="== ws10 second copy: commands =="
+$PY services/ws10-sealer/test_copy_command.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== shared tenant allow-list (FENGARDE_TENANTS, allowed-tenants.txt, default + TENANT_ID; refusals; reload) =="; LAST_HEADER="== shared tenant allow-list =="
 $PY services/shared/test_tenant_allowlist.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws3 + ws4 tenant allow-list: unlisted tenants dead-lettered before scoring or indexing; off without a list; reload; requeue; bounded under made-up ids =="; LAST_HEADER="== ws3 + ws4 tenant allow-list =="
@@ -606,6 +625,9 @@ echo "== ws2 RFC 5424 syslog headers (shared reader; same brute-force alert as R
 $PY services/ws2-normalization/test_rfc5424.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo "== ws2 event time without a year or a readable date (RFC 3164 over New Year, 29 February; receipt time, never the parser's clock) =="; LAST_HEADER="== ws2 event time without a year or a readable date =="
 $PY services/ws2-normalization/test_syslog_new_year.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY services/ws2-normalization/test_date_in_the_line.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_alert_time_of_line_date.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY services/ws2-normalization/test_no_clock_in_parsers.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== M4.5 parser plugin discovery (entry points, additive, collision-safe) =="; LAST_HEADER="== M4.5 parser plugin discovery (entry points, additive, collision-safe) =="
 $PY services/ws2-normalization/parsers/test_plugins.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -633,6 +655,9 @@ $PY services/ws2-normalization/test_sender_stamp.py || { fail=1; FAILED="${FAILE
 echo
 echo "== shipping recipes (WP-1.4: every docs/guides/shipping sample through the real WS-2 path; configs NOT linted) =="; LAST_HEADER="== shipping recipes =="
 $PY tools/test_shipping_recipes.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== recorded shipping runs (docs/reports/shipping-proof: configs unchanged since the run, records through today's WS-2, counts = pages) =="; LAST_HEADER="== recorded shipping runs =="
+$PY tools/test_shipping_proof.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ws2 parsers: db_audit (v0.3, un-dormants bank_db_priv_esc.yml) =="; LAST_HEADER="== ws2 parsers: db_audit (v0.3, un-dormants bank_db_priv_esc.yml) =="
 $PY services/ws2-normalization/parsers/test_db_audit.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -727,6 +752,7 @@ $PY services/ws1-collectors/test_syslog_tcp_hardening.py || { fail=1; FAILED="${
 echo "== ws1 HTTP/JSON ingest (WP-1.1): auth, 400/413/429, malformed-line skip, idempotent redelivery, spool fallback =="; LAST_HEADER="== ws1 HTTP/JSON ingest (WP-1.1): auth, 400/413/429, malformed-line skip, idempotent redelivery, spool fallback =="
 $PY services/ws1-collectors/test_http_json_ingest.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws1-collectors/test_http_json_ingest_hardening.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY services/ws1-collectors/test_http_batch_answer.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws1-collectors/test_http_json_ingest_source_identity.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY services/ws1-collectors/test_seed_switch.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
@@ -792,6 +818,12 @@ $PY tools/test_ha_recovery.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== HA Redis node entrypoint: a restarted node keeps the role Sentinel gave it =="; LAST_HEADER="== HA Redis node entrypoint =="
 $PY tools/test_redis_node_entrypoint.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== Redis users: every topic, group and command in the code has a right, every right is used =="; LAST_HEADER="== Redis users: rights table =="
+$PY tools/test_redis_rights.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== Redis users on a real redis-server: refused exactly what the table does not grant (skips without one) =="; LAST_HEADER="== Redis users: real server =="
+$PY tools/test_redis_rights_live.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== demo console AI-to-OT fixture (real WS-2/4/5/8/9/3 on the twin chain; not stale) =="; LAST_HEADER="== demo console AI-to-OT fixture (real WS-2/4/5/8/9/3 on the twin chain; not stale) =="
 $PY tools/test_build_ai_ot_fixtures.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

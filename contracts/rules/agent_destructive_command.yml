@@ -6,7 +6,8 @@ description: >
   command or query pattern (rm -rf, DROP TABLE/DATABASE, TRUNCATE,
   DELETE FROM with no WHERE clause, format/mkfs, a fork bomb). DELETE FROM and
   TRUNCATE without TABLE count only where SQL is: in an argument named like SQL
-  or a command, handed to a SQL client, or as a statement closed with ";", so
+  or a command, sent to a database tool, handed to a SQL client, or as a
+  statement closed with ";", so
   ordinary text such as "truncate logs" does not fire. Detected by
   the mcp_agent parser as a simple string-match heuristic
   (unmapped.mcp.destructive_command_indicator), NOT a semantic classifier --

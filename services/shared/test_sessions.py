@@ -263,8 +263,48 @@ def _test_make_session_store_factory():
         os.environ.pop("FENGARDE_SESSION_BACKEND", None)
 
 
+def test_sentinel_login() -> None:
+    """In the HA profile the store asks the Sentinels for the master with the service's own user, and logs in to the
+    master as that user too. A Sentinel answers nobody else."""
+    try:
+        import redis.sentinel
+    except ImportError:
+        print("[SKIP] session store behind Sentinels: no redis package")
+        return
+    seen: dict[str, Any] = {}
+
+    class Pings:
+        def ping(self):
+            return True
+
+    class FakeSentinel:
+        def __init__(self, hosts, **kw):
+            seen["hosts"], seen["sentinel"] = hosts, kw
+
+        def master_for(self, name, **kw):
+            seen["name"], seen["master"] = name, kw
+            return Pings()
+
+    env = {"BUS_BACKEND": "redis-sentinel", "REDIS_SENTINEL_HOSTS": "s1:26379,s2", "REDIS_USERNAME": "ws3-indexer",
+           "REDIS_PASSWORD": "test-only", "FENGARDE_SESSION_SECRET": "test-only-secret", "FENGARDE_SESSION_BACKEND": "redis"}
+    before, real = {k: os.environ.get(k) for k in env}, redis.sentinel.Sentinel
+    os.environ.update(env)
+    redis.sentinel.Sentinel = FakeSentinel      # type: ignore[assignment,misc]
+    try:
+        make_session_store()
+    finally:
+        redis.sentinel.Sentinel = real          # type: ignore[misc]
+        for key, value in before.items():
+            os.environ.pop(key, None) if value is None else os.environ.update({key: value})
+    login = {"username": "ws3-indexer", "password": "test-only"}
+    check(seen.get("hosts") == [("s1", 26379), ("s2", 26379)] and seen.get("name") == "mymaster", f"asked {seen}")
+    check(login.items() <= seen["sentinel"].get("sentinel_kwargs", {}).items(), "the Sentinels are asked without a login")
+    check(login.items() <= seen["master"].items(), "the master is opened without the service's user")
+
+
 def main():
     _test_make_session_store_factory()
+    test_sentinel_login()
     for name, body in [
         ("test_create_resolve_roundtrip", _body_create_resolve_roundtrip),
         ("test_unknown_token_resolves_none", _body_unknown_token_resolves_none),

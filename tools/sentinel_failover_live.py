@@ -29,6 +29,7 @@ import sys
 import time
 
 import ha_promotion
+import redis_admin
 
 _STRICT = os.getenv("FENGARDE_E2E_STRICT", "").strip().lower() in ("1", "true", "yes")
 
@@ -59,10 +60,10 @@ def sh(*args: str, timeout: int = 120) -> subprocess.CompletedProcess:
 def discover_master() -> str | None:
     """(host, port) of the current master, as Sentinel sees it from inside."""
     code = (
-        "import os;from redis.sentinel import Sentinel;"
+        "import os;from redis.sentinel import Sentinel;from shared.redis_login import sentinel_login;"
         "h=[(p.split(':')[0],int(p.split(':')[1])) "
         "for p in os.environ['REDIS_SENTINEL_HOSTS'].split(',')];"
-        "s=Sentinel(h,password=os.environ.get('REDIS_PASSWORD') or None,"
+        "s=Sentinel(h,**sentinel_login(),"
         "socket_timeout=1,decode_responses=True);"
         "print(s.discover_master(os.getenv('REDIS_SENTINEL_MASTER','mymaster'))[0])"
     )
@@ -98,8 +99,8 @@ def main() -> int:
         return _skip("sentinel failover: could not copy the probe into the container.")
 
     print(f"[host] starting probe in {WS4}")
-    sh("docker", "exec", "-d", WS4, "sh", "-c",
-       f"python {PROBE_DST} > {LOG} 2>&1")
+    # its own test keys are not ws4's: it runs with the operator's Redis login
+    redis_admin.docker_exec(WS4, "sh", "-c", f"python {PROBE_DST} > {LOG} 2>&1", flags=("-d",))
 
     # Wait for phase 1 to prove the counter works BEFORE killing anything --
     # killing early would make a failed probe ambiguous between "the counter

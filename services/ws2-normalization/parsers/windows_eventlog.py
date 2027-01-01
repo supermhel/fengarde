@@ -58,13 +58,12 @@ from __future__ import annotations
 
 import json
 import re
-import time
 from typing import Optional
 
 from .base import Parser, SEV_INFO, SEV_MEDIUM, SEV_HIGH
 from shared.ocsf import valid_ip, valid_mac, safe_str
 from shared.causal_keys import canon_logon_id
-from .timeutil import to_epoch_ms
+from .timeutil import receipt_ms, to_epoch_ms
 from .proc_launch import launch_info
 
 _CLS_AUTH = 3002    # Authentication
@@ -227,7 +226,7 @@ class WindowsEventLogParser(Parser):
             return None
         class_uid, activity_id, status, severity_id, verb = mapping
 
-        time_ms = to_epoch_ms(rec.get("TimeCreated")) or self._epoch_ms(meta.get("received_at"))
+        time_ms = to_epoch_ms(rec.get("TimeCreated")) or receipt_ms(meta)
 
         # Subject = the account performing the action; Target = the account it was done to, for a logon the one that
         # logged on. Name, domain and SID always come from the same side: half of each would name nobody. A "-" on that
@@ -307,7 +306,7 @@ class WindowsEventLogParser(Parser):
             severity_id=severity_id,
             time_ms=time_ms,
             ingest_id=meta.get("ingest_id"),
-            logged_time=self._epoch_ms(meta.get("received_at")) if meta.get("received_at") else None,
+            logged_time=to_epoch_ms(meta.get("received_at")),
             status=status,
             message=message,
             meta=meta,
@@ -415,12 +414,6 @@ class WindowsEventLogParser(Parser):
         return event
 
     # ---- helpers ------------------------------------------------------
-
-    @staticmethod
-    def _epoch_ms(value) -> int:
-        # Handles epoch s/ms, ISO-8601 strings, and Windows FILETIME (the native
-        # TimeCreated shape) -- the old int-only path mis-scaled both of the latter.
-        return to_epoch_ms(value) or int(time.time() * 1000)
 
     @classmethod
     def _lineage_pid(cls, value) -> Optional[int]:

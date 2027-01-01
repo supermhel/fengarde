@@ -62,14 +62,29 @@ from __future__ import annotations
 
 import mmap
 import os
+from collections import deque
 from pathlib import Path
 from typing import BinaryIO, Callable, NamedTuple
 
 from shared import seal_tiles as st
 from shared import sealing
 
+from tail_file import no_follow
+
 H = sealing.HASH_SIZE
 NO_INPUT = b"-"
+# A checkpoint covers at most this many leaves after the last one, and applies at most this many catch-up lines
+# (ADR-013 Part 6): the memory to sign it, and to check it again at every full check, grows with both.
+MAX_CHECKPOINT_LEAVES = 10_000
+
+
+class Cut(NamedTuple):
+    """A leaf up to which a checkpoint can sign while more wait, with what the
+    forward lines up to it held when they were written or loaded."""
+
+    size: int
+    inputs_bytes: int
+    last_gap: int
 LOCAL_KEYS = ("catchup_bytes", "inputs_bytes", "map_ptr", "map_records")
 _MAX_STORED_INPUT = st.MAX_INPUT_LINE - 24
 # Every document leaf WS-10 accepts fits one inputs.log line (review of #340, M1).
@@ -115,47 +130,46 @@ class MapDelta(NamedTuple):
     size: int                # documents in the map
 
 
-def apply_updates(read: Callable[[int], bytes], base: int, root_ptr: int, root_hash: bytes, size: int,
-                  updates: dict[bytes, tuple[int, str]]) -> MapDelta:
-    """Apply {key: (leaf_index, doc_sha256)} to the map at `root_ptr`, whose
-    root is `root_hash` (`read(ptr)` gives a stored record's bytes; the new
-    ones are numbered from `base`). A key's entry changes only to a higher
-    leaf index: an older leaf (the catch-up) never replaces a newer one. Pure
-    and deterministic. Every record read must hash to what its parent holds,
-    the root record to `root_hash`; else MapRecordChanged."""
-    new: list[bytes] = []
+class _MapUpdate:
+    """The work of one `apply_updates`. A class, not functions inside it: a nested
+    function that calls itself is a reference cycle, which kept `new` (all records
+    of the checkpoint) until a full pass of Python's garbage collector."""
 
-    def rec(ptr: int, expect: bytes) -> tuple:
+    def __init__(self, read: Callable[[int], bytes], base: int, root_ptr: int) -> None:
+        self.read, self.base, self.root_ptr = read, base, root_ptr
+        self.new: list[bytes] = []
+
+    def rec(self, ptr: int, expect: bytes) -> tuple:
         try:
-            return st.checked_map_record(read(ptr), ptr, expect, root=ptr == root_ptr)
+            return st.checked_map_record(self.read(ptr), ptr, expect, root=ptr == self.root_ptr)
         except st.TileError as exc:
             raise MapRecordChanged(str(exc)) from None
 
-    def emit(b: bytes) -> int:
-        new.append(b)
-        return base + len(new) - 1
+    def emit(self, b: bytes) -> int:
+        self.new.append(b)
+        return self.base + len(self.new) - 1
 
-    def build(items: list, depth: int) -> tuple[int, bytes]:
+    def build(self, items: list, depth: int) -> tuple[int, bytes]:
         if not items:
             return st.MAP_NONE, sealing.MAP_EMPTY
         if len(items) == 1:
             k, li, sh = items[0]
-            return emit(st.map_record_entry(k, li, sh)), sealing.map_entry_hash(k, li, sh)
+            return self.emit(st.map_record_entry(k, li, sh)), sealing.map_entry_hash(k, li, sh)
         if depth >= sealing.MAP_KEY_BITS:
             raise IndexCorrupt("two map entries with one key")
         left = [x for x in items if not sealing.key_bit(x[0], depth)]
         right = [x for x in items if sealing.key_bit(x[0], depth)]
-        lp, lh = build(left, depth + 1)
-        rp, rh = build(right, depth + 1)
-        return emit(st.map_record_inner(lh, rh, lp, rp)), sealing.map_node_hash(lh, rh)
+        lp, lh = self.build(left, depth + 1)
+        rp, rh = self.build(right, depth + 1)
+        return self.emit(st.map_record_inner(lh, rh, lp, rp)), sealing.map_node_hash(lh, rh)
 
-    def upd(ptr: int, expect: bytes, depth: int, items: list) -> tuple[int, bytes, int]:
+    def upd(self, ptr: int, expect: bytes, depth: int, items: list) -> tuple[int, bytes, int]:
         if ptr == st.MAP_NONE:
             if expect != sealing.MAP_EMPTY:      # else the documents below it would drop out of the map
                 raise MapRecordChanged(f"{st.MAP}: a pointer to no record, but its hash is not the empty map's")
-            p, h = build(items, depth)
+            p, h = self.build(items, depth)
             return p, h, len(items)
-        r = rec(ptr, expect)
+        r = self.rec(ptr, expect)
         if r[0] == "entry":
             _, k0, l0, s0 = r
             merged, seen, changed = [], False, False
@@ -174,28 +188,38 @@ def apply_updates(read: Callable[[int], bytes], base: int, root_ptr: int, root_h
             if len(merged) == 1 and not changed:
                 return ptr, expect, 0
             merged.sort()
-            p, h = build(merged, depth)
+            p, h = self.build(merged, depth)
             return p, h, len(items) - (1 if seen else 0)
         if depth >= sealing.MAP_KEY_BITS:
             raise IndexCorrupt("a map path deeper than 256 bits")
         _, lh, rh, lp, rp = r
         left = [x for x in items if not sealing.key_bit(x[0], depth)]
         right = [x for x in items if sealing.key_bit(x[0], depth)]
-        nlp, nlh, a1 = upd(lp, lh, depth + 1, left) if left else (lp, lh, 0)
-        nrp, nrh, a2 = upd(rp, rh, depth + 1, right) if right else (rp, rh, 0)
+        nlp, nlh, a1 = self.upd(lp, lh, depth + 1, left) if left else (lp, lh, 0)
+        nrp, nrh, a2 = self.upd(rp, rh, depth + 1, right) if right else (rp, rh, 0)
         if nlp == lp and nrp == rp:
             return ptr, expect, 0
-        return emit(st.map_record_inner(nlh, nrh, nlp, nrp)), sealing.map_node_hash(nlh, nrh), a1 + a2
+        return self.emit(st.map_record_inner(nlh, nrh, nlp, nrp)), sealing.map_node_hash(nlh, nrh), a1 + a2
 
+
+def apply_updates(read: Callable[[int], bytes], base: int, root_ptr: int, root_hash: bytes, size: int,
+                  updates: dict[bytes, tuple[int, str]]) -> MapDelta:
+    """Apply {key: (leaf_index, doc_sha256)} to the map at `root_ptr`, whose
+    root is `root_hash` (`read(ptr)` gives a stored record's bytes; the new
+    ones are numbered from `base`). A key's entry changes only to a higher
+    leaf index: an older leaf (the catch-up) never replaces a newer one. Pure
+    and deterministic. Every record read must hash to what its parent holds,
+    the root record to `root_hash`; else MapRecordChanged."""
+    work = _MapUpdate(read, base, root_ptr)
     if root_ptr < 0 and root_hash != sealing.MAP_EMPTY:
         raise MapRecordChanged("the map has no root record, but its signed root is not the empty map's")
     if not updates:
         if root_ptr >= 0:
-            rec(root_ptr, root_hash)             # the root is signed again: its record must still be there
+            work.rec(root_ptr, root_hash)        # the root is signed again: its record must still be there
         return MapDelta([], root_ptr, root_hash, size)
     items = sorted((k, li, sh) for k, (li, sh) in updates.items())
-    p, h, added = upd(st.MAP_NONE if root_ptr < 0 else root_ptr, root_hash, 0, items)
-    return MapDelta(new, -1 if p == st.MAP_NONE else p, h, size + added)
+    p, h, added = work.upd(st.MAP_NONE if root_ptr < 0 else root_ptr, root_hash, 0, items)
+    return MapDelta(work.new, -1 if p == st.MAP_NONE else p, h, size + added)
 
 
 class Prepared(NamedTuple):
@@ -206,6 +230,7 @@ class Prepared(NamedTuple):
     map_from: int
     local: dict
     state: tuple
+    root: bytes | None = None    # the tree's root at `tree_size` (`TenantLog.prepare_checkpoint`)
 
 
 class DocIndex:
@@ -238,6 +263,7 @@ class DocIndex:
         self.frontier = 0                  # catch-up leaves [frontier, N) held
         self.catchup_bytes = 0
         self.last_gap = -1                 # highest gap among all forward lines
+        self.cuts: deque[Cut] = deque()    # every MAX_CHECKPOINT_LEAVES leaves after `fwd_upto`
 
     # --- reading -----------------------------------------------------------
     def exists(self) -> bool:
@@ -245,7 +271,7 @@ class DocIndex:
 
     def read_header(self) -> None:
         """Read `#from N` (IndexCorrupt if malformed)."""
-        with open(self.inputs_path, "rb") as f:
+        with open(self.inputs_path, "rb", opener=no_follow) as f:
             line = f.readline(64)
         if not line.startswith(st.INPUTS_HEADER) or not line.endswith(b"\n"):
             raise IndexCorrupt(f"{st.INPUTS} has no '#from N' header")
@@ -259,7 +285,7 @@ class DocIndex:
     def first_line_index(self) -> int | None:
         """The leaf of the first input line, None without one. It must be `N`: the
         fast open does not read the lines a checkpoint applied."""
-        with open(self.inputs_path, "rb") as f:
+        with open(self.inputs_path, "rb", opener=no_follow) as f:
             f.seek(self.header_len)
             line = f.readline(st.MAX_INPUT_LINE + 1)
         return st.parse_input_line(line[:-1])[0] if line else None
@@ -321,9 +347,10 @@ class DocIndex:
             raise IndexCorrupt(f"the stored input of leaf {index} names another tenant")
         return sealing.map_key(doc[0], doc[1], doc[2]), doc[3]
 
-    def _collect(self, tree_size: int, catchup_upto: int, leaf: LeafHash) -> tuple[dict, tuple]:
+    def _collect(self, tree_size: int, catchup_upto: int, leaf: LeafHash, back_to: int = 0) -> tuple[dict, tuple]:
         """The updates of a checkpoint over [fwd_upto, tree_size) and the
-        catch-up lines up to byte `catchup_upto`, and the state after them."""
+        catch-up lines up to byte `catchup_upto`, at most down to leaf
+        `back_to`, and the state after them."""
         assert self.N is not None
         if tree_size < self.fwd_upto:
             raise IndexCorrupt(f"a checkpoint of {tree_size} leaves after one that applied {self.fwd_upto}")
@@ -335,7 +362,7 @@ class DocIndex:
 
         fwd_upto, fwd_off, gap = self.fwd_upto, self.fwd_off, self.applied_gap
         if tree_size > fwd_upto:
-            with open(self.inputs_path, "rb") as f:
+            with open(self.inputs_path, "rb", opener=no_follow) as f:
                 f.seek(fwd_off)
                 while fwd_upto < tree_size:
                     line = f.readline(st.MAX_INPUT_LINE + 1)
@@ -358,9 +385,9 @@ class DocIndex:
         if catchup_upto < back_off:
             raise IndexCorrupt(f"a checkpoint's {st.CATCHUP} position goes back")
         if catchup_upto > back_off:
-            with open(self.catchup_path, "rb") as f:
+            with open(self.catchup_path, "rb", opener=no_follow) as f:
                 f.seek(back_off)
-                while back_off < catchup_upto:
+                while back_off < catchup_upto and back_from > back_to:
                     line = f.readline(st.MAX_INPUT_LINE + 1)
                     if not line.endswith(b"\n") or back_off + len(line) > catchup_upto:
                         raise IndexCorrupt(f"{st.CATCHUP} does not hold the lines a checkpoint applied")
@@ -385,7 +412,7 @@ class DocIndex:
 
     def _open_map(self) -> BinaryIO | None:
         try:
-            return open(self.map_path, "rb")
+            return open(self.map_path, "rb", opener=no_follow)
         except FileNotFoundError:
             return None
 
@@ -455,6 +482,8 @@ class DocIndex:
         self.records += len(delta.records)
         self.root_ptr, self.root_hash, self.size = delta.root_ptr, delta.root_hash, delta.size
         self.seen_v2 = True
+        while self.cuts and self.cuts[0].size <= tree_size:
+            self.cuts.popleft()
 
     def scan_rest(self, n_leaves: int, leaves: BinaryIO, catchup_upto: int | None = None,
                   inputs_upto: int | None = None) -> dict:
@@ -468,7 +497,8 @@ class DocIndex:
         leaf = self._leaf_reader(leaves)
         isize = self.inputs_path.stat().st_size
         fwd_end, off, last_gap = self.fwd_upto, self.fwd_off, self.applied_gap
-        with open(self.inputs_path, "rb") as f:
+        cuts: deque[Cut] = deque()
+        with open(self.inputs_path, "rb", opener=no_follow) as f:
             f.seek(off)
             while inputs_upto is None or off < inputs_upto:
                 line = f.readline(st.MAX_INPUT_LINE + 1)
@@ -487,10 +517,12 @@ class DocIndex:
                     last_gap = index
                 off += len(line)
                 fwd_end += 1
+                if (fwd_end - self.fwd_upto) % MAX_CHECKPOINT_LEAVES == 0:
+                    cuts.append(Cut(fwd_end, off, last_gap))
         csize = self.catchup_path.stat().st_size if self.catchup_path.exists() else 0
         coff, frontier = self.back_off, self.back_from
         if csize > coff:
-            with open(self.catchup_path, "rb") as f:
+            with open(self.catchup_path, "rb", opener=no_follow) as f:
                 f.seek(coff)
                 while catchup_upto is None or coff < catchup_upto:
                     line = f.readline(st.MAX_INPUT_LINE + 1)
@@ -510,26 +542,31 @@ class DocIndex:
                                 (st.MAP, msize, self.records * st.MAP_REC)):
             if size < end:
                 raise IndexCorrupt(f"{name} is shorter than its last checkpoint says")
-        self.fwd_end, self.inputs_bytes, self.last_gap = fwd_end, off, last_gap
+        self.fwd_end, self.inputs_bytes, self.last_gap, self.cuts = fwd_end, off, last_gap, cuts
         self.frontier, self.catchup_bytes = frontier, coff
         return {"inputs_keep": off, "inputs_size": isize, "catchup_keep": coff, "catchup_size": csize,
                 "map_keep": self.records * st.MAP_REC, "map_size": msize, "forward_end": fwd_end}
 
     # --- writing -----------------------------------------------------------------
-    def encode_inputs(self, start: int, inputs: list) -> tuple[bytes, int]:
-        """The inputs.log lines for leaves start, start+1, ... and the highest
-        gap among them (-1 for none)."""
+    def encode_inputs(self, start: int, inputs: list) -> tuple[bytes, int, list[Cut]]:
+        """The inputs.log lines for leaves start, start+1, ..., the highest gap
+        among them (-1 for none) and the cuts they reach."""
         out, gap = [], -1
+        cuts, end = [], self.inputs_bytes
         for i, leaf_input in enumerate(inputs):
             if storable(self.tenant_id, leaf_input):
                 out.append(st.input_line(start + i, leaf_input))
             else:
                 out.append(st.input_line(start + i, NO_INPUT))
                 gap = start + i
-        return b"".join(out), gap
+            end += len(out[-1])
+            if (start + i + 1 - self.fwd_upto) % MAX_CHECKPOINT_LEAVES == 0:
+                cuts.append(Cut(start + i + 1, end, max(self.last_gap, gap)))
+        return b"".join(out), gap, cuts
 
-    def note_appended(self, n: int, nbytes: int, gap: int) -> None:
+    def note_appended(self, n: int, nbytes: int, gap: int, cuts: list[Cut]) -> None:
         self.fwd_end += n
+        self.cuts.extend(cuts)
         self.inputs_bytes += nbytes
         if gap >= 0:
             self.last_gap = gap
@@ -541,9 +578,18 @@ class DocIndex:
     def map_from_now(self) -> int:
         return max(self.frontier, self.last_gap + 1)
 
-    def prepare(self, tree_size: int, checked_leaves: Callable[[list[tuple[int, int]]], LeafHash]) -> Prepared:
-        """The map update of a checkpoint over every leaf (`tree_size` = the
-        log size) and every catch-up line held. `checked_leaves` gives the
+    def next_cut(self, signed: int) -> Cut:
+        """Up to where the next checkpoint signs, `signed` leaves being signed: at
+        most MAX_CHECKPOINT_LEAVES more, everything if no more than that wait."""
+        for cut in self.cuts:
+            if cut.size > signed:                  # below it only after a v1 checkpoint, which applies no lines
+                return cut
+        return Cut(self.fwd_end, self.inputs_bytes, self.last_gap)
+
+    def prepare(self, tree_size: int, cut: Cut,
+                checked_leaves: Callable[[list[tuple[int, int]]], LeafHash]) -> Prepared:
+        """The map update of a checkpoint over the leaves up to `cut` (`next_cut`; `tree_size` = the
+        log size) and the next MAX_CHECKPOINT_LEAVES catch-up lines held. `checked_leaves` gives the
         leaf hashes of ranges, checked against the tree the checkpoint signs
         (`tile_store.DiskTree.checked_leaves`). IndexCorrupt when the files do
         not hold what this object does."""
@@ -551,12 +597,13 @@ class DocIndex:
             raise IndexCorrupt("no inputs.log")
         if self.fwd_end != tree_size:
             raise IndexCorrupt(f"{st.INPUTS} reaches leaf {self.fwd_end}, the log holds {tree_size}")
-        ranges = [(lo, hi) for lo, hi in ((self.frontier, self.back_from), (self.fwd_upto, tree_size)) if lo < hi]
-        updates, state = self._collect(tree_size, self.catchup_bytes, checked_leaves(ranges))
-        # The rest of `state` cannot differ here: the walk ends at leaf `tree_size` (== fwd_end) and at byte
+        back_to = max(self.frontier, self.back_from - MAX_CHECKPOINT_LEAVES)
+        ranges = [(lo, hi) for lo, hi in ((back_to, self.back_from), (self.fwd_upto, cut.size)) if lo < hi]
+        updates, state = self._collect(cut.size, self.catchup_bytes, checked_leaves(ranges), back_to)
+        # The rest of `state` cannot differ here: the walk ends at leaf `cut.size` and at `back_to` or byte
         # `catchup_bytes`, or it raises; and as each catch-up line is the one its leaf hash allows, as many bytes
-        # hold as many of them, so it ends at `frontier` too.
-        if (state[1], state[4]) != (self.inputs_bytes, self.last_gap):
+        # hold as many of them, so it does not end before `back_to`.
+        if (state[1], state[4]) != (cut.inputs_bytes, cut.last_gap):
             raise IndexCorrupt(f"{st.INPUTS} or {st.CATCHUP} was changed: a leaf since the last checkpoint has lost or "
                                "gained its input")
         map_f = self._mapped()
@@ -568,7 +615,7 @@ class DocIndex:
         map_from = max(state[2], state[4] + 1)
         local = {"catchup_bytes": state[3], "inputs_bytes": state[1], "map_ptr": delta.root_ptr,
                  "map_records": self.records + len(delta.records)}
-        return Prepared(tree_size, delta, map_from, local, state)
+        return Prepared(cut.size, delta, map_from, local, state)
 
     def commit(self, prep: Prepared) -> None:
         self._adopt(prep.tree_size, prep.delta, prep.state)
@@ -592,7 +639,7 @@ def create(directory: Path, n: int) -> None:
     """Create `inputs.log` with its `#from n` header: written to a temporary
     file, fsynced, renamed, and the directory fsynced."""
     tmp = Path(directory) / f".{st.INPUTS}.new"
-    with open(tmp, "wb") as f:
+    with open(tmp, "wb", opener=no_follow) as f:
         f.write(st.INPUTS_HEADER + b"%d\n" % n)
         f.flush()
         os.fsync(f.fileno())
@@ -602,7 +649,7 @@ def create(directory: Path, n: int) -> None:
 def _tail_lines(path: Path, end: int) -> list[bytes]:
     """The complete lines ending at or before byte `end` in the last 8 KiB."""
     start = max(0, end - 2 * st.MAX_INPUT_LINE)
-    with open(path, "rb") as f:
+    with open(path, "rb", opener=no_follow) as f:
         f.seek(start)
         chunk = f.read(end - start)
     lines = chunk.split(b"\n")[:-1]          # the part after the last newline is torn or empty

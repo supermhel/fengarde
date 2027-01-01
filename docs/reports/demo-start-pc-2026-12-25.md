@@ -46,6 +46,13 @@ The containers used 1.5-1.8 GiB after each start of 12-25 and 1.9 GiB in the tri
 - One laptop (Intel i5-8365U, 4 cores / 8 threads, 15.3 GB RAM, Windows 11, Docker 29.6.1 with 8 CPUs and 7.4 GiB).
   Other machines are not covered.
 
+## What was kept of the other figures
+
+- The 546 s of the build: `build-time.txt`. The build log itself is not in the raw files.
+- The pre-check run alone on the busy PC: the runs of 95, 66 and 56 s are in `preflight-alone-runs.txt`. The other runs,
+  down to 20 s, were read off the screen and not kept.
+- The hardware and the Docker version above were read off the screen and not kept.
+
 ## What exactly ran
 
 - **Commit `d5206c323986245a536f2c796ca9ec5fac19fd49`** (branch `fix/demo-first-alert`): the images, and the Compose

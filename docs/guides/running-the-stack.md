@@ -1,7 +1,7 @@
 # Running the stack: prerequisites, make targets, ports, the console
 
-These sections were in the README's Quickstart until 2026-12-16, when the README was shortened; the
-wording is unchanged. The short path (clone, `make preflight`, `make demo`, or the zero-infra
+These sections were in the README's Quickstart until 2026-12-16, when the README was shortened, and
+have been extended since. The short path (clone, `make preflight`, `make demo`, or the zero-infra
 `fengarde-demo`) stays in the [README Quickstart](../../README.md#quickstart).
 
 ## Prerequisites
@@ -36,9 +36,17 @@ make up       # start the DEMO stack detached: no login, OpenSearch security off
 make down     # stop the stack, remove volumes
 make up-hardened  # non-demo install: TLS edge, console login, OpenSearch security, prod gate
 make check-surfaces  # list the open surfaces of both profiles (reads config, starts nothing)
-make ha-up    # opt-in: Redis Sentinel + 3-node OpenSearch HA (needs REDIS_PASSWORD)
+make ha-up    # opt-in: Redis Sentinel + 3-node OpenSearch HA (needs the Redis passwords: python tools/hardened_env.py --redis-users infra/.env)
 make ha-down  # stop the HA profile, remove its volumes
 make ha-recovery  # test, about 40 min: kill and restart the HA stack under traffic, count what is lost or doubled
+```
+
+The commands below ask Redis and the Sentinels as the operator's user (`admin`, [redis-users.md](redis-users.md)). Define this
+once per shell; it also works on a stack from before those users (a Sentinel then adds the line `AUTH failed`, which does no harm):
+
+```sh
+ask() { node=$1; shift; docker exec "$node" sh -c 'if [ -n "$REDIS_HEALTH_PASSWORD" ]; then set -- --user admin "$@"; fi
+  REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --no-auth-warning "$@"' sh "$@"; }
 ```
 
 **Upgrading a running HA stack to a version with `infra/redis-node-entrypoint.sh`** (added 2026-12-24): the Redis nodes
@@ -46,29 +54,29 @@ have no saved role at that first start and take the one from the compose file, `
 moved the master since, what the bus accepted after it can be lost, as at every full restart before this version. Ask a Sentinel first:
 
 ```sh
-docker exec siem-sentinel-ha-1 redis-cli -p 26379 sentinel get-master-addr-by-name mymaster   # want 172.28.0.11
+ask siem-sentinel-ha-1 -p 26379 sentinel get-master-addr-by-name mymaster   # want 172.28.0.11
 ```
 
 If it names another node, hand the role back to `redis-1` before you run `make ha-up`:
 
 ```sh
-docker exec siem-bus-ha-1 sh -c 'redis-cli -a "$REDIS_PASSWORD" config set replica-priority 1'
+ask siem-bus-ha-1 config set replica-priority 1
 sleep 11   # the Sentinels read the priority every 10 s
-docker exec siem-sentinel-ha-1 redis-cli -p 26379 sentinel failover mymaster
+ask siem-sentinel-ha-1 -p 26379 sentinel failover mymaster
 ```
 
 Then ask the nodes for their role. For some seconds the old master can still say `master` too, so repeat it until only
 `172.28.0.11` does:
 
 ```sh
-for n in 1 2 3; do docker exec siem-bus-ha-$n sh -c 'echo "$(hostname -i) $(redis-cli --no-auth-warning -a "$REDIS_PASSWORD" role | head -1)"'; done
+for n in 1 2 3; do echo "$(docker exec siem-bus-ha-$n hostname -i) $(ask siem-bus-ha-$n role | head -1)"; done
 ```
 
 `replica-priority 1` only makes the Sentinels prefer `redis-1` (the default is 100). It goes back to 100 by itself when the
 container starts again, so also with `make ha-up` after an upgrade. If `redis-1` keeps running, set it back:
 
 ```sh
-docker exec siem-bus-ha-1 sh -c 'redis-cli -a "$REDIS_PASSWORD" config set replica-priority 100'
+ask siem-bus-ha-1 config set replica-priority 100
 ```
 
 Later restarts keep the role ([measured](../reports/ha-recovery-2026-12-24.md), with all nodes on one machine).
@@ -85,7 +93,7 @@ master. **After a reset** that no longer works: the Sentinels know no replica an
 this. Ask the nodes which one is the master:
 
 ```sh
-for n in 1 2 3; do docker exec siem-bus-ha-$n sh -c 'echo "$(hostname -i) $(redis-cli --no-auth-warning -a "$REDIS_PASSWORD" role | head -1)"'; done
+for n in 1 2 3; do echo "$(docker exec siem-bus-ha-$n hostname -i) $(ask siem-bus-ha-$n role | head -1)"; done
 ```
 
 If exactly one says `master`, give its address to all three Sentinels (with no master or more than one, stop and find out
@@ -95,9 +103,10 @@ why first: the Sentinels would make the others copy the node you name):
 MASTER=172.28.0.12   # the address that says master
 for n in 1 2 3; do
   docker exec -e MASTER="$MASTER" siem-sentinel-ha-$n sh -c '
-    redis-cli -p 26379 sentinel remove mymaster
-    redis-cli -p 26379 sentinel monitor mymaster "$MASTER" 6379 2
-    redis-cli -p 26379 sentinel set mymaster auth-pass "$REDIS_PASSWORD" \
+    export REDISCLI_AUTH="$REDIS_PASSWORD"
+    redis-cli --user admin -p 26379 sentinel remove mymaster
+    redis-cli --user admin -p 26379 sentinel monitor mymaster "$MASTER" 6379 2
+    redis-cli --user admin -p 26379 sentinel set mymaster auth-user sentinel auth-pass "$REDIS_SENTINEL_PASSWORD" \
       down-after-milliseconds "${REDIS_SENTINEL_DOWN_AFTER_MS:-5000}" failover-timeout "${REDIS_SENTINEL_FAILOVER_TIMEOUT_MS:-20000}"'
 done
 ```
@@ -144,6 +153,31 @@ python tools/chaos_test.py
 The `make test-live` list mirrors the Makefile; if it drifts, the Makefile wins.
 
 </details>
+
+## How long the demo takes
+
+From the start of the demo to the alarm row in the console, in a real browser. Measured on commit `d5206c32`, with the
+images built beforehand and fresh volumes, on the two parts of `make demo`: the preflight, then `docker compose up -d`.
+
+The first time is for a console page opened once the alert exists. A page that is already open asks for new alerts every
+10 seconds, so it can show the alarm that much later.
+
+- **Quiet Windows laptop** (Intel i5-8365U, 15.3 GB): 42 to 61 s, 5 of 5 starts (four under 50 s, the first one
+  60.5 s). On a page that was already open: 47 to 68 s.
+- **Shared cloud machine** (4 vCPU, 15.7 GiB): 20 to 22 s in 17 of 18 starts seen in a browser. On a page that was already
+  open: 20 to 31 s; 5 of the 10 cold starts took 29.4 to 30.1 s there. One start took 51 s, and why is not known. In 20
+  further starts only OpenSearch was read: the alert was there after 19 to 20 s.
+- **The same laptop, fully busy** (100 % CPU, 2 GB free): about 7.5 minutes, in one trial. 263 s of it was the preflight
+  of that commit, which has since been made faster.
+
+**The very first start also builds the images.** Building took 9 minutes on that laptop, with the base images already
+there. On the cloud machine, on a data-centre network, clone, downloads and build took under a minute (50 and 57 s), and
+`git clone` to the alarm 70 and 78 s.
+
+Not measured: a home connection, a fresh clone on the laptop for this commit, other hardware, and `make demo` exactly as
+typed (`make` does not exist on Windows; the cloud machine needed an overlay that lets OpenSearch run without locked
+memory). Records: [the laptop](../reports/demo-start-pc-2026-12-25.md),
+[the cloud machine](../reports/demo-and-speed-2026-12-24-cloud.md).
 
 ## Ports
 
@@ -230,7 +264,8 @@ not reachable and asks again every 2 seconds. New alerts appear by themselves; t
 asks for them every 10 seconds.
 
 The burst of `make demo` carries the current time, so its alert is in every time range
-of the console: visible 20-21 s after `docker compose up -d` on a shared cloud machine
+of the console ([how long it takes](#how-long-the-demo-takes)): on a shared cloud machine
+visible 20-21 s after `docker compose up -d`, up to about 29 s on a page that was already open
 (`docs/reports/first-alert-2026-12-24-cloud.md`). To send another burst later (needs the
 demo stack running):
 

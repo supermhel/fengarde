@@ -68,7 +68,8 @@ where a leaf no longer fits its stored input, as a log that does not verify.
 An I/O error while a reopen reads the files is no verdict: the reopen is retried
 with the same comparison.
 
-Memory is bounded (the tile store, ADR-013): the tree lives in `leaves.bin` and
+What a log keeps in memory is bounded (the tile store, ADR-013; not the process,
+INTERFACE.md "Capacity"): the tree lives in `leaves.bin` and
 `nodes.bin` with only its O(log n) right frontier in memory (`tile_store`), and
 the checkpoints stay in `checkpoints.jsonl` with the last one and one offset
 per 256 lines in memory (:class:`CheckpointIndex`). Opening a log streams both
@@ -97,19 +98,20 @@ import io
 import json
 import os
 import re
+import stat
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, BinaryIO, Callable, NamedTuple
 
-from shared import sealing, tail_record
+from shared import seal_state, sealing, tail_record
 from shared.tail_record import Held
 
 import seal_index
 import tail_file
 import tile_store
-from tail_file import fsync_dir as _fsync_dir, fsync_file as _fsync, write_all as _write_all
+from tail_file import fsync_dir as _fsync_dir, fsync_file as _fsync, no_follow as _no_follow, write_all as _write_all
 
 STORE_KIND = "local"
 WARNING = sealing.LOCAL_STORE_WARNING
@@ -128,6 +130,15 @@ _TENANT_DIR_RE = re.compile("[0-9a-f]{%d}" % TENANT_DIR_HEX)
 # sizes (service.py) and the limits of a start are the same two numbers.
 MAX_BATCH_LEAVES = 500
 MAX_BATCH_CATCHUP = 1000
+
+#: What WS-10 reads and writes by name in a tenant's directory, beside `tail.sig` and `HALT`, which have checks of their own.
+LOG_FILES = (LEAVES, NODES, CHECKPOINTS, seal_index.st.INPUTS, seal_index.st.CATCHUP, seal_index.st.MAP, TENANT_FILE,
+             PUBLISHED)
+LEFT_RECORD, LEFT_TENANT, LEFT_INPUTS = f".{tail_file.TAIL}.new", f".{TENANT_FILE}.new", f".{seal_index.st.INPUTS}.new"
+LEFT_NODES, LEFT_PUBLISHED = f".{NODES}.rebuild", f".{PUBLISHED}.tmp"
+#: Written under these names and then renamed, so a crash can leave them.
+LEFTOVERS = (LEFT_RECORD, LEFT_TENANT, LEFT_INPUTS, LEFT_NODES, LEFT_PUBLISHED)
+MAX_TENANT_FILE = 64 * 1024              # a longer one is not one WS-10 wrote (`tail_record.check_fits`)
 
 EMPTY_INPUTS = seal_index.st.INPUTS_HEADER + b"0\n"          # inputs.log of a new log
 EMPTY_LOG = Held(0, sealing.EMPTY_ROOT.hex(), len(EMPTY_INPUTS), 0, -1, 0, None)
@@ -200,6 +211,16 @@ class TailNotSigned(LogIntegrityError):
     the files are good, so there is no `HALT`; the service stops."""
 
 
+class CopyMismatch(LogIntegrityError):
+    """A verdict from the second copy of the tail record (ADR-013 Amendment 4, A3):
+    the log does not hold what the copy says, or one of the two records is not an
+    earlier state of it. Nothing was written, and there is no `HALT`."""
+
+
+#: How the message of a start begins that is refused for that reason.
+COPY_VERDICT = "the log does not hold what its copy says"
+
+
 class Kept(NamedTuple):
     """What a reopen goes by, never read from the files: what the log held, and
     the state of its `tail.sig`."""
@@ -233,6 +254,42 @@ def _size(path: Path) -> int:
         return os.stat(path).st_size
     except FileNotFoundError:
         return 0
+
+
+def check_files(d: Path) -> None:
+    """LogIntegrityError if something else than a regular file has the name of one
+    of the log's files (as `tail.sig`, no link either: WS-10 makes none). Asked
+    before they are opened: a FIFO would hold up the sealing of every tenant,
+    because the open of one waits for a writer, and a directory would read as an
+    I/O error, which is no verdict and is tried again."""
+    for name in (*LOG_FILES, *LEFTOVERS):
+        try:
+            mode = os.lstat(d / name).st_mode
+        except FileNotFoundError:
+            continue
+        except NotADirectoryError:
+            raise LogIntegrityError(f"{d} is not a directory") from None
+        if not stat.S_ISREG(mode):
+            raise LogIntegrityError(f"{d / name} is not a regular file")
+
+
+def halt_reason(d: Path) -> str | None:
+    """What `HALT` in this directory says, None without one. Whatever has that name
+    halts the log, also if it is empty (a crash came before the reason was on
+    disk), a link to nothing, or no file. An I/O error on the way to it stays an
+    `OSError`."""
+    path = d / HALT
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(mode):
+        return "no reason: it is not a regular file"
+    try:
+        with open(path, "rb", opener=_no_follow) as f:
+            return f.read(4096).decode("utf-8", "replace").strip() or "no reason recorded"
+    except OSError as exc:
+        return f"unreadable ({exc!r})"
 
 
 def entries(d: Path) -> list[str]:
@@ -278,8 +335,12 @@ def refuse_existing_log(root: Path, tenant_id: str, verify: VerifyFn) -> None:
     `tail.sig` anything but a valid record of an empty log, write `HALT` there
     and raise. An I/O error stays an `OSError`."""
     d = tenant_dir(root, tenant_id)
-    if (d / HALT).exists():                       # a halted log: the open refuses it with its own reason
+    if halt_reason(d) is not None:                # a halted log: the open refuses it with its own reason
         return
+    try:
+        check_files(d)
+    except LogIntegrityError as exc:
+        raise LogIntegrityError(f"tenant {tenant_id!r}: {exc}; {_write_halt_file(d, str(exc))}") from None
     found = " and ".join(entries(d))
     if not found:
         try:
@@ -301,7 +362,9 @@ def _write_halt_file(d: Path, reason: str) -> str:
     """`HALT` with the reason, fsynced, then the directory. Returns a note for
     the error message."""
     try:
-        with open(d / HALT, "wb") as f:
+        if (there := halt_reason(d)) is not None and not stat.S_ISREG(os.lstat(d / HALT).st_mode):
+            return f"{HALT} is there already ({there})"          # a FIFO would never take the reason
+        with open(d / HALT, "wb", opener=_no_follow) as f:
             f.write(reason.encode("utf-8") + b"\n")
             _fsync(f)
         _fsync_dir(d)
@@ -316,6 +379,7 @@ def read_tenant_id(d: Path) -> str | None:
     directory's name. None for a directory a crash left before its tenant file
     was written (it then holds no log). With a `tail.sig` and no entries, the
     tenant its record names: the open that follows checks the record."""
+    check_files(d)
     raw = _read_tenant_file(d)
     if not raw:
         if entries(d):
@@ -333,29 +397,73 @@ def read_tenant_id(d: Path) -> str | None:
     except (UnicodeDecodeError, ValueError) as exc:
         raise LogIntegrityError(f"{d}: unreadable tenant id ({exc})") from None
     if expected != d.name:
-        raise LogIntegrityError(f"{d} belongs to tenant {tid!r} according to its tenant file, "
+        raise LogIntegrityError(f"{d} belongs to tenant {tid[:200]!r} according to its tenant file, "
                                 f"but that tenant's directory is {expected}")
     return tid
 
 
 def _read_tenant_file(d: Path) -> bytes:
     try:
-        return (d / TENANT_FILE).read_bytes()
+        with open(d / TENANT_FILE, "rb", opener=_no_follow) as f:
+            return f.read(MAX_TENANT_FILE)
     except FileNotFoundError:
         return b""
+
+
+def _read_left(path: Path, most: int) -> bytes | None:
+    """The bytes of a leftover, None without one, if it is no regular file, or if it
+    is longer than `most`."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(st.st_mode) or st.st_size > most:
+        return None
+    with open(path, "rb", opener=_no_follow) as f:
+        return f.read(most)
+
+
+def _slots_of(data: bytes | None) -> list[tail_record.Slot]:
+    """The whole records in what was written of a `tail.sig`."""
+    out = []
+    for at in range(0, len(data or b""), tail_record.SLOT_SIZE):
+        assert data is not None
+        try:
+            slot = tail_record.parse_slot(data[at:at + tail_record.SLOT_SIZE].ljust(tail_record.SLOT_SIZE, b"\0"))
+        except tail_record.RecordRefused:
+            continue
+        if slot.record is not None:
+            out.append(slot)
+    return out
+
+
+def _is_run_of(path: Path, whole: Path) -> bool:
+    """Whether the file at `path` is a run of the hashes in the one at `whole`; its
+    last hash may be cut. `.nodes.bin.rebuild` begins at the first node that was
+    found wrong, wherever that is."""
+    size = sealing.HASH_SIZE
+    with open(path, "rb", opener=_no_follow) as a, open(whole, "rb", opener=_no_follow) as b:
+        first = a.read(size)
+        while len(first) == size and (h := b.read(size)) != first:
+            if not h:
+                return False
+        while chunk := a.read(tile_store.READ_CHUNK):
+            if b.read(len(chunk)) != chunk:
+                return False
+    return True
 
 
 def _open_append(path: Path) -> BinaryIO:
     """Unbuffered append: after a failed write no buffered bytes are left to be
     flushed behind the truncation that undoes it."""
-    return open(path, "ab", buffering=0)
+    return open(path, "ab", buffering=0, opener=_no_follow)
 
 
 def _rewrite(path: Path, start: int) -> None:
     """Write the file's bytes from `start` on again, in place, and fsync. After a
     failed fsync they can be readable from the page cache and never have reached
     the disk; a plain fsync would report success without writing them."""
-    with open(path, "r+b", buffering=0) as f:
+    with open(path, "r+b", buffering=0, opener=_no_follow) as f:
         f.seek(start)
         while chunk := f.read(tile_store.READ_CHUNK):
             f.seek(start)
@@ -439,14 +547,14 @@ class CheckpointIndex:
         mark = start // self.MARK_EVERY
         n = mark * self.MARK_EVERY
         prev = -1                                   # read-back sizes must not go back (as in _validate)
-        with open(self.path, "rb") as f:
+        with open(self.path, "rb", opener=_no_follow) as f:
             f.seek(self._marks[mark])
             while n < stop:
                 if n == self._n - 1:
                     assert self._last is not None
                     cp = self._last
                 else:
-                    line = f.readline()
+                    line = f.readline(MAX_CHECKPOINT_LINE + 1)
                     if not line.endswith(b"\n"):
                         raise LogIntegrityError(f"{self.path.name} changed under the open log (line {n + 1} is gone)")
                     if n < start:
@@ -492,17 +600,29 @@ class TenantLog:
     record too; `accept` takes a log as it stands, without looking at its
     record, and writes the first one; `dry` makes the checks of an open, or of
     `accept`, writes nothing and leaves `tail.sig` closed.
+
+    With a second copy of the record (ADR-013 Amendment 4): `other` does not
+    count, and must be an earlier state of this log; `given` is the copy's
+    record, which counts in place of the store's: the files must hold exactly
+    what it says, and it is put into the store. Both are checked before anything
+    is written (:class:`CopyMismatch`). `on_record` gets each record that is on
+    disk, a start's too.
     """
 
     def __init__(self, root: Path, tenant_id: str, verify: VerifyFn, signer: SignerFn, *, fast: bool = False,
-                 kept: Kept | None = None, accept: bool = False, dry: bool = False, exact: bool = False):
+                 kept: Kept | None = None, accept: bool = False, dry: bool = False, exact: bool = False,
+                 other: Held | None = None, given: seal_state.Found | None = None,
+                 on_record: Callable[[bytes], None] | None = None):
         tail_record.check_fits(tenant_id)        # before anything is created
         self.tenant_id = tenant_id
         self._tenant_raw = _tenant_bytes(tenant_id)
         self.dir = tenant_dir(Path(root), tenant_id)
         self._verify = verify
         self._signer = signer
-        self._kept, self._dry, self._exact = kept, dry, exact
+        self._kept, self._dry, self._exact = kept, dry, exact or given is not None
+        self._other, self._given, self._on_record = other, given, on_record
+        self._other_root: str | None = None      # of the first `other.size` leaves, taken as the full open passes them
+        self._not_earlier: tuple[Held, str] | None = None    # the last final answer of `why_not_earlier`
         self._tail: tail_file.TailFile | None = None
         self._tail_state: tail_file.TailState | None = None
         self._tail_raw = b""                     # the accepted record's slot, written again at a start
@@ -512,6 +632,7 @@ class TenantLog:
         self.checkpoints = CheckpointIndex(self.dir / CHECKPOINTS, self._load_stored)
         self.repaired_bytes = 0
         self.repairs: list[str] = []
+        self.strange: list[str] = []             # under the name of a crash's leftover, but not one: kept
         self.plan: list[str] = []                # with `accept`, also `dry`: what this open cuts, moves or adds
         self.nodes_rebuilt = 0                   # nodes.bin hashes rewritten or cut at open (derived data)
         self._poisoned: str | None = None
@@ -531,6 +652,13 @@ class TenantLog:
         if self._tail is not None:
             self._tail.close()
 
+    def check_files(self) -> None:
+        """`check_files`, with the tenant in the reason."""
+        try:
+            check_files(self.dir)
+        except LogIntegrityError as exc:
+            raise LogIntegrityError(f"tenant {self.tenant_id!r}: {exc}") from None
+
     def kept(self) -> Kept:
         """For the open that replaces this one (`Sealer.reopen`)."""
         assert self._tail_state is not None
@@ -541,12 +669,20 @@ class TenantLog:
         self._open_dir()
         upto: Held | None = None
         if not accept:
-            upto = self._kept.held if self._kept is not None else self._accepted_record()
+            upto = (self._kept.held if self._kept is not None else self._given.record.held if self._given is not None
+                    else self._accepted_record())
+            if self._kept is None and (left := self._left_record(upto or EMPTY_LOG)) is not None:
+                raise self._not_the_record(f"{LEFT_RECORD} holds a signed record of {left.size} leaves and "
+                                           f"{left.checkpoints} checkpoints, which says more; no crash leaves that")
             if self._kept is not None:
                 self._attach_tail(self._kept.state)
-            elif upto is None or (upto == EMPTY_LOG and not self._exact and not entries(self.dir)):
+            elif upto is None or (upto == EMPTY_LOG and (not self._exact or self._given is not None)
+                                  and not entries(self.dir)):
+                self._other_root = sealing.EMPTY_ROOT.hex()
+                self._check_other(EMPTY_LOG)
                 if self._dry:
                     self.held = EMPTY_LOG
+                    self.close()
                     return
                 self._create()
                 upto = EMPTY_LOG
@@ -556,6 +692,8 @@ class TenantLog:
             self._open(upto)
         if accept and tail_file.exists(self.dir):
             self.plan.append(f"{tail_file.TAIL}: kept as {tail_file.TAIL}.refused-<ns>")
+        if accept and self._left_record(self._holding()) is not None:
+            self.plan.append(f"{LEFT_RECORD}: kept as {LEFT_RECORD}.refused-<ns>")
         if accept and not self._dry:
             self._rewrite_waiting()
             self._create_tail(self._holding())
@@ -564,21 +702,85 @@ class TenantLog:
         self.held = self._holding()              # what the record in `tail.sig` says, here and wherever `held` is set
         if self._dry:
             self.close()
+        else:
+            self._sweep()
+
+    # --- what a crash leaves under another name -------------------------------------
+    def _left_record(self, upto: Held) -> Held | None:
+        """A signed record of this tenant in `.tail.sig.new` that says more than
+        `upto`, or None. A crash leaves one there only before its rename, and then
+        the log holds at least as much: so this one shows that entries are gone."""
+        for slot in _slots_of(_read_left(self.dir / LEFT_RECORD, tail_record.FILE_SIZE)):
+            try:
+                tail_record.check(slot, self.tenant_id, STORE_KIND, self._verify)
+            except tail_record.RecordRefused:
+                continue
+            assert slot.record is not None
+            if seal_state.which_counts(upto, slot.record.held) != "store":
+                return slot.record.held
+        return None
+
+    def _is_leftover(self, name: str) -> bool:
+        """Whether this file, written to be renamed, holds nothing but the beginning of
+        what WS-10 writes there (or zeros, after a power cut)."""
+        path = self.dir / name
+        if name == LEFT_NODES:
+            return _is_run_of(path, self.dir / NODES)
+        most = tail_record.FILE_SIZE if name == LEFT_RECORD else MAX_TENANT_FILE
+        data = _read_left(path, most)
+        if data is None:
+            return False
+        if not data.strip(b"\0"):
+            return True
+        if name == LEFT_TENANT:
+            return self._tenant_raw.startswith(data)
+        if name == LEFT_INPUTS:
+            header = seal_index.st.INPUTS_HEADER
+            return header.startswith(data) or re.fullmatch(re.escape(header) + rb"[0-9]*\n?", data) is not None
+        if name == LEFT_PUBLISHED:
+            return re.fullmatch(rb"[0-9]+\n?", data) is not None
+        whole = _slots_of(data)
+        if not whole:                            # half a slot: its hash, then the record, and no end
+            return (len(data) < tail_record.FILE_SIZE and b"\n" not in data
+                    and re.match(rb"[0-9a-f]{1,64}\Z|[0-9a-f]{64} (\{|\Z)", data) is not None)
+        for slot in whole:
+            try:
+                tail_record.check(slot, self.tenant_id, STORE_KIND, self._verify)
+            except tail_record.RecordRefused:
+                return False
+        return self._left_record(self.held) is None
+
+    def _sweep(self) -> None:
+        """After a log was opened: remove what a crash left under the names that WS-10
+        writes to before a rename, if the content says that it is that. Nothing
+        reads those files, but `.nodes.bin.rebuild` can be as large as `nodes.bin`.
+        What holds anything else stays, and is named. An error stops nothing."""
+        for name in LEFTOVERS:
+            path = self.dir / name
+            try:
+                if not stat.S_ISREG(os.lstat(path).st_mode) or not self._is_leftover(name):
+                    self.strange.append(f"{name}: not what a crash of WS-10 leaves there, or damaged; kept, and not used")
+                    continue
+                whole = name == LEFT_RECORD and _slots_of(_read_left(path, tail_record.FILE_SIZE))
+                os.unlink(path)
+                self.repairs.append(f"{name}: left by a crash, " + ("and the log holds all it says; removed" if whole else
+                                                                     "before it was written or used; removed"))
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                self.strange.append(f"{name}: cannot be looked at or removed ({exc!r}); not used")
 
     def _open_dir(self) -> None:
         """The `HALT` refusal, and the tenant file. Writes nothing."""
-        halt = self.dir / HALT
-        if halt.exists():
-            try:
-                reason = halt.read_text(encoding="utf-8", errors="replace").strip()
-            except OSError as exc:
-                reason = f"unreadable ({exc!r})"
-            raise LogIntegrityError(f"tenant {self.tenant_id!r} is halted: {halt} exists "
-                                    f"({reason or 'no reason recorded'}). Check the disk and {LEAVES}, then "
-                                    f"remove {HALT} to let the log open (INTERFACE.md, Operations)")
+        reason = halt_reason(self.dir)
+        if reason is not None:
+            raise LogIntegrityError(f"tenant {self.tenant_id!r} is halted: {self.dir / HALT} exists "
+                                    f"({reason}). Check the disk and {LEAVES}, then "
+                                    f"remove {HALT} to let the log open (INTERFACE.md, A log that is stopped)")
+        self.check_files()
         stored = _read_tenant_file(self.dir)
         if stored and stored != self._tenant_raw:
-            raise LogIntegrityError(f"{self.dir} belongs to tenant {stored.decode('utf-8', 'replace')!r}, "
+            raise LogIntegrityError(f"{self.dir} belongs to tenant {stored.decode('utf-8', 'replace')[:200]!r}, "
                                     f"not {self.tenant_id!r}")
         if not stored and entries(self.dir):
             raise LogIntegrityError(f"{self.dir} holds a log but no tenant file")
@@ -640,6 +842,19 @@ class TenantLog:
             raise self._replaced()
         state.slot = slot
         self.held = held
+        self._on_disk(data)
+
+    def _on_disk(self, raw: bytes) -> None:
+        if self._on_record is not None:
+            self._on_record(raw)
+
+    def _put_given(self, given: seal_state.Found) -> None:
+        """The copy's record counts: put it into the store, byte for byte."""
+        slots = seal_state.read_slots(self.dir)
+        have = seal_state.newest(slots, self.tenant_id, STORE_KIND, self._verify) if slots is not None else None
+        slot = seal_state.where_to_put(have, given.raw, given.record.seq)
+        self._tail, self._tail_raw = tail_file.put(self.dir, have, given.raw, given.record.seq), given.raw
+        self._tail_state = tail_file.TailState(slot or 0, given.record.seq + 1, self._tail.identity)
 
     def _record(self, held: Held) -> None:
         """`_put_record` for the running log, if anything changed. A failure
@@ -661,7 +876,8 @@ class TenantLog:
         directory, the tenant file, `tail.sig` with a record of an empty log,
         then `inputs.log`. Each is written under another name and renamed, and
         durable before the next."""
-        first = self._signed_slot(EMPTY_LOG, 1) if self._tail is None else b""      # signed before anything is written
+        given = self._given
+        first = self._signed_slot(EMPTY_LOG, 1) if self._tail is None and given is None else b""     # before any write
         self.dir.mkdir(parents=True, exist_ok=True)
         _fsync_dir(self.dir.parent)
         _fsync_dir(self.dir)
@@ -669,10 +885,13 @@ class TenantLog:
             self._tail.write(self._tail_state.slot, self._tail_raw)
         if not _read_tenant_file(self.dir):
             tail_file.replace_file(self.dir / TENANT_FILE, f".{TENANT_FILE}.new", self._tenant_raw)
-        if self._tail is None:
+        if given is not None:
+            self._put_given(given)
+        elif self._tail is None:
             tail_file.create(self.dir, first)
             self._tail = tail_file.TailFile(self.dir)
             self._tail_state = tail_file.TailState(0, 2, self._tail.identity)
+        self._on_disk(first or self._tail_raw)
         if not _size(self.index.inputs_path):
             seal_index.create(self.dir, 0)
             _fsync_dir(self.dir)
@@ -684,6 +903,8 @@ class TenantLog:
         slot0 = self._signed_slot(held, 1)
         if tail_file.exists(self.dir):
             self.repairs.append(f"{tail_file.TAIL}: kept as {tail_file.set_aside(self.dir)}")
+        if self._left_record(held) is not None:
+            self.repairs.append(f"{LEFT_RECORD}: kept as {tail_file.set_aside(self.dir, LEFT_RECORD)}")
         tail_file.create(self.dir, slot0)
         self._tail = tail_file.TailFile(self.dir)
         self._tail_state = tail_file.TailState(0, 2, self._tail.identity)
@@ -716,7 +937,7 @@ class TenantLog:
             elif over > (most + 1) * seal_index.st.MAX_INPUT_LINE:
                 n = most + 1
             else:
-                with open(path, "rb") if over else io.BytesIO() as f:
+                with open(path, "rb", opener=_no_follow) if over else io.BytesIO() as f:
                     f.seek(need if over else 0)
                     n = f.read(over).count(b"\n")
             if n > most:
@@ -724,8 +945,64 @@ class TenantLog:
                                            "leaves that")
 
     def _not_the_record(self, what: str) -> LogIntegrityError:
+        if self._given is not None:
+            return CopyMismatch(f"tenant {self.tenant_id!r}: the store's record is missing, damaged or earlier, and the "
+                                f"files do not hold exactly what the copy's record says: {what}")
         return LogIntegrityError(f"tenant {self.tenant_id!r}: the files do not hold what the signed tail record says: "
                                  f"{what}")
+
+    # --- the other record (ADR-013 Amendment 4, A3) --------------------------------
+    def _line_hash(self, n: int) -> str | None:
+        """The SHA-256 of checkpoint line `n`, None for 0 or a line the log lacks."""
+        return self.checkpoints[n - 1]["_sha256"] if 0 < n <= len(self.checkpoints) else None
+
+    def _why_by_proof(self, other: Held, upto: Held) -> str | None:
+        """Why `other` is not shown to be an earlier state of this log at `upto`, by
+        a proof from `nodes.bin`. No verdict: that file is never fsynced."""
+        try:
+            proof = self.log.consistency_proof(other.size, upto.size) if other.size <= upto.size else []
+            return seal_state.not_earlier(other, upto, line=self._line_hash(other.checkpoints), proof=proof)
+        except (tile_store.TreeReadError, sealing.ProofError, LogIntegrityError) as exc:
+            return f"the proof cannot be read ({exc})"
+
+    def _check_other(self, upto: Held) -> None:
+        """The verdict on `other`, with the root that the leaves give."""
+        if self._other is None:
+            return
+        why = seal_state.not_earlier(self._other, upto, line=self._line_hash(self._other.checkpoints), root=self._other_root)
+        if why is not None:
+            whose = "store's own" if self._given is not None else "copy's"
+            raise CopyMismatch(f"tenant {self.tenant_id!r}: the {whose} record is not an earlier state of this log: {why}")
+
+    def _advance(self, stream: tile_store.TreeStream, m: int) -> None:
+        """`stream.advance_to(m)`, with a stop where `other` ends, for its root."""
+        if self._other is not None and self._other_root is None and self._other.size <= m:
+            stream.advance_to(self._other.size)
+            self._other_root = self.log.root().hex()
+        stream.advance_to(m)
+
+    def why_not_earlier(self, other: Held) -> str | None:
+        """Why `other`, found in the copy while the log is open, is not an earlier
+        state of what the log holds; None if it is one. If the proof fails, the
+        root is computed from the leaves, as the full open does. That answer is
+        kept, because the caller asks again every few seconds and leaves never
+        change. An `OSError` is no answer."""
+        if self._not_earlier is not None and self._not_earlier[0] == other:
+            return self._not_earlier[1]
+        why = self._why_by_proof(other, self.held)
+        if why is None or seal_state.which_counts(self.held, other) != "store":      # shown, or a larger number
+            return why
+        scratch = tile_store.DiskTree(self.dir / LEAVES, self.dir / NODES)
+        stream = tile_store.TreeStream(scratch, other.size, None)
+        try:
+            stream.finish()
+        except tile_store.TreeReadError as exc:
+            raise OSError(str(exc)) from None
+        finally:
+            stream.abort()
+        why = seal_state.not_earlier(other, self.held, line=self._line_hash(other.checkpoints), root=scratch.root().hex())
+        self._not_earlier = (other, why) if why is not None else None
+        return why
 
     def _compare(self, upto: Held, reach: int) -> None:
         """The log read up to `upto` must be `upto` (`reach`: the leaf its input
@@ -770,7 +1047,8 @@ class TenantLog:
     def _settle(self, upto: Held | None) -> None:
         """After every check, before the first cut. A start: fsync the
         directories, then write the accepted record again into its own slot,
-        byte for byte (after a failed fsync it can be in the page cache only). A
+        byte for byte (after a failed fsync it can be in the page cache only), or
+        the copy's record, if that one counts. A
         reopen: fsync the directory, then write a new record of what the log
         held into the other slot."""
         if upto is None or self._settled:
@@ -779,10 +1057,14 @@ class TenantLog:
             _fsync_dir(self.dir)
             self._put_record(upto)
             return
-        assert self._tail is not None and self._tail_state is not None
         _fsync_dir(self.dir.parent)
         _fsync_dir(self.dir)
-        self._tail.write(self._tail_state.slot, self._tail_raw)
+        if self._given is not None:
+            self._put_given(self._given)
+        else:
+            assert self._tail is not None and self._tail_state is not None
+            self._tail.write(self._tail_state.slot, self._tail_raw)
+        self._on_disk(self._tail_raw)
 
     @staticmethod
     def _aside_words(path: Path, keep: int, what: str) -> str:
@@ -799,18 +1081,18 @@ class TenantLog:
         take over the uncounted checkpoint `line` (offset, bytes, checkpoint)."""
         cuts = []
         for path, keep, what in aside:
-            with open(path, "rb") as f:
+            with open(path, "rb", opener=_no_follow) as f:
                 f.seek(keep)
                 torn = f.read()
             ns = str(time.time_ns())
-            with open(path.with_name(f"{path.name}.torn-{ns}"), "xb") as f:
+            with open(path.with_name(f"{path.name}.torn-{ns}"), "xb", opener=_no_follow) as f:
                 f.write(torn)
                 _fsync(f)
             cuts.append((path, keep, self._aside_words(path, keep, what).replace("<ns>", ns), len(torn)))
         if cuts:
             _fsync_dir(self.dir)
         for path, keep, repair, n in cuts:
-            with open(path, "r+b") as f:
+            with open(path, "r+b", opener=_no_follow) as f:
                 f.truncate(keep)
                 _fsync(f)
             self.repaired_bytes += n
@@ -819,7 +1101,7 @@ class TenantLog:
             return
         start, rest, cp = line
         whole = rest.removesuffix(b"\n") + b"\n"
-        with open(self.dir / CHECKPOINTS, "r+b", buffering=0) as f:
+        with open(self.dir / CHECKPOINTS, "r+b", buffering=0, opener=_no_follow) as f:
             f.seek(start)
             _write_all(f, whole)
             os.fsync(f.fileno())
@@ -869,9 +1151,12 @@ class TenantLog:
             prev = None
             n = 0
             if cps_path.exists():
-                with open(cps_path, "rb") as f:
+                with open(cps_path, "rb", opener=_no_follow) as f:
                     while counted is None or n < counted:
-                        line = f.readline()
+                        line = f.readline(MAX_CHECKPOINT_LINE + 1)
+                        if len(line) > MAX_CHECKPOINT_LINE:
+                            raise LogIntegrityError(f"tenant {self.tenant_id!r}: {CHECKPOINTS} line {n + 1} is longer than "
+                                                    f"{MAX_CHECKPOINT_LINE} bytes")
                         if not line.endswith(b"\n"):
                             rest = line
                             break
@@ -895,10 +1180,11 @@ class TenantLog:
                 rest_cp = self._uncounted(rest, n + 1)
                 if rest_cp is not None:
                     self._verify_streamed(rest_cp, prev, stream, n_leaves, short)
-            stream.finish()
+            self._advance(stream, n_leaves)
             surplus = self._index_replay(rest_cp, n_leaves, upto)
             if upto is not None:
                 self._compare(upto, surplus["forward_end"] if surplus is not None else self.size)
+                self._check_other(upto)
             aside = self._index_surplus(surplus)
             if whole != lsize:
                 self.tail_cut_leaves = (lsize - whole) // sealing.HASH_SIZE
@@ -955,7 +1241,7 @@ class TenantLog:
         writes); returns what the repairs must cut, None without an index."""
         ends = (None, None) if upto is None else (upto.catchup_bytes, upto.inputs_bytes)
         try:
-            leaves = open(self.dir / LEAVES, "rb") if (self.dir / LEAVES).exists() else None
+            leaves = open(self.dir / LEAVES, "rb", opener=_no_follow) if (self.dir / LEAVES).exists() else None
             try:
                 for cp in self.checkpoints:
                     self.index.replay_checkpoint(cp, leaves)   # type: ignore[arg-type]
@@ -1021,7 +1307,7 @@ class TenantLog:
                 idx.size, idx.root_hash = top["map_size"], bytes.fromhex(top["map_root"])
                 idx.seen_v2 = True
                 idx.check_root_record()
-            with open(self.dir / LEAVES, "rb") as leaves:
+            with open(self.dir / LEAVES, "rb", opener=_no_follow) as leaves:
                 rest = idx.scan_rest(n, leaves, *((None, None) if upto is None
                                                   else (upto.catchup_bytes, upto.inputs_bytes)))
         except (seal_index.IndexCorrupt, OSError, ValueError, KeyError, TypeError) as exc:
@@ -1041,6 +1327,10 @@ class TenantLog:
             self._open(upto)                     # nothing to verify: the full open is as fast
             return
         got = self._load_fast(lsize, n, upto)
+        if not isinstance(got, str) and upto is not None:
+            self._compare(upto, got[0]["forward_end"])
+            if self._other is not None and (why := self._why_by_proof(self._other, upto)):
+                got = f"the other tail record needs the root from the leaves ({why})"        # only that is a verdict
         if isinstance(got, str):
             self.fast_fallback = got
             self.log = tile_store.DiskTree(self.dir / LEAVES, self.dir / NODES)
@@ -1049,8 +1339,6 @@ class TenantLog:
             self._open(upto)
             return
         surplus, aside, line = got
-        if upto is not None:
-            self._compare(upto, surplus["forward_end"])
         self.open_mode = "fast"
         self.vouched = False
         if self._dry:
@@ -1058,7 +1346,7 @@ class TenantLog:
         self._settle(upto)
         nodes = tile_store.interior_count(n) * sealing.HASH_SIZE
         if _size(self.dir / NODES) > nodes:      # nodes of leaves past the record: derived, so cut without a copy
-            with open(self.dir / NODES, "r+b") as f:
+            with open(self.dir / NODES, "r+b", opener=_no_follow) as f:
                 f.truncate(nodes)
         self._repair(aside + self._index_surplus(surplus), line, upto)
 
@@ -1085,7 +1373,7 @@ class TenantLog:
         rest, keep, taken = b"", 0, None
         if cps_path.exists():
             last_start, line = None, b""
-            with open(cps_path, "rb") as f:
+            with open(cps_path, "rb", opener=_no_follow) as f:
                 pos, line_start = 0, 0
                 while (counted is None or len(self.checkpoints) < counted) and (chunk := f.read(tile_store.READ_CHUNK)):
                     i = chunk.find(b"\n")
@@ -1100,6 +1388,8 @@ class TenantLog:
                     return f"a {CHECKPOINTS} line without its newline"
                 keep = line_start
                 if last_start is not None:
+                    if line_start - last_start > MAX_CHECKPOINT_LINE:
+                        return f"the last checkpoint line is longer than {MAX_CHECKPOINT_LINE} bytes"
                     f.seek(last_start)
                     line = f.read(line_start - last_start)
                 if counted is not None:
@@ -1179,14 +1469,16 @@ class TenantLog:
 
         who = f"tenant {self.tenant_id!r}"
         scratch = tile_store.DiskTree(self.dir / LEAVES, self.dir / NODES)
-        stream = tile_store.TreeStream(scratch, job.size, None, on_chunk=chunk)
+        stream: tile_store.TreeStream | None = None
         replay: seal_index.DocIndex | None = None
         leaves_f: BinaryIO | None = None
         try:
+            self.check_files()
+            stream = tile_store.TreeStream(scratch, job.size, None, on_chunk=chunk)
             replay = self.index.fresh() if self.index.exists() else seal_index.DocIndex(self.dir, self.tenant_id)
             prev: dict | None = None
             if job.checkpoints:
-                with open(self.dir / CHECKPOINTS, "rb") as f:
+                with open(self.dir / CHECKPOINTS, "rb", opener=_no_follow) as f:
                     for n in range(1, job.checkpoints + 1):
                         line = f.readline(MAX_CHECKPOINT_LINE + 1)
                         if len(line) > MAX_CHECKPOINT_LINE:
@@ -1206,7 +1498,7 @@ class TenantLog:
                             return VerifyResult(False, "log", f"{who}: stored leaves do not match checkpoint {n} "
                                                               f"(tree_size {cp['tree_size']})")
                         if leaves_f is None:
-                            leaves_f = open(self.dir / LEAVES, "rb")
+                            leaves_f = open(self.dir / LEAVES, "rb", opener=_no_follow)
                         replay.replay_checkpoint(cp, leaves_f)
                         prev = cp
             stream.finish()
@@ -1218,10 +1510,13 @@ class TenantLog:
             return VerifyResult(False, "log", str(exc))
         except tile_store.TreeReadError as exc:
             return VerifyResult(False, "log", f"{who}: {exc}")
+        except FileNotFoundError as exc:         # the log is open, so the file was there
+            return VerifyResult(False, "log", f"{who}: {exc.filename} is gone")
         except OSError as exc:
             return VerifyResult(False, "error", f"{who}: reading the log failed ({exc!r})")
         finally:
-            stream.abort()
+            if stream is not None:
+                stream.abort()
             if leaves_f is not None:
                 leaves_f.close()
         if on_progress is not None:
@@ -1249,7 +1544,7 @@ class TenantLog:
             if size > n_leaves:
                 raise LogIntegrityError(f"tenant {self.tenant_id!r}: {short}, but checkpoint {cp['_line']} covers {size}")
             if size >= stream.tree.size:
-                stream.advance_to(size)
+                self._advance(stream, size)
         self._validate(cp, prev)
 
     def _try_parse_line(self, line: bytes, n: int) -> dict | None:
@@ -1305,8 +1600,9 @@ class TenantLog:
         if cp["store"] != STORE_KIND:
             raise LogIntegrityError(f"{who} claims store {cp['store']!r}, but this store is {STORE_KIND!r}")
 
-    def _validate(self, cp: dict, prev: dict | None) -> None:
-        """Every check a stored checkpoint must pass, at load and before a write."""
+    def _validate(self, cp: dict, prev: dict | None, root: bytes | None = None) -> None:
+        """Every check a stored checkpoint must pass, at load and before a write.
+        `root`: the tree's root at its size, if `prepare_checkpoint` has it."""
         self._check_signed(cp)
         n = cp["_line"]
         who = f"tenant {self.tenant_id!r}: checkpoint {n}"
@@ -1314,7 +1610,7 @@ class TenantLog:
             raise LogIntegrityError(f"{who} {why}")
         if cp["tree_size"] > self.size:
             raise LogIntegrityError(f"{who} covers {cp['tree_size']} leaves, the log holds {self.size}")
-        if self.log.root(cp["tree_size"]).hex() != cp["root_hash"]:
+        if (self.log.root(cp["tree_size"]) if root is None else root).hex() != cp["root_hash"]:
             raise LogIntegrityError(f"tenant {self.tenant_id!r}: stored leaves do not match checkpoint {n} "
                                     f"(tree_size {cp['tree_size']})")
 
@@ -1334,6 +1630,7 @@ class TenantLog:
     def _check_writable(self) -> None:
         if self._poisoned:
             raise LogPoisoned(self._poisoned)
+        self.check_files()
 
     def _undo(self, f: BinaryIO, size: int, name: str, exc: BaseException) -> None:
         try:
@@ -1397,7 +1694,7 @@ class TenantLog:
         so `HALT` is written to refuse every later open (see `_write_halt`)."""
         keep = self.durable_size * sealing.HASH_SIZE
         try:
-            with open(self.dir / LEAVES, "r+b") as f:
+            with open(self.dir / LEAVES, "r+b", opener=_no_follow) as f:
                 if os.fstat(f.fileno()).st_size > keep:
                     f.truncate(keep)
                 os.fsync(f.fileno())
@@ -1423,7 +1720,8 @@ class TenantLog:
         """How many checkpoints were published, from the `published` file;
         None if it is missing or unreadable (the caller republishes)."""
         try:
-            n = int((self.dir / PUBLISHED).read_text(encoding="ascii").strip())
+            with open(self.dir / PUBLISHED, "rb", opener=_no_follow) as f:
+                n = int(f.read(64).decode("ascii").strip())
         except (OSError, ValueError):
             return None
         return n if n >= 0 else None
@@ -1432,7 +1730,8 @@ class TenantLog:
         """Replace the `published` file (temp file + rename, no fsync: losing
         it only republishes). Raises OSError."""
         tmp = self.dir / f".{PUBLISHED}.tmp"
-        tmp.write_text(f"{int(n)}\n", encoding="ascii")
+        with open(tmp, "w", encoding="ascii", opener=_no_follow) as f:
+            f.write(f"{int(n)}\n")
         os.replace(tmp, self.dir / PUBLISHED)
 
     def append(self, leaf_hashes: list[bytes], inputs: list | None = None) -> list[int]:
@@ -1485,10 +1784,10 @@ class TenantLog:
         """Write the input lines of the leaves about to be appended (before the
         leaves). Returns the undo for a failed leaf write."""
         idx = self.index
-        self._inputs_pending = (0, 0, -1)
+        self._inputs_pending: tuple[int, int, int, list[seal_index.Cut]] = (0, 0, -1, [])
         if idx.N is None:
             return lambda exc: None
-        data, gap = idx.encode_inputs(self.size, inputs)
+        data, gap, cuts = idx.encode_inputs(self.size, inputs)
         start = idx.inputs_bytes
         with _open_append(idx.inputs_path) as f:
             actual = os.fstat(f.fileno()).st_size
@@ -1502,10 +1801,10 @@ class TenantLog:
             except BaseException as exc:
                 self._undo(f, start, seal_index.st.INPUTS, exc)
                 raise
-        self._inputs_pending = (len(inputs), len(data), gap)
+        self._inputs_pending = (len(inputs), len(data), gap, cuts)
 
         def undo(exc: BaseException) -> None:
-            with open(idx.inputs_path, "r+b", buffering=0) as f:
+            with open(idx.inputs_path, "r+b", buffering=0, opener=_no_follow) as f:
                 self._undo(f, start, seal_index.st.INPUTS, exc)
         return undo
 
@@ -1526,7 +1825,7 @@ class TenantLog:
         out: list[str] = []
         lines: list[bytes] = []
         frontier = idx.frontier
-        with open(self.dir / LEAVES, "rb") as leaves:
+        with open(self.dir / LEAVES, "rb", opener=_no_follow) as leaves:
             for index, leaf_input in records:
                 if not isinstance(index, int) or isinstance(index, bool) or index < 0:
                     out.append("refused")
@@ -1576,6 +1875,10 @@ class TenantLog:
         self._record(self.held._replace(catchup_bytes=idx.catchup_bytes))   # fsynced above; the leaves may not be yet
         return out
 
+    def catchup_waiting(self) -> int:
+        """How many catch-up lines no checkpoint has applied yet."""
+        return self.index.back_from - self.index.frontier if self.index.N is not None else 0
+
     def catchup_unapplied(self) -> bool:
         """Catch-up lines held that no checkpoint has applied yet."""
         return self.index.N is not None and self.index.catchup_bytes > self.index.back_off
@@ -1613,18 +1916,28 @@ class TenantLog:
             with self._poison_on_error(f"fsync of the directory entry for a new {seal_index.st.MAP}"):
                 _fsync_dir(self.dir)
 
+    def _next_cut(self) -> "seal_index.Cut":
+        last = self.last_checkpoint
+        return self.index.next_cut(last["tree_size"] if last is not None else 0)
+
     def prepare_checkpoint(self) -> "seal_index.Prepared | None":
-        """The map update the next checkpoint signs (None: no index, v1).
-        Raises MapMismatch when what it reads was changed on disk."""
+        """The map update and the root the next checkpoint signs (None: no
+        index, v1). It covers at most `seal_index.MAX_CHECKPOINT_LEAVES` new
+        leaves; the rest waits for the ones after it.
+        Raises MapMismatch when what it reads was changed on disk, and an
+        `OSError` when it cannot be read: no verdict, nothing was written, and the
+        next tick tries again."""
         self._check_writable()
         if self.index.N is None:
             return None
         try:
-            return self.index.prepare(self.size, self.log.checked_leaves)
+            cut, last = self._next_cut(), self.last_checkpoint
+            prep = self.index.prepare(self.size, cut, self.log.checked_leaves)
+            signed = last["tree_size"] if last is not None else 0
+            before = bytes.fromhex(last["root_hash"]) if last is not None else sealing.EMPTY_ROOT
+            return prep._replace(root=self.log.root_after(signed, before, cut.size, seal_index.MAX_CHECKPOINT_LEAVES))
         except (seal_index.IndexCorrupt, tile_store.TreeReadError, FileNotFoundError) as exc:
             raise MapMismatch(str(self._index_error(exc))) from None
-        except OSError as exc:
-            raise self._index_error(exc) from None
 
     def write_checkpoint(self, body: bytes, sig: bytes, prep: "seal_index.Prepared | None" = None) -> dict:
         """Persist a signed checkpoint. It must pass exactly the checks a stored
@@ -1646,7 +1959,7 @@ class TenantLog:
             rec["local"] = {**(prep.local if prep is not None else {}), "tail": 1}     # an older WS-10 refuses the key
             line = json.dumps(rec, separators=(",", ":"), sort_keys=True).encode("ascii")
             cp = self._parse_line(line, len(self.checkpoints) + 1)
-            self._validate(cp, self.last_checkpoint)
+            self._validate(cp, self.last_checkpoint, prep.root if prep is not None else None)
             self._match_prepared(cp, prep)
         except (LogIntegrityError, ValueError, AttributeError) as exc:
             raise ValueError(f"refusing to write the checkpoint: {exc}") from None
@@ -1686,7 +1999,7 @@ class TenantLog:
             if (cp["tree_size"] != prep.tree_size or cp["map_root"] != prep.delta.root_hash.hex()
                     or cp["map_size"] != prep.delta.size or cp["map_from"] != prep.map_from):
                 raise ValueError("the checkpoint does not sign the prepared map update")
-            if prep.tree_size != self.size:
+            if prep.tree_size != self._next_cut().size:
                 raise ValueError("the prepared map update is stale")
         else:
             if prep is not None:
