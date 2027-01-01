@@ -111,10 +111,13 @@ def test_redelivery_and_fresh_instance_byte_identical():
                 for i in c.ingest_alert(dict(a)):
                     g = c.incident_graph(i["incident_id"]) or g
         return _enc(g)
-    base = run(_new_correlator(), False)
+    def clock():
+        return 5.0                  # fixed: the id of an incident from old alerts names the time its track began
+
+    base = run(_new_correlator(now_fn=clock), False)
     check(len(json.loads(base)["links"]) == 3, "redelivery: expected 3 links")
-    check(run(_new_correlator(), True) == base, "redelivery: byte-identical after redelivery")
-    check(run(_new_correlator(), False) == base, "redelivery: fresh instance byte-identical")
+    check(run(_new_correlator(now_fn=clock), True) == base, "redelivery: byte-identical after redelivery")
+    check(run(_new_correlator(now_fn=clock), False) == base, "redelivery: fresh instance byte-identical")
 
 
 def test_changed_key_invalidates_cache():

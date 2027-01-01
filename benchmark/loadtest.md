@@ -1011,7 +1011,7 @@ an in-memory store); evidence sealing (the harness does not start it); more than
 paced rate; Windows, Sysmon or real logs (three synthetic sources, so most rules are skipped
 by the `class_uid` prefilter); the laptop with 60 rules.
 
-**Claim.** The row `perf-zero-infra` in `docs/claims.yml` rested on this section from 2026-12-24 to 2026-12-29, then on 10b, since 2026-12-30 on 10c.
+**Claim.** The row `perf-zero-infra` in `docs/claims.yml` rested on this section from 2026-12-24 to 2026-12-29, then on 10b, on 2026-12-30 on 10c, since 2026-12-31 on 10d.
 Its exit had asked for an idle host. The owner accepted "idle inside the guest" for it that day;
 the claim names the shared cloud machine and says that the physical host is unknown.
 
@@ -1069,13 +1069,38 @@ physical host is unknown. Before the runs, eight single processes per row and co
 * **Idle inside the guest** in the minute before and after each run on the new code: at most 0.9% busy. During them steal was at most 0.35% of
   the 4 vCPU in a 5-second sample, and no other process used more than 0.03 cores.
 
-**Claim.** The row `perf-zero-infra` rests on the four runs of `8cf63c17` and `affe4f26` in this section. Raw files:
+**Claim.** The row `perf-zero-infra` rested on the four runs of `8cf63c17` and `affe4f26` in this section until 2026-12-31. Raw files:
 `raw/cloud-2026-12-30-after-429-430-432/` (`full-*.json`, their `.host.jsonl`, `zero_infra.txt`).
+
+### 10d. The same with each date text read once (2026-12-31)
+
+WS-2 changed again (`e7e251eb`, section 11m), so its figures were measured again, by a rule committed before the runs: the claim gets
+the range of two full runs and of the single processes on the new code, whichever way they go. Order of the full runs: `be24e6e3` (`main` before
+the change), `e7e251eb`, `e7e251eb`, `be24e6e3`. Same kind of machine as in 10c: 4 vCPU of an Intel Xeon at 2.10 GHz, 16 GB, physical host unknown.
+
+| Realistic mix | Full runs, median of 3 each: `be24e6e3` | `e7e251eb` | Median of eight single processes in turn: `be24e6e3` | `e7e251eb` | Difference in turn |
+|---|---|---|---|---|---|
+| WS-2 normalize, events/s | 10,294 / 13,627 | 13,240 / 14,558 | 13,668 | 14,212 | +4% |
+| WS-4 detect, events/s | 17,888 / 18,372 | 15,618 / 18,688 | 18,357 | 18,369 | +0% |
+| End to end, unpaced, events/s | 4,623 / 5,912 | 5,797 / 5,961 | 5,762 | 5,816 | +1% |
+| Peak memory, MB | 101.0 / 100.9 | 101.1 / 101.1 | 101.2 | 101.2 | +0.0 MB |
+
+* **Normalize is 4% faster than before the change**, in all eight rounds in turn. Detect and end to end did not move.
+* **The day was slower than the one before:** `be24e6e3` normalizes as `affe4f26` does, and reached 13,668 in turn where that one had 15,523 on
+  2026-12-30. The new range is therefore lower at the top than the old one although the code is faster. It is the range of these runs, not a trend.
+* **One run was slow again:** the first on `be24e6e3`, with single repeats down to 7,901 events/s, and one repeat of three in the first run on `e7e251eb`
+  (10,863; end to end 3,162). Nothing inside the guest explains it.
+* **Paced:** the realistic mix held 2,000 events/s in all 6 repeats on the new code, the alert-heavy mix in 4 of 6.
+* **Idle inside the guest** in the minute before and after each run on the new code: at most 0.8% busy. During them steal was at most 0.14%
+  of the 4 vCPU in a 5-second sample, and no other process used more than 0.03 cores.
+
+**Claim.** The row `perf-zero-infra` rests on the two runs of `e7e251eb`. Raw files: `raw/cloud-2026-12-31-ws2-line-dates/` (`full-*.json`,
+their `.host.jsonl`, `zero_infra.txt`; the rule in `README.md`).
 
 ## 11. Live stack with 60 rules and evidence sealing, on a shared cloud machine (2026-12-24)
 
-All runs of this section came before pull requests 429 (one Redis user per service, Lua scripts by EVALSHA), 430 (the date in the line) and
-432 (the sealer's memory). The live stack was not measured again since; what the three cost without Docker is in section 11l.
+The runs of sections 11a to 11k came before pull requests 429 (one Redis user per service, Lua scripts by EVALSHA), 430 (the date in the line) and
+432 (the sealer's memory). What the three cost without Docker is in section 11l; **the live stack was measured again with them on 2026-12-31: section 11n.**
 
 The harness of section 2 against the current stack: 60 rules, and evidence sealing on in WS-3, which is the
 default since 2026-12-15. **A shared cloud virtual machine, not a server and not the laptop of sections 1-7.** The
@@ -1351,8 +1376,9 @@ machine, same tool, mix, services and replicas: WS-4 x3, evidence sealing on, `w
 ### 11h. What holds the sealer's memory
 
 **Fixed afterwards: pull request 432 (2026-12-29) frees a finished checkpoint's data at once.** All figures, causes and line numbers in this
-section, and the sealer's memory in 11d, 11g and 11k, are from before it and stay as history. Before and after it without Docker: section 11l. The live stack was not measured again since. Still
-open then: the memory for one checkpoint had no limit. It has one since (10,000 leaves, `services/ws10-sealer/INTERFACE.md`, Capacity).
+section, and the sealer's memory in 11d, 11g and 11k, are from before it and stay as history. Before and after it without Docker: section 11l. In the
+live stack since: section 11n. Still open then: the memory for one checkpoint had
+no limit. It has one since (10,000 leaves, `services/ws10-sealer/INTERFACE.md`, Capacity).
 
 **The duplicate check is bounded; old checkpoint data is what grows.** Each checkpoint builds the new records of the per-document
 map in a list (`services/ws10-sealer/seal_index.py:126`, filled at `:134`). The functions that fill it call each other
@@ -1525,7 +1551,7 @@ memory 12,760 MB.
 events cost WS-2 and WS-4 the same CPU time before and after, with the same rule matches (`raw/cloud-2026-12-28-rule-cost/`, fastest pass of
 each process: WS-2 60 to 67 us per event before and 61 to 68 after, WS-4 123 to 136 and 122 to 132). Pull request 425 then rewrote the Cisco ASA parser, and about a fifth of the events are ASA lines. The same
 check on 2026-12-29 with `main` at `c055a3c3`: WS-2 46 to 52 us before and 47 to 57 after, WS-4 92 to 117 and 91 to 114, same rule matches.
-The live stack was not run on either change.
+Section 11n is the first live run with both changes.
 
 Not known: why 500 events/s varies that much; whether one WS-4 replica holds more than 150 events/s, whether 300 to 500 hold for longer than
 40 seconds with one WS-2, runs longer than 12 minutes, other machines.
@@ -1573,10 +1599,10 @@ rounds point the same way.
 
 * **WS-2 got dearer, and the cause is known.** Since 430 it reads the date of every sshd line, also when the date is then not used. With that
   reading skipped (a patch in the measuring process only) such a line cost 64.85 us, as before; with every date looked up in a table 67.25.
-  So a cheaper reading, for example each distinct date text only once, could save most of it. Not built.
+  So a cheaper reading, for example each distinct date text only once, could save most of it. Built on 2026-12-31: it saves a third to a half (11m).
 * **Small against the rate:** about 5 us per event is 0.05% of one core at 100 events/s and 0.25% at 500, and at 500 WS-3 was the limit, not WS-2. That
   makes another result of the live runs unlikely; it does not measure it. The register therefore keeps `perf-live` and
-  `perf-measured-capacity` at INSUFFICIENT until a live run on the new code (`capacity.sh` of 11k).
+  `perf-measured-capacity` at INSUFFICIENT until a live run on the new code (made on 2026-12-31, section 11n).
 * **The harness does not show one part of 430.** Its sshd lines all say 10 June, too far from the time of receipt to be used. With today's date in
   them, as real lines have, WS-4 cost about 5% more per event, just past the rule.
 * **Redis scripts:** WS-4 sent its script by EVALSHA before as well. WS-8 now sends all by EVALSHA, before half of them; no move in either
@@ -1585,6 +1611,171 @@ rounds point the same way.
 
 Not measured: the login per service (these runs have no Redis password), a second copy of the seal, the live stack. Raw files, scripts and
 the rule: `raw/cloud-2026-12-30-after-429-430-432/` (`README.md`; `evaluate.py --tables` prints both tables).
+
+### 11m. Each date text read once (2026-12-31)
+
+`e7e251eb` changes how WS-2 reads the date of a line: what a text says is remembered (1,024 short texts at most), and the year of a date without one is
+worked out for every line, with integers. `4f155379` is `main` before pull request 430, `be24e6e3` before this change. Three builds in turn, 16 rounds,
+one shared cloud machine (4 vCPU of an Intel Xeon at 2.10 GHz, idle inside the guest). "Moved" is the rule of 11l, committed again before the runs.
+
+| CPU time, median, us per event | `4f155379` | `be24e6e3` | `e7e251eb` | Against `be24e6e3`, rounds that agree | Against `4f155379`, rounds that agree |
+|---|---|---|---|---|---|
+| WS-2, whole mix | 64.0 | 69.0 | 66.0 | -4.3%, 12 of 16 | +3.1%, 11 of 16 |
+| sshd, as the harness writes them | 74.0 | 91.5 | 85.7 | -6.4%, 13 of 16, **moved** | +15.8%, 13 of 16, **moved** |
+| sshd, 20 a second | 72.9 | 93.8 | 83.0 | -11.4%, 13 of 16, **moved** | +13.9%, 14 of 16, **moved** |
+| sshd, every line another date | 75.2 | 94.1 | 94.2 | +0.1%, 6 of 16 | +25.3%, 14 of 16, **moved** |
+| sshd, ISO 8601, every line another date | 76.2 | 88.8 | 90.6 | +2.0%, 11 of 16 | +18.9%, 12 of 16, **moved** |
+| sshd without a date | 69.3 | 73.8 | 73.7 | -0.2%, 7 of 16 | +6.3%, 13 of 16, **moved** |
+| CEF, every line another `rt` | 53.9 | 73.8 | 75.6 | +2.5%, 12 of 16 | +40.3%, 14 of 16, **moved** |
+| Cisco ASA | 52.1 | 54.0 | 54.3 | +0.6%, 7 of 16 | +4.1%, 12 of 16 |
+| other syslog | 59.0 | 60.1 | 57.5 | -4.4%, 12 of 16 | -2.7%, 9 of 16 |
+
+* **The answers are the same.** Old and new code gave the same event time and marks in 57.4 million cases: every day and month, 30 February and
+  hour 24 too, received on every day of 40 years and around New Year and the end of February of others; dates on, just inside and just outside every
+  distance the rules name; broken texts; whole events; and 14.5 million random texts (`same_dates.py`). With a fault planted, the comparison reports it.
+* **An sshd line is 6% cheaper, 11% with 20 lines a second.** That is a third to a half of what 430 had added, less than section 11l expected.
+  The rest, 10 to 12 us, has no single large part: the date itself, one more field to check, the time of receipt read twice.
+* **Nothing else moved up.** Where every line has another date, remembering saves nothing; it may cost up to 2 us there, below what the rule calls moved.
+* **The whole mix is about 3% above the time before 430**, which the rule does not call moved; 11 of 16 rounds point that way.
+
+Raw files, scripts and the rule: `raw/cloud-2026-12-31-ws2-line-dates/`.
+
+### 11n. The live stack on that code (2026-12-31)
+
+The rates of 11k once more, one run at 500 events/s instead of two, on commit `7dadc7e4`: the services of `main` at `be24e6e3` with the change of 11m. It
+has pull requests 429, 430 and 432, which no live run had before. Same kind of machine (4 vCPU of an Intel Xeon at 2.10 GHz, idle inside
+the guest, physical host unknown), same harness, 60 rules, evidence sealing on, `ws10-sealer` running, OpenSearch without its memory lock, fresh volumes
+for each run. **The rule for pass and fail was committed on its own before the first run** (`f6af3e96`): a 12-minute run held when 95% was
+stored, less than two seconds of input waited at every full minute, all consumers were done within 10 seconds, and OpenSearch counted exactly the
+events sent. Six runs in the planned order, none cut off and none repeated.
+
+**100 and 150 events/s held for 12 minutes, 500 did not.** By the rule `perf-live` and `perf-measured-capacity` passed; pull request 434, merged later, is in 11o.
+
+| Run (12 minutes) | Commit | Stored/s | Backlog at the end | Empty after | Sealer memory, start / end |
+|---|---|---|---|---|---|
+| **100 events/s, WS-2 x1** | `7dadc7e4` | **100.0, held** | 0 | 2 s | 46 / 74 MB |
+| **500 events/s, WS-2 x2** | `7dadc7e4` | **497.9, not held** | 5,484 | 8 s | 46 / 102 MB |
+
+500 events/s came closer than in any of the six runs before (370 to 484 a second). In the first six minutes at most 1,052 messages waited; then WS-3 fell
+behind, up to 13,334 at the last full minute, against 1,000 that the rule allows. One run does not say why: the spread at this rate was large before.
+
+**150 events/s, one WS-4 replica:**
+
+| | Run 1 | Run 2 |
+|---|---|---|
+| Events offered and stored | 108,015 | 108,015 |
+| WS-4 / OpenSearch, per second | 150.0 / 150.0 | 150.0 / 150.1 |
+| Messages waiting at the full minutes | 7 to 35 | 0 to 45 |
+| Empty after the producer stopped | 4 s | 2 s |
+| Sealer memory, start / end | 46 / 89 MB | 46 / 88 MB |
+
+**Ramp 300, 400, 500, 600 events/s, 40 s each, three WS-4 replicas, two runs: 300, 400 and 500 held in both, 600 in the first only.** 600 had not held
+in any of the four ramps before. These are steps of 40 seconds: over 12 minutes 500 did not hold.
+
+| Offered ev/s | WS-4 read/s, run 1 / 2 | OpenSearch event docs/s, run 1 / 2 | All messages waiting at step end, run 1 / 2 | Held |
+|---|---|---|---|---|
+| 300 | 300 / 300 | 295 / 298 | 30 / 35 | yes |
+| 400 | 400 / 400 | 404 / 396 | 42 / 122 | yes |
+| 500 | 500 / 500 | 510 / 480 | 85 / 1,948 | yes |
+| 600 | 600 / 600 | 602 / 429 | 229 / 15,790 | run 1 only |
+
+The backlog drained in 6 and 14 s.
+
+In all six runs: no failed item, no dead letter, no restart, and exactly the events sent in OpenSearch. **Idle before each run:** 29 samples over the
+minute before the load, with the stack up: 96 to 97% CPU idle on average, load average at most 0.68. During the runs steal was 0.03 to 0.34% on average
+and 1.6% at most; lowest free memory 12,965 MB. During the first run this session read files and computed the tables of 10d, at the lowest priority.
+
+* **The sealer needs less memory in the live stack as well** since pull request 432: 74 MB instead of 96 at the end of the run at 100 events/s, 102 instead of
+  171 to 346 at 500.
+
+**Not covered:**
+
+* The login per service: these runs set no Redis password.
+* The date in the sshd lines: the harness writes 10 June into all of them, too far from the time of receipt to be used. With today's date WS-4 cost about 5% more
+  per event, which counts as moved by the rule of section 11l.
+
+Not known: why 500 events/s varies that much, runs longer than 12 minutes, other machines.
+Raw files, scripts and the rule: `raw/cloud-2026-12-31-live/` (`verdict.py` applies the rule).
+
+### 11o. What pull request 434 costs the sealer, without Docker (2027-01-01)
+
+Pull request 434 (a damaged or unreadable log stops its own tenant only) reached `main` after the live runs of 11n. `be24e6e3` is `main` before it, with the
+WS-10 of those runs; `c50832da` is `main` with it. In turn, eight rounds (memory: three), on a machine of the same kind (idle before, steal at most 0.35%). The
+rule is that of 11l and was committed before the runs, with what follows from it: a cost moved when the medians differ by more than 5% and three
+quarters of the rounds agree.
+
+**Sealing small batches got dearer, nothing else moved.** By that rule `perf-live` and `perf-measured-capacity` are INSUFFICIENT until the live stack
+has run with it (what that series has to contain: `docs/claims.yml`, the exit of `perf-live`); `sealer-verify-time-linux` keeps its figures.
+
+| Median (lowest to highest) | Before, `be24e6e3` | After, `c50832da` | Difference | Rounds that agree | Moved |
+|---|---|---|---|---|---|
+| Sealing 200,000 leaves, 200 a batch, CPU s | 13.93 (13.67 to 14.39) | 14.13 (14.01 to 14.77) | +1.5% | 8 of 8 | no |
+| Sealing 60,000 leaves, 20 a batch, CPU s | 5.01 (4.75 to 5.51) | 5.45 (5.32 to 6.29) | +8.8% | 7 of 8 | **yes** |
+| Verify 100,000 leaves, 10,000 per checkpoint, CPU s | 4 (3.95 to 5.45) | 3.965 (3.89 to 4) | -0.9% | 5 of 8 | no |
+| Full open of the same, 10,000 per checkpoint, CPU s | 3.985 (3.92 to 4.43) | 3.93 (3.87 to 4.2) | -1.4% | 7 of 8 | no |
+| Verify 100,000 leaves, 1,200 per checkpoint, CPU s | 3.28 (3.16 to 3.43) | 3.215 (3.19 to 3.65) | -2.0% | 5 of 8 | no |
+| Full open of the same, 1,200 per checkpoint, CPU s | 3.25 (3.18 to 3.49) | 3.235 (3.21 to 3.42) | -0.5% | 4 of 8 | no |
+| Verify 100,000 leaves, 1,000 per checkpoint, CPU s | 5.535 (5.41 to 5.69) | 5.44 (5.38 to 6.02) | -1.7% | 6 of 8 | no |
+| Full open of the same, 1,000 per checkpoint, CPU s | 5.515 (5.42 to 5.71) | 5.5 (5.48 to 5.8) | -0.3% | 6 of 8 | no |
+| Own memory to sign 100,000 leaves, peak, MB | 52 (51 to 58) | 58 (51 to 58) | +11.5% | 1 of 3 | no |
+
+**Cause, looked for afterwards:** before every append and every sync WS-10 now asks for the type of 13 files of the log, 26 calls per batch whatever its size
+(`log_store.py`, `check_files`). Eight more rounds with 20 a batch: 4.94 s before, 5.63 with 434, 5.19 with 434 and this check switched
+off, so the check is about two thirds of it. The rest was not looked for. Per batch it is 0.15 to 0.23 ms in all.
+
+**Pull request 436** limits one checkpoint to 10,000 leaves. Second series, same rule, `c50832da` and `82f3cfd4` in turn. That commit of its branch was not on
+`main` yet; WS-10's code on `main` at `3439658a` is the same but for one comment:
+
+| Median (lowest to highest) | Before, `c50832da` | After, `82f3cfd4` | Difference | Rounds that agree | Moved |
+|---|---|---|---|---|---|
+| Sealing 200,000 leaves, 200 a batch, CPU s | 14.75 (14.31 to 17.95) | 14.84 (14.48 to 15.39) | +0.6% | 4 of 8 | no |
+| Sealing 60,000 leaves, 20 a batch, CPU s | 5.675 (5.27 to 6.83) | 5.835 (5.58 to 6.19) | +2.8% | 5 of 8 | no |
+| Verify 100,000 leaves, 10,000 per checkpoint, CPU s | 4.08 (3.95 to 4.27) | 4.03 (3.95 to 4.4) | -1.2% | 4 of 8 | no |
+| Full open of the same, 10,000 per checkpoint, CPU s | 4.015 (3.92 to 4.73) | 4.065 (3.99 to 4.56) | +1.2% | 7 of 8 | no |
+| Verify 100,000 leaves, 1,200 per checkpoint, CPU s | 3.34 (3.24 to 3.53) | 3.355 (3.24 to 4.14) | +0.4% | 5 of 8 | no |
+| Full open of the same, 1,200 per checkpoint, CPU s | 3.29 (3.25 to 3.51) | 3.335 (3.24 to 3.74) | +1.4% | 5 of 8 | no |
+| Verify 100,000 leaves, 1,000 per checkpoint, CPU s | 5.57 (5.43 to 6.06) | 5.855 (5.47 to 7.05) | +5.1% | 5 of 8 | no |
+| Full open of the same, 1,000 per checkpoint, CPU s | 5.77 (5.53 to 6.18) | 5.625 (5.56 to 5.83) | -2.5% | 6 of 8 | no |
+| Own memory to sign 100,000 leaves, peak, MB | 53 (51 to 58) | 19 (18 to 19) | -64.2% | 3 of 3 | **yes** |
+
+Only the memory moved, for the better, but not for the same work: with the limit that one checkpoint covers 10,000 of the 100,000 leaves. What the limit
+costs when more than 10,000 leaves wait is not in this series.
+
+**The cheaper file check** (`55f327d9`) joins the 13 paths as plain strings instead of building 13 path objects, which had cost more than asking. The files, the moments
+and the verdicts are the same, in 337 cases of damage word for word (`verdicts_*.txt`). Third series, three trees in turn, same rule. Against `main` without it:
+
+| Median (lowest to highest) | Before, `3439658a` | After, `55f327d9` | Difference | Rounds that agree | Moved |
+|---|---|---|---|---|---|
+| Sealing 200,000 leaves, 200 a batch, CPU s | 14.29 (14.06 to 19.69) | 14.36 (13.94 to 16.12) | +0.5% | 4 of 8 | no |
+| Sealing 60,000 leaves, 20 a batch, CPU s | 5.605 (5.38 to 8.45) | 5.235 (4.84 to 5.76) | -6.6% | 7 of 8 | **yes** |
+| Verify 100,000 leaves, 10,000 per checkpoint, CPU s | 3.99 (3.89 to 4.74) | 4.035 (3.93 to 4.77) | +1.1% | 5 of 8 | no |
+| Full open of the same, 10,000 per checkpoint, CPU s | 3.98 (3.94 to 4.45) | 3.965 (3.91 to 4.72) | -0.4% | 6 of 8 | no |
+| Verify 100,000 leaves, 1,200 per checkpoint, CPU s | 3.35 (3.21 to 3.6) | 3.285 (3.2 to 3.51) | -1.9% | 5 of 8 | no |
+| Full open of the same, 1,200 per checkpoint, CPU s | 3.325 (3.17 to 4.9) | 3.265 (3.23 to 3.67) | -1.8% | 5 of 8 | no |
+| Verify 100,000 leaves, 1,000 per checkpoint, CPU s | 5.625 (5.5 to 6.16) | 5.58 (5.43 to 5.81) | -0.8% | 6 of 8 | no |
+| Full open of the same, 1,000 per checkpoint, CPU s | 5.73 (5.48 to 6.17) | 5.635 (5.38 to 5.72) | -1.7% | 5 of 8 | no |
+| Own memory to sign 100,000 leaves, peak, MB | 18 (18 to 19) | 19 (19 to 19) | +5.6% | 2 of 3 | no |
+
+Against the code before 434 (the same runs of `55f327d9`):
+
+| Median (lowest to highest) | Before, `be24e6e3` | After, `55f327d9` | Difference | Rounds that agree | Moved |
+|---|---|---|---|---|---|
+| Sealing 200,000 leaves, 200 a batch, CPU s | 14.2 (13.69 to 14.63) | 14.36 (13.94 to 16.12) | +1.1% | 6 of 8 | no |
+| Sealing 60,000 leaves, 20 a batch, CPU s | 5.02 (4.79 to 5.43) | 5.235 (4.84 to 5.76) | +4.3% | 6 of 8 | no |
+| Verify 100,000 leaves, 10,000 per checkpoint, CPU s | 3.955 (3.77 to 5.53) | 4.035 (3.93 to 4.77) | +2.0% | 5 of 8 | no |
+| Full open of the same, 10,000 per checkpoint, CPU s | 3.95 (3.85 to 5.4) | 3.965 (3.91 to 4.72) | +0.4% | 4 of 8 | no |
+| Verify 100,000 leaves, 1,200 per checkpoint, CPU s | 3.235 (3.18 to 4.27) | 3.285 (3.2 to 3.51) | +1.5% | 5 of 8 | no |
+| Full open of the same, 1,200 per checkpoint, CPU s | 3.245 (3.16 to 4.05) | 3.265 (3.23 to 3.67) | +0.6% | 4 of 8 | no |
+| Verify 100,000 leaves, 1,000 per checkpoint, CPU s | 5.55 (5.38 to 7.7) | 5.58 (5.43 to 5.81) | +0.5% | 5 of 8 | no |
+| Full open of the same, 1,000 per checkpoint, CPU s | 5.53 (5.29 to 6.65) | 5.635 (5.38 to 5.72) | +1.9% | 7 of 8 | no |
+| Own memory to sign 100,000 leaves, peak, MB | 51 (51 to 58) | 19 (19 to 19) | -62.7% | 3 of 3 | **yes** |
+
+So sealing small batches got cheaper, and by the rule the cost of 434 is taken back: the +4.3% that are left are below its 5%, though 6 of 8 rounds still
+point up. What they are was not looked for. In the first round all three trees were slow; it stays in. Without it the gain is 6.4% (6 of 7 rounds, moved), and 5.4%
+of the cost of 434 are left (5 of 7 rounds, not moved).
+
+Not known: how many leaves a batch has in the live stack at 100 events/s, and what 434 and 436 change there. Raw files, scripts and the rule:
+`raw/cloud-2027-01-01-sealer-434/`.
 
 ## What this does and does not show
 
@@ -1622,14 +1813,16 @@ the rule: `raw/cloud-2026-12-30-after-429-430-432/` (`README.md`; `evaluate.py -
   Python process on a 4-vCPU virtual machine, with 60 rules, run twice. Idle inside
   the guest before and after each run; the physical host cannot be seen. Not a
   server, and it says nothing about the live stack. Repeated 2026-12-29 on newer code
-  and another such machine (10b), and 2026-12-30 after pull request 430 (10c): the evidence behind the claim `perf-zero-infra`.
+  and another such machine (10b), 2026-12-30 after pull request 430 (10c) and
+  2026-12-31 with each date text read once (10d): the evidence behind the claim `perf-zero-infra`.
 * **Measured on a shared cloud machine, live stack (section 11).** 4 vCPU for the stack and the
   load generator, 60 rules, evidence sealing on. With the sealer (WS-10), and
   OpenSearch without its memory lock, 100 events/s held for 12 minutes and 500 did not: WS-3 stored 467 a second and
   fell behind. In 60-second steps 400 events/s was the highest held. Repeated the same evening on newer code
   (11g): 100 held again, 500 stored 409, 430 and 439 a second. On the code of 2026-12-25 (11i, 11k) 100 held twice more, 150 with
-  one WS-4 replica in four runs (11j, 11k), and 500 stored 370 and 484 a second, not held.
-  Sections 11d, 11g, 11i and 11k are the evidence behind the claim `perf-live`, 11j and 11k behind `perf-measured-capacity`.
+  one WS-4 replica in four runs (11j, 11k), and 500 stored 370 and 484 a second, not held. On the code of 2026-12-31 (11n) 100 held in one run, 150 in
+  two, and 500 stored 498 a second, not held.
+  Sections 11d, 11g, 11i, 11k and 11n are the evidence behind the claim `perf-live`, 11j, 11k and 11n behind `perf-measured-capacity`.
 * **Never measured:** server hardware; a reference host known to be idle as a whole
   (those of sections 10 and 11 were idle inside the guest only); a soak above 500
   events/s or longer than 12 minutes; a laptop live run offered more than 800

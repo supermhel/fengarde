@@ -1,0 +1,25 @@
+# date: 2027-01-01T12:07:38Z
+{"tree": "be24e6e3", "small_leaves": 60000, "checkpoints": 6, "seal_cpu_s": 4.9}
+{"tree": "c50832da", "small_leaves": 60000, "checkpoints": 6, "seal_cpu_s": 5.52}
+{"tree": "c50832da-nocheck", "small_leaves": 60000, "checkpoints": 6, "seal_cpu_s": 4.95}
+{"tree": "c50832da-nocheck", "small_leaves": 60000, "checkpoints": 6, "seal_cpu_s": 5.16}
+{"tree": "c50832da", "small_leaves": 60000, "checkpoints": 6, "seal_cpu_s": 6.05}
+{"tree": "be24e6e3", "small_leaves": 60000, "checkpoints": 6, "seal_cpu_s": 5.14}
+{"tree": "be24e6e3", "small_leaves": 60000, "checkpoints": 6, "seal_cpu_s": 5.08}
+{"tree": "c50832da", "small_leaves": 60000, "checkpoints": 6, "seal_cpu_s": 6.0}
+{"tree": "c50832da-nocheck", "small_leaves": 60000, "checkpoints": 6, "seal_cpu_s": 5.48}
+{"tree": "c50832da-nocheck", "small_leaves": 60000, "checkpoints": 6, "seal_cpu_s": 5.41}
+{"tree": "c50832da", "small_leaves": 60000, "checkpoints": 6, "seal_cpu_s": 5.96}
+{"tree": "be24e6e3", "small_leaves": 60000, "checkpoints": 6, "seal_cpu_s": 5.01}
+{"tree": "be24e6e3", "small_leaves": 60000, "checkpoints": 6, "seal_cpu_s": 4.81}
+{"tree": "c50832da", "small_leaves": 60000, "checkpoints": 6, "seal_cpu_s": 5.53}
+{"tree": "c50832da-nocheck", "small_leaves": 60000, "checkpoints": 6, "seal_cpu_s": 5.21}
+{"tree": "c50832da-nocheck", "small_leaves": 60000, "checkpoints": 6, "seal_cpu_s": 5.37}
+{"tree": "c50832da", "small_leaves": 60000, "checkpoints": 6, "seal_cpu_s": 5.72}
+{"tree": "be24e6e3", "small_leaves": 60000, "checkpoints": 6, "seal_cpu_s": 4.9}
+{"tree": "be24e6e3", "small_leaves": 60000, "checkpoints": 6, "seal_cpu_s": 4.9}
+{"tree": "c50832da", "small_leaves": 60000, "checkpoints": 6, "seal_cpu_s": 5.33}
+{"tree": "c50832da-nocheck", "small_leaves": 60000, "checkpoints": 6, "seal_cpu_s": 4.96}
+{"tree": "c50832da-nocheck", "small_leaves": 60000, "checkpoints": 6, "seal_cpu_s": 4.75}
+{"tree": "c50832da", "small_leaves": 60000, "checkpoints": 6, "seal_cpu_s": 5.44}
+{"tree": "be24e6e3", "small_leaves": 60000, "checkpoints": 6, "seal_cpu_s": 4.98}

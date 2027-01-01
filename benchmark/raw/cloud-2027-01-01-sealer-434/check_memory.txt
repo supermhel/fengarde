@@ -1,0 +1,11 @@
+# date: 2027-01-01T12:59:02Z; 4 x Intel(R) Xeon(R) Processor @ 2.10GHz; Linux 6.18.44-fc-v5796; Python 3.13.18; load 1.01 1.01 1.00
+{"tree": "be24e6e3", "what": "sign one checkpoint", "leaves": 100000, "leaves_per_document": 2, "cpu_s": 2.0, "own_before_mb": 15, "own_peak_mb": 51, "total_peak_mb": 61}
+{"tree": "3439658a", "what": "sign one checkpoint", "leaves": 100000, "leaves_per_document": 2, "cpu_s": 0.2, "own_before_mb": 16, "own_peak_mb": 19, "total_peak_mb": 29}
+{"tree": "55f327d9", "what": "sign one checkpoint", "leaves": 100000, "leaves_per_document": 2, "cpu_s": 0.2, "own_before_mb": 16, "own_peak_mb": 19, "total_peak_mb": 30}
+{"tree": "3439658a", "what": "sign one checkpoint", "leaves": 100000, "leaves_per_document": 2, "cpu_s": 0.2, "own_before_mb": 16, "own_peak_mb": 18, "total_peak_mb": 29}
+{"tree": "55f327d9", "what": "sign one checkpoint", "leaves": 100000, "leaves_per_document": 2, "cpu_s": 0.2, "own_before_mb": 16, "own_peak_mb": 19, "total_peak_mb": 29}
+{"tree": "be24e6e3", "what": "sign one checkpoint", "leaves": 100000, "leaves_per_document": 2, "cpu_s": 2.0, "own_before_mb": 15, "own_peak_mb": 58, "total_peak_mb": 68}
+{"tree": "55f327d9", "what": "sign one checkpoint", "leaves": 100000, "leaves_per_document": 2, "cpu_s": 0.2, "own_before_mb": 16, "own_peak_mb": 19, "total_peak_mb": 29}
+{"tree": "be24e6e3", "what": "sign one checkpoint", "leaves": 100000, "leaves_per_document": 2, "cpu_s": 2.0, "own_before_mb": 15, "own_peak_mb": 51, "total_peak_mb": 62}
+{"tree": "3439658a", "what": "sign one checkpoint", "leaves": 100000, "leaves_per_document": 2, "cpu_s": 0.2, "own_before_mb": 16, "own_peak_mb": 18, "total_peak_mb": 29}
+# end: 2027-01-01T12:59:22Z; load 1.00 1.01 1.00

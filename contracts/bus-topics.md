@@ -18,10 +18,10 @@ nothing here should be read as "Kafka already works."
 | `ai.requests`      | WS-4 Detection  | WS-5 AI worker(s) | `{event_id, event, tier, reason}`    | `event_id`               |
 | `ai.results`       | WS-5 AI         | WS-3               | `{event_id, tier, verdict, summary, level, classification, engine, model}` (2026-08-20: `engine`/`model` added -- which analyzer actually produced this verdict, `"ollama"`+model name or `"stub"`; `None`/`None` on the classifier tier, which never calls an LLM) | `event_id` |
 | `alerts`           | WS-4, WS-5      | WS-3 (`cg-index`, plus `cg-webhook` for outbound webhooks), WS-8 (2026-08-18, second consumer group `cg-correlate` on the same topic — the bus's consumer-group model already fans out one topic to multiple independent groups, see "Delivery semantics" below), WS-9 (2026-08-28, group `cg-entity`, `services/ws9-resolver/main.py` — gap-hunt 2026-09-04: this row omitted it) | enriched alert (optional `causal_keys`, ADR-012: <= 6 hashed `{ns,role,h,scope_trust}` keys of the trigger event, absent when none; optional `lineage`, ADR-012 S13: `{family, self, ancestors:[{h,hops,grade}], trust}` reconstructed from a 4688 start, never causal) | `alert_id` (WS-4: deterministic `alert_id`; WS-5: the bare event id from `_stable_event_id`, `services/ws5-ai/main.py`, not the `ai-` prefixed alert id) |
-| `incidents`        | WS-8 Correlation (2026-08-18, new) | WS-3            | correlated incident (entity track promoted on >=2 distinct MITRE tactics) | `incident_id` |
+| `incidents`        | WS-8 Correlation (2026-08-18, new) | WS-3            | correlated incident (entity track promoted on >=2 distinct MITRE tactics), with `incident_day` since 2027-01-01 (see "One document per incident" below) | `incident_id` |
 | `incident.members` | WS-8 Correlation (2026-12-24, new) | WS-3 (`cg-index`: stored create-only in `incident-members[-{tenant}]-YYYY.MM.DD`, 365 days) | one alert that leaves an entity track, see "Incident members" below: `{v: 1, incident_id, tenant_id, alert_id, alert_time, incident_day}` | `incident_id` |
 | `entity.updates`   | WS-9 Resolver (2026-08-28, new — see ADR-009). WS-6 Inventory is ADR-009's planned second producer but does NOT produce this topic yet (2026-09-02 review: corrected, was listed as already producing) | WS-9 (self, `cg-entity-self`), **WS-3 (`cg-index`, Phase 5, 2026-09-04)** — indexed into day-bucketed `entities[-{tenant}]-YYYY.MM.DD` indices, one document per id (S7b, `services/ws3-indexer/canonical.py`), exposed at `GET /entities/{entity_id}` (`services/ws3-indexer/main.py`'s `TOPICS`, `router.py::route()`) | `{entity_id, entity_type, tenant_id, entity_value, first_seen_ms, last_seen_ms, attributes}` — deterministic `entity_id` = `sha256(tenant|type|canonical_value)`, idempotent under redelivery | `entity_id` |
-| `incident.graph`   | WS-8 Correlation (2026-08-28, new — see ADR-009; **upgraded to `version: 2` 2026-09-02, owner-ratified — see ADR-010**). WS-9 Resolver does NOT produce this topic (2026-09-02 review: corrected, was listed as a producer — see `services/ws9-resolver/INTERFACE.md`'s "Deliberately not built (this pass)") | **WS-3 (`cg-index`, Phase 5, 2026-09-04)** — indexed into day-bucketed `incident-graphs[-{tenant}]-YYYY.MM.DD` indices, one document per id (S7b, `services/ws3-indexer/canonical.py`), exposed at `GET /incidents/{incident_id}/graph`; also feeds `GET /incidents/{incident_id}/evidence`'s on-demand `evidence_package.build_evidence_package_v2()` call (`services/ws3-indexer/main.py`'s `TOPICS`, `router.py::route()`, `triage_api.py::route_get_incident_graph`/`route_get_incident_evidence`). WS-9 still does not consume it | `{version: 2, incident_id, tenant_id, nodes: [{entity_id, entity_type, entity_value, label}…], edges: [{from, to, kind, event_id, ts_ms, first_ts_ms?, last_ts_ms?, evidence_count?, timed_evidence_count?}], tactic_sources, links?, links_truncated?}` — **ADR-012 (additive, `version` stays 2):** `links[]` = `{from_event_id, to_event_id, basis: process_tree|network_flow|agent_session|process_reconstructed|same_process, order: forward|concurrent|conflict|unordered, from_ts_ms, to_ts_ms, trust: observed|asserted|declared, hops?, grade?}` (`hops`/`grade` only on `process_reconstructed`, S13: nearest alerted ancestor, never causal) built from member alerts' `causal_keys`, one incident only (never merges incidents; cross-incident keys emit no link and bump `ws8_links_cross_incident_suppressed_total`), capped at 1,000 with `links_truncated`; no link is a causal claim (asserted/declared = key-linked; logon keys emit none); `same_process` (ADR-012 amendment 2026-12-25) = two alerts of one program, never causal, `from`/`to` = time order only; a consumer that does not know a `basis` value must claim nothing from it; absent == empty — **ADR-011 (additive, `version` stays 2):** the four optional edge keys are the min/max sanitized event time and the distinct/timed counts over all member alerts carrying both endpoints (fallback-timed members counted in `evidence_count` only; both times `null` iff `timed_evidence_count` is 0; absent == `null` == no time claim; `ts_ms` meaning unchanged) — **v2 (WP-3-A/ADR-010):** SUPERSEDES v1 as the emitted payload; nodes are WS-9-canonical sha256 `entity_id` digests (entity_type/entity_value/label preserved for readability); edges gain typed kinds `caused_by`/`invoked`/`authenticated_as`/`wrote_to`/`changed` alongside v1's `used_ip`/`used_device`/`seen_at_ip` — a typed kind is a label on a single-alert-evidenced edge, NEVER a transitive join; still no transitive inference; edges carry `event_id`+`ts_ms` provenance. v1 builder stays in code byte-for-byte as the compat reference (emission is v2 only; consumers distinguish by `version`) | `incident_id` |
+| `incident.graph`   | WS-8 Correlation (2026-08-28, new — see ADR-009; **upgraded to `version: 2` 2026-09-02, owner-ratified — see ADR-010**). WS-9 Resolver does NOT produce this topic (2026-09-02 review: corrected, was listed as a producer — see `services/ws9-resolver/INTERFACE.md`'s "Deliberately not built (this pass)") | **WS-3 (`cg-index`, Phase 5, 2026-09-04)** — indexed into day-bucketed `incident-graphs[-{tenant}]-YYYY.MM.DD` indices, one document per id (S7b, `services/ws3-indexer/canonical.py`), exposed at `GET /incidents/{incident_id}/graph`; also feeds `GET /incidents/{incident_id}/evidence`'s on-demand `evidence_package.build_evidence_package_v2()` call (`services/ws3-indexer/main.py`'s `TOPICS`, `router.py::route()`, `triage_api.py::route_get_incident_graph`/`route_get_incident_evidence`). WS-9 still does not consume it | `{version: 2, incident_id, tenant_id, nodes: [{entity_id, entity_type, entity_value, label}…], edges: [{from, to, kind, event_id, ts_ms, first_ts_ms?, last_ts_ms?, evidence_count?, timed_evidence_count?}], tactic_sources, links?, links_truncated?, incident_day?}` — **ADR-012 (additive, `version` stays 2):** `links[]` = `{from_event_id, to_event_id, basis: process_tree|network_flow|agent_session|process_reconstructed|same_process, order: forward|concurrent|conflict|unordered, from_ts_ms, to_ts_ms, trust: observed|asserted|declared, hops?, grade?}` (`hops`/`grade` only on `process_reconstructed`, S13: nearest alerted ancestor, never causal) built from member alerts' `causal_keys`, one incident only (never merges incidents; cross-incident keys emit no link and bump `ws8_links_cross_incident_suppressed_total`), capped at 1,000 with `links_truncated`; no link is a causal claim (asserted/declared = key-linked; logon keys emit none); `same_process` (ADR-012 amendment 2026-12-25) = two alerts of one program, never causal, `from`/`to` = time order only; a consumer that does not know a `basis` value must claim nothing from it; absent == empty — **ADR-011 (additive, `version` stays 2):** the four optional edge keys are the min/max sanitized event time and the distinct/timed counts over all member alerts carrying both endpoints (fallback-timed members counted in `evidence_count` only; both times `null` iff `timed_evidence_count` is 0; absent == `null` == no time claim; `ts_ms` meaning unchanged) — **v2 (WP-3-A/ADR-010):** SUPERSEDES v1 as the emitted payload; nodes are WS-9-canonical sha256 `entity_id` digests (entity_type/entity_value/label preserved for readability); edges gain typed kinds `caused_by`/`invoked`/`authenticated_as`/`wrote_to`/`changed` alongside v1's `used_ip`/`used_device`/`seen_at_ip` — a typed kind is a label on a single-alert-evidenced edge, NEVER a transitive join; still no transitive inference; edges carry `event_id`+`ts_ms` provenance. v1 builder stays in code byte-for-byte as the compat reference (emission is v2 only; consumers distinguish by `version`) | `incident_id` |
 | `assets.updates`   | WS-1            | WS-6 Inventory    | `{mac, ip, hostname, seen_at}`       | `mac or ip or "unknown"` |
 | `seal.leaves`      | WS-3 Indexer (ADR-013 WP-3, `services/ws3-indexer/seal.py`; `WS3_SEAL_LEAVES=0` turns it off) | WS-10 Sealer (`cg-seal`, since WP-2b, `services/ws10-sealer/main.py`) | `{v: 1, tenant_id, doc_type, doc_id, doc_sha256, recorded_at_ms}` (hash only, never content; see "Evidence sealing" below; a leaf input over 4,000 bytes, i.e. a too-long `doc_id`, is dead-lettered, ADR-013 Amendment 1) | `tenant_id` |
 | `seal.checkpoints` | WS-10 Sealer (ADR-013 WP-2b, `services/ws10-sealer/service.py`) | WS-3 (`cg-index`, ADR-013 WP-3: stored create-only in `seal-checkpoints[-{tenant}]-*`) | `{v: 1, tenant_id, kind, tree_size, root_hash, time_ms, key_id, signature, prev_tree_size, consistency_proof, store}`, plus `map_root, map_size, map_from` on a v2 checkpoint (ADR-013 Amendment 1) | `tenant_id` |
@@ -62,36 +62,75 @@ That holds when the incident reads `members_recorded: true`, see below.
 - WS-8 publishes the record **before** it takes the alert out of the track, whether an incident exists yet or not. If
   the publish fails, the alert stays and its message is delivered again. A record whose incident never forms points to
   nothing and expires.
-- `alert_time` and `incident_day` are epoch milliseconds. `incident_day` is 00:00 UTC of the day the time bucket in
-  the incident id starts on (the alert's own day if that is not a day of the last 400), so it is the same on every
-  delivery and names the index.
+- `alert_time` and `incident_day` are epoch milliseconds. `incident_day` is 00:00 UTC of the day the number in the
+  incident id stands for (the alert's own day if that is not a day of the last 400), so it is the same on every
+  delivery and names the index. The incident and its graph carry the same day.
 - Records repeat (redelivery, two replicas). The document id is a hash of tenant, incident id and alert id, and the
   first one stored stays. A message of another shape goes to `incident.members.deadletter`; it is never routed as an
   incident.
 - `incidents` carries two more fields: `members_left` (true once an alert left, for the cap or with the horizon;
   `truncated` still means the cap only) and `members_recorded` (true only when it is certain that each of them has a
   record). It is false for a track that began before WS-8 wrote records, for a track whose member table was lost, and
-  whenever an earlier, expired track may have had the same `incident_id`: when the id's time bucket does not start
-  later than one `CORRELATION_HORIZON_SECONDS`, less 10 minutes, before the track was created. So events that arrive
-  late, from before the current bucket, give false, and so does a track that begins in the last 10 minutes of a bucket.
-  This assumes that the clocks of the WS-8 replicas differ by at most 5 minutes. Missing on incidents of an older
-  WS-8: read that as "not recorded".
+  for an id that an older WS-8 gave where an earlier incident may have had it. Missing on incidents of an older WS-8:
+  read that as "not recorded".
 - **`members_recorded: true` can still be wrong** when
   - all of a track's state was lost (Redis data lost; every restart with `BUS_BACKEND=memory`);
   - an older WS-8 ran beside a new one, or during a rollback;
   - an alert or a record ended in the dead letters (`alerts`, `incidents` or `incident.members`);
-  - several WS-3 replicas read `incidents`: they can store two messages of one incident in the wrong order;
-  - a late alert moves `first_seen` to an earlier day: the incident is then stored in that day's index as well, and the
-    older document stays in the other one.
+  - several WS-3 replicas read `incidents`: they can store two messages of one incident in the wrong order. The
+    document then keeps the older state until the incident's next alert. In a review with two replicas that was so for 9
+    to 17 of 200 incidents per run.
 - With several WS-8 replicas the last message about an incident carries the newest state of its track, on `incidents`
   and on `incident.graph`. Every alert that belongs to an incident sends one message
   at once; a replica that finds its message out of date sends another (`services/ws8-correlation/INTERFACE.md`).
-- **Limit: an `incident_id` can come twice.** A track expires after one horizon without an alert. If alerts with event
-  times in the same bucket come later (a daily log upload, a device clock that stands still), the new track gets the
-  same id and its incident replaces the older document, with the older list of members. `members_recorded` is then
-  false. This is older than the records and not solved by them.
 - One reader group, `cg-index`. The group reads from the first message on, so records sent before WS-3 knew the topic
   are not skipped, and nothing may be trimmed before that group exists.
+
+### Incident ids (`incident_id`)
+
+`{tenant_id}:{entity_type}:{entity_value}:{number}`, for example `default:actor:mallory:20254` or
+`default:actor:mallory:1750113000000`. **Treat it as opaque:** it names one incident and is safe as a link; read the
+entity and the times from the incident's own fields.
+
+- The number is normally the time bucket of `first_seen` (`first_seen` divided by `CORRELATION_HORIZON_SECONDS`, by
+  default the day). Since 2026-12-25 it is the time at which WS-8 began the track, in epoch milliseconds, whenever an
+  earlier incident of the same entity may already have the bucket's number: when the bucket does not start later than
+  one horizon, less 10 minutes, before the track began. That is so for events that arrive late, from before the current
+  bucket, and for a track that begins in the last 10 minutes of a bucket.
+- So an attack that comes back after its track expired (one horizon without an alert) gets an incident of its own, also
+  if its event times are those of the first one: a log uploaded in parts, a device clock that stands still. The older
+  incident, its graph, reports and records stay as they are. Before, the new incident replaced it.
+- An incident keeps its id for as long as its track lives: a second delivery, a restart, another replica, a late alert.
+  An incident that is open during the upgrade keeps the id it has.
+- **The other side of it:** old alerts that are sent once more when their track has expired make a second incident
+  that lists the same alerts. Before, they updated the first one.
+- An `entity_value` that does not fit into the id is cut there with a hash (OpenSearch takes 512 bytes); the incident
+  has it in full.
+- **Lost state** (Redis data lost; every restart with `BUS_BACKEND=memory`) while an attack goes on: WS-8 cannot know
+  that there was an incident, and what follows depends on the id.
+  - A short id comes back, and the new incident, which lists only the alerts since the loss, replaces the document.
+  - If the id before or after the loss ends with a creation time (events that arrive late, a track that begins in the
+    last 10 minutes of a bucket), one attack becomes two incidents. The first one stays as it was.
+- An older WS-8 beside a new one still gives ids of the old kind. The rule assumes that the clocks of the WS-8 replicas
+  differ by at most 5 minutes.
+
+### One document per incident (`incident_day`)
+
+- WS-3 stores an incident under its `incident_id` in `incidents[-{tenant}]-YYYY.MM.DD`, and its graph under the same id
+  in `incident-graphs[-{tenant}]-YYYY.MM.DD`. Both payloads name the day: `incident_day` (2027-01-01, additive), 00:00 UTC
+  in epoch milliseconds of the day the number in the id stands for. It follows from the id alone, so a late alert that
+  lowers `first_seen` does not change it, and several WS-3 replicas write all messages of one incident into one index.
+- That day is never more than one horizon before the time WS-8 began the track (an id from an older WS-8 can name an
+  earlier one). So an incident made from old logs is filed under the day they arrived; `first_seen` has the time of its
+  first event.
+- `incident_day` is absent when the number gives no day of the last 400 (an id made under another
+  `CORRELATION_HORIZON_SECONDS`), and from an older WS-8. WS-3 then takes the day of `first_seen` (the graph: of its
+  oldest edge) for a new document and updates a stored one where it is. **Without the field two WS-3 replicas can store
+  an incident twice** when two of its messages name different days and are written within about a second, before a search
+  finds the first one. A look-up by id then returns the document in the later index, which can be the older state.
+- **An incident that still gets alerts more than 330 days after its day** is written into today's index, because its own
+  is deleted at 365 days. The old document stays until then, so the incident is listed twice for up to about 35 days;
+  reads by id take the new one.
 
 ## Envelope v1 (M1 correctness gate, additive)
 

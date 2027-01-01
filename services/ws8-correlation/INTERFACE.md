@@ -40,14 +40,18 @@ MITRE tactics), not just repeated single-tactic noise.
 - Topic `incidents` — one document per promoted entity track:
   `incident_id, tenant_id, entity_type, entity_value, first_seen, last_seen,
   tactics[], member_alert_ids[], member_count, severity, truncated,
-  members_left, members_recorded` (the last two: "Hard member cap" below). When an
+  members_left, members_recorded, incident_day` (`members_*`: "Hard member cap" below;
+  `incident_day`, also in `incident.graph`: the day in the id, which names the daily index
+  WS-3 uses, `contracts/bus-topics.md` "One document per incident"). When an
   attacker-controlled entity_value was too long for the OpenSearch doc-id
   budget it is stored bounded (`entity_value`, 448-byte UTF-8 cap, stable
   sha256 suffix so two long values never false-merge) with the full original
   preserved in the additive `entity_value_full` field (2026-08-26).
-  `incident_id` is deterministic
-  (`{tenant}:{entity_type}:{entity_value}:{horizon_bucket}`), mirroring
-  `Rule.alert_key()`'s fixed-epoch-bucket discipline (T7) — WS-8 re-emits a
+  `incident_id` is `{tenant}:{entity_type}:{entity_value}:{number}`: the horizon
+  bucket of `first_seen`, or the time the track began (epoch ms) where an
+  earlier, expired track may have had that bucket (`Correlator._incident_id`,
+  `contracts/bus-topics.md` "Incident ids", `test_incident_id.py`). It is bound
+  to the track, so WS-8 re-emits a
   growing incident under the SAME id so WS-3's existing OCC/CAS path updates
   one document instead of accumulating duplicates under at-least-once
   redelivery.
@@ -373,11 +377,7 @@ unchanged by this view.
   - `members_left` is true once anything left; `truncated` still means the cap only. `members_recorded` is true only
     when it is certain that everything that left has a record (`Correlator._members_recorded`): the track began under a
     ws8 that writes records, its member table was never lost, and no earlier, expired track can have had the same
-    incident id. The last is certain when the id's time bucket starts later than (creation of the track - horizon + 10
-    minutes): an earlier track ended at least a horizon before, and event times are accepted at most 5 minutes ahead of
-    the clock (counted twice, for replicas whose clocks differ). Late events of an earlier bucket and tracks that begin
-    in a bucket's last 10 minutes therefore read false. The rule assumes that the clocks of the replicas differ by at
-    most 5 minutes.
+    incident id. The last holds for every id this version gives.
   - **The last message is the newest state**, also with several replicas (`Correlator.superseded`). Every alert raises a
     counter on its track in the same atomic step. Every alert sends its incident and graph at once, so steady
     alerts cannot hold an incident back. Then the replica reads the counter: if another replica has changed the track
@@ -387,13 +387,11 @@ unchanged by this view.
   - Cost of an alert that pushes one out: one more bus message (155 bytes in the test) per track, and one more call to
     bind the id on a track without an incident. `ws8_members_left_total` counts records sent, repeats included.
   - Limits: the graph and the severity cover only the live members. A track whose whole state was lost (Redis
-    data lost, or a restart with `BUS_BACKEND=memory`) and that starts again in the same time bucket gets the same id
-    and can read `members_recorded: true`. An alert or a record in the dead letters is missing without a sign on the
-    incident. Several ws3 replicas can store two messages of one incident in the wrong order. When a late alert moves
-    `first_seen` to an earlier day, ws3 stores the incident in that day's index as well and the older document stays.
-  - **An incident id can come twice.** After a horizon without an alert the track is gone; alerts with event times in
-    the same bucket then begin a new track with the same id, and its incident replaces the older document in WS-3. Older
-    than the records; `members_recorded` is false in that case. Open, see the proposal.
+    data lost, or a restart with `BUS_BACKEND=memory`) and that starts again can read `members_recorded: true`. With a
+    short id it gets the same one, and its incident replaces the older document; with a creation time in the id the
+    attack becomes a second incident (`test_incident_id.py`, `test_lost_state`). An alert or a record in the
+    dead letters is missing without a sign on the incident. Several ws3 replicas can store two messages of one incident
+    in the wrong order.
   - Old replicas next to new ones, or during a rollback, drop alerts without a record and do not raise the counter
     (`docs/guides/upgrade.md`, "Incident member records").
   - Design and what comes next: `docs/design/proposals/2026-12-incident-members.md`.
