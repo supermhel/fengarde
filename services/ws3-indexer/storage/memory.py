@@ -216,19 +216,9 @@ class MemoryStore(StorageAdapter):
 
     def find_incident(self, incident_id: str) -> tuple[str, dict] | None:
         """Locate an incident doc by id across all daily incidents(-tenant)-*
-        indices -- same shape and same lock discipline as find_alert above
-        (Phase 5, 2026-09-04). "incidents-" (with the trailing hyphen) never
-        collides with the separate, non-date-suffixed "incident-graphs"
-        index added in this same pass -- "incident-graphs" has no 's' before
-        its hyphen."""
-        with self._lock:
-            for index in self._indices:
-                if not index.startswith("incidents-"):
-                    continue
-                doc = self._indices[index].get(incident_id)
-                if doc is not None:
-                    return index, doc
-            return None
+        indices (Phase 5, 2026-09-04): the same copy WS-3 writes to. "incidents-"
+        (with the trailing hyphen) never collides with "incident-graphs"."""
+        return self._find_canonical("incidents", incident_id)
 
     # -- v0.4 Track R: cross-index lookup by report_id -----------------------
     def find_report(self, alert_id: str) -> dict | None:

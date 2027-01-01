@@ -7,8 +7,8 @@ the guarded passages, one at a time, and wants a failure for each.
     python tools/test_measured_figures.py
 
   perf-live, perf-measured-capacity  both speed tables of docs/guides/sizing.md, the sentences around them, the tables
-                                     of benchmark/loadtest.md sections 11g, 11j and 11k, reproduce.md
-  perf-zero-infra                    the zero-infra table of docs/guides/sizing.md and benchmark/loadtest.md sections 10b, 10c
+                                     of benchmark/loadtest.md sections 11g, 11j, 11k, 11n and 11o, reproduce.md
+  perf-zero-infra                    the zero-infra table of docs/guides/sizing.md and benchmark/loadtest.md sections 10b to 10d
   homelab-outage-buffer              the table of docs/guides/homelab.md, and Redis' limit in the compose file
   visit-counter-cookies              no cookie, no outgoing connection, how long that was watched, the pinned version
 
@@ -35,6 +35,7 @@ RAW = ROOT / "benchmark" / "raw"
 SIZING, HOMELAB, LOADTEST = "docs/guides/sizing.md", "docs/guides/homelab.md", "benchmark/loadtest.md"
 CLAIMS, REPRODUCE, COMPOSE = "docs/claims.yml", "docs/guides/reproduce.md", "infra/docker-compose.homelab.yml"
 RUNNING, BASE_COMPOSE = "docs/guides/running-the-stack.md", "infra/docker-compose.yml"
+HARDENED, SEALER_DOC = "docs/guides/hardened-profile.md", "services/ws10-sealer/INTERFACE.md"
 Docs = dict[str, str]
 CASES: list[Callable[[Docs], None]] = []
 
@@ -86,19 +87,25 @@ def raw(name: str) -> dict[str, Any]:
 
 # --- the live stack: benchmark/loadtest.md section 11 -----------------------------------------------------------------
 # (section, commit, raw file), newest first. A new run is added here, and the texts have to follow it.
-HOLD100 = [("11k", "a27545ff", "cloud-2026-12-25-a27545ff/hold100-ws2x1-ws4x3-sealer"),
+HOLD100 = [("11n", "7dadc7e4", "cloud-2026-12-31-live/hold100-ws2x1-ws4x3-sealer"),
+           ("11k", "a27545ff", "cloud-2026-12-25-a27545ff/hold100-ws2x1-ws4x3-sealer"),
            ("11i", "dfacdb69", "cloud-2026-12-25-dfacdb69/hold100-ws2x1-ws4x3-sealer"),
            ("11g", "d5206c32", "cloud-2026-12-24-d5206c32/hold100-ws2x1-ws4x3-sealer"),
            ("11d", "a53149d1", "cloud-2026-12-24/live-hold100-ws2x1-ws4x3-sealer")]
-SOAK150 = [("11k", "a27545ff", "cloud-2026-12-25-a27545ff/soak150-ws4x1-run1"),
+SOAK150 = [("11n", "7dadc7e4", "cloud-2026-12-31-live/soak150-ws4x1-run1"),
+           ("11n", "7dadc7e4", "cloud-2026-12-31-live/soak150-ws4x1-run2"),
+           ("11k", "a27545ff", "cloud-2026-12-25-a27545ff/soak150-ws4x1-run1"),
            ("11k", "a27545ff", "cloud-2026-12-25-a27545ff/soak150-ws4x1-run2"),
            ("11j", "711db02d", "cloud-2026-12-25-capacity/soak150-ws4x1-run1"),
            ("11j", "711db02d", "cloud-2026-12-25-capacity/soak150-ws4x1-run2")]
-RAMP300 = [("11k", "a27545ff", "cloud-2026-12-25-a27545ff/ramp300-ws4x3-run1"),
+RAMP300 = [("11n", "7dadc7e4", "cloud-2026-12-31-live/ramp300-ws4x3-run1"),
+           ("11n", "7dadc7e4", "cloud-2026-12-31-live/ramp300-ws4x3-run2"),
+           ("11k", "a27545ff", "cloud-2026-12-25-a27545ff/ramp300-ws4x3-run1"),
            ("11k", "a27545ff", "cloud-2026-12-25-a27545ff/ramp300-ws4x3-run2"),
            ("11j", "711db02d", "cloud-2026-12-25-capacity/ramp300-ws4x3-run1"),
            ("11j", "711db02d", "cloud-2026-12-25-capacity/ramp300-ws4x3-run2")]
-HOLD500 = [("11k", "a27545ff", "cloud-2026-12-25-a27545ff/hold500-ws2x2-ws4x3-run1"),
+HOLD500 = [("11n", "7dadc7e4", "cloud-2026-12-31-live/hold500-ws2x2-ws4x3-run1"),
+           ("11k", "a27545ff", "cloud-2026-12-25-a27545ff/hold500-ws2x2-ws4x3-run1"),
            ("11k", "a27545ff", "cloud-2026-12-25-a27545ff/hold500-ws2x2-ws4x3-run2"),
            ("11g", "d5206c32", "cloud-2026-12-24-d5206c32/hold500-ws2x2-ws4x3-sealer"),
            ("11g", "d5206c32", "cloud-2026-12-24-d5206c32/hold500-repeat"),
@@ -115,8 +122,10 @@ Runs = list[tuple[str, str, str]]
 
 
 def hold_held(s: dict[str, Any]) -> bool:
-    """A 12-minute hold: at least 95 % reached OpenSearch, and at the end less than 10 seconds of input wait."""
-    return bool(s["os_events_docs_per_s"] >= HELD_FRACTION * s["offered_eps"] and s["lag_end"] < 10 * s["offered_eps"])
+    """A 12-minute hold: at least 95 % reached OpenSearch, and at no full minute, nor at the end, two seconds of input wait
+    (the rule committed before the runs of section 11n; the older ones are held to it too)."""
+    return bool(s["os_events_docs_per_s"] >= HELD_FRACTION * s["offered_eps"]
+                and max(*minute_backlog(s), s["lag_end"]) < 2 * s["offered_eps"])
 
 
 def soaks(runs: Runs, rate: int, ws4: int, ws2: int) -> list[dict[str, Any]]:
@@ -169,13 +178,12 @@ def minute_backlog(s: dict[str, Any]) -> list[int]:
     return [m["lag_end"] for m in s["per_minute"]]
 
 
-def commits_that_held(rate: int) -> dict[str, bool]:
-    """commit -> did its two ramps hold this step; the texts say one word for both, so they must agree."""
-    out: dict[str, bool] = {}
+def ramps_that_held(rate: int) -> dict[str, int]:
+    """commit -> how many of its two ramps held this step."""
+    out: dict[str, int] = {}
     for _, commit, name in RAMP300:
         s = next(s for s in raw(name)["steps"] if s["offered_eps"] == rate)
-        ok = step_held(s)
-        assert out.setdefault(commit, ok) == ok, f"{rate} events/s held in one ramp on {commit} and not in the other"
+        out[commit] = out.get(commit, 0) + step_held(s)
     return out
 
 
@@ -188,12 +196,13 @@ def current_stack_speed_is_the_recorded_one(docs: Docs) -> None:
     assert all(hold_held(s) and s["lag_end"] == 0 for s in h100), "a 100 events/s run did not hold"
     assert all(hold_held(s) for s in s150), "a 150 events/s run did not hold"
     assert not any(hold_held(s) for s in h500), "a 500 events/s run held: the texts say none did"
-    new, old = "a27545ff", "711db02d"
-    want = {300: (True, True), 400: (True, True), 500: (True, False), 600: (False, False)}
-    got = {rate: (commits_that_held(rate)[new], commits_that_held(rate)[old]) for rate in steps}
+    now, new, old = "7dadc7e4", "a27545ff", "711db02d"
+    want = {300: (2, 2, 2), 400: (2, 2, 2), 500: (2, 2, 0), 600: (1, 0, 0)}
+    got = {rate: tuple(ramps_that_held(rate)[c] for c in (now, new, old)) for rate in steps}
     assert got == want, f"which ramp steps held: {got}"
     n100, n150, n500, nramp = (WORDS[len(x)] for x in (h100, s150, h500, steps[300]))
-    stored500, stored_ramp = (span([s["os_events_docs_per_s"] for s in x]) for x in (h500, steps[600]))
+    stored500, stored_ramp = (span([s["os_events_docs_per_s"] for s in x]) for x in
+                            (h500, [s for s in steps[600] if not step_held(s)]))
     most150 = max(max(minute_backlog(s)) for s in s150)
     top = last_held(RAMP_SEALER)
     same_table("sizing.md, measured capacity", table(docs, SIZING, "Configuration"), [
@@ -203,14 +212,14 @@ def current_stack_speed_is_the_recorded_one(docs: Docs) -> None:
          f"**150 events/s** for 12 min, backlog flat (at most {most150} messages at a full minute), no loss, in all {n150} runs",
          sections(SOAK150)],
         ["**Current stack**, 3 WS-4 replicas, one WS-2 (cloud machine), **40-second steps, not a soak**",
-         f"**300 events/s held**, 400 too, in all {nramp} runs; 500 in the two on `{new}`, not in the two on `{old}`; at 600 WS-3 "
-         f"fell behind in all ({stored_ramp}/s stored)",
+         f"**300 events/s held**, 400 too, in all {nramp} runs; 500 in the four on `{now}` and `{new}`, not in the two on `{old}`; "
+         f"600 in one of {nramp}, in the others WS-3 fell behind ({stored_ramp}/s stored)",
          sections(RAMP300)],
         ["**Current stack**, 3 WS-4 replicas, two WS-2 (cloud machine)",
          f"**500 events/s not held** for 12 min in any of {n500} runs: WS-3 stored {stored500}/s and fell behind; no loss. "
          f"Highest 60-second step held: {top} (one ramp)", sections(HOLD500)]])
     same_table("sizing.md, live stack", table(docs, SIZING, "Live stack (Redis streams")[:1], [
-        ["**Current stack, 2026-12-24 and 25: 60 rules, evidence sealing on, shared 4-vCPU cloud machine, WS-4 x3**",
+        ["**Current stack, 2026-12-24 to 31: 60 rules, evidence sealing on, shared 4-vCPU cloud machine, WS-4 x3**",
          f"**100 events/s, every backlog back at 0** (WS-2 x1, {n100} runs)",
          f"500 events/s (WS-2 x2, 12 min, {n500} runs): {stored500}/s stored; highest 60 s step held: {top}",
          "`ws3-indexer`, because of evidence sealing"]])
@@ -223,11 +232,18 @@ def current_stack_speed_is_the_recorded_one(docs: Docs) -> None:
          f"held 100 events/s for 12 minutes with three detection replicas and one WS-2, in all {n100} runs, and did not hold 500 "
          f"with two WS-2 in any of {n500} runs ({stored500} stored a second)")
     tested = [c for _, c, _ in HOLD100]
-    # the sealer's memory in sizing.md: the runs of 11g and the first of 11k, and the one more run at 500
-    runs100, runs500 = [HOLD100[0], HOLD100[2]], HOLD500[:1] + HOLD500[2:5]
+    # the sealer's memory in sizing.md: today's, then before pull request 432 the runs of 11g and the first of 11k, and the
+    # one more run at 500
+    says("sizing.md, sealer memory", docs[SIZING],
+         f"grew from {mb(HOLD100[0][2], 'start')} to {mb(HOLD100[0][2], 'end')} MB at 100 events/s "
+         f"and from {mb(HOLD500[0][2], 'start')} to {mb(HOLD500[0][2], 'end')} MB at 500 (one run each, loadtest section 11n)")
+    for path in (HARDENED, SEALER_DOC):
+        says(path, docs[path], f"grew from {mb(HOLD100[0][2], 'start')} to {mb(HOLD100[0][2], 'end')} MB in 12 minutes at 100 "
+             f"events/s and from {mb(HOLD500[0][2], 'start')} to {mb(HOLD500[0][2], 'end')} MB at 500 (section 11n, one run each")
+    runs100, runs500 = [HOLD100[1], HOLD100[3]], HOLD500[1:2] + HOLD500[3:6]
     ends = {rate: sorted({mb(n, "end") for _, _, n in runs})
             for rate, runs in ((100, runs100), (500, runs500))}
-    samples = (RAW / f"{HOLD500[1][2]}.ws10-memory.tsv").read_text(encoding="utf-8").splitlines()[1:]
+    samples = (RAW / f"{HOLD500[2][2]}.ws10-memory.tsv").read_text(encoding="utf-8").splitlines()[1:]
     more = [int(ln.split("\t")[2]) for ln in samples]
     highest = sorted(set(more))
     assert {mb(n, "start") for _, _, n in runs100 + runs500} == {"46"} and len(ends[100]) == 1, ends
@@ -259,15 +275,17 @@ def seconds(x: float) -> str:
 
 @case
 def loadtest_tables_are_the_raw_files(docs: Docs) -> None:
-    """benchmark/loadtest.md 11g, 11j and 11k: the tables behind the two rows, cell by cell."""
+    """benchmark/loadtest.md 11g, 11j, 11k and 11n: the tables behind the two rows, cell by cell."""
     def hold_cells(name: str) -> list[str]:
         s = raw(name)["soak"]
         return [f"{s['os_events_docs_per_s']:.1f}, {'' if hold_held(s) else 'not '}held", f"{s['lag_end']:,}",
                 seconds(s["post_drain_seconds"])]
     labels = {"### 11g.": ["100 events/s, WS-2 x1", "100 events/s, WS-2 x1 (11d)", "500 events/s, WS-2 x2",
                            "500 events/s, WS-2 x2, again", "500 events/s, WS-2 x2, control", "500 events/s, WS-2 x2 (11d)"],
-              "### 11k.": ["100 events/s, WS-2 x1", "500 events/s, WS-2 x2", "500 events/s, WS-2 x2, again"]}
-    for section, runs in (("### 11g.", HOLD100[2:] + HOLD500[2:]), ("### 11k.", HOLD100[:1] + HOLD500[:2])):
+              "### 11k.": ["100 events/s, WS-2 x1", "500 events/s, WS-2 x2", "500 events/s, WS-2 x2, again"],
+              "### 11n.": ["100 events/s, WS-2 x1", "500 events/s, WS-2 x2"]}
+    for section, runs in (("### 11g.", HOLD100[3:] + HOLD500[3:]), ("### 11k.", HOLD100[1:2] + HOLD500[1:3]),
+                          ("### 11n.", HOLD100[:1] + HOLD500[:1])):
         rows = table(docs, LOADTEST, "Run (12 minutes)", after=section)
         assert [r[0].strip("*") for r in rows] == labels[section], f"{section} {[r[0] for r in rows]}"
         shown = {(r[0].strip("*").split()[0], r[1].strip("`"), r[2].strip("*").split(",")[0]): r for r in rows}
@@ -280,7 +298,8 @@ def loadtest_tables_are_the_raw_files(docs: Docs) -> None:
                 f"{section} {row} is not {name}: {hold_cells(name)}"
             memory = "not recorded" if name == HOLD500[-1][2] else f"{mb(name, 'start')} / {mb(name, 'end')} MB"
             assert row[5] == memory, f"{section} sealer memory {row[5]}, {name}: {memory}"
-    for section, s150, ramp in (("### 11j.", SOAK150[2:], RAMP300[2:]), ("### 11k.", SOAK150[:2], RAMP300[:2])):
+    for section, s150, ramp in (("### 11j.", SOAK150[4:], RAMP300[4:]), ("### 11k.", SOAK150[2:4], RAMP300[2:4]),
+                                ("### 11n.", SOAK150[:2], RAMP300[:2])):
         a, b = (raw(n)["soak"] for _, _, n in s150)
         flat_rows = [["Events offered and stored", *(f"{s['events_sent']:,}" for s in (a, b))],
                      ["WS-4 / OpenSearch, per second",
@@ -295,10 +314,17 @@ def loadtest_tables_are_the_raw_files(docs: Docs) -> None:
         same_table(section, [list(r) for r in got.rows], flat_rows)
         want = []
         for x, y in zip(*(raw(n)["steps"] for _, _, n in ramp)):
-            ok = all(step_held(s) for s in (x, y))
+            ok = [step_held(s) for s in (x, y)]
             want.append([f"{x['offered_eps']}", *(f"{whole(x[k])} / {whole(y[k])}" for k in (*STAGES[1:], "lag_end")),
-                         "yes" if ok else "**no**"])
+                         "yes" if all(ok) else f"run {ok.index(True) + 1} only" if any(ok) else "**no**"])
         same_table(section, table(docs, LOADTEST, "Offered ev/s", after=section), want)
+    s500 = raw(HOLD500[0][2])["soak"]
+    lags, before = minute_backlog(s500), [raw(n)["soak"]["os_events_docs_per_s"] for _, _, n in HOLD500[1:]]
+    assert max(lags) == lags[-1], "the last full minute is not the worst"
+    says("loadtest.md, 11n", docs[LOADTEST].split("### 11n.", 1)[1],
+         f"500 events/s came closer than in any of the {WORDS[len(before)]} runs before ({span(before)} a second). In the first six "
+         f"minutes at most {max(lags[:6]):,} messages waited; then WS-3 fell behind, up to {lags[-1]:,} at the last full minute, "
+         f"against {2 * s500['offered_eps']:,} that the rule allows.")
 
 
 @case
@@ -386,38 +412,52 @@ class ZeroInfra:
 
 @case
 def zero_infra_speed_is_the_recorded_one(docs: Docs) -> None:
-    """perf-zero-infra: the table of sizing.md, the figures of the claim and loadtest section 10c, from the four recorded runs
-    on the current code (8cf63c17 and affe4f26 differ in nothing this mix runs through) and the single processes in turn."""
-    z = ZeroInfra(ZERO_INFRA, f"{AFTER}/zero_infra.txt")
-    new = ("8cf63c17", "affe4f26")
+    """perf-zero-infra: the table of sizing.md, the figures of the claim and loadtest section 10d, from the two recorded runs
+    on the current code and the single processes in turn."""
+    z = ZeroInfra(ZERO_INFRA, f"{DATES}/zero_infra.txt")
+    before, now = "be24e6e3", "e7e251eb"
     paced = [r for f in z.files for r in f["runs"] if r["profile"] == "realistic" and r.get("offered_eps") == 2000]
-    assert len(paced) == 12 and all(r["sustained"] and r["dropped"] == 0 for r in paced), "2,000 events/s did not hold everywhere"
+    assert len(paced) == 6 and all(r["sustained"] and r["dropped"] == 0 for r in paced), "2,000 events/s did not hold everywhere"
 
     def ms(scenario: str, key: str, digits: int) -> str:  # lowest and highest run, one figure where they round to the same
         got = [f"{math.floor(v * 10**digits + 0.5) / 10**digits:.{digits}f}" for v in z.medians(scenario, key)]
         return min(got) if min(got) == max(got) else f"{min(got)}-{max(got)}"
     want: list[list[str]] = []
     for stage, label in (("stage-ws2", "WS-2 normalize"), ("stage-ws4", "WS-4 detect")):
-        singles = [z.alone(stage, t) for t in new]
-        seen = [int(v // 100 * 100) for v in (*z.medians(stage, "events_per_s"), *singles)]
+        seen = [int(v // 100 * 100) for v in (*z.medians(stage, "events_per_s"), z.alone(stage, now))]
         want.append([f"{label}, events/s (p50 / p95 per event)",
                      f"~{min(seen):,} to ~{max(seen):,} (lowest and highest median): {z.each(stage, 'events_per_s')}, "
-                     f"then {' / '.join(whole(v) for v in singles)} ({ms(stage, 'p50_ms', 2)} ms / {ms(stage, 'p95_ms', 2)} ms)"])
+                     f"then {whole(z.alone(stage, now))} ({ms(stage, 'p50_ms', 2)} ms / {ms(stage, 'p95_ms', 2)} ms)"])
         says("perf-zero-infra", claim(docs, "perf-zero-infra"), f"~{min(seen):,} to ~{max(seen):,} ev/s {label.split()[1]}")
-    top = [x for i in range(4) for x in z.pick("max", "achieved_eps", i)]
-    most = max(*z.peaks, *(z.top_mb(t) for t in new))
-    want += [["End to end, paced: highest rate sustained", "2,000 events/s for 10 s in all four runs, the highest rate offered "
+    top = [x for i in range(2) for x in z.pick("max", "achieved_eps", i)]
+    most = max(*z.peaks, z.top_mb(now))
+    want += [["End to end, paced: highest rate sustained", "2,000 events/s for 10 s in both runs, the highest rate offered "
               f"(p50 {ms('2000', 'p50_ms', 1)} ms, p95 {ms('2000', 'p95_ms', 2)} ms)"],
              ["End to end, unpaced ceiling",
-              f"{z.each('max', 'achieved_eps')} events/s (range of all twelve repeats {whole(min(top))}-{whole(max(top))}), "
-              f"then {' / '.join(whole(z.alone('e2e', t)) for t in new)}"],
+              f"{z.each('max', 'achieved_eps')} events/s (range of all six repeats {whole(min(top))}-{whole(max(top))}), "
+              f"then {whole(z.alone('e2e', now))}"],
              ["Alert-heavy stress mix (~1.3 alerts per event), unpaced ceiling",
               f"{z.each('max', 'achieved_eps', 'alert-heavy')} events/s"],
              ["Peak resident memory, 20,000 events", f"about {most:.0f} MB: {' / '.join(f'{v:.1f}' for v in z.peaks)} MB, "
-              f"then {' / '.join(f'{z.top_mb(t):.1f}' for t in new)} MB"]]
+              f"then {z.top_mb(now):.1f} MB"]]
     same_table("sizing.md, zero-infra", table(docs, SIZING, "Zero-infra (measured"), want)
     says("perf-zero-infra", claim(docs, "perf-zero-infra"),
          f"2,000 ev/s end to end for 10 s (the highest rate offered), about {most:.0f} MB of memory at most for 20,000 events")
+    old = ZeroInfra(ZERO_INFRA_430_DEARER, f"{DATES}/zero_infra.txt")
+    rows10d = []
+    for stage, label, key in ZERO_INFRA_ROWS:
+        was, one = (z.alone("e2e" if stage == "max" else stage, t) for t in (before, now))
+        rows10d.append([label, old.each(stage, key), z.each(stage, key), whole(was), whole(one), f"{(one / was - 1) * 100:+.0f}%"])
+    rows10d.append(["Peak memory, MB", *(" / ".join(f"{v:.1f}" for v in p) for p in (old.peaks, z.peaks)),
+                    *(f"{z.top_mb(t):.1f}" for t in (before, now)), f"{z.top_mb(now) - z.top_mb(before):+.1f} MB"])
+    same_table("loadtest.md, 10d", table(docs, LOADTEST, "Realistic mix", after="### 10d."), rows10d)
+
+
+@case
+def the_zero_infra_runs_of_december_30_are_the_recorded_ones(docs: Docs) -> None:
+    """Loadtest section 10c, history since WS-2 reads each date text once (8cf63c17 and affe4f26 differ in nothing this
+    mix runs through)."""
+    z, new = ZeroInfra(ZERO_INFRA_1230, f"{AFTER}/zero_infra.txt"), ("8cf63c17", "affe4f26")
     old = ZeroInfra(ZERO_INFRA_430, f"{AFTER}/zero_infra.txt")
     rows10c = []
     for stage, label, key in ZERO_INFRA_ROWS:
@@ -448,8 +488,10 @@ def the_zero_infra_runs_of_december_29_are_the_recorded_ones(docs: Docs) -> None
     same_table("loadtest.md, 10b", table(docs, LOADTEST, "Realistic mix", after="### 10b."), rows10b)
 
 
-AFTER = "cloud-2026-12-30-after-429-430-432"
-ZERO_INFRA = tuple(f"{AFTER}/full-{t}-{i}" for t in ("8cf63c17", "affe4f26") for i in (1, 2))
+AFTER, DATES = "cloud-2026-12-30-after-429-430-432", "cloud-2026-12-31-ws2-line-dates"
+ZERO_INFRA = tuple(f"{DATES}/full-e7e251eb-{i}" for i in (1, 2))
+ZERO_INFRA_430_DEARER = tuple(f"{DATES}/full-be24e6e3-{i}" for i in (1, 2))    # the build before that, on the same machine
+ZERO_INFRA_1230 = tuple(f"{AFTER}/full-{t}-{i}" for t in ("8cf63c17", "affe4f26") for i in (1, 2))
 ZERO_INFRA_430 = tuple(f"{AFTER}/full-46840886-{i}" for i in (1, 2))    # the build before pull request 430, on the same machine
 ZERO_INFRA_1229 = ("cloud-2026-12-29-zero-infra/run1", "cloud-2026-12-29-zero-infra/run2")
 ZERO_INFRA_BEFORE = ("zero-infra-2026-12-24-cloud", "zero-infra-2026-12-24-cloud-run2")
@@ -471,6 +513,113 @@ def the_costs_before_and_after_are_the_recorded_ones(docs: Docs) -> None:
     cpu, memory = compared_tables()
     same_table("loadtest.md, 11l, CPU time", table(docs, LOADTEST, "CPU time, median", after="### 11l."), cpu)
     same_table("loadtest.md, 11l, memory", table(docs, LOADTEST, "Sealer, the process's own memory", after="### 11l."), memory)
+
+
+    # sshd lines with a date that is used: what the live runs do not cover, in the notes of perf-live and perf-measured-capacity
+    row = next(r for r in cpu if r[0] == "WS-4, us per event, sshd lines with today's date")
+    was, now = (c.split()[0] for c in row[1:3])
+    assert row[5] == "**yes**", row
+    for name in ("perf-live", "perf-measured-capacity"):
+        says(name, claim(docs, name), f"WS-4 cost about {float(row[3].strip('%+')):.0f}% more per event ({was} to {now} us), "
+             "which counts as moved by the rule of section 11l")
+    says("loadtest.md, 11n", docs[LOADTEST].split("### 11n.", 1)[1],
+         f"With today's date WS-4 cost about {float(row[3].strip('%+')):.0f}% more per event, which counts as moved")
+
+
+SEALER_434 = "cloud-2027-01-01-sealer-434"
+
+
+@functools.lru_cache(maxsize=None)
+def sealer_434(*which: str) -> list[list[str]]:
+    text = subprocess.run([sys.executable, str(RAW / SEALER_434 / "evaluate.py"), *which], capture_output=True, text=True,
+                          check=True).stdout
+    return [[c.strip() for c in ln.strip("|\n").split("|")] for ln in text.splitlines()[2:]]
+
+
+@case
+def the_sealer_costs_of_434_are_the_recorded_ones(docs: Docs) -> None:
+    """Loadtest section 11o, and what the three rows say about pull request 434 and about 436, the limit of a checkpoint."""
+    section = docs[LOADTEST].split("### 11o.", 1)[1]
+    shown = [[list(r) for r in t.rows] for t in md_tables.tables(section) if t.header[0].startswith("Median (lowest")]
+    costs, limit = sealer_434(), sealer_434("limit")
+    same_table("loadtest.md, 11o", shown[0], costs)
+    same_table("loadtest.md, 11o, limit", shown[1], limit)
+    cheaper, before = sealer_434("check"), sealer_434("before")
+    same_table("loadtest.md, 11o, cheaper check", shown[2], cheaper)
+    same_table("loadtest.md, 11o, cheaper check against before 434", shown[3], before)
+    small = "Sealing 60,000 leaves, 20 a batch, CPU s"
+    assert [r[0] for r in cheaper if r[5] != "no"] == [small] and cheaper[1][3].startswith("-"), "the check is not cheaper"
+    assert [r[0] for r in before if r[5] != "no"] == [before[-1][0]], "more than the memory moved since before 434"
+    checks = [r[3] for r in before if r[0].startswith("Verify")]
+    third = (f"The cheaper file check (55f327d9) in turn with both: sealing batches of 20 {cheaper[1][3]} against 3439658a and "
+             f"{before[1][3]} against be24e6e3, verifying {checks[0]}, {checks[1]} and {checks[2]} against be24e6e3.")
+    moved_434, moved_limit = ([r[0] for r in rows if r[5] != "no"] for rows in (costs, limit))
+    assert moved_434 == ["Sealing 60,000 leaves, 20 a batch, CPU s"] and moved_limit == [limit[-1][0]], (moved_434, moved_limit)
+    (s200, s20, v1, v2, v3), (l200, l20, w1, w2, w3) = (
+        [r[3] for r in rows if r[0].startswith(("Sealing", "Verify"))] for rows in (costs, limit))
+    mem = [c.split()[0] for c in limit[-1][1:3]]
+    for name in ("perf-live", "perf-measured-capacity", "sealer-verify-time-linux"):
+        says(name, claim(docs, name),
+             "434 compared in turn without Docker on 2027-01-01 (be24e6e3 and c50832da, 8 rounds, loadtest section 11o): "
+             f"sealing {s200} in batches of 200 and {s20} in batches of 20, verifying 100,000 leaves {v1}, {v2} and {v3}.",
+             "Pull request 436 (a limit of 10,000 leaves for one checkpoint) in turn with c50832da, as 82f3cfd4, whose WS-10 code is "
+             "that of main 3439658a: sealing "
+             f"{l200} and {l20}, verifying {w1}, {w2} and {w3}, own memory to sign one checkpoint {mem[0]} to {mem[1]} MB", third)
+    runs: dict[str, list[float]] = {}
+    for ln in (RAW / SEALER_434 / "seal_cause.txt").read_text(encoding="utf-8").splitlines():
+        if ln.startswith("{"):
+            runs.setdefault(json.loads(ln)["tree"], []).append(json.loads(ln)["seal_cpu_s"])
+    was, now, off = (statistics.median(runs[t]) for t in ("be24e6e3", "c50832da", "c50832da-nocheck"))
+    per_batch = [(b - a) / 3000 * 1000 for a, b in ((float(costs[1][1].split()[0]), float(costs[1][2].split()[0])), (was, now))]
+    assert 0.6 < (now - off) / (now - was) < 0.7, "not about two thirds"
+    for name in ("perf-live", "perf-measured-capacity"):
+        says(name, claim(docs, name), f"434 costs {per_batch[0]:.2f} to {per_batch[1]:.2f} ms per batch")
+    says("loadtest.md, 11o", section, f"Eight more rounds with 20 a batch: {was:.2f} s before, {now + 1e-9:.2f} with 434, "
+         f"{off + 1e-9:.2f} with 434 and this check switched off, so the check is about two thirds of it.",
+         f"Per batch it is {per_batch[0]:.2f} to {per_batch[1]:.2f} ms in all.")
+
+
+@functools.lru_cache(maxsize=None)
+def date_costs() -> dict[str, dict[str, list[float]]]:
+    """kind of line -> tree -> one value per round, us of CPU per event: the fastest pass of each process."""
+    out: dict[str, dict[str, list[float]]] = {}
+    for file in ("rule_cost", "ws2_dates"):
+        for ln in (RAW / DATES / f"{file}.txt").read_text(encoding="utf-8").splitlines():
+            if not ln.startswith("#"):
+                r = json.loads(ln)
+                for kind, us in (r["us"] if "us" in r else {"whole mix": min(r["ws2_cpu_us_per_event"])}).items():
+                    out.setdefault(kind, {}).setdefault(r["tree"], []).append(us)
+    assert all(len(v) == 16 for trees in out.values() for v in trees.values()), "not 16 rounds each"
+    return out
+
+
+def moved(before: list[float], after: list[float]) -> tuple[float, str]:
+    """(difference of the medians in percent, the table's cell); moved: over 5 % and three quarters of the rounds agree."""
+    by = (statistics.median(after) / statistics.median(before) - 1) * 100
+    agree = sum((b > a) if by > 0 else (b < a) for a, b in zip(before, after))
+    return by, f"{by:+.1f}%, {agree} of {len(after)}" + (", **moved**" if abs(by) > 5 and agree >= 0.75 * len(after) else "")
+
+
+@case
+def the_costs_of_reading_dates_are_the_recorded_ones(docs: Docs) -> None:
+    """Loadtest section 11m, and the share of WS-2's CPU time in sizing.md: before and after the cheaper reading."""
+    want = []
+    for kind, label in DATE_KINDS.items():
+        trees = date_costs()[kind]
+        base, old, new = (trees[t] for t in ("4f155379", "be24e6e3", "e7e251eb"))
+        want.append([label, *(f"{statistics.median(v):.1f}" for v in (base, old, new)), moved(old, new)[1], moved(base, new)[1]])
+    same_table("loadtest.md, 11m", table(docs, LOADTEST, "CPU time, median", after="### 11m."), want)
+    whole_mix = date_costs()["whole mix"]
+    was = float(compared_tables()[0][0][3].strip("%+"))
+    now = moved(whole_mix["4f155379"], whole_mix["e7e251eb"])[0]
+    says(SIZING, docs[SIZING], f"Pull request 430 made WS-2 about {was:.0f}% dearer per event (loadtest section 11l); "
+         f"since each date text is read only once, about {now:.0f}% are left (loadtest section 11m)")
+
+
+DATE_KINDS = {"whole mix": "WS-2, whole mix", "sshd": "sshd, as the harness writes them",
+              "sshd, 20 a second": "sshd, 20 a second", "sshd, all different": "sshd, every line another date",
+              "sshd, ISO, all different": "sshd, ISO 8601, every line another date", "sshd, no date": "sshd without a date",
+              "cef, rt all different": "CEF, every line another `rt`", "cisco_asa": "Cisco ASA", "generic_syslog": "other syslog"}
 
 
 # --- how long the homelab profile's Redis lasts while OpenSearch is down ----------------------------------------------
@@ -572,16 +721,33 @@ def visit_counter_sets_no_cookie_and_calls_nobody(docs: Docs) -> None:
 GUARDED = [(SIZING, "Configuration", "", slice(None)), (SIZING, "Live stack (Redis streams", "", slice(None)),
            (SIZING, "Zero-infra (measured", "", slice(None)), (HOMELAB, "Events per second", "", slice(None)),
            (LOADTEST, "Realistic mix", "### 10b.", slice(None)), (LOADTEST, "Realistic mix", "### 10c.", slice(None)),
+           (LOADTEST, "Realistic mix", "### 10d.", slice(None)), (LOADTEST, "CPU time, median", "### 11m.", slice(None)),
            (LOADTEST, "CPU time, median", "### 11l.", slice(None)),
            (LOADTEST, "Sealer, the process's own memory", "### 11l.", slice(None)),
            (LOADTEST, "| Run 1", "### 11j.", slice(None)), (LOADTEST, "| Run 1", "### 11k.", slice(None)),
            (LOADTEST, "Run (12 minutes)", "### 11g.", slice(None)), (LOADTEST, "Offered ev/s", "### 11j.", slice(None)),
-           (LOADTEST, "Run (12 minutes)", "### 11k.", slice(None)), (LOADTEST, "Offered ev/s", "### 11k.", slice(None))]
+           (LOADTEST, "Run (12 minutes)", "### 11k.", slice(None)), (LOADTEST, "Offered ev/s", "### 11k.", slice(None)),
+           (LOADTEST, "| Run 1", "### 11n.", slice(None)), (LOADTEST, "Run (12 minutes)", "### 11n.", slice(None)),
+           (LOADTEST, "Offered ev/s", "### 11n.", slice(None)),
+           (LOADTEST, "Median (lowest to highest)", "### 11o.", slice(None)),
+           (LOADTEST, "Median (lowest to highest)", "**Pull request 436** limits", slice(None)),
+           (LOADTEST, "Median (lowest to highest)", "**The cheaper file check**", slice(None)),
+           (LOADTEST, "Median (lowest to highest)", "Against the code before 434", slice(None))]
 SENTENCES = [(CLAIMS, "- id: perf-live\n", "  source:"), (CLAIMS, "- id: perf-zero-infra\n", "  source:"),
              (REPRODUCE, "sealing held 100 events/s", "OpenSearch without its memory lock"),
              (CLAIMS, "- id: homelab-outage-buffer\n", "  source:"), (CLAIMS, "- id: visit-counter-cookies\n", "  source:"),
              (CLAIMS, "- id: perf-measured-capacity\n", "  source:"),
-             (SIZING, " grew from 46 to", " (loadtest section 11g and the first run of 11k)"),
+             (SIZING, "Pull request 430 made WS-2", "11m)"),
+             (SIZING, " grew from 46 to 74", ", loadtest section 11n)"),
+             (HARDENED, "the process grew from 46 to 74", " (section 11n, one run each"),
+             (SEALER_DOC, "the process\n  grew from 46 to 74", " (section 11n, one run each"),
+             (LOADTEST, "500 events/s came closer", " One run does not say why"),
+             (CLAIMS, "WS-4 cost about 5%", "), which counts as moved"),
+             (CLAIMS, "434 compared in turn", "%."),
+             (CLAIMS, "Pull request 436 (a limit", " MB"), (CLAIMS, "434 costs", " ms per batch"),
+             (CLAIMS, "The cheaper file check (55f327d9) in turn", "% against be24e6e3."),
+             (LOADTEST, "Eight more rounds", "is about two thirds"), (LOADTEST, "Per batch it is", " ms in all"),
+             (SIZING, "grew from 46 to 96", " (loadtest section 11g and the first run of 11k)"),
              (SIZING, "in one more run at 500 it fell", ". What is bounded is"),
              (COMPOSE, "exec redis-server --appendonly yes", "--maxmemory-policy")]
 FREE = {"4", "60"}  # "4-vCPU", "60 rules": tools/check_counts.py and the raw files' machine, not a measured figure
@@ -601,9 +767,10 @@ def places() -> list[tuple[str, int, int]]:
             pos += len(line) + 1
     for path, begin, stop in SENTENCES:
         text = (ROOT / path).read_text(encoding="utf-8")
-        at = text.index(begin)
-        part = text[at:text.index(stop, at)]
-        out += [(path, at + m.start(), at + m.end()) for m in re.finditer(r"\d+(?:[.,]\d+)*", part) if m[0] not in FREE]
+        assert begin in text, f"{path}: no {begin!r}"
+        for at in (b.start() for b in re.finditer(re.escape(begin), text)):
+            part = text[at:text.index(stop, at)]
+            out += [(path, at + m.start(), at + m.end()) for m in re.finditer(r"\d+(?:[.,]\d+)*", part) if m[0] not in FREE]
     return out
 
 
@@ -643,7 +810,7 @@ def every_figure_is_guarded(docs: Docs) -> None:
 
 def main() -> int:
     docs = {p: (ROOT / p).read_text(encoding="utf-8") for p in
-            (SIZING, HOMELAB, LOADTEST, CLAIMS, REPRODUCE, COMPOSE, RUNNING, BASE_COMPOSE)}
+            (SIZING, HOMELAB, LOADTEST, CLAIMS, REPRODUCE, COMPOSE, RUNNING, BASE_COMPOSE, HARDENED, SEALER_DOC)}
     failed = 0
     for fn in CASES:
         try:

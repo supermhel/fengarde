@@ -54,6 +54,18 @@ def scenario(client, ns: str) -> tuple:
     return early, inc, old, lost, alone, state, records
 
 
+def expired_id(client, ns: str) -> tuple:
+    """The id of an expired track lives a moment longer than the track: the step that begins a new one deletes it,
+    and the next step of the same track must not."""
+    state = RedisTrackState(client, ttl_s=600, namespace=ns + ":gap")
+    state.bind_incident_id("t", "old")
+    entry = {"time": 1, "tactic": "TA0043"}
+    state.record("t", "a", entry, NOW[0])
+    new = state.bind_incident_id("t", "new")
+    state.record("t", "b", entry, NOW[0])
+    return new, state.bind_incident_id("t", "third")
+
+
 def main() -> int:
     url = os.environ.get("REDIS_URL")
     if not url:
@@ -65,6 +77,7 @@ def main() -> int:
     ns = f"ws8live:{uuid.uuid4().hex}"
     try:
         got = scenario(client, ns)
+        ids = expired_id(client, ns)
     finally:
         for key in client.scan_iter(match=f"{ns}*"):
             client.delete(key)
@@ -72,6 +85,8 @@ def main() -> int:
     early, inc, old, lost, alone, _state, records = got
     fails = [f"{what}: live {g} != stand-in {w}" for what, g, w in
              zip(("early", "capped", "old track", "lost meta", "lost members", "state", "records"), got, want) if g != w]
+    if ids != ("new", "new") or expired_id(FakeRedis(), ns) != ids:
+        fails.append(f"a new track must lose the id of the expired one and keep its own: {ids}")
     if not (early["members_recorded"] and not early["members_left"] and inc["members_recorded"] and inc["members_left"]):
         fails.append(f"a new track must be marked as recorded: {early} {inc}")
     if old["members_recorded"] or lost["members_recorded"] or alone["members_recorded"]:
