@@ -98,8 +98,9 @@ def replace_file(path: Path, tmp_name: str, data: bytes) -> None:
 
 def no_follow(path: Any, flags: int) -> int:
     """The opener of a log's files: no link is followed, and a FIFO is an
-    error instead of a wait. Neither flag exists on Windows."""
-    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o666)
+    error instead of a wait. Neither flag exists on Windows. A new file belongs
+    to WS-10's user alone, as its directory does."""
+    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o600)
 
 
 def _identity(st: os.stat_result) -> tuple[int, int, int]:

@@ -1,0 +1,14 @@
+start {'VmRSS': 35, 'RssAnon': 18, 'RssFile': 17}
+100000 {'VmRSS': 115, 'RssAnon': 97, 'RssFile': 17} checkpoints 10 full gc runs 1 dedupe 100000 10s 
+200000 {'VmRSS': 220, 'RssAnon': 203, 'RssFile': 17} checkpoints 20 full gc runs 1 dedupe 100000 22s 
+300000 {'VmRSS': 322, 'RssAnon': 305, 'RssFile': 17} checkpoints 30 full gc runs 1 dedupe 100000 34s 
+400000 {'VmRSS': 431, 'RssAnon': 414, 'RssFile': 17} checkpoints 40 full gc runs 1 dedupe 100000 46s 
+500000 {'VmRSS': 552, 'RssAnon': 535, 'RssFile': 17} checkpoints 50 full gc runs 1 dedupe 100000 58s 
+600000 {'VmRSS': 670, 'RssAnon': 653, 'RssFile': 17} checkpoints 60 full gc runs 1 dedupe 100000 71s 
+700000 {'VmRSS': 793, 'RssAnon': 775, 'RssFile': 17} checkpoints 70 full gc runs 1 dedupe 100000 82s 
+800000 {'VmRSS': 915, 'RssAnon': 897, 'RssFile': 17} checkpoints 80 full gc runs 1 dedupe 100000 91s 
+900000 {'VmRSS': 1040, 'RssAnon': 1023, 'RssFile': 17} checkpoints 90 full gc runs 1 dedupe 100000 100s 
+1000000 {'VmRSS': 1172, 'RssAnon': 1155, 'RssFile': 17} checkpoints 100 full gc runs 1 dedupe 100000 112s 
+peak ['1845396']
+gc freed 2037 {'VmRSS': 175, 'RssAnon': 158, 'RssFile': 17}
+after malloc_trim {'VmRSS': 88, 'RssAnon': 70, 'RssFile': 17}

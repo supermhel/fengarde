@@ -1,0 +1,8 @@
+cpu 100% free 2,1 GB
+cpu 100% free 2,2 GB
+BEFORE run 1 95317 ms rc=0
+cpu 100% free 1,9 GB
+BEFORE run 2 66423 ms rc=0
+cpu 100% free 1,8 GB
+BEFORE run 3 56425 ms rc=0
+cpu 100% free 2,3 GB

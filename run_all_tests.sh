@@ -37,6 +37,7 @@ echo "== Phase 0: contract validator =="; LAST_HEADER="== Phase 0: contract vali
 $PY tools/validate_contract.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_validate_contract.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_homelab_compose.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_published_ports.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_indexer_waits_for_setup.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== S6: OCSF profile (metadata.version 1.10.0, declared class/activity pairs, deviations recomputed from captions, doc wording) =="; LAST_HEADER="== S6: OCSF profile =="
@@ -48,6 +49,8 @@ $PY tools/check_counts.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_claims.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 # H1: repo facts behind rows callout-opensearch, notdone-parsers, notdone-s7, cap-static-demo, intro-limits.
 $PY tools/test_claim_guards.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_failed_logon_page.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_measured_figures.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }  # speed, outage and visit-counter figures
 echo
 echo "== P1: project site generated from the repo (strings EN+DE complete, counts, no third-party loads) =="; LAST_HEADER="== P1: project site generator =="
 $PY tools/build_site.py --check || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
@@ -90,6 +93,7 @@ $PY tools/test_check_flaky_quarantine.py || { fail=1; FAILED="${FAILED} ${LAST_H
 echo "== CI gate self-checks: the failure summary names whole sections; container-smoke counts every Prometheus target; the timing wrapper keeps the exit code =="; LAST_HEADER="== CI gate self-checks =="
 $PY tools/test_gate_summary.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_gate_timing.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+$PY tools/test_check_npm_audit.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 $PY tools/test_prometheus_target_count.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== B4: rule validation gate (schema, condition parse, operator safety) =="; LAST_HEADER="== B4: rule validation gate (schema, condition parse, operator safety) =="
@@ -651,6 +655,9 @@ $PY services/ws2-normalization/test_sender_stamp.py || { fail=1; FAILED="${FAILE
 echo
 echo "== shipping recipes (WP-1.4: every docs/guides/shipping sample through the real WS-2 path; configs NOT linted) =="; LAST_HEADER="== shipping recipes =="
 $PY tools/test_shipping_recipes.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
+echo
+echo "== recorded shipping runs (docs/reports/shipping-proof: configs unchanged since the run, records through today's WS-2, counts = pages) =="; LAST_HEADER="== recorded shipping runs =="
+$PY tools/test_shipping_proof.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }
 echo
 echo "== ws2 parsers: db_audit (v0.3, un-dormants bank_db_priv_esc.yml) =="; LAST_HEADER="== ws2 parsers: db_audit (v0.3, un-dormants bank_db_priv_esc.yml) =="
 $PY services/ws2-normalization/parsers/test_db_audit.py || { fail=1; FAILED="${FAILED} ${LAST_HEADER}"; }

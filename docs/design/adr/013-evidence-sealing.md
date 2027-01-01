@@ -13,6 +13,8 @@ replaces parts of decisions 2 and 3; see "Amendment 4" below.
 Proposed 2026-12-02. Roadmap S1. This document changes no file in `services/` or `eval/`; it adds the planned
 sealing topics to `contracts/bus-topics.md` (marked planned, nothing produces them yet). Each work package
 below is its own PR with a deep review and the owner's per-PR merge OK.
+**Checked 2026-12-25:** built are WP-1 to WP-4, WP-4b and, of WP-8, the seal split in the console (no storage warning and no
+backfill label there). The four `seal.*` topics are live. Not built: WP-5, WP-6, WP-7, WP-9 and a Helm chart (WP-2).
 **Builds on:** the evidence package of WP-3-B (`services/ws3-indexer/evidence_package.py`), the offline
 verifier of roadmap R3 (`tools/verify_evidence.py`, `fengarde-verify`) and the `missing_events` field of
 roadmap S11 (its PR is open at the time of writing; where this ADR says "S11" it means that change).
@@ -176,6 +178,8 @@ compliance mode).
      only, no secret), which ws10 writes to the checkpoint store and ws3 reads read-only. Bus coupling stays
      the only service-to-service path (ADR-004); the tile store is a read-only data dependency like
      OpenSearch. Topic entries: `contracts/bus-topics.md`, "Evidence sealing (ADR-013, planned)".
+     Checked 2026-12-25: as built, receipts are published per consumed batch, not per checkpoint, and the section is now called
+     "Evidence sealing (ADR-013)".
    - The hashing, Merkle and proof code is a pure library in `services/shared/` (WP-1), shared by ws10, ws3,
      ws1 and the offline verifier, so all of them compute leaves the same way.
 2. **Checkpoints** signed with Ed25519, every 60 s or 10,000 leaves, written to an object-lock bucket (D) when
@@ -339,6 +343,9 @@ scored event and every re-emitted alert unverifiable.
 
 ## WP-4 implementation note (2026-12-16, awaiting owner review)
 
+Checked 2026-12-25: reviewed and merged (#335). There are seven statuses today: `unverified` and `invalid` were added
+(`SEAL_STATUSES` in `services/ws3-indexer/evidence_package.py`).
+
 What WP-4 builds, and where it differs from the text above. The owner decided differences 1 to 4 in the review
 of #335 (2026-12-16); each item states the decision.
 
@@ -417,7 +424,7 @@ of #335 (2026-12-16); each item states the decision.
 | Missing events: "leaf present" vs "no leaf" | look up receipts for each missing event id and list the leaf when one exists |
 | Raw-leaf proof | WP-5 (raw leaves) |
 | Changes made inside the checkpoint interval | not detectable by design; shorter interval, or WP-6/WP-7 anchoring |
-| Live compose path (Docker) | the contract test runs WS-3 and WS-10 in one process; a live run of `make up` with the `seal-log` mount is open |
+| Live compose path (Docker) | the contract test runs WS-3 and WS-10 in one process; a live run of `make up` with the `seal-log` mount is open. Checked 2026-12-25: done on a live Compose stack, `docs/reports/sealer-upgrade-live-2026-12-24.md` |
 | "Is it the newest version" (difference 4), and "pending or tampered" for a 409 (difference 3) | **Next WP, an ADR-013 amendment** (now "Amendment 1" below, WP-4b): a WS-10 per-document index holding each document's latest leaf and the hashes received but not yet checkpointed. With it the API answers "pending" only when WS-10 confirms the hash, and anything else stays a 409 for tampering. For offline files, the signed checkpoint commits to each document's latest version (a `doc_id` -> latest-leaf map root, with a lookup proof in the package) |
 
 ## Amendment 1: the newest version, signed (accepted 2026-12-16)
@@ -1581,7 +1588,8 @@ wait on the bus and are sealed afterwards. The upgrade notes have to say it at t
 ## Amendment 4: copies of the newest state outside the store (proposed 2026-12-23)
 
 **Status:** Part A is built: steps 1 (the pure functions, PR #374), 2 (WS-10 keeps the second copy, off by default) and 3
-(the list of lost entries, PR #375). None of it has run on a live stack. What step 2 does differently from this text is
+(the list of lost entries, PR #375). It ran on live Compose stacks on
+2026-12-25, never with a real second drive (`docs/reports/second-copy-live-2026-12-25.md`). What step 2 does differently from this text is
 listed at its end ("As built"). Part B (steps 4 to 6) is not built. No claim changes. Revised the same day after an independent review. The
 owner has answered five questions (at the end); none is open. The fifth replaces parts of decisions 2 and 3. Checked
 again on 2026-12-24 against PR #363 as merged; code facts are for 59d385af.
@@ -2306,4 +2314,4 @@ get one. And WS-10 would have signed "is in the bucket" before it was there.
 
 Accepted 2026-12-03 (proposed 2026-12-02). No code, schema or eval file is changed by this document; the
 planned sealing topics are added to `contracts/bus-topics.md` and marked as not produced yet. Implementation
-starts with WP-1.
+starts with WP-1. Checked 2026-12-25: the topics are produced now; the top of this document says what is built.

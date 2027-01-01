@@ -101,7 +101,7 @@ Vendor docs: <https://vector.dev/docs/reference/configuration/sources/journald/>
 # `session-cN.scope` entry (post-login lines); include_units has no wildcard. The identifier match below delivered all 33.
 # `sshd-auth` produced no journal entry in those runs (harmless to keep). The remap below hardcodes the sshd[pid] label for every delivered record, which is why the
 # selection must stay restricted to the sshd identifiers: an unrestricted journald source would label every unit's lines sshd.
-# Outage behaviour (measured 2026-11-11, README 'Delivery guarantees'): the TCP socket sink discards the events in flight when the connection drops (3 of 24 in a 60 s outage; a disk buffer did not help). The http sink with a disk buffer lost nothing. Use the http-based recipes (or a syslog-ng / rsyslog relay) if loss matters.
+# Outage behaviour (measured 2026-12-25, README 'Delivery guarantees'): the TCP socket sink keeps the records when ws1 refuses connections (at most one in flight is lost), but loses the whole outage when packets are silently dropped, with a disk buffer too, unless ws1's SYSLOG_TCP_IDLE_TIMEOUT_S is longer than the outage. The http sink with a disk buffer lost nothing. Use the http-based recipes if loss matters.
 [sources.journal]
 type = "journald"
 

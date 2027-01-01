@@ -17,9 +17,11 @@ Run: python services/ws10-sealer/test_checkpoint_limit.py
 """
 from __future__ import annotations
 
+import errno
 import gc
 import hashlib
 import json
+import os
 import random
 import shutil
 import sys
@@ -463,6 +465,28 @@ def test_catchup_while_leaves_arrive(root: Path) -> None:
         check(said == [True] * 19 + [False], f"and the timer goes on at once while a full part waits ({said})")
         service.tick()
         check(s.pending("t2") == 0, "the other tenant is signed when its minute is over")
+    fault_disk.close_logs()
+
+
+def test_cuts_are_not_read_through_a_link(root: Path) -> None:
+    """The pass that finds the cuts opens `inputs.log` itself. Linux: Windows has no O_NOFOLLOW."""
+    if not hasattr(os, "O_NOFOLLOW"):
+        return
+    s = fresh(root / "link")
+    s.append("t1", [doc(i) for i in range(20)], T0)
+    log = s.tenant("t1")
+    log.sync()
+    index = log.index.fresh()
+    with open(log.dir / "leaves.bin", "rb") as leaves:
+        check(index.scan_rest(20, leaves)["forward_end"] == 20, "the lines are read")
+        path = log.dir / st.INPUTS
+        path.rename(root / "elsewhere")
+        path.symlink_to(root / "elsewhere")
+        try:
+            index.scan_rest(20, leaves)
+            check(False, "inputs.log was read through a link")
+        except OSError as exc:
+            check(exc.errno == errno.ELOOP, f"refused as a link ({exc!r})")
     fault_disk.close_logs()
 
 

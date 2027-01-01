@@ -384,11 +384,13 @@ RUNNING: list[tuple[str, Callable[[Path], Any], str, str]] = [
     ("map.bin missing", remove(st.MAP), "tick", "stopped"),
     ("checkpoints.jsonl missing", remove(st.CHECKPOINTS), "verify", "stopped"),
     ("a checkpoint line changed", flip(st.CHECKPOINTS, 30), "verify", "stopped"),
-    ("tail.sig replaced by a copy of itself", copy_of_itself, "batch", "stopped"),
-    ("tail.sig missing", remove(TAIL), "batch", "stopped"),
-    ("the whole directory gone", lambda d: shutil.rmtree(d), "batch", "stopped"),
 ]
-if POSIX:
+if POSIX:  # Windows does not let anybody remove or replace a file that WS-10 holds open
+    RUNNING += [
+        ("tail.sig replaced by a copy of itself", copy_of_itself, "batch", "stopped"),
+        ("tail.sig missing", remove(TAIL), "batch", "stopped"),
+        ("the whole directory gone", lambda d: shutil.rmtree(d), "batch", "stopped"),
+    ]
     RUNNING += [(f"a FIFO in place of {name}, found by the {who}", instead(name, os.mkfifo), who, "stopped")
                 for name in (st.LEAVES, st.INPUTS, st.MAP, st.CHECKPOINTS) for who in ("batch", "tick", "verify")]
 
@@ -886,6 +888,23 @@ def check_runner(stores: Stores) -> None:
     w.stop()
 
 
+def check_modes(stores: Stores) -> None:
+    """New files are for WS-10's user alone, whatever the umask."""
+    if not POSIX:
+        return
+    w = World(stores.tmp / "modes")
+    before = os.umask(0)
+    try:
+        assert not w.start()
+        got = w.outcome("m")
+    finally:
+        os.umask(before)
+    files = [f for f in w.root.rglob("*") if f.is_file()]
+    opened = [f"{f.name} {f.stat().st_mode & 0o777:04o}" for f in files if f.stat().st_mode & 0o077]
+    check(set(got.values()) == {"sealed"} and not opened, f"new files are for one user only ({len(files)} files; {opened})")
+    w.stop()
+
+
 def main() -> int:
     with temp_store() as tmp:
         stores = Stores(Path(tmp))
@@ -893,7 +912,7 @@ def main() -> int:
             table(stores)
             return 0
         for part in (check_starts, check_running, check_all_bad, check_more_in_a_leftover, check_read_errors, check_said,
-                     check_repair, check_runner):
+                     check_repair, check_runner, check_modes):
             part(stores)
             close_logs()
         check_catchup(Path(tmp))

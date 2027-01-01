@@ -258,8 +258,8 @@ Leaf inputs, tree hashing, proofs and the checkpoint body come from `services/sh
   log. The back-off ends only when the write that failed works again, not with a reopen or a verify that passes. If the
   same write fails again within 10 minutes after that, the next pause is twice the last one, but at most 5 minutes. The three
   kinds of write share one pause; when they fail in turn, and none twice in a row, it is at most 5 minutes as well.
-  **The longest wait after the disk is well again:** the pause that is running, so at most one hour if nothing worked
-  before, and at most 5 minutes if writes failed only now and then and the last try did not fail too. Add up to 30 seconds
+  **The longest wait after the disk is well again:** the pause that is running, so at most one hour for a write that
+  kept failing, even if others worked, and at most 5 minutes if writes failed only now and then and the last try did not fail too. Add up to 30 seconds
   until the messages come again, and the time of one full read of the log. What waits longer than
   `BUS_REFUSED_MAX_WAIT_HOURS` allows is a dead letter by then and has to be put back (What waits, below). A restart of
   WS-10 ends the pause at once.
@@ -354,7 +354,12 @@ aside what lies past the signed tail record, and refuses the log if it holds les
 writing `HALT` failed too, nothing on disk stops a restart: stop the service (`docker compose stop
 ws10-sealer`) and do the same check before starting it again.
 
-**Capacity.** In normal running, memory no longer grows with the log (the tile store, `tile_store.py`).
+**Capacity.** What the service keeps in memory on purpose no longer grows with the log (the tile store, `tile_store.py`). What one
+checkpoint needs grows with the leaves it covers, at most 10,000 (below).
+- **Before pull request 432 (2026-12-29)** each checkpoint left its map records in reference cycles, and only a full pass of Python's
+  garbage collector freed them: 46 to 268-346 MB in 12 minutes at 500 events/s on the live stack, 46 to 96 MB at 100, and a test at about
+  100 events/s under a 256 MiB limit was killed (`benchmark/loadtest.md` section 11h). Without Docker, after 1 million leaves in 100 checkpoints the process held 412 MB of its own before the fix and
+  78 MB with it (section 11l). The live stack was not measured again since.
 - **Per tenant in memory:** the tree's frontier (at most 64 hashes), the last checkpoint and one file offset per
   256 checkpoints (the one part that still grows: about 100 KB a year at one checkpoint a minute). The dedupe map takes about 200 bytes per remembered leaf, up to `SEAL_DEDUPE_WINDOW`: about
   19 MiB per active tenant at the default.
@@ -365,14 +370,16 @@ ws10-sealer`) and do the same check before starting it again.
 - **One checkpoint covers at most 10,000 new leaves** and applies at most 10,000 catch-up lines
   (`seal_index.MAX_CHECKPOINT_LEAVES`, not a setting), because the memory to sign it, and to check it again at a start, grows with
   both. 1 million leaves that waited together needed 84 MB of the process's own memory to sign and 68 MB for the check at a start
-  (without Docker, one run, 2026-12-29); as one checkpoint they had needed 867 and 1,307 MB.
+  (two leaves per document, without Docker, one run, 2026-12-29). Without the limit it took about 0.8 KB and 1.3 KB per leaf when each
+  leaf is a new document, about half with two leaves per document (1 million new documents: 795 and 1,332 MB, loadtest section 11l).
   Live in the homelab profile (256 MiB, 2026-12-30, one run) while 200 new leaves a second came in: 1 million waiting leaves were
   taken and signed in 289 s; after a restart with another million waiting, the full check and signing took 863 s. No restart
   by the memory limit, at most 121 MB of its own memory. A catch-up of 2 million lines took 267 s at the same input (without
-  Docker, one run, test signer).
+  Docker, one run, test signer). Raw files: `benchmark/raw/sealer-checkpoint-limit-2026-12-30`.
   - **A backlog is signed in steps.** After a step that leaves enough for the next one, the timer waits only as long as the step
     took, not `SEAL_TICK_S`, so new leaves get as much time as signing. A full step is due at once, in new leaves or in catch-up
-    lines, also while new leaves keep coming in. Every tenant gets at most one step per tick, so none waits for another's backlog.
+    lines, also while new leaves keep coming in. Every tenant gets at most one step per tick, so nobody waits for
+    another's whole backlog, only for one step of each tenant that has one.
   - **After a restart** nothing is signed until the full check has passed, as before. Then the same steps follow: the open finds
     them again from `inputs.log`, and nothing about them is stored.
   - **The format is the same.** Up to 10,000 waiting leaves the files are byte for byte those of `main` at `8cf63c17`, which has no
@@ -380,7 +387,7 @@ ws10-sealer`) and do the same check before starting it again.
     checked it in full and went on. No other version was tried; for older ones see Upgrading, above. The root of a step is not taken from `nodes.bin`: it is computed from the last signed root
     and leaves that were checked against the tree in memory.
   - **Not covered: a log that already holds one very large checkpoint.** It stays valid, and every full check of it needs about
-    1.3 KB of memory per leaf of that checkpoint.
+    1.3 KB of memory per leaf of that checkpoint, or half with two leaves per document.
 - **Disk:** 64 bytes per leaf in `leaves.bin` and `nodes.bin`, plus about 600 bytes per checkpoint, 8,192 bytes per log for `tail.sig`, plus the
   per-document index (`inputs.log`, `map.bin`, below), which is most of it: 544 bytes per leaf in all at 100,000
   leaves with two leaves per document and 1,200 per checkpoint, 894 with every leaf a new document and 1,000 per
@@ -397,7 +404,9 @@ ws10-sealer`) and do the same check before starting it again.
   so Redis grows until you raise the limit or remove a tenant.
 - **After a large backlog the full check needs more memory:** up to 3.2 GiB were seen for a log of 3.2 million leaves that was
   mostly worked off in 11 minutes (2026-12-25). That was measured before finished checkpoints' data was freed at once; with that
-  change a check of 3 million leaves in 218 checkpoints peaked at 141 MB of its own memory (2026-12-29). A log that holds a very large checkpoint from an older version still needs the memory; give the container 4 GiB in that case: `docs/guides/homelab.md`, Redis memory cap.
+  change a check of 3 million leaves in 218 checkpoints took 46 to 346 MB of its own memory, depending on the largest checkpoint, instead of
+  616 to 2,625 (2026-12-30, loadtest section 11l). A log that holds a very large checkpoint from an older version
+  still needs the memory; give the container 4 GiB in that case: `docs/guides/homelab.md`, Redis memory cap.
 - **Start time:** the service takes leaves right after the fast open (sizes, the frontier and the last
   checkpoint: O(log n) reads plus one pass over `checkpoints.jsonl` and one over the leaves and inputs that wait
   for a checkpoint, see Deferred signing above): 30 to 60 ms
@@ -437,8 +446,8 @@ ws10-sealer`) and do the same check before starting it again.
   checkpoint or reopen; one that changed while it was stopped is refused by the start (The signed tail).
 - **Watching it:** `/metrics` reports `leaves_total` (all tenants), `vouching` and the verify progress.
 - **Tenants:** only allowed tenants get a log (above), so memory and disk grow with the allow-list, not with
-  what arrives on the bus. At the default dedupe window, about 10 active tenants fill the homelab profile's
-  256 MiB limit.
+  what arrives on the bus. At the default dedupe window, the dedupe maps of about 10 active tenants fill the
+  homelab profile's 256 MiB limit; under load one tenant can (Capacity, process memory).
 
 ## The signing key
 
@@ -699,6 +708,8 @@ run it again. `docker compose` stands for your usual command with **all** your `
    write there, does one backup job restore both, did this store have a copy before?
 5. The same with `--yes`, then `docker compose up -d ws10-sealer` (not `start`, which takes the old container without the copy).
    `/health` says `copy: ok`.
+   If a command here ran as root (with `--user 0`, for example), the files it made belong to root, and WS-10 cannot open them.
+   Then run `chown -R 10001:10001` on the store and on the copy before the start.
 
 **Upgrade a store from before the signed tail:** first `--accept-unsigned` (top of this file), then step 4. `set-up` refuses a store without
 records and names that command. **A new store** needs `--copy set-up --yes` before its first start too; WS-10 never sets a copy
