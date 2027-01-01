@@ -114,6 +114,23 @@ done
 Writes work again at once, and the Sentinels save the new state themselves. Take `REDIS_SENTINEL_FORCE_RECONFIG` out again,
 or the next start resets them once more. Do not use `REDIS_PRIMARY_IP` for this: it also moves `redis-1` to that address.
 
+**An installation from before the change of 2026-12-29 needs one command.** Sentinel 3 now waits 6.5 s instead of 5 s before it
+calls the master down, so that the three Sentinels do not all stand for election at once and split their votes (a failover
+then took about 47 s instead of 6 s). A Sentinel keeps the settings in its saved file, so `make ha-up` alone does not change them.
+Run this while the stack is up, with `ask` from the start of this section; Sentinel 3 uses it at once and saves it:
+
+```sh
+ask siem-sentinel-ha-3 -p 26379 sentinel set mymaster down-after-milliseconds 6500
+```
+
+Check all three; it should print 5000, 5000 and 6500:
+
+```sh
+for n in 1 2 3; do ask siem-sentinel-ha-$n -p 26379 sentinel master mymaster | grep -A1 '^down-after-milliseconds$' | tail -1; done
+```
+
+Do not use `REDIS_SENTINEL_FORCE_RECONFIG` for this: it also forgets which node is the master (see above).
+
 ### Windows without make
 
 <details>
