@@ -1,0 +1,28 @@
+{
+  "ProviderName": "Service Control Manager",
+  "ProviderGuid": "{555908D1-A6D7-4695-8E1E-26931D2012F4}",
+  "Qualifiers": 16384,
+  "EventID": 7045,
+  "Version": 0,
+  "Level": 4,
+  "Task": 0,
+  "Opcode": 0,
+  "Keywords": "0x8080000000000000",
+  "TimeCreated": "2026-12-25 05:35:06 +0000",
+  "EventRecordID": 4810,
+  "ActivityID": "",
+  "RelatedActivityID": "",
+  "ProcessID": 932,
+  "ThreadID": 6656,
+  "Channel": "System",
+  "Computer": "WIN-RUNNER01",
+  "UserID": "WIN-RUNNER01\\sampleadmin",
+  "Message": "A service was installed in the system.\r\n\r\nService Name:  fgsample\r\nService File Name:  C:\\Windows\\System32\\cmd.exe /c exit\r\nService Type:  user mode service\r\nService Start Type:  demand start\r\nService Account:  LocalSystem",
+  "StringInserts": [
+    "fgsample",
+    "C:\\Windows\\System32\\cmd.exe /c exit",
+    "user mode service",
+    "demand start",
+    "LocalSystem"
+  ]
+}

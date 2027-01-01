@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / "services" / "ws2-normalization"))
 import md_tables  # noqa: E402
 import shipping_proof as sp  # noqa: E402
 from adapters import docker_json  # noqa: E402
+from test_shipping_recipes import RAN_ON_WINDOWS  # noqa: E402
 
 README = ROOT / "docs" / "guides" / "shipping" / "README.md"
 REPORT = ROOT / "docs" / "reports" / "shipping-proof-2026-12-25.md"
@@ -113,9 +114,21 @@ def test_runs_belong_to_the_committed_configs() -> None:
     check(stale(changed) == [changed["results"][0]["config"]], "self-test: a config changed after its run is not noticed")
 
 
+def configs_run_here() -> list[str]:
+    return [p.name for p in sorted(sp.CONFIGS.iterdir()) if p.name not in WINDOWS_ONLY]
+
+
+def test_a_file_only_windows_loads_is_held_to_its_own_run() -> None:
+    """No run here can load it; test_shipping_recipes.py holds it, like its config, to the text that ran on Windows."""
+    for config in sorted(WINDOWS_ONLY):
+        for name in (config, *sp.support_hashes(config)):
+            check(name in RAN_ON_WINDOWS, f"{name}: no run is recorded for it, neither here nor in test_shipping_recipes.py")
+
+
 def test_a_changed_script_or_parsers_file_is_noticed() -> None:
     support = {p.name for p in sp.CONFIGS.iterdir() if p.suffix == ".lua" or "-parsers" in p.name}
-    loaded = {n for p in sp.CONFIGS.iterdir() for n in sp.support_hashes(p.name)}
+    loaded = {n for name in configs_run_here() for n in sp.support_hashes(name)}
+    support -= {n for name in WINDOWS_ONLY for n in sp.support_hashes(name)} - loaded
     check(support == loaded, f"files that no config loads, or that are not mounted in a run: {sorted(support ^ loaded)}")
     committed, runs = sp.committed, ("recipes", "outage-refused", "outage-dropped")
     before = {run: stale(load(run)) for run in runs}
@@ -135,7 +148,7 @@ def test_later_hashes_are_those_of_the_commit_that_ran() -> None:
     """support-files.json was written after the runs, from the commit they name. Where that commit is at hand (not in a
     shallow clone), the files are hashed from it again."""
     later = json.loads((sp.OUT / "support-files.json").read_text(encoding="utf-8"))
-    check(later["loaded_by"] == {p.name: list(h) for p in sorted(sp.CONFIGS.iterdir()) if (h := sp.support_hashes(p.name))},
+    check(later["loaded_by"] == {name: list(h) for name in configs_run_here() if (h := sp.support_hashes(name))},
           "support-files.json: loaded_by is not what the configs load")
     for name, stated in later["files"].items():
         ref = f"{later['code']}:docs/guides/shipping/configs/{name}"

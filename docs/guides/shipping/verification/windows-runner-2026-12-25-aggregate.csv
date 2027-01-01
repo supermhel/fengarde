@@ -1,0 +1,207 @@
+shipper,channel,event_id,parser,result,count
+fluentbit-winevtlog,Application,100,windows_eventlog,no event,1
+fluentbit-winevtlog,Application,1000,windows_eventlog,no event,1
+fluentbit-winevtlog,Application,1001,windows_eventlog,no event,1
+fluentbit-winevtlog,Security,4624,windows_eventlog,event,2
+fluentbit-winevtlog,Security,4625,active_directory,event,3
+fluentbit-winevtlog,Security,4627,windows_eventlog,no event,2
+fluentbit-winevtlog,Security,4634,windows_eventlog,event,1
+fluentbit-winevtlog,Security,4648,windows_eventlog,event,4
+fluentbit-winevtlog,Security,4672,windows_eventlog,event,1
+fluentbit-winevtlog,Security,4673,windows_eventlog,no event,1
+fluentbit-winevtlog,Security,4674,windows_eventlog,no event,20
+fluentbit-winevtlog,Security,4688,windows_eventlog,event,29
+fluentbit-winevtlog,Security,4697,windows_eventlog,event,1
+fluentbit-winevtlog,Security,4720,windows_eventlog,event,1
+fluentbit-winevtlog,Security,4722,windows_eventlog,event,1
+fluentbit-winevtlog,Security,4724,windows_eventlog,no event,1
+fluentbit-winevtlog,Security,4726,windows_eventlog,event,1
+fluentbit-winevtlog,Security,4728,windows_eventlog,event,1
+fluentbit-winevtlog,Security,4729,windows_eventlog,no event,1
+fluentbit-winevtlog,Security,4732,windows_eventlog,event,1
+fluentbit-winevtlog,Security,4733,windows_eventlog,no event,1
+fluentbit-winevtlog,Security,4738,windows_eventlog,no event,2
+fluentbit-winevtlog,Security,4776,windows_eventlog,no event,4
+fluentbit-winevtlog,Security,4799,windows_eventlog,no event,1
+fluentbit-winevtlog,System,7036,windows_eventlog,no event,5
+fluentbit-winevtlog,System,7040,windows_eventlog,no event,1
+fluentbit-winevtlog,System,7045,windows_eventlog,event,1
+winlogbeat,Application,0,windows_eventlog,no event,1
+winlogbeat,Application,1,windows_eventlog,no event,13
+winlogbeat,Application,100,windows_eventlog,no event,1
+winlogbeat,Application,1000,windows_eventlog,no event,1
+winlogbeat,Application,1001,windows_eventlog,no event,1
+winlogbeat,Application,1003,windows_eventlog,no event,6
+winlogbeat,Application,1016,windows_eventlog,no event,1
+winlogbeat,Application,1018,windows_eventlog,no event,1
+winlogbeat,Application,1024,windows_eventlog,no event,1
+winlogbeat,Application,1033,windows_eventlog,no event,1
+winlogbeat,Application,1034,windows_eventlog,no event,4
+winlogbeat,Application,1040,windows_eventlog,no event,1
+winlogbeat,Application,1066,windows_eventlog,no event,1
+winlogbeat,Application,11,windows_eventlog,no event,4
+winlogbeat,Application,12288,windows_eventlog,no event,2
+winlogbeat,Application,12289,windows_eventlog,no event,1
+winlogbeat,Application,1531,windows_eventlog,no event,1
+winlogbeat,Application,16384,windows_eventlog,no event,3
+winlogbeat,Application,16388,windows_eventlog,no event,3
+winlogbeat,Application,16389,windows_eventlog,no event,3
+winlogbeat,Application,16394,windows_eventlog,no event,3
+winlogbeat,Application,16398,windows_eventlog,no event,8
+winlogbeat,Application,2028,windows_eventlog,no event,1
+winlogbeat,Application,20491,windows_eventlog,no event,1
+winlogbeat,Application,20492,windows_eventlog,no event,3
+winlogbeat,Application,23,windows_eventlog,no event,2
+winlogbeat,Application,24,windows_eventlog,no event,2
+winlogbeat,Application,2562,windows_eventlog,no event,1
+winlogbeat,Application,4202,windows_eventlog,no event,1
+winlogbeat,Application,5615,windows_eventlog,no event,1
+winlogbeat,Application,5617,windows_eventlog,no event,1
+winlogbeat,Application,7003,windows_eventlog,no event,4
+winlogbeat,Application,8197,windows_eventlog,no event,2
+winlogbeat,Application,8198,windows_eventlog,no event,1
+winlogbeat,Application,8230,windows_eventlog,no event,3
+winlogbeat,Application,900,windows_eventlog,no event,2
+winlogbeat,Application,902,windows_eventlog,no event,1
+winlogbeat,Application,903,windows_eventlog,no event,1
+winlogbeat,Security,4608,windows_eventlog,no event,1
+winlogbeat,Security,4610,windows_eventlog,no event,1
+winlogbeat,Security,4611,windows_eventlog,no event,10
+winlogbeat,Security,4614,windows_eventlog,no event,2
+winlogbeat,Security,4616,windows_eventlog,no event,1
+winlogbeat,Security,4622,windows_eventlog,no event,10
+winlogbeat,Security,4624,windows_eventlog,event,88
+winlogbeat,Security,4625,active_directory,event,3
+winlogbeat,Security,4627,windows_eventlog,no event,88
+winlogbeat,Security,4634,windows_eventlog,event,7
+winlogbeat,Security,4648,windows_eventlog,event,16
+winlogbeat,Security,4662,windows_eventlog,no event,21
+winlogbeat,Security,4663,windows_eventlog,no event,3
+winlogbeat,Security,4672,windows_eventlog,event,83
+winlogbeat,Security,4673,windows_eventlog,no event,93
+winlogbeat,Security,4674,windows_eventlog,no event,25
+winlogbeat,Security,4688,windows_eventlog,event,701
+winlogbeat,Security,4696,windows_eventlog,no event,1
+winlogbeat,Security,4697,windows_eventlog,event,18
+winlogbeat,Security,4698,windows_eventlog,no event,1
+winlogbeat,Security,4700,windows_eventlog,no event,2
+winlogbeat,Security,4701,windows_eventlog,no event,2
+winlogbeat,Security,4702,windows_eventlog,no event,13
+winlogbeat,Security,4720,windows_eventlog,event,1
+winlogbeat,Security,4722,windows_eventlog,event,1
+winlogbeat,Security,4724,windows_eventlog,no event,2
+winlogbeat,Security,4726,windows_eventlog,event,1
+winlogbeat,Security,4728,windows_eventlog,event,1
+winlogbeat,Security,4729,windows_eventlog,no event,1
+winlogbeat,Security,4732,windows_eventlog,event,1
+winlogbeat,Security,4733,windows_eventlog,no event,1
+winlogbeat,Security,4738,windows_eventlog,no event,3
+winlogbeat,Security,4776,windows_eventlog,no event,11
+winlogbeat,Security,4798,windows_eventlog,no event,17
+winlogbeat,Security,4799,windows_eventlog,no event,25
+winlogbeat,Security,4826,windows_eventlog,no event,1
+winlogbeat,Security,4902,windows_eventlog,no event,1
+winlogbeat,Security,4944,windows_eventlog,no event,1
+winlogbeat,Security,4945,windows_eventlog,no event,134
+winlogbeat,Security,4946,windows_eventlog,no event,11
+winlogbeat,Security,4948,windows_eventlog,no event,8
+winlogbeat,Security,4953,windows_eventlog,no event,3
+winlogbeat,Security,4957,windows_eventlog,no event,81
+winlogbeat,Security,4985,windows_eventlog,no event,2
+winlogbeat,Security,5024,windows_eventlog,no event,1
+winlogbeat,Security,5033,windows_eventlog,no event,1
+winlogbeat,Security,5058,windows_eventlog,no event,29
+winlogbeat,Security,5059,windows_eventlog,no event,17
+winlogbeat,Security,5061,windows_eventlog,no event,29
+winlogbeat,Security,5379,windows_eventlog,no event,102
+winlogbeat,Security,5382,windows_eventlog,no event,1
+winlogbeat,Security,6416,windows_eventlog,no event,6
+winlogbeat,Security,6417,windows_eventlog,no event,1
+winlogbeat,Security,6420,windows_eventlog,no event,1
+winlogbeat,Security,6422,windows_eventlog,no event,1
+winlogbeat,System,1,windows_eventlog,no event,6
+winlogbeat,System,10000,windows_eventlog,no event,1
+winlogbeat,System,10001,windows_eventlog,no event,1
+winlogbeat,System,10100,windows_eventlog,no event,1
+winlogbeat,System,10148,windows_eventlog,no event,1
+winlogbeat,System,11,windows_eventlog,no event,1
+winlogbeat,System,111,windows_eventlog,no event,1
+winlogbeat,System,112,windows_eventlog,no event,16
+winlogbeat,System,113,windows_eventlog,no event,4
+winlogbeat,System,12,windows_eventlog,no event,1
+winlogbeat,System,1281,windows_eventlog,no event,1
+winlogbeat,System,129,windows_eventlog,no event,1
+winlogbeat,System,14,windows_eventlog,no event,1
+winlogbeat,System,15,windows_eventlog,no event,4
+winlogbeat,System,1501,windows_eventlog,no event,1
+winlogbeat,System,153,windows_eventlog,no event,1
+winlogbeat,System,156,windows_eventlog,no event,1
+winlogbeat,System,16,windows_eventlog,no event,17
+winlogbeat,System,165,windows_eventlog,no event,1
+winlogbeat,System,16962,windows_eventlog,no event,1
+winlogbeat,System,16977,windows_eventlog,no event,1
+winlogbeat,System,16983,windows_eventlog,no event,1
+winlogbeat,System,172,windows_eventlog,no event,1
+winlogbeat,System,18,windows_eventlog,no event,2
+winlogbeat,System,19,windows_eventlog,no event,1
+winlogbeat,System,2,windows_eventlog,no event,1
+winlogbeat,System,20,windows_eventlog,no event,2
+winlogbeat,System,20003,windows_eventlog,no event,1
+winlogbeat,System,23,windows_eventlog,no event,1
+winlogbeat,System,23001,windows_eventlog,no event,1
+winlogbeat,System,23003,windows_eventlog,no event,1
+winlogbeat,System,23004,windows_eventlog,no event,1
+winlogbeat,System,232,windows_eventlog,no event,4
+winlogbeat,System,23200,windows_eventlog,no event,1
+winlogbeat,System,23202,windows_eventlog,no event,1
+winlogbeat,System,23205,windows_eventlog,no event,1
+winlogbeat,System,23207,windows_eventlog,no event,1
+winlogbeat,System,233,windows_eventlog,no event,6
+winlogbeat,System,234,windows_eventlog,no event,2
+winlogbeat,System,238,windows_eventlog,no event,1
+winlogbeat,System,24,windows_eventlog,no event,2
+winlogbeat,System,24576,windows_eventlog,no event,1
+winlogbeat,System,24577,windows_eventlog,no event,1
+winlogbeat,System,24579,windows_eventlog,no event,1
+winlogbeat,System,247,windows_eventlog,no event,1
+winlogbeat,System,25,windows_eventlog,no event,3
+winlogbeat,System,264,windows_eventlog,no event,2
+winlogbeat,System,27,windows_eventlog,no event,1
+winlogbeat,System,277,windows_eventlog,no event,1
+winlogbeat,System,291,windows_eventlog,no event,6
+winlogbeat,System,292,windows_eventlog,no event,4
+winlogbeat,System,3,windows_eventlog,no event,3
+winlogbeat,System,32,windows_eventlog,no event,1
+winlogbeat,System,35,windows_eventlog,no event,1
+winlogbeat,System,4,windows_eventlog,no event,1
+winlogbeat,System,46,windows_eventlog,no event,2
+winlogbeat,System,47,windows_eventlog,no event,1
+winlogbeat,System,5,windows_eventlog,no event,3
+winlogbeat,System,50,windows_eventlog,no event,1
+winlogbeat,System,50036,windows_eventlog,no event,2
+winlogbeat,System,50103,windows_eventlog,no event,1
+winlogbeat,System,51,windows_eventlog,no event,1
+winlogbeat,System,51046,windows_eventlog,no event,1
+winlogbeat,System,52,windows_eventlog,no event,1
+winlogbeat,System,5211,windows_eventlog,no event,1
+winlogbeat,System,54,windows_eventlog,no event,1
+winlogbeat,System,55,windows_eventlog,no event,4
+winlogbeat,System,59,windows_eventlog,no event,1
+winlogbeat,System,6,windows_eventlog,no event,13
+winlogbeat,System,6005,windows_eventlog,no event,1
+winlogbeat,System,6009,windows_eventlog,no event,1
+winlogbeat,System,6013,windows_eventlog,no event,1
+winlogbeat,System,6156,windows_eventlog,no event,1
+winlogbeat,System,62,windows_eventlog,no event,1
+winlogbeat,System,67,windows_eventlog,no event,2
+winlogbeat,System,69,windows_eventlog,no event,2
+winlogbeat,System,7,windows_eventlog,no event,2
+winlogbeat,System,7000,windows_eventlog,no event,1
+winlogbeat,System,7001,windows_eventlog,no event,1
+winlogbeat,System,7026,windows_eventlog,no event,1
+winlogbeat,System,7036,windows_eventlog,no event,151
+winlogbeat,System,7040,windows_eventlog,no event,3
+winlogbeat,System,7045,windows_eventlog,event,4
+winlogbeat,System,71,windows_eventlog,no event,2
+winlogbeat,System,9,windows_eventlog,no event,2
+winlogbeat,System,98,windows_eventlog,no event,2
