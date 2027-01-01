@@ -1692,7 +1692,9 @@ claims:
     and checkpoints on disk (tile_store.py): test_tile_store.py checks every root and proof
     against the in-memory reference, a restart, nodes.bin rebuilt at open, and what it keeps held
     flat at four times the leaves (tracemalloc), and that a finished checkpoint frees its data at once (pull request 432; before it the
-    process grew under load, benchmark/loadtest.md section 11h). What one checkpoint needs has no limit yet, so sealing is on in every profile, homelab
+    process grew under load, benchmark/loadtest.md section 11h). One checkpoint covers at most 10,000 leaves, which
+    bounds what it needs (test_checkpoint_limit.py); a log that already holds a larger one still needs the memory for that one at every
+    full check. So sealing is on in every profile, homelab
     included. Live only by hand: docs/reports/sealer-upgrade-live-2026-12-24.md (Compose stack with Redis and OpenSearch, logs up to 1,459 leaves); no CI job seals on a live stack. The store is local, not write-once. Evidence
     packages cite the checkpoints and proofs since WP-4 (row evidence-tamper-evident, sealed blocks only).
     Path to a live claim: a CI job that seals on a live stack (L1 lane).

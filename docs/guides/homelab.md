@@ -21,9 +21,10 @@ event's normalized and scored copies are two). It keeps its tree and checkpoints
 per tenant in memory for its dedupe window. **Until pull request 432 (2026-12-29) its memory grew under load**, because data of finished
 checkpoints stayed until Python's full garbage collection. In a test under this 256 MiB limit it survived the leaves of about 14 hours at about 10 events/s, but at
 about 100 events/s the kernel killed it after the leaves of 15 to 23 minutes (`benchmark/loadtest.md` section 11h). The live service was not killed in 25 minutes at 300 events/s, but had filled 242 MB of the limit.
-That data is freed at once now: without Docker, after 1 million leaves the process held 78 MB of its own instead of 412 (section 11l). Neither test was repeated since, so watch the sealer if this profile is to take such a rate. **Still open: the memory for one checkpoint has no limit.** It
-grows with the leaves that wait for it (100,000: up to about 140 MB, 1 million: up to 1.3 GB), so a large backlog can still pass 256 MiB. Before the fix up to 3.2 GiB were
-seen in the full check after one (Redis memory cap, below). What also grows is the `seal-log` volume, roughly 550 to 900 bytes per leaf as measured
+That data is freed at once now: without Docker, after 1 million leaves the process held 78 MB of its own instead of 412 (section 11l). Neither test was repeated since, so watch the sealer if this profile is to take such a rate. **One checkpoint covers at most
+10,000 leaves**, so a large backlog is signed in steps and no longer fills the limit: 2 million waiting leaves went through in 256 MiB with at most 121 MB of the process's own memory
+(one run, 2026-12-30, `benchmark/raw/sealer-checkpoint-limit-2026-12-30`). **If an older version signed a large backlog in one checkpoint, every full check still needs far more:** up to 3.2 GiB were
+seen (Redis memory cap, below). What also grows is the `seal-log` volume, roughly 550 to 900 bytes per leaf as measured
 at 100,000 leaves (about 1 GB a day or more at 10 events/s **[estimate]**), and the time it needs to vouch after a start:
 it takes leaves at once, but signs no checkpoint until a background verify has re-read every leaf and recomputed the
 per-document map, about 240 s of CPU per million leaves at 100,000 leaves on a development laptop, more for a larger log
@@ -316,8 +317,10 @@ container also brings the 768 MB back.
 **If Redis is full because the evidence sealer stood still** (its second copy was missing, for example), mounting the copy is not
 enough: the sealer starts, but cannot write its receipts. Use the same steps, with these differences:
 
-- **Give the sealer 4 GiB of memory before it starts again.** The 256 MiB of this profile are too little to work off a
-  backlog of millions of messages. Add this to `catch-up.yml` and name both services in the `up` command
+- **Give the sealer 4 GiB of memory before it starts again**, unless its log is new since a checkpoint covers at most 10,000
+  leaves. A log from before can hold one very large checkpoint, and then the 256 MiB of this
+  profile are too little. With the limit, 2 million messages were worked off and signed in 256 MiB, with a restart in
+  between (one run on 2026-12-30, sealer only, not this whole recipe). Add this to `catch-up.yml` and name both services in the `up` command
   (`up -d --no-deps ws10-sealer ws3-indexer`). The host, or Docker Desktop's virtual machine, needs 4 GiB free for it:
 
   ```yaml
