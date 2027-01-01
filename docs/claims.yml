@@ -1573,10 +1573,10 @@ claims:
 
 - id: ops-s7b-buckets
   area: pipeline-core
-  claim: "WS-3 writes entities and incident-graphs as day buckets by first-seen time with 365-day ISM policies, keeping one document per id (updated where it lives, moved to today's bucket when its own nears retention)."
+  claim: "WS-3 writes entities (by first-seen time) and incident-graphs (by the day in the incident id) as day buckets with 365-day ISM policies, keeping one document per id: updated where it lives, and written to today's bucket when its own nears retention, where the old copy then stays until its bucket is deleted."
   source: docs/guides/capabilities.md
   anchor: "Date-bucketed entities and incident graphs (S7b)"
-  quote: "`entities` and `incident-graphs` are day buckets by first-seen time with 365-day ISM policies"
+  quote: "`entities` (by first-seen time) and `incident-graphs` (by the day in the incident id) are day buckets with 365-day ISM policies"
   status: PASS
   runs_in: live-ci
   evidence:
@@ -3362,7 +3362,7 @@ claims:
 
 - id: ops-bucket-age
   area: pipeline-core
-  claim: "Which day bucket a late entity or incident-graph record goes into, and that it is kept until that bucket's 365-day delete."
+  claim: "Which day bucket a late entity record goes into, and that it is kept until that bucket's 365-day delete."
   source: docs/guides/sizing.md
   anchor: "First-seen when WS-3 first writes the id | Bucket | Kept until (if never updated again)"
   table_rows: 3

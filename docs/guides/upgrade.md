@@ -339,6 +339,15 @@ packages, graphs and reports went on reading the older document. ws3 now updates
   curl -s 'http://localhost:9200/incidents-*/_search' -H 'Content-Type: application/json' -d '{"size": 0, "aggs": {"twice": {"terms": {"field": "incident_id", "min_doc_count": 2, "size": 1000}}}}'
   ```
 
+- **Update ws8 and ws3 together** (the standard procedure does). The new ws8 names a day in every incident and graph
+  (`incident_day`), and that is what keeps several ws3 replicas from storing one incident twice. While either of them is
+  the old version, two replicas can still do so, if two messages of a new incident are written within about a second;
+  a look-up by id can then return the older state.
+- New incidents and their graphs are filed under the day in their id, about the day the alerts arrived. An incident made
+  from old logs is no longer in the index of the day the events happened. Search `incidents-*` and use `first_seen`.
+- An incident that still gets alerts more than 330 days after its day goes on in today's index. The old document stays
+  until the 365-day policy deletes its index, so for up to about 35 days the console lists the incident twice and the
+  search above finds it. Nothing needs to be done: reads by id take the newer one.
 - For an incident that gets no more alerts, look at both documents. The one with the earlier `first_seen` is the newer
   one; if both have the same `first_seen`, it is the one in the later index. Reads take the one in the later index. If
   that is the older one and the incident matters, delete it:
