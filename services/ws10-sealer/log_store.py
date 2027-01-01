@@ -262,9 +262,10 @@ def check_files(d: Path) -> None:
     before they are opened: a FIFO would hold up the sealing of every tenant,
     because the open of one waits for a writer, and a directory would read as an
     I/O error, which is no verdict and is tried again."""
+    base = f"{d}{os.sep}"                    # a string: called twice per batch, and 13 Path objects cost more than the calls
     for name in (*LOG_FILES, *LEFTOVERS):
         try:
-            mode = os.lstat(d / name).st_mode
+            mode = os.lstat(base + name).st_mode
         except FileNotFoundError:
             continue
         except NotADirectoryError:

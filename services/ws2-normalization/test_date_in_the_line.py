@@ -4,6 +4,8 @@ Before, they used the time of receipt: a line of 31 December that arrived on 1 J
 waited two hours in a buffer was two hours late. The date is the sender's claim, so the last class here checks, through
 WS-2 and WS-4, that a wrong or false clock still moves no event out of a detection window. Synthetic lines, zero infra.
 
+``TestSameAsBefore`` holds the integer arithmetic of ``fit_year`` against the ``datetime`` code that it replaced.
+
 Run: python services/ws2-normalization/test_date_in_the_line.py
 """
 from __future__ import annotations
@@ -21,6 +23,8 @@ SERVICES = HERE.parent
 sys.path.insert(0, str(SERVICES))  # for `shared`
 sys.path.insert(0, str(HERE))      # ws2 `main` / `parsers` win
 
+from parsers import cef, line_time  # noqa: E402
+from parsers.generic_syslog import _MONTHS, clock_ms, fit_year  # noqa: E402
 from parsers.line_time import read_date  # noqa: E402
 from shared.ocsf import validate  # noqa: E402
 import main as ws2  # noqa: E402
@@ -193,6 +197,98 @@ class TestForms(LineCase):
             self.received(tag + message, self.RECEIVED, source_type)
 
 
+def fit_year_with_datetime(month, day, hms, received_ms):
+    """The year rule as it stood in generic_syslog until 2026-12-31, the reference for ``fit_year``."""
+    received = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=received_ms)
+    hour, minute, second = (int(x) for x in hms.split(":"))
+    dates = []
+    for year in (received.year - 1, received.year, received.year + 1):
+        try:
+            date = datetime(year, month, day, hour, minute, second, tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        if year == received.year or -timedelta(days=183) <= date - received <= timedelta(days=1):
+            dates.append(date)
+    if not dates:
+        return received_ms
+    return int(min(dates, key=lambda date: abs(date - received)).timestamp() * 1000)
+
+
+class TestSameAsBefore(unittest.TestCase):
+
+    def same(self, month, day, hms, received_ms):
+        got, want = fit_year(month, day, clock_ms(hms), received_ms), fit_year_with_datetime(month, day, hms, received_ms)
+        if got != want:
+            self.fail(f"{month}-{day} {hms} received {received_ms}: {got}, before {want}")
+
+    def test_every_day_of_the_year(self):
+        """Also days and clock times that do not exist, received on days all over 2023 to 2029 and near the ends of 1970,
+        2000 (a leap year), 2100 (none) and 9999."""
+        clocks = ("00:00:00", "12:00:00", "23:59:59", "24:00:00", "10:60:00", "23:59:60")
+        days = [(m, d) for m in _MONTHS.values() for d in range(33)]
+        received = [ms("2023-01-01T00:00:00") + i * 37 * 3_600_000 + i % 3 for i in range(0, 1650, 7)]
+        for year in (1970, 2000, 2096, 2100, 9999):
+            received += [ms(f"{year}-{at}") for at in ("01-01T00:00:01", "02-28T23:59:59", "03-01T00:00:00", "12-31T23:59:59")]
+        for i, at in enumerate(received):
+            for j, (month, day) in enumerate(days):
+                self.same(month, day, clocks[(i + j) % 6], at)
+        self.same(1, 1, "00:00:00", ms("9999-12-31T23:59:59"))      # datetime has no year 10000
+
+    def test_the_edges_of_every_distance(self):
+        """One second and one millisecond to either side of each distance that the rule names or that follows from it."""
+        for start in range(ms("2026-12-25T00:00:00"), ms("2029-01-05T00:00:00"), 86_400_000 * 5):
+            for moment in (0, 43_200_000, 86_399_000):
+                now = datetime.fromtimestamp((start + moment) / 1000, timezone.utc)
+                for days in (0, 1, 7, 182, 183, 184, 365, 366):
+                    for second in (-1, 0, 1):
+                        for sign in (-1, 1):
+                            date = now + sign * timedelta(days=days) + timedelta(seconds=second)
+                            for sub in (0, 1, 999):
+                                self.same(date.month, date.day, f"{date:%H:%M:%S}", start + moment + sub)
+
+
+class TestRememberedTexts(unittest.TestCase):
+    """What a date text says is remembered; the year that it does not say is not."""
+
+    def setUp(self):
+        line_time._said.cache_clear()
+
+    def test_the_same_text_in_another_year(self):
+        for _ in range(2):      # forwards, then again with everything remembered
+            # (the last one is the rule's known limit: more than half a year back is read as this year's date)
+            for received, want in (("2026-06-10T10:00:01", "2026-06-10T10:00:00"), ("2027-06-10T10:00:01", "2027-06-10T10:00:00"),
+                                   ("2027-12-01T00:00:00", "2027-06-10T10:00:00.250"), ("2028-01-02T00:00:00", "2028-06-10T10:00:00")):
+                text = "Jun 10 10:00:00" + (".250" if "." in want else "")
+                self.assertEqual(read_date(text, ms(received)), ms(want), received)
+            for received, want in (("2026-12-31T23:59:58", "2026-12-31T23:59:57"), ("2027-01-01T00:00:02", "2026-12-31T23:59:57"),
+                                   ("2027-12-31T23:59:58", "2027-12-31T23:59:57")):
+                self.assertEqual(read_date("Dec 31 23:59:57", ms(received)), ms(want), received)
+            for received, want in (("2028-02-29T10:00:01", "2028-02-29T10:00:00"), ("2027-02-28T10:00:01", None),
+                                   ("2026-06-10T10:00:00", None), ("2032-03-01T00:00:00", "2032-02-29T10:00:00")):
+                self.assertEqual(read_date("Feb 29 10:00:00", ms(received)), want and ms(want), received)
+            self.assertIsNone(read_date("Jun 10 10:00:00", 0))     # no time of receipt
+        self.assertGreater(line_time._said.cache_info().hits, 10)
+
+    def test_a_text_is_read_once(self):
+        for i in range(50):
+            read_date(" :Jun 10 10:00:00 ", ms("2026-06-10T10:00:01") + i)
+        self.assertEqual((line_time._said.cache_info().misses, line_time._said.cache_info().hits), (1, 49))
+
+    def test_a_fixed_number_of_short_texts(self):
+        received = ms("2026-06-10T10:00:01")
+        for i in range(3000):
+            read_date(f"Jun 10 10:00:00.{i:04d}", received)
+            read_date(f"no date {i}", received)
+        info = line_time._said.cache_info()
+        self.assertEqual((info.maxsize, info.currsize), (1024, 1024))
+        # a sender picks the length of a CEF field: a long text is read, and not kept
+        misses = info.misses
+        self.assertEqual(read_date("Jun" + " " * 16 + "10" + " " * 16 + "2026" + " " * 16 + "10:00:00.250 GMT+01:00", received),
+                         ms("2026-06-10T09:00:00.250"))
+        self.assertIsNone(read_date("1" * 60_000, received))
+        self.assertEqual(line_time._said.cache_info().misses, misses)
+
+
 class TestCef(LineCase):
     RECEIVED = "2027-01-01T00:00:02"
 
@@ -208,6 +304,14 @@ class TestCef(LineCase):
                 self.dated(self.line(extension), self.RECEIVED, "cef", f"2026-12-31T23:59:{second}")
         self.dated(self.line("src=203.0.113.5"), self.RECEIVED, "cef", "2027-01-01T00:00:01")
         self.received(self.line("src=203.0.113.5", header=""), self.RECEIVED, "cef")
+
+    def test_the_guide_names_the_same_order(self):
+        """docs/guides/syslog-tcp.md, the row of ``cef``: the fields as the parser tries them, then the header."""
+        guide = (SERVICES.parent / "docs" / "guides" / "syslog-tcp.md").read_text(encoding="utf-8")
+        rows = [ln for ln in guide.splitlines() if ln.startswith("| `cef` |")]
+        self.assertEqual(len(rows), 1, rows)
+        order = "extension: " + ", else ".join(f"`{key}`" for key in cef._TIME_KEYS) + "; else the syslog header"
+        self.assertEqual(rows[0].split("|")[2].strip(), order)
 
     def test_a_field_that_is_no_date_is_passed_over(self):
         for value in ("", "0", "-1", "soon", "Feb 30 2026 10:00:00", "1798761581", "1798761581000000000", "9" * 60,

@@ -540,6 +540,42 @@ def check_running(stores: Stores) -> None:
         w.stop()
 
 
+def check_names(stores: Stores) -> None:
+    """`check_files` by itself: each name that WS-10 uses, and everything that is no regular file."""
+    def verdict(d: Path) -> str:
+        try:
+            log_store.check_files(d)
+        except log_store.LogIntegrityError as exc:
+            return str(exc)
+        return ""
+    d = stores.tmp / "names \u00e9"
+    d.mkdir()
+    check(verdict(d) == "" and verdict(d / "gone") == "", "names: an empty directory and none at all are no damage")
+    (d / "plain").write_bytes(b"")
+    (d / "other").mkdir()                        # not a name of WS-10
+    kinds: dict[str, Callable[[Path], Any]] = {"a directory": Path.mkdir}
+    if POSIX:
+        kinds |= {"a FIFO": lambda p: os.mkfifo(p), "a link to a file": lambda p: p.symlink_to("plain"),
+                  "a link to nothing": lambda p: p.symlink_to("gone"),
+                  "a link to itself": link_to_itself}
+    names = (*log_store.LOG_FILES, *log_store.LEFTOVERS)
+    for name in names:
+        (d / name).write_bytes(b"x")
+    check(verdict(d) == "" and len(set(names)) == 13, f"names: 13 regular files are no damage ({verdict(d)})")
+    for name in names:
+        for what, make in kinds.items():
+            (d / name).unlink()
+            make(d / name)
+            check(verdict(d) == f"{d / name} is not a regular file", f"names: {what} in place of {name} ({verdict(d)!r})")
+            if what == "a directory":
+                (d / name).rmdir()
+            else:
+                (d / name).unlink()
+            (d / name).write_bytes(b"x")
+    if POSIX:
+        check(verdict(d / "plain") == f"{d / 'plain'} is not a directory", "names: a file in place of the directory")
+
+
 def check_all_bad(stores: Stores) -> None:
     """Not one good log: refused, and a running service stops, as with one tenant."""
     w = stores.world(False)
@@ -911,7 +947,7 @@ def main() -> int:
         if "--table" in sys.argv:
             table(stores)
             return 0
-        for part in (check_starts, check_running, check_all_bad, check_more_in_a_leftover, check_read_errors, check_said,
+        for part in (check_starts, check_running, check_names, check_all_bad, check_more_in_a_leftover, check_read_errors, check_said,
                      check_repair, check_runner, check_modes):
             part(stores)
             close_logs()
