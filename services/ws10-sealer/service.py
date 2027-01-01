@@ -279,6 +279,7 @@ class SealerService:
         self.lock = sealer.lock                          # the copy's writer takes it too, to compare
         self.fatal: str | None = None
         self.last_tick_ms: int | None = None
+        self.backlog = False                  # the last tick left more to sign: `tick_loop` does not wait
         self.counters = {"leaves_appended": 0, "duplicates_suppressed": 0, "invalid_deadlettered": 0,
                          "unsealable_deadlettered": 0,
                          "receipts_published": 0, "checkpoints_written": 0, "checkpoints_published": 0,
@@ -836,6 +837,7 @@ class SealerService:
         """Cut every due checkpoint and publish every stored checkpoint not yet
         published. Returns {"written": n, "published": n, "errors": {tenant: repr}}."""
         now = self.clock()
+        self.backlog = False
         out: dict[str, Any] = {"written": 0, "published": 0, "errors": {}}
         self.sealer.copy_remind()
         if self.tenants_allowed is not None:
@@ -864,6 +866,7 @@ class SealerService:
             for cp in res.checkpoints:
                 self._worked(cp["tenant_id"], CHECKPOINT)
             out["written"] = len(res.checkpoints)
+            self.backlog = any(self.sealer.full_part_waits(cp["tenant_id"]) for cp in res.checkpoints)
             self.counters["checkpoints_written"] += len(res.checkpoints)
             for tenant, exc in res.errors.items():
                 out["errors"][tenant] = repr(exc)

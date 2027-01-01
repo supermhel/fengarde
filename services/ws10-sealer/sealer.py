@@ -28,6 +28,7 @@ from shared.tail_record import RecordRefused
 
 import insecure_test_signer
 import log_store
+import seal_index
 import tail_copy
 import tail_file
 
@@ -515,7 +516,15 @@ class Sealer:
             self._catchup_since.setdefault(tenant_id, now_ms)
         return out
 
+    def full_part_waits(self, tenant_id: str) -> bool:
+        """Enough waits to fill a checkpoint, in new leaves or in catch-up lines:
+        one is due at once, however recent the newest leaf is."""
+        return (self.pending(tenant_id) >= self.every_leaves
+                or self.tenant(tenant_id).catchup_waiting() >= seal_index.MAX_CHECKPOINT_LEAVES)
+
     def due(self, tenant_id: str, now_ms: int) -> bool:
+        if self.full_part_waits(tenant_id):
+            return True
         n = self.pending(tenant_id)
         if n == 0:
             log = self.tenant(tenant_id)
@@ -523,15 +532,14 @@ class Sealer:
                 return False
             since = self._catchup_since.get(tenant_id)
             return since is None or now_ms - since >= self.every_ms
-        if n >= self.every_leaves:
-            return True
         # Leaves recovered from disk after a restart have no in-memory start
         # time: they count as due at once, so they are covered promptly.
         since = self._pending_since.get(tenant_id)
         return since is None or now_ms - since >= self.every_ms
 
     def checkpoint(self, tenant_id: str, now_ms: int, kind: str = "regular") -> dict:
-        """Sign and persist a checkpoint over every leaf appended so far."""
+        """Sign and persist a checkpoint over the leaves appended so far, at most
+        `seal_index.MAX_CHECKPOINT_LEAVES` new ones. What it leaves is due at once."""
         log = self.tenant(tenant_id)
         if not log.vouched:
             raise NotVouched(f"tenant {tenant_id!r}: the log was opened fast and its full verify has not passed; "
@@ -541,8 +549,13 @@ class Sealer:
         time_ms = max(now_ms, last["time_ms"]) if last else now_ms
         signer = self._signer(tenant_id)
         prep = log.prepare_checkpoint()
-        fields = dict(tenant_id=tenant_id, kind=kind, store=self.store_kind, tree_size=log.size,
-                      root_hash=log.log.root().hex(), time_ms=time_ms, key_id=signer.key_id)
+        if prep is None:
+            size, root = log.size, log.log.root()
+        else:
+            assert prep.root is not None
+            size, root = prep.tree_size, prep.root
+        fields = dict(tenant_id=tenant_id, kind=kind, store=self.store_kind, tree_size=size,
+                      root_hash=root.hex(), time_ms=time_ms, key_id=signer.key_id)
         if prep is None:
             body = sealing.checkpoint_body(**fields)
         else:   # ADR-013 Amendment 1: the per-document map under the signature

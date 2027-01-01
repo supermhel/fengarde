@@ -1352,7 +1352,7 @@ machine, same tool, mix, services and replicas: WS-4 x3, evidence sealing on, `w
 
 **Fixed afterwards: pull request 432 (2026-12-29) frees a finished checkpoint's data at once.** All figures, causes and line numbers in this
 section, and the sealer's memory in 11d, 11g and 11k, are from before it and stay as history. Before and after it without Docker: section 11l. The live stack was not measured again since. Still
-open: the memory for one checkpoint has no limit (`services/ws10-sealer/INTERFACE.md`, Capacity).
+open then: the memory for one checkpoint had no limit. It has one since (10,000 leaves, `services/ws10-sealer/INTERFACE.md`, Capacity).
 
 **The duplicate check is bounded; old checkpoint data is what grows.** Each checkpoint builds the new records of the per-document
 map in a list (`services/ws10-sealer/seal_index.py:126`, filled at `:134`). The functions that fill it call each other
@@ -1581,7 +1581,7 @@ rounds point the same way.
   them, as real lines have, WS-4 cost about 5% more per event, just past the rule.
 * **Redis scripts:** WS-4 sent its script by EVALSHA before as well. WS-8 now sends all by EVALSHA, before half of them; no move in either
   direction. No alert of this mix became an incident, so WS-8's promotion was not run through.
-* **The sealer's memory:** the fix holds in every shape of log. What one checkpoint needs is as before, and still has no limit.
+* **The sealer's memory:** the fix holds in every shape of log. What one checkpoint needs is as before, and had no limit in these runs (it has since: 10,000 leaves).
 
 Not measured: the login per service (these runs have no Redis password), a second copy of the seal, the live stack. Raw files, scripts and
 the rule: `raw/cloud-2026-12-30-after-429-430-432/` (`README.md`; `evaluate.py --tables` prints both tables).
