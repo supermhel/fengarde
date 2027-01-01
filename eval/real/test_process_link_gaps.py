@@ -8,12 +8,15 @@ truth functions of the real-capture grader (``rd1_capture_grade``). No capture i
 A check named GAP pins what the code does TODAY, not what it should do. It goes red when the gap is closed: then turn the
 check round and say so in ADR-012 and in services/ws8-correlation/INTERFACE.md.
 
-D9, one process with several alerts. A ``process_tree`` link joins a child's parent key to the parent's own key. Two
-alerts of ONE process hold the same own key, and nothing joins them:
-  * GAP 1: a shell alerts at its start and again when it reads lsass;
+D9, one process with several alerts. A ``process_tree`` link joins a child's parent key to the parent's own key. Since
+2026-12-25 (ADR-012 amendment) two alerts of ONE process, which hold the same own key, are joined as ``same_process``:
+"the same program", never "caused by", never graded. CLOSED:
+  * GAP 1: a shell alerts at its start and again when it reads lsass.
+Still open:
   * GAP 2: a parent alerts, its child does not alert at its start but reads lsass later (that record names no parent);
   * GAP 3: one start is logged twice (Sysmon 1 and Security 4688), two alerts; the 4688 holds no key at all.
-  The grader's truth leaves these pairs out too, so a missing link costs no recall. A new link would cost precision.
+  The grader's truth leaves these pairs out too, so a missing link costs no recall, and the grader leaves
+  ``same_process`` links out of precision.
   * GAP 6: a parent alerts only on a LATER event and starts a child that alerts. ws8 links the two, correctly, but the
     grader's truth knows a process only by its start, so it counts the correct link as WRONG.
     Not expected in the planned kit capture. Some planned processes do start an alerted child without alerting at their
@@ -26,7 +29,8 @@ D10, two machines cloned from one image, with the same host name:
   * same pid, same second, but different ProcessGuids: no Sysmon link (the pid is not in the key);
   * GAP 4: the same ProcessGuid (a process that already ran when a memory snapshot was taken, copied with it) and ONE
     ingest token baked into the image: an alert of one machine links to a child on the other, and it reads ``causal``;
-    without tokens it links as ``asserted``; with a token of its own per machine it does not link;
+    without tokens it links as ``asserted``; with a token of its own per machine it does not link. The same holds for a
+    ``same_process`` link between two alerts of that copied process (never ``causal``);
   * GAP 5: without Sysmon, and without tokens or with ONE token baked into the image, the same pid and program name are
     enough for a ``reconstructed`` link to the wrong machine (ADR-012 S13, limit 5). Never causal. A token per machine
     removes it.
@@ -42,6 +46,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import rd1_capture_grade as g  # noqa: E402
+
+import key_controls as kc  # noqa: E402  (eval/twin, on sys.path through rd1_capture_grade)
+import link_order_controls as loc  # noqa: E402
 
 rl, cl = g.rl, g.cl
 PLAN = Path(__file__).resolve().parents[2] / "lab" / "windows" / "fblab-plan.json"   # read as data, nothing is run
@@ -158,11 +165,14 @@ def test_gap_one_process_several_alerts():
 
     same = own_key(alerts, shell_start)
     check(len(same) == 1 and same == own_key(alerts, shell_lsass), "D9: both alerts of the shell hold the same own key")
-    check(not between(links, shell_start, shell_lsass),
-          CLOSED + "GAP 1 (D9): two alerts of one process (same own key, two records) are not linked. If a `same_process` "
-          "link was added: it lowers the graded precision until the grader (eval/twin/causal_links.py) leaves it out")
-    check(not any(shell_lsass in p for p in links),
-          CLOSED + "GAP 1 (D9): the later alert of an alerted process has no process link at all")
+    lk = links.get((shell_start, shell_lsass), {})
+    check((lk.get("basis"), lk.get("order"), lk.get("trust")) == ("same_process", "forward", "observed"),
+          f"GAP 1 (D9, closed): two alerts of one process are joined as the same program ({lk})")
+    check(label(graphs, shell_start, shell_lsass) == {"key-linked"} == label(graphs, shell_lsass, shell_start),
+          "D9: the same-program link never reads causal, in either direction")
+    check(label(graphs, shell_start, cert_start) == {"causal"}, "D9 control: parent -> child still reads causal")
+    check([p for p in links if shell_lsass in p] == [(shell_start, shell_lsass)],
+          "D9: the later alert has that one link and no link to the process's parent or children")
     check(not any(tool_lsass in p for p in links),
           CLOSED + "GAP 2 (D9): an alert that is not a process start is not linked to its process's alerted parent")
     check(not own_key(alerts, shell_4688) and not between(links, shell_4688, shell_start),
@@ -175,6 +185,43 @@ def test_gap_one_process_several_alerts():
     check(step[shell_start] == step[shell_4688], "D9: the grader counts the two start records of one process as one step")
     check(not any(step[e] in pair for pair in truth for e in (shell_lsass, tool_lsass)),
           CLOSED + "GAP 1 and 2 (D9): the grader's truth misses these links too, so a new link would count as WRONG")
+    grade = cl.grade_storyline("d9", list(links.values()), g.causal_truth_links(items, g.audit_truth(recs)), items)
+    without = cl.grade_storyline("d9", cl.graded_links(list(links.values())),
+                                 g.causal_truth_links(items, g.audit_truth(recs)), items)
+    check(grade["same_process_excluded"] == 1 and without["same_process_excluded"] == 0
+          and {**grade, "same_process_excluded": 0} == without,
+          f"D9: the same-program link is listed on its own and changes no graded figure ({grade})")
+
+
+def test_same_process_controls():
+    """The two ADR-012 s.3 controls on the ``same_process`` links of several processes. ``key_shuffle``: the pairs that
+    are truly one process collapse to <= 0.25 x baseline. ``mirror``: the pairs stay and every direction turns round, so
+    the direction is only the time order and never evidence (as on network_flow)."""
+    recs: list = []
+    m = Machine(recs, "WKS-1", "wks-1")
+    truth: set = set()
+    for i in range(8):
+        uid, pid, parent = 0x20 + i, 2000 + 4 * i, (0x10 + i, 1000 + 4 * i, "C:\\Windows\\explorer.exe")
+        start = m.sysmon_start(60 + 20 * i, uid, pid, PS, ENCODED, parent)
+        truth.add(frozenset((start, m.reads_lsass(70 + 20 * i, uid, pid, PS))))
+    alerts, _links, _graphs = run(recs)
+
+    def same(alert_list: list) -> list:
+        return [(x["from_event_id"], x["to_event_id"]) for x in rl.correlate(alert_list)[0]
+                if x["basis"] == "same_process"]
+
+    def right(pairs: list) -> int:
+        return sum(frozenset(p) in truth for p in pairs)
+
+    base = same(alerts)
+    check(len(base) == 8 and right(base) == 8, f"controls: baseline, one right link per process ({base})")
+    shuffled = same(kc.key_shuffle(alerts)[0])
+    check(right(shuffled) <= cl.SHUFFLE_COLLAPSE_FRACTION * right(base)
+          and right(shuffled) <= cl.SHUFFLE_COLLAPSE_FRACTION * len(shuffled),
+          f"controls: key_shuffle collapses precision and recall ({right(shuffled)} right of {len(shuffled)})")
+    mirrored = same(loc.mirror_times(alerts)[0])
+    check(sorted(mirrored) == sorted((b, a) for a, b in base),
+          f"controls: mirror keeps the pairs and turns every direction round ({mirrored})")
 
 
 def test_gap_correct_link_from_a_later_event_is_graded_wrong():
@@ -251,6 +298,14 @@ def test_gap_clones_share_a_guid():
     lk, lab = shared_guid("image", "image")
     check(lk.get("trust") == "observed" and lab == {"causal"},
           CLOSED + f"GAP 4 (D10): with ONE token in the image the link across machines even reads causal ({lk}, {lab})")
+    for tokens, trust in (((None, None), "asserted"), (("image", "image"), "observed")):
+        recs, a, b = clones(*tokens)
+        shell = a.sysmon_start(90, 0xC2, 2000, PS, ENCODED, (0xC1, 1000, SYS32 + "services.exe"))
+        reads = b.reads_lsass(300, 0xC2, 2000, PS)
+        _alerts, links, graphs = run(recs)
+        lk = links.get((shell, reads), {})
+        check((lk.get("basis"), lk.get("trust")) == ("same_process", trust) and label(graphs, shell, reads) == {"key-linked"},
+              f"GAP 4 (D10): a copied process is taken for the same program across machines, never causal ({lk})")
     lk, _lab = shared_guid("clone-1", "clone-2")
     check(not lk, f"D10: a token per machine separates clones, also with one ProcessGuid ({lk})")
     lk, _lab = shared_guid("image", "image", host_b="WKS-NEW")
@@ -284,6 +339,7 @@ def test_gap_clones_share_a_pid_without_sysmon():
 
 def main() -> int:
     test_gap_one_process_several_alerts()
+    test_same_process_controls()
     test_gap_correct_link_from_a_later_event_is_graded_wrong()
     test_planned_storyline_roots_raise_no_later_alert()
     test_same_pid_and_second_do_not_link_sysmon()
@@ -294,7 +350,8 @@ def main() -> int:
         for f in FAILS:
             print("  -", f)
         return 1
-    print("[OK] process link gaps are as pinned: 6 KNOWN GAPS still open (D9: 1-3 and 6, D10: 4-5); made-up records only")
+    print("[OK] process link gaps are as pinned: GAP 1 closed (same_process), 5 KNOWN GAPS still "
+          "open (D9: 2-3 and 6, D10: 4-5); made-up records only")
     return 0
 
 

@@ -76,7 +76,8 @@ def test_pipeline_equivalence() -> None:
            for iid in ids for lk in (corr.incident_graph(iid) or {}).get("links") or []}
     ctl = {(lk["from_event_id"], lk["to_event_id"], lk["basis"]) for lk in kc.run_correlation(alerts)}
     _check("(a) the links report._grade_ws8's own Correlator emits equal the links the key controls grade",
-           own == ctl and len(own) == len(oracle["causal_links"]), f"{len(own)} vs {len(ctl)}")
+           own == ctl and len(cl.graded_links([{"from_event_id": f, "to_event_id": t, "basis": b} for f, t, b in own]))
+           == len(oracle["causal_links"]), f"{len(own)} vs {len(ctl)}")
 
 
 def test_storyline() -> None:
@@ -211,7 +212,10 @@ def test_observed(section: dict) -> None:
     t = op["trust"]
     _check("(e) scope_trust is REALLY observed: every graded key and every emitted link carries it (not just the env)",
            t["scope_verified"] and set(t["keys"]) == {"observed"} and set(t["links"]) == {"observed"}
-           and t["links"]["observed"] == P["n_predicted"], str(t))
+           # the census counts every emitted link; same_process links are emitted but never graded
+           and t["links"]["observed"] == P["n_predicted"]
+           + sum(v["baseline"]["same_process_excluded"] for v in obs["scenarios"].values() if v["status"] == "graded"),
+           str(t))
     at = ap["trust"]
     _check("(e) ... and the asserted pass is REALLY asserted on every key and link (the default stays as it was)",
            at["scope_verified"] and set(at["keys"]) == {"asserted"} and set(at["links"]) == {"asserted"}, str(at))
@@ -316,6 +320,15 @@ def test_observed(section: dict) -> None:
     with_agent[first]["trust_census"]["keys"] = {"observed": 3, "declared": 1}
     _check("(e) NEGATIVE: a declared NON-agent key still breaks scope_verified",
            report.causal_links_pooled(with_agent, scope="observed")["trust"]["scope_verified"] is False)
+
+    # The scorecard reads this count from the pooled block; without it the scorecard check stops with a KeyError.
+    with_ungraded = copy.deepcopy(obs["scenarios"])
+    for v in with_ungraded.values():
+        if v["status"] == "graded":
+            v["trust_census"]["ungraded_same_process_links"] = 0
+    with_ungraded[first]["trust_census"]["ungraded_same_process_links"] = 3
+    _check("(e) the pooled trust block sums the ungraded same_process links for the scorecard",
+           report.causal_links_pooled(with_ungraded, scope="observed")["trust"].get("ungraded_same_process_links") == 3)
 
     nc = obs["negative_controls"]
     _check("(e) NEGATIVE: with FENGARDE_WS1_DIRECT=1, no authenticated sender, no siem.sender or one shared gateway ip "

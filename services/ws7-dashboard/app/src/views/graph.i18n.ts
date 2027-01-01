@@ -21,7 +21,7 @@ const en = {
   declared: "declared by the agent",
   kindName: { reconstructed: "reconstructed" } as Partial<Record<Kind, string>>,
   basis: "Basis",
-  bases: { process_tree: "process tree", network_flow: "network flow", logon_session: "logon session", agent_session: "agent session", process_reconstructed: "reconstructed process link", entity: "entity" } as Record<string, string>,
+  bases: { process_tree: "process tree", network_flow: "network flow", logon_session: "logon session", agent_session: "agent session", process_reconstructed: "reconstructed process link", same_process: "same program", entity: "entity" } as Record<string, string>,
   grade: "Parent lifetime",
   grades: {
     lifetime_tracked: "parent lifetime tracked",
@@ -63,6 +63,7 @@ const en = {
     tacticLabel: "its kind is derived from a MITRE tactic label, not from evidence.",
     noAcceptedKey: "there is no shared key from ADR-012's accepted table (process tree, network flow, agent session).",
     logonNoBootEpoch: "logon sessions are not claimable until a boot-epoch source exists.",
+    sameProgram: "it only says that one program raised both alerts, not that one alert caused the other.",
     scopeAsserted: "the scope is asserted by the log record, not authenticated, so it is key-linked at most.",
     scopeNotObserved: "the sender is not observed for both endpoints.",
     declaredByAgent: "the session id is declared by the agent itself, not observed.",
@@ -95,7 +96,7 @@ const de: typeof en = {
   declared: "vom Agenten deklariert",
   kindName: { reconstructed: "rekonstruiert" },
   basis: "Grundlage",
-  bases: { process_tree: "Prozessbaum", network_flow: "Netzwerkfluss", logon_session: "Anmeldesitzung", agent_session: "Agentensitzung", process_reconstructed: "rekonstruierte Prozessverknüpfung", entity: "Entität" },
+  bases: { process_tree: "Prozessbaum", network_flow: "Netzwerkfluss", logon_session: "Anmeldesitzung", agent_session: "Agentensitzung", process_reconstructed: "rekonstruierte Prozessverknüpfung", same_process: "gleiches Programm", entity: "Entität" },
   grade: "Lebensdauer des Elternprozesses",
   grades: {
     lifetime_tracked: "Lebensdauer des Elternprozesses verfolgt",
@@ -137,6 +138,7 @@ const de: typeof en = {
     tacticLabel: "ihre Art aus einem MITRE-Taktik-Label abgeleitet ist, nicht aus einem Beleg.",
     noAcceptedKey: "es keinen gemeinsamen Schlüssel aus der anerkannten Tabelle von ADR-012 gibt (Prozessbaum, Netzwerkfluss, Agentensitzung).",
     logonNoBootEpoch: "Anmeldesitzungen nicht beansprucht werden können, solange keine Quelle für die Boot-Epoche existiert.",
+    sameProgram: "sie nur sagt, dass dasselbe Programm beide Alarme ausgelöst hat, nicht dass ein Alarm den anderen verursacht hat.",
     scopeAsserted: "der Scope vom Log-Eintrag behauptet und nicht authentifiziert ist, daher höchstens key-linked.",
     scopeNotObserved: "der Absender nicht für beide Endpunkte beobachtet ist.",
     declaredByAgent: "die Sitzungs-ID vom Agenten selbst deklariert und nicht beobachtet ist.",
