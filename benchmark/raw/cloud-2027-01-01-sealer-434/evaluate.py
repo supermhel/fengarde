@@ -2,6 +2,8 @@
 
     python evaluate.py          be24e6e3 and c50832da
     python evaluate.py limit    c50832da and 82f3cfd4
+    python evaluate.py check    3439658a and 55f327d9, the cheaper file check
+    python evaluate.py before   be24e6e3 and 55f327d9
 """
 import json
 import re
@@ -10,8 +12,10 @@ from pathlib import Path
 from statistics import median
 
 here = Path(__file__).resolve().parent
-FILES, OLD, NEW = ((("limit_cost.txt", "limit_memory.txt"), "c50832da", "82f3cfd4") if sys.argv[1:] == ["limit"] else
-                   (("sealer_cost.txt", "sealer_memory.txt"), "be24e6e3", "c50832da"))
+CHECK = ("check_cost.txt", "check_memory.txt")
+FILES, OLD, NEW = {"": (("sealer_cost.txt", "sealer_memory.txt"), "be24e6e3", "c50832da"),
+                   "limit": (("limit_cost.txt", "limit_memory.txt"), "c50832da", "82f3cfd4"),
+                   "check": (CHECK, "3439658a", "55f327d9"), "before": (CHECK, "be24e6e3", "55f327d9")}["".join(sys.argv[1:])]
 PER = {10: "10,000", 84: "1,200", 100: "1,000"}
 
 

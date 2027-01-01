@@ -40,6 +40,24 @@ cost moved for the worse, the rows say that they need what the first list asks f
 
 `evaluate.py` learned the second series after the first had run; no measured code changed. While the series ran, this session read files and wrote texts.
 
+## Third series: the cheaper file check
+
+`55f327d9` joins the paths of `check_files` as plain strings and changes nothing else in WS-10. Three trees in turn, `be24e6e3`, `3439658a` (`main` with
+434 and 436) and `55f327d9`, the same scripts, rounds and rule. This part and `run3.sh` were committed before it started.
+
+* It is **cheaper** if sealing in batches of 20 moved down from `3439658a` to `55f327d9`. If it did not move, this file and the change's text say so.
+* The cost of 434 is **taken back** if that figure has not moved from `be24e6e3` to `55f327d9`. That changes no status: `perf-live` and
+  `perf-measured-capacity` stay INSUFFICIENT until a live run, because 434 and 436 are in no live run.
+* If a verify or open moved from `be24e6e3` to `55f327d9`, `sealer-verify-time-linux` needs a new recorded run.
+* The memory is compared for completeness: `be24e6e3` signs 100,000 leaves at once, the other two 10,000.
+
+Seen before: the series above, and six rounds of four variants in throwaway copies of `c50832da` (batches of 20 only; not kept as raw files), of which this was the
+one without a change in what is asked and when: +2.9% against `be24e6e3`, where 434 as it is had +13.7%.
+
+**Same verdicts:** `verdicts.py` prints what WS-10 does for 337 cases: the damage of `test_damaged_log.py` at a start and while it runs, and each of the 13 names replaced
+by a directory, a FIFO or a link, noticed by a batch, a tick or the verify. `verdicts_3439658a.txt` and `verdicts_55f327d9.txt` are the same, reasons included.
+For `3439658a` the tree had the test file of `55f327d9`.
+
 ## Files
 
 | File | What |
@@ -48,5 +66,7 @@ cost moved for the worse, the rows say that they need what the first list asks f
 | `seal_small.py` | sealing in batches of 20, written for this comparison. The other scripts are those of the older directories |
 | `sealer_cost.txt`, `sealer_memory.txt`, `host.jsonl` | the output, and the machine before, during and after |
 | `run2.sh`, `limit_cost.txt`, `limit_memory.txt`, `host2.jsonl` | the same for the second series |
+| `run3.sh`, `check_cost.txt`, `check_memory.txt`, `host3.jsonl` | the same for the third series |
+| `verdicts.py`, `verdicts_*.txt` | every verdict of two trees |
 | `seal_cause.sh`, `seal_cause.txt` | sealing in batches of 20 with the file check of 434 switched off |
 | `evaluate.py` | medians, spread, the rule |
