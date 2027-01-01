@@ -15,6 +15,7 @@ import os
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVICES = ROOT / "services"
@@ -62,6 +63,12 @@ def time_source(value):
             os.environ["FENGARDE_WINDOW_TIME_SOURCE"] = old
 
 
+def place_on_arrival(alert):
+    """Where WS-3 puts an alert it gets when the burst arrives: it measures an alert's date against its own clock."""
+    with mock.patch.object(router, "_now_ms", lambda: int(ARRIVED.timestamp() * 1000)):
+        return router.route(alert)[:2]
+
+
 def ssh(host, date, i):
     return "linux_ssh", f"<38>{date:%b %e %H:%M:%S} {host} sshd[7]: Failed password for root from 203.0.113.5 port {51000 + i} ssh2"
 
@@ -101,7 +108,7 @@ def test_one_burst_one_alert_document():
                     events, alerts = burst(line, offsets)
                 where = f"{line.__name__}, {source}, {label}"
                 check(len({e["time"] // 86_400_000 for e in events}) == len(offsets), f"{where}: setup, the events keep their dates")
-                places = {router.route(a)[:2] for a in alerts}
+                places = {place_on_arrival(a) for a in alerts}
                 check(places == {("alerts-2026.12.09", alerts[0]["alert_id"])} if alerts else False,
                       f"{where}: one document of the day of arrival, got {places}")
                 # the same burst with a second tactic: enough for WS-8 to open an incident
@@ -115,7 +122,7 @@ def test_one_burst_one_alert_document():
 def test_replay_uses_the_date_of_the_line():
     with time_source("event"):
         events, alerts = burst(ssh, [-6 * D])
-    check(bool(alerts) and {router.route(a)[0] for a in alerts} == {"alerts-2026.12.03"}, "a replayed burst is dated by its lines")
+    check(bool(alerts) and {place_on_arrival(a)[0] for a in alerts} == {"alerts-2026.12.03"}, "a replayed burst is dated by its lines")
 
 
 def test_a_resent_line_is_stored_once_while_its_date_holds():
@@ -129,7 +136,9 @@ def test_a_resent_line_is_stored_once_while_its_date_holds():
             ("dated, over midnight", "linux_ssh", dated, late, 1), ("dated, 6 days later", "linux_ssh", dated, 6 * D, 1),
             ("dated, 8 days later", "linux_ssh", dated, 8 * D, 2), ("no date, over midnight", "linux_ssh", bare, late, 2),
             ("no date, the same day", "linux_ssh", bare, timedelta(seconds=5), 1),
-            ("a date 36 h ahead, 13 h later", "linux_ssh", f"<38>Dec 11 11:59:50 {tail}", 13 * H, 2),
+            # within 6 h of the limit WS-3 looks the id up first and finds the copy of the first try
+            ("a date 36 h ahead, 13 h later", "linux_ssh", f"<38>Dec 11 11:59:50 {tail}", 13 * H, 1),
+            ("a date 36 h ahead, 20 h later", "linux_ssh", f"<38>Dec 11 11:59:50 {tail}", 20 * H, 2),
             ("zone in letters", "linux_ssh", f"<38>Dec  9 2026 23:59:40 CEST {tail}", late, 2),
             ("cisco_asa, dated by its arrival", "cisco_asa", asa, late, 2)):
         store = MemoryStore()
@@ -148,7 +157,7 @@ def test_ai_alert():
     for source, day in ((None, "alerts-2026.12.09"), ("event", "alerts-2026.12.03")):
         with time_source(source):
             events, _ = burst(ssh, [-6 * D], n=1)
-            index = router.route(ws5._alert_payload(result, events[0]))[0]
+            index = place_on_arrival(ws5._alert_payload(result, events[0]))[0]
         check(index == day, f"WS-5's alert, {source}: {index}")
 
 

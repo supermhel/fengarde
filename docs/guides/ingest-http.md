@@ -148,7 +148,8 @@ records were taken.
   `linux_ssh` line without a date, or with a zone in letters such as `CEST`).
 - A `linux_ssh`, `cef`, `dns_query`, `siemens_netsyslog` or `ruggedcom_ros` line, or an RFC 5424 line of `generic_syslog`, resent more
   than 7 days after the date in it. Up to then its own date counts, and it is stored once. The same happens when the date was more than
-  1 day ahead at the first try and no longer is at the resend (`syslog-tcp.md`, "Which time an event gets").
+  1 day ahead at the first try and is less than 18 hours ahead at the resend (`syslog-tcp.md`, "Which time an event gets").
+- A few rarer cases, listed in `services/ws3-indexer/INTERFACE.md`, "Which day".
 
 **After a 429, wait and resend the whole batch.** Only a key sent from the first try on keeps the records that were already on the bus or
 spooled from being stored twice.
@@ -159,11 +160,6 @@ limit of 10, Vector wrote 58 spool lines in 30 seconds that held only 10 differe
 
 **The key must be new for each batch** and stay the same only for the resends of that batch. A fixed header in a shipper's configuration
 gives the same id to a record that comes again with the same content at the same place in a later batch, and only one of them is stored.
-
-**A record that gets the receipt time as its date**, resent on another day (UTC), is stored a second time in that day's
-index, even with the key: the `ingest_id` is the same, the daily index is not. This happens to a record without a date of
-its own, and to every record of these sources, because their parsers do not use the date in the line: OpenSSH, Cisco ASA,
-RuggedCom, Siemens, CEF, dnsmasq. A few rarer cases are listed in `services/ws3-indexer/INTERFACE.md`, "Which day".
 
 **Importing old logs.** A record keeps the date its sender gave it, and a search finds it by that date. It is
 stored in the daily index of that date only if the date is at most 7 days old when the record arrives; older ones go

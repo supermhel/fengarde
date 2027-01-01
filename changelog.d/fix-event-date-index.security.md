@@ -8,7 +8,7 @@
 - WS-3: a redelivery days later stays one document, and so does a late record that its sender repeats under the same
   idempotency key, also when the repeats lie on two sides of the 7-day line or of midnight. Exceptions are listed in
   `services/ws3-indexer/INTERFACE.md`, "Which day"; the one to expect, a record that gets its receipt time as
-  its date (no date of its own, or a source such as OpenSSH or Cisco ASA whose parser does not use it) resent on another day,
+  its date (no date of its own, or a Cisco ASA line, whose parser does not use it) resent on another day,
   is not new and is now documented in `docs/guides/ingest-http.md`.
 - WS-3: an incident whose `first_seen` moves to an earlier day, and an alert whose later version carries another day, are
   now updated where they are. Before, the incident was stored twice, and the alert was stored twice or not updated.

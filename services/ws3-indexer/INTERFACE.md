@@ -149,10 +149,9 @@ OpenSearch refuses new ones for everybody.
   dates. The index name is storage only.
 - **Still possible as two documents** (the price of closing the first five would be to look up every event, as for alerts):
   - a record whose `time` is the receipt time and that its sender repeats on another day, for example a retry
-    across midnight UTC. That is a record with no date of its own, and also every record of a source whose parser
-    does not use the date in the line. Not new: the index always followed `time`.
-    Sources that do not use it: OpenSSH (`linux_ssh`), Cisco ASA (`cisco_asa`), RuggedCom (`ruggedcom_ros`),
-    Siemens (`siemens_netsyslog`), CEF (`cef`), dnsmasq (`dns_query`);
+    across midnight UTC. That is a record with no date that WS-2 can read, every Cisco ASA line (`cisco_asa` does not
+    use the date in the line), and a line whose date is more than 7 days before or 1 day after the receipt
+    (`docs/guides/syslog-tcp.md`, "Which time an event gets"). Not new: the index always followed `time`;
   - an event dated more than 1 day ahead that is repeated more than 6 hours later, when its date is inside
     the window (without a receipt time, a redelivery from the bus is enough);
   - a late event repeated after `WS3_INDEX_PAST_DAYS` was raised so far that its date is now inside;
