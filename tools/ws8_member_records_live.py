@@ -4,6 +4,7 @@
     docker compose -f infra/docker-compose.yml up -d --scale ws8-correlation=3     # after `provision` has finished
     python tools/ws8_member_records_live.py --alerts 600 --rate 20
     python tools/ws8_member_records_live.py --alerts 600 --rate 20 --kill <ws8 container> --kill-at 300
+    python tools/ws8_member_records_live.py --alerts 300 --actors 5 --late 100
 
 Sends made-up alerts to the topic `alerts` (as WS-4 does), waits until everything is read, then compares per track
 what was sent, what Redis holds and what OpenSearch stored:
@@ -12,6 +13,7 @@ what was sent, what Redis holds and what OpenSearch stored:
   newest    the stored incident is the last message on the bus and lists the members Redis holds now
   waiting   every alert sends an incident message, so none is held back. Printed: how long an alert waited for the
             first message that lists it (queueing included), and the longest silence between two messages
+  one       each incident is stored once, also when a late alert moves its first_seen to an earlier day (--late)
 
 The tenant is `default`; each run uses new actor names, so runs do not mix. Not part of the gate: it needs the stack,
 and `--kill` stops a container. Needs the package `redis`.
@@ -105,8 +107,9 @@ def send(r, args, run: str) -> dict:
         for a in range(args.actors):
             actor = f"{run}-u{a}"
             aid = f"{actor}-{i:05d}"
+            day_late = 86_400_000 if args.late and i == args.late else 0
             alert = {"alert_id": aid, "event_ids": [f"e-{aid}"], "tenant_id": "default", "rule_id": "live_check",
-                     "title": "live check", "level": "high", "score": 10, "time": int(time.time() * 1000),
+                     "title": "live check", "level": "high", "score": 10, "time": int(time.time() * 1000) - day_late,
                      "mitre": {"tactic": TACTICS[i % len(TACTICS)]}, "actor": {"user": {"name": actor}}}
             if args.ip:
                 alert["src_endpoint"] = {"ip": ip_of(run, a)}
@@ -131,10 +134,11 @@ def check_track(r, seen, entity: str, value: str, ids: list) -> "tuple[list, dic
         return [f"{entity}:{value}: no incident message"], {}
     key = f"default:{entity}:{value}"
     last, iid = msgs[-1][1], msgs[-1][1]["incident_id"]
-    docs = [h["_source"] for h in search("incidents-*", {"term": {"incident_id": iid}})]
+    found = search("incidents-*", {"term": {"incident_id": iid}})
+    docs = [h["_source"] for h in found]
     records = Counter(h["_source"]["alert_id"] for h in search("incident-members-*", {"term": {"incident_id": iid}}))
     if len(docs) != 1:
-        return [f"{key}: {len(docs)} stored incidents, not 1"], {}
+        return [f"{key}: {len(docs)} stored incidents, not 1: {sorted(h['_index'] for h in found)}"], {}
     doc = docs[0]
     listed, held = set(doc["member_alert_ids"]), set(r.hkeys(f"ws8:state:side:{key}"))
     left = sent - listed
@@ -180,6 +184,7 @@ def main() -> int:
     ap.add_argument("--actors", type=int, default=1)
     ap.add_argument("--rate", type=float, default=20.0, help="alerts per second in all, 0 = as fast as possible")
     ap.add_argument("--ip", action="store_true", help="give every alert an ip too: a second track per actor")
+    ap.add_argument("--late", type=int, default=0, help="this alert of every actor has a time one day earlier")
     ap.add_argument("--kill", help="container to kill (SIGKILL) while alerts are sent")
     ap.add_argument("--kill-at", type=int, default=0, help="after this alert")
     ap.add_argument("--wait", type=float, default=300.0, help="seconds to wait until everything is read")
@@ -205,10 +210,11 @@ def main() -> int:
             bad, row = check_track(r, rec.seen, entity, value, ids)
             fails += bad
             rows.append((entity, row))
+    rows = [(entity, row) for entity, row in rows if row]       # none for an incident that is not stored once
     for entity, row in rows[:4]:
         print(f"   {entity}: " + ", ".join(f"{k} {v}" for k, v in row.items()))
     if len(rows) > 4:
-        per = sorted(row["messages per alert"] for _e, row in rows if row)
+        per = sorted(row["messages per alert"] for _e, row in rows)
         print(f"   ... {len(rows)} tracks, messages per alert {per[0]} to {per[-1]}")
     for t, before in dead.items():
         now = r.xlen(f"{t}.deadletter") if r.exists(f"{t}.deadletter") else 0
@@ -217,8 +223,8 @@ def main() -> int:
     if fails:
         print(f"[FAIL] {len(fails)} problem(s)", *fails[:10], sep="\n   - ")
         return 1
-    print(f"[OK] {len(rows)} track(s): one record for every alert that left, nothing lost, the stored incident is the "
-          "newest state, no message held back")
+    print(f"[OK] {len(rows)} track(s), each stored once: one record for every alert that left, nothing lost, the "
+          "stored incident is the newest state, no message held back")
     return 0
 
 

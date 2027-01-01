@@ -1,0 +1,70 @@
+{
+  "@timestamp": "2026-12-25T05:34:51.956Z",
+  "@metadata": {
+    "beat": "winlogbeat",
+    "type": "_doc",
+    "version": "8.19.3"
+  },
+  "log": {
+    "level": "information"
+  },
+  "message": "A new process has been created.\n\nCreator Subject:\n\tSecurity ID:\t\tS-1-5-21-1000000000-2000000000-3000000000-500\n\tAccount Name:\t\tsampleadmin\n\tAccount Domain:\t\tWIN-RUNNER01\n\tLogon ID:\t\t0x10E9CD\n\nTarget Subject:\n\tSecurity ID:\t\tS-1-0-0\n\tAccount Name:\t\t-\n\tAccount Domain:\t\t-\n\tLogon ID:\t\t0x0\n\nProcess Information:\n\tNew Process ID:\t\t0x278c\n\tNew Process Name:\tC:\\Windows\\System32\\auditpol.exe\n\tToken Elevation Type:\tTokenElevationTypeDefault (1)\n\tMandatory Label:\t\tS-1-16-12288\n\tCreator Process ID:\t0x2690\n\tCreator Process Name:\tC:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\n\tProcess Command Line:\t",
+  "host": {
+    "name": "WIN-RUNNER01"
+  },
+  "winlog": {
+    "opcode": "Info",
+    "provider_guid": "{54849625-5478-4994-a5ba-3e3b0328c30d}",
+    "provider_name": "Microsoft-Windows-Security-Auditing",
+    "computer_name": "WIN-RUNNER01",
+    "api": "wineventlog",
+    "process": {
+      "pid": 4,
+      "thread": {
+        "id": 3320
+      }
+    },
+    "event_id": "4688",
+    "keywords": [
+      "Audit Success"
+    ],
+    "record_id": 592925,
+    "task": "Process Creation",
+    "version": 2,
+    "event_data": {
+      "NewProcessId": "0x278c",
+      "ParentProcessName": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "SubjectUserSid": "S-1-5-21-1000000000-2000000000-3000000000-500",
+      "SubjectLogonId": "0x10e9cd",
+      "TargetUserSid": "S-1-0-0",
+      "TargetUserName": "-",
+      "TargetDomainName": "-",
+      "MandatoryLabel": "S-1-16-12288",
+      "SubjectUserName": "sampleadmin",
+      "TokenElevationType": "%%1936",
+      "ProcessId": "0x2690",
+      "SubjectDomainName": "WIN-RUNNER01",
+      "NewProcessName": "C:\\Windows\\System32\\auditpol.exe",
+      "TargetLogonId": "0x0"
+    },
+    "channel": "Security"
+  },
+  "ecs": {
+    "version": "8.0.0"
+  },
+  "agent": {
+    "type": "winlogbeat",
+    "version": "8.19.3",
+    "ephemeral_id": "00000000-0000-0000-0000-000000000000",
+    "id": "00000000-0000-0000-0000-000000000000",
+    "name": "WIN-RUNNER01"
+  },
+  "event": {
+    "created": "2026-12-25T05:35:32.935Z",
+    "code": "4688",
+    "kind": "event",
+    "provider": "Microsoft-Windows-Security-Auditing",
+    "outcome": "success",
+    "action": "Process Creation"
+  }
+}

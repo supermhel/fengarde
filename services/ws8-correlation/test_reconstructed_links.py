@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -154,7 +155,8 @@ def main() -> int:
     check(sig({"lineage": {"self": H(1), "ancestors": [{"h": H(2), "hops": True}]}})[1] == [], "hops True rejected")
 
     # --- determinism, redelivery, cache invalidation -----------------------------------------------------------------
-    c1, c2 = _new_correlator(), _new_correlator()
+    now = time.time()               # one time for both: an incident from old alerts names the time its track began
+    c1, c2 = _new_correlator(now_fn=lambda: now), _new_correlator(now_fn=lambda: now)
     g_a = graph_of(c1, [W, Cm, P])
     g_c = graph_of(c2, [W, Cm, P])
     check(enc(g_a) == enc(g_c), "fresh instance: byte-identical graph")

@@ -53,7 +53,7 @@ def main() -> int:
         check(any(needle in t for t in titles), f"no alert title contains {needle!r}: {titles}")
 
     members = {i["incident_id"]: i["member_count"] for i in fx["incidents"]["incidents"]}
-    check(members == {"default:ip:10.20.0.50:20271": 7, "default:actor:ot-engineer:20271": 5}, f"incidents {members}")
+    check(members == {"default:ip:10.20.0.50:1751503960000": 7, "default:actor:ot-engineer:1751503960000": 5}, f"incidents {members}")
     for iid in members:
         g = fx["graph"][iid]
         check(g and g["nodes"] and g["edges"], f"{iid}: empty graph")
