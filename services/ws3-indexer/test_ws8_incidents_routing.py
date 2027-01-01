@@ -163,6 +163,17 @@ def test_incidents_mapping_declares_entity_value_full():
           "sanity: the other incident fields must still be declared")
 
 
+def test_mappings_declare_incident_day():
+    """An undeclared field stays in the stored document but cannot be searched (dynamic:false). `incident_day` is epoch
+    milliseconds in all three families that carry it."""
+    import json
+    for name in ("incidents", "incident-graphs", "incident-members"):
+        path = HERE.parent.parent / "contracts" / "opensearch-mappings" / f"{name}.json"
+        mapping = json.loads(path.read_text(encoding="utf-8"))["template"]["mappings"]
+        check(mapping["properties"].get("incident_day") == {"type": "date", "format": "epoch_millis"},
+              f"{name}.json: incident_day is {mapping['properties'].get('incident_day')!r}")
+
+
 def run_all():
     test_route_default_tenant()
     test_route_scoped_tenant()
@@ -172,6 +183,7 @@ def run_all():
     test_memory_store_list_incidents_round_trip_and_filters()
     test_opensearch_store_list_incidents_wire_format()
     test_incidents_mapping_declares_entity_value_full()
+    test_mappings_declare_incident_day()
 
 
 if __name__ == "__main__":

@@ -77,7 +77,9 @@ That holds when the incident reads `members_recorded: true`, see below.
   - all of a track's state was lost (Redis data lost; every restart with `BUS_BACKEND=memory`);
   - an older WS-8 ran beside a new one, or during a rollback;
   - an alert or a record ended in the dead letters (`alerts`, `incidents` or `incident.members`);
-  - several WS-3 replicas read `incidents`: they can store two messages of one incident in the wrong order.
+  - several WS-3 replicas read `incidents`: they can store two messages of one incident in the wrong order. The
+    document then keeps the older state until the incident's next alert. In a review with two replicas that was so for 9
+    to 17 of 200 incidents per run.
 - With several WS-8 replicas the last message about an incident carries the newest state of its track, on `incidents`
   and on `incident.graph`. Every alert that belongs to an incident sends one message
   at once; a replica that finds its message out of date sends another (`services/ws8-correlation/INTERFACE.md`).

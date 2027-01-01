@@ -107,11 +107,10 @@ def send(r, args, run: str) -> dict:
         for a in range(args.actors):
             actor = f"{run}-u{a}"
             aid = f"{actor}-{i:05d}"
+            day_late = 86_400_000 if args.late and i == args.late else 0
             alert = {"alert_id": aid, "event_ids": [f"e-{aid}"], "tenant_id": "default", "rule_id": "live_check",
-                     "title": "live check", "level": "high", "score": 10, "time": int(time.time() * 1000),
+                     "title": "live check", "level": "high", "score": 10, "time": int(time.time() * 1000) - day_late,
                      "mitre": {"tactic": TACTICS[i % len(TACTICS)]}, "actor": {"user": {"name": actor}}}
-            if args.late and i == args.late:
-                alert["time"] -= 86_400_000
             if args.ip:
                 alert["src_endpoint"] = {"ip": ip_of(run, a)}
             bus.produce("alerts", key=aid, payload=alert)

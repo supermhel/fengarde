@@ -202,6 +202,17 @@ python tools/backup.py --out ./backups \
 #    `--build` is needed: the images are built from the checkout, and without it
 #    Compose starts the ones it built from the old version, with no message.
 git fetch --tags origin && git checkout v0.x.y
+#    One time only, before `up`: an installation that sets REDIS_PASSWORD and comes
+#    from v0.13.0 or older, or from main before 2026-12-30, needs one Redis password
+#    per service now. Without them Compose refuses to start and names the missing
+#    variables (the stack is already down, so it stays down). The command adds them to
+#    the env file you use (infra/.env; hardened profile: infra/hardened.env) and gives
+#    REDIS_PASSWORD a new value, because every service knew the old one. Run again, it
+#    changes nothing. HA, a log shipper on the host and the way back: "Update an
+#    existing installation" in docs/guides/redis-users.md.
+#    No REDIS_PASSWORD so far: leave it out, the command would switch the login on.
+unset REDIS_PASSWORD          # a value in the shell would win over the file
+python tools/hardened_env.py --redis-users infra/.env
 docker compose -f infra/docker-compose.yml -f <overlays...> up -d --build
 
 #    If `up` ends with `service "provision" didn't complete successfully` (provision-ha
@@ -349,8 +360,10 @@ packages, graphs and reports went on reading the older document. ws3 now updates
   until the 365-day policy deletes its index, so for up to about 35 days the console lists the incident twice and the
   search above finds it. Nothing needs to be done: reads by id take the newer one.
 - For an incident that gets no more alerts, look at both documents. The one with the earlier `first_seen` is the newer
-  one; if both have the same `first_seen`, it is the one in the later index. Reads take the one in the later index. If
-  that is the older one and the incident matters, delete it:
+  one. If both have the same `first_seen`, compare `last_seen`, then `member_count`: the higher one is the newer one. The
+  index does not tell you: with several ws3 replicas either can hold the newer document. If all three are the same,
+  compare `member_alert_ids`. Reads take the one in the later index. If that is the older one and the incident matters,
+  delete it:
   `DELETE /<index>/_doc/<incident_id>`, with every `:` of the id written as `%3A` and every `/` as `%2F`. Take a
   snapshot first.
 - **Rollback:** the old ws3 stores such incidents twice again. Nothing else changes.
