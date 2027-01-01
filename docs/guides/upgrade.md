@@ -359,11 +359,15 @@ packages, graphs and reports went on reading the older document. ws3 now updates
 - An incident that still gets alerts more than 330 days after its day goes on in today's index. The old document stays
   until the 365-day policy deletes its index, so for up to about 35 days the console lists the incident twice and the
   search above finds it. Nothing needs to be done: reads by id take the newer one.
-- For an incident that gets no more alerts, look at both documents. The one with the earlier `first_seen` is the newer
-  one. If both have the same `first_seen`, compare `last_seen`, then `member_count`: the higher one is the newer one. The
-  index does not tell you: with several ws3 replicas either can hold the newer document. If all three are the same,
-  compare `member_alert_ids`. Reads take the one in the later index. If that is the older one and the incident matters,
-  delete it:
+- For an incident that gets no more alerts, look at both documents. The index does not tell you which one is newer: with
+  several ws3 replicas either can be. Compare these fields in this order; the first one that differs decides:
+  1. `first_seen`: the earlier one is newer.
+  2. `tactics`: the longer list is newer.
+  3. `members_left`, then `truncated`: `true` is newer.
+  4. `last_seen`, then `member_count`: the higher one is newer. If `members_left` is `true` in both, this is only likely:
+     when alerts leave the incident, both can go down.
+
+  Reads take the document in the later index. If that is the older one and the incident matters, delete it:
   `DELETE /<index>/_doc/<incident_id>`, with every `:` of the id written as `%3A` and every `/` as `%2F`. Take a
   snapshot first.
 - **Rollback:** the old ws3 stores such incidents twice again. Nothing else changes.
