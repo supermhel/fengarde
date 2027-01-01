@@ -549,11 +549,44 @@ def test_clock_change_replay():
         if prev is not None:
             os.environ[fluentbit_winevtlog.TZ_ENV] = prev
     # Unset: read after the switch, the two records from summer time are an hour late; read live, all four are exact.
-    # Set: exact, except the second pass of the repeated hour, which the zone resolves to its first occurrence.
+    # Set: exact, except one of the two passes of the repeated hour when both were read afterwards and print the same text.
     late = {(None, "after", "before-summer-time"): 3600, (None, "after", "repeated-hour-first"): 3600,
-            ("Europe/Berlin", "after", "repeated-hour-second"): -3600, ("Europe/Berlin", "live", "repeated-hour-second"): -3600}
+            ("Europe/Berlin", "after", "repeated-hour-first"): 3600}
     check(len(error) == 16 and error == {k: late.get(k, 0) for k in error},
           f"clock-change set: {[(k, v) for k, v in error.items() if v != late.get(k, 0)]}")
+    twins = {r["printed_time"] for r in rows if r["read"] == "after" and r["step"].startswith("repeated-hour")}
+    check(len(twins) == 1, "clock-change set: the two passes read afterwards print the same text, so no reading can date both")
+
+
+def test_repeated_hour_choice():
+    """Calculated, not captured: the printed offset chooses inside the repeated hour only, and never a time after receipt."""
+    def dated(printed, received=None, zone="Europe/Berlin"):
+        prev = os.environ.get(fluentbit_winevtlog.TZ_ENV)
+        os.environ[fluentbit_winevtlog.TZ_ENV] = zone
+        try:
+            rec = {"Channel": "Application", "EventID": 101, "Computer": "c", "TimeCreated": printed}
+            meta = {} if received is None else {"received_at": to_epoch_ms(received) / 1000}
+            out = fluentbit_winevtlog.adapt({"source_type": "windows_eventlog", "raw": rec, "meta": meta})["raw"]["TimeCreated"]
+            return datetime.fromtimestamp(out / 1000, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        finally:
+            os.environ.pop(fluentbit_winevtlog.TZ_ENV)
+            if prev is not None:
+                os.environ[fluentbit_winevtlog.TZ_ENV] = prev
+    for printed, received, zone, want in (
+        ("2026-10-25 02:30:00 +0100", "2026-10-25T01:30:02Z", "Europe/Berlin", "2026-10-25T01:30:00Z"),   # live
+        ("2026-10-25 02:30:00 +0100", "2026-10-25T01:27:00Z", "Europe/Berlin", "2026-10-25T01:30:00Z"),   # host clock 3 min fast
+        ("2026-10-25 02:59:58 +0100", "2026-10-25T01:00:03Z", "Europe/Berlin", "2026-10-25T00:59:58Z"),   # read across the change
+        ("2026-10-25 02:30:00 +0200", "2026-10-25T00:30:02Z", "Europe/Berlin", "2026-10-25T00:30:00Z"),
+        ("2026-10-25 02:30:00 -0500", "2026-10-25T01:30:02Z", "Europe/Berlin", "2026-10-25T00:30:00Z"),   # not an offset of the zone
+        ("2026-10-25 03:00:00 +0200", "2026-12-25T01:30:02Z", "Europe/Berlin", "2026-10-25T02:00:00Z"),   # just outside the hour
+        ("2026-03-29 02:30:00 +0200", "2026-03-29T09:00:00Z", "Europe/Berlin", "2026-03-29T01:30:00Z"),   # skipped spring hour
+        ("2026-03-29 01:59:59 +0200", "2026-03-29T09:00:00Z", "Europe/Berlin", "2026-03-29T00:59:59Z"),
+        ("2026-03-29 03:00:00 +0200", "2026-03-29T09:00:00Z", "Europe/Berlin", "2026-03-29T01:00:00Z"),
+        ("2026-11-01 01:30:00 -0500", "2026-11-01T06:30:01Z", "America/New_York", "2026-11-01T06:30:00Z"),
+        ("2026-04-05 02:30:00 +1000", "2026-04-04T16:30:01Z", "Australia/Sydney", "2026-04-04T16:30:00Z"),
+    ):
+        got = dated(printed, received, zone)
+        check(got == want, f"repeated hour: {printed} in {zone}, received {received}: {got}, want {want}")
 
 
 def test_clock_change_utc_recipe():
@@ -578,7 +611,7 @@ def test_clock_change_utc_recipe():
                 if r["recipe"] == "local":
                     got, true = got // 1000, true // 1000
                     if zone:
-                        off = -3600 if r["step"] == "repeated-hour-second" else 0
+                        off = 3600 if (r["read"], r["step"]) == ("after", "repeated-hour-first") else 0
                     elif r["read"] == "after":
                         off = 3600 if r["step"] in steps[:2] else 0
                 if got - true != off:
@@ -696,6 +729,7 @@ def main():
              test_review_fixes_pr150,
              test_review2_pr153,
              test_clock_change_replay,
+             test_repeated_hour_choice,
              test_clock_change_utc_recipe,
              test_journald_receipt_time_fallback,
              test_journald_time_fallback_chain,

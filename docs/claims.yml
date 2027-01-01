@@ -116,7 +116,7 @@ areas:
   title: "Pipeline core"
   scope: "WS-1 to WS-4, the bus, at-least-once delivery, storage, REST API, webhooks"
 - slug: parsers
-  title: "Parsers and normalization"
+  title: "Parsers"
   scope: "WS-2 parsers, OCSF, syslog and HTTP intake formats, parser plugins"
 - slug: detection
   title: "Detection rules and scoring"
@@ -1704,7 +1704,7 @@ claims:
 - id: notdone-parsers
   area: parsers
   claim: "SNMP, NetFlow, custom-JSON and proxy parsers are planned (SNMP/NetFlow read mock files today)."
-  state: "SNMP, NetFlow, custom-JSON and proxy parsers are planned"
+  state: "SNMP, NetFlow, custom-JSON and proxy are planned"
   source: docs/guides/capabilities.md
   anchor: "SNMP, NetFlow, custom-JSON, proxy parsers"
   quote: "| SNMP, NetFlow, custom-JSON, proxy parsers | 🚧 Planned |"
@@ -3228,7 +3228,7 @@ claims:
     - path: docs/guides/shipping/verification/windows-runner-utc-2026-12-25-aggregate.csv
     - path: tools/windows_samples/receive.py
     - path: .github/workflows/windows-samples.yml
-  note: "INSUFFICIENT until 2026-12-25, for want of a Sysmon capture. Both ways of the exit rule are met now. Captured on a GitHub-hosted Windows Server 2025 runner with Fluent Bit 4.2.8 and the committed config, scrubbed and passing the test: Security 4624, 4625, 4688, System 7045, and Sysmon 1, 3, 5, 11. The counts of three runs, the last with the recipe that sends the time in UTC, (channel, EventID, parser, event or none) are committed with the workflow and script that made them; the test compares every line with the parser and the EventID map of today's code, reads every EventID and class out of this table's cells and holds them to that code too, and refuses a changed count. Limits: Sysmon was the optional feature that Windows Server 2025 brings, not the Sysinternals download; Application was read with a copy of the config that names it; 104, 4768 and 4771 did not occur in the runs, for them only the parser maps are checked."
+  note: "INSUFFICIENT until 2026-12-25, for want of a Sysmon capture. Its exit rule asked for either 'scrubbed captures of the Security, Sysmon and System channels … committed as samples' that 'pass the test', or 'an aggregate of a run (EventID, parser, count) … committed with the script that made it'; both are in now. Captured on a GitHub-hosted Windows Server 2025 runner with Fluent Bit 4.2.8 and the committed config, scrubbed and passing the test: Security 4624, 4625, 4688, System 7045, and Sysmon 1, 3, 5, 11. The counts of three runs, the last with the recipe that sends the time in UTC, (channel, EventID, parser, event or none) are committed with the workflow and script that made them; the test compares every line with the parser and the EventID map of today's code, reads every EventID and class out of this table's cells and holds them to that code too, and refuses a changed count. Limits: Sysmon was the optional feature that Windows Server 2025 brings, not the Sysinternals download; Application was read with a copy of the config that names it; 104, 4768 and 4771 did not occur in the runs, for them only the parser maps are checked."
   exit: "The test fails, or a record from one of these channels reaches another parser, or becomes an event or none, against what the table says."
 
 - id: shipping-windows-dst
@@ -3246,10 +3246,10 @@ claims:
     - path: docs/status/log/2026-12-22-lab-dst-logonguid.md
     - path: docs/guides/shipping/verification/windows-dst-2026-12-25.csv
     - path: .github/workflows/windows-samples.yml
-  note: "Decided by the set its exit rule asked for: eight time stamps (printed time, true UTC, EventRecordID) that Fluent Bit 4.2.8 printed for four events on a runner in Europe/Berlin on 2026-12-25, replayed in the gate. The sentence does not hold for one hour a year: with the setting, a record from the second pass of the repeated autumn hour is dated an hour early, read live or afterwards. Unset, the records from before the change are an hour late only when read afterwards; read live they are exact. What holds: with the setting, the other three events are exact, live and afterwards. The guide says all this next to the table. The clock was set by hand, not a switch the machine passed by itself; Application channel only. The table's 436 records were measured by hand on one host on 2026-12-22, had none in the repeated hour and are private, so those counts cannot be checked. INSUFFICIENT until 2026-12-25. This row is about a config without Render_Event_As_XML, as the recipe was until that day, and its table; what the recipe does now is row shipping-windows-utc-time."
-  exit: "Retired by the owner, with its table, once nobody ships with the older config: Fluent Bit prints the same text for both passes of the repeated hour when it reads afterwards, so for that config the sentence cannot become true."
+  note: "Decided by the set the exit rule on main asked for: eight time stamps (printed time, true UTC, EventRecordID) that Fluent Bit 4.2.8 printed for four events on a runner in Europe/Berlin on 2026-12-25, replayed in the gate. Since 2027-01-01 the printed offset chooses inside the repeated autumn hour, so with the setting all four read live are exact (before, one was an hour early). FAIL remains for one case: read afterwards, both passes of that hour print the same text, so one of the two is an hour off; now it is the first, late. Unset, the records from before the change are an hour late only when read afterwards; read live they are exact. The guide says this next to the table. The clock was set by hand, not a switch the machine passed by itself; Application channel only. The table's 436 records were measured by hand on one host on 2026-12-22, had none in the repeated hour and are private, so those counts cannot be checked. This row is about a config without Render_Event_As_XML; the shipped recipe sends the UTC time that Windows stored and has no such case (row shipping-windows-utc)."
+  exit: "A scrubbed set of time stamps from both sides of a clock change (printed time, true UTC, EventRecordID) is committed and a gate test replays it (done, and it shows the FAIL); for PASS that replay has to date every stamp exactly, read live and afterwards."
 
-- id: shipping-windows-utc-time
+- id: shipping-windows-utc
   area: parsers
   claim: "With the shipped recipe, Fluent Bit records from both sides of a clock change are dated exactly, read live or afterwards, with FENGARDE_WINEVTLOG_TZ set or unset."
   source: docs/guides/shipping/windows.md
