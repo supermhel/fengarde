@@ -6,6 +6,9 @@
   last two are Phase 5 (2026-09-04) — see `contracts/bus-topics.md`, both
   existed on the bus since Phase 2/3 with WS-3 only reaper-trimming the
   stream, no real consumer, until this.
+- `incident.members` (group `cg-index`, 2026-12-24), from WS-8: one record per alert that left an incident's list.
+  Behind the tenant allow-list, stored create-only, not sealed. No route or report reads them yet. A message of another
+  shape goes to the dead letters.
 - `seal.checkpoints` and `seal.receipts` (group `cg-index`, ADR-013 WP-3), from WS-10; see
   "Evidence sealing" below.
 - Contracts: A (events), E (index templates / ILM), B (bus).
@@ -23,9 +26,9 @@ Same list, variables and order as ws10-sealer: `FENGARDE_TENANTS` (comma-separat
   unwraps it, and every other group on the topic skips it (`shared/deadletter.py`, applied by the runner).
 - **`seal.checkpoints` and `seal.receipts` are not checked against the list**, so that a tenant taken off it
   keeps the proof of what was already sealed. WS-10 is their only producer in the code and applies the list
-  to what it seals. The bus does not enforce that: Redis has no per-service accounts here, so any client
-  that can reach it (with `REDIS_PASSWORD` where one is set) can write these topics, for any well-formed
-  tenant id, and each new id can add `seal-*` indices. This is as it was before the list.
+  to what it seals. With Redis passwords set, the bus enforces that: only WS-10's user may write these topics
+  (docs/guides/redis-users.md). Without them any client that can reach Redis can, for any well-formed
+  tenant id, and each new id can add `seal-*` indices.
 - While a list is enforced, a message is judged by `tenant or "default"`: one with no tenant passes only if
   `default` is listed; a malformed or non-string tenant is refused. Without a list they are handled as before.
   A webhook is judged by the alert's `tenant_id`, the value the webhook filter reads.
@@ -73,6 +76,8 @@ Same list, variables and order as ws10-sealer: `FENGARDE_TENANTS` (comma-separat
   one `terms` search on `_id` per 500 uncached ids on OpenSearch; a failed lookup
   fails every uncached message of that family). New buckets take the
   `entities` / `incident-graphs` index templates (one shard, `dynamic: false`).
+  `incident-members[-{tenant}]-YYYY.MM.DD` holds the `incident.members` records, dated by `incident_day`; the
+  document id is a hash of tenant, incident id and alert id.
   Generated reports (alert and incident) are written
   by the triage API to `reports-YYYY.MM.DD` (`reporting._report_index()`),
   pre-created at startup.
@@ -193,8 +198,8 @@ package exported before the loss that passes `fengarde-verify --trusted-key`, or
 newer copy of the store. They reach only as far as that checkpoint; later entries are listed as not proven.
 WS-3's `seal-checkpoints-*` documents hold the same fields, but on their own they are no proof: neither WS-3 nor
 this command checks their signature, and whoever can write to OpenSearch can delete the newest ones or add one.
-The second copy of the signed tail record (ADR-013 Amendment 4, not built yet) is to print both values when a
-start is refused.
+With the second copy of the signed tail record (ADR-013 Amendment 4, off by default) WS-10 prints both values when it
+refuses to start on a log that lacks entries (`services/ws10-sealer/INTERFACE.md`, "The second copy").
 
 Example output (a log of 9 leaves put back to 6):
 
@@ -232,6 +237,11 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
 
 ## Triage API — HTTP, separate listener (grown well past v0.3 C1; refreshed 2026-07-21)
 - `TRIAGE_PORT` (default `8013`), on its own thread alongside the bus consumer.
+- **`{id}` in a path** can hold any character, because an id holds what the log's author wrote. The path is split as
+  sent, then the id is decoded once (`triage_api.py`, `_id_from_path`; no other code decodes it), so `%2F` is part of
+  the id and never of the route. An id with a dot segment goes into the query: `/incidents/-/graph?id=x%2F..%2Fy`.
+  Rules: `contracts/triage-api.yaml`, "Ids in the path". Tests: `test_ids_in_path.py`, and through the real nginx
+  `services/ws7-dashboard/live_id_routes_check.py`.
 - `GET /alerts/{id}/triage` → current `{status, note, updated_at}` (defaults to
   `status: "new"` for an alert with no triage yet — tolerant reader).
 - `POST /alerts/{id}/triage` → `{status?, note?}`; partial update (an omitted field
@@ -318,7 +328,12 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
 - `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` (M4.2, RBAC — see
   Auth below) — session cookie + `csrf_token`. Every session-authenticated
   `POST` (including `/alerts/{id}/triage` and `/alerts/{id}/report`) must echo
-  the token back as `X-CSRF-Token` or gets 403.
+  the token back as `X-CSRF-Token` or gets 403. Every route that changes
+  something checks the whole access (session or key, role, customer, CSRF
+  token, second factor) again once the request body is there and right before
+  the write, after the last read from a store; only that answer counts
+  (`Handler._check_write`, `test_late_write.py`). `/auth/me` answers 503 when
+  the session store does not answer: only a 401 means "not logged in".
 - `POST /auth/mfa/enable`, `POST /auth/mfa/verify` (E3, 2026-08-06, opt-in
   per-user TOTP) — both require the acting user's own current password in
   the body (session cookie alone is not sufficient to touch MFA config),
@@ -330,7 +345,9 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   included, answers 403 `{"error": "mfa_setup_required"}` until the code is
   verified. The second factor is per session: only a login with a code, or
   the session that verified the enrolment, becomes a full admin session;
-  verify ends the account's other sessions. While TOTP is active, `enable`
+  verify ends the account's other sessions. If they could not be ended,
+  `enable` answers 503 (send the same request again) and `verify` 200 with a
+  `warning`, because its code is used up. While TOTP is active, `enable`
   answers 409 unless the body carries a current `totp_code` (own account) or
   `"reset": true` (an admin resetting another user); wrong codes at enable
   and verify lock out per account (429). Login and `/auth/me` return
@@ -346,7 +363,9 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   - `GET /users`, `POST /users {username,password,role,tenant_id?}`,
     `PATCH /users/{name} {role?,password?,disabled?}` — password min. 12
     characters (`shared/users.py password_problem`); a role change, reset or
-    disable ends that user's live sessions; the last active admin cannot be
+    disable ends that user's live sessions (503 if they could not be ended: send
+    the same change again). Admins who set their own password keep the session
+    they do it in, their other sessions end; the last active admin cannot be
     demoted or disabled (409); `password_hash`/`totp_secret` never leave the
     store; the audit entry names the changed fields, never a password.
   - `GET /webhooks` — `contracts/webhooks/*.yml` reduced to scheme + host,
@@ -441,7 +460,7 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   wiring (see `shared/runner.py`).
 - `OPENSEARCH_URL` — storage endpoint (else `http://localhost:9200`); may be a
   comma-separated node list (multi-node write failover, FIX H6).
-- `BUS_BACKEND` / `REDIS_URL` / `REDIS_PASSWORD` / `REDIS_SENTINEL_HOSTS` /
+- `BUS_BACKEND` / `REDIS_URL` / `REDIS_USERNAME` / `REDIS_PASSWORD` / `REDIS_SENTINEL_HOSTS` /
   `REDIS_SENTINEL_MASTER` — bus backend (memory / redis / redis-sentinel).
 - `FENGARDE_API_KEY`, `FENGARDE_REQUIRE_AUTH`, `FENGARDE_RBAC_DB`,
   `FENGARDE_ADMIN_PASSWORD` — auth (see SECURITY.md §2).

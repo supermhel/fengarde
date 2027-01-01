@@ -232,6 +232,40 @@ def _test_redis_content_is_not_a_credential():
     print("  . test_redis_content_is_not_a_credential")
 
 
+class _ScanRepeats(FakeSessionRedis):
+    """SCAN may return a key more than once."""
+
+    def scan_iter(self, match="*", count=100):
+        keys = super().scan_iter(match, count)
+        return [*keys, *keys[:50]]
+
+
+def _test_ending_sessions_takes_few_round_trips():
+    """invalidate_user runs while the account lock is held: its time must not grow by a round trip per session."""
+    saved = os.environ.get("FENGARDE_SESSION_SECRET")
+    os.environ["FENGARDE_SESSION_SECRET"] = "test-only-session-secret"
+    try:
+        st = object.__new__(RedisSessionStore)
+        fake = _ScanRepeats()
+        st.ttl_s, st.r = 3600, fake
+        tokens = [st.create("root" if i % 5 else "alice", "admin", "default") for i in range(2500)]
+        before = fake.trips
+        ended = st.invalidate_user("root", keep=tokens[1])
+        trips = fake.trips - before
+        check(ended == 1999, f"2000 sessions of root, one kept: must count 1999, got {ended}")
+        check(st.resolve(tokens[1]) is not None and len(fake.h) == 501, f"only root's others end: {len(fake.h)} left")
+        check(trips <= 10, f"2500 sessions: {trips} round trips")
+        check(st.invalidate_user("nobody") == 0 and len(fake.h) == 501, "an unknown user ends nothing")
+    except Exception as e:
+        FAILS.append(f"test_ending_sessions_takes_few_round_trips raised: {e!r}")
+    finally:
+        if saved is None:
+            os.environ.pop("FENGARDE_SESSION_SECRET", None)
+        else:
+            os.environ["FENGARDE_SESSION_SECRET"] = saved
+    print("  . test_ending_sessions_takes_few_round_trips")
+
+
 def _run_parametrized(name, body):
     for backend_label, make_store in _BACKENDS:
         qualified = f"{name}[{backend_label}]"
@@ -263,8 +297,48 @@ def _test_make_session_store_factory():
         os.environ.pop("FENGARDE_SESSION_BACKEND", None)
 
 
+def test_sentinel_login() -> None:
+    """In the HA profile the store asks the Sentinels for the master with the service's own user, and logs in to the
+    master as that user too. A Sentinel answers nobody else."""
+    try:
+        import redis.sentinel
+    except ImportError:
+        print("[SKIP] session store behind Sentinels: no redis package")
+        return
+    seen: dict[str, Any] = {}
+
+    class Pings:
+        def ping(self):
+            return True
+
+    class FakeSentinel:
+        def __init__(self, hosts, **kw):
+            seen["hosts"], seen["sentinel"] = hosts, kw
+
+        def master_for(self, name, **kw):
+            seen["name"], seen["master"] = name, kw
+            return Pings()
+
+    env = {"BUS_BACKEND": "redis-sentinel", "REDIS_SENTINEL_HOSTS": "s1:26379,s2", "REDIS_USERNAME": "ws3-indexer",
+           "REDIS_PASSWORD": "test-only", "FENGARDE_SESSION_SECRET": "test-only-secret", "FENGARDE_SESSION_BACKEND": "redis"}
+    before, real = {k: os.environ.get(k) for k in env}, redis.sentinel.Sentinel
+    os.environ.update(env)
+    redis.sentinel.Sentinel = FakeSentinel      # type: ignore[assignment,misc]
+    try:
+        make_session_store()
+    finally:
+        redis.sentinel.Sentinel = real          # type: ignore[misc]
+        for key, value in before.items():
+            os.environ.pop(key, None) if value is None else os.environ.update({key: value})
+    login = {"username": "ws3-indexer", "password": "test-only"}
+    check(seen.get("hosts") == [("s1", 26379), ("s2", 26379)] and seen.get("name") == "mymaster", f"asked {seen}")
+    check(login.items() <= seen["sentinel"].get("sentinel_kwargs", {}).items(), "the Sentinels are asked without a login")
+    check(login.items() <= seen["master"].items(), "the master is opened without the service's user")
+
+
 def main():
     _test_make_session_store_factory()
+    test_sentinel_login()
     for name, body in [
         ("test_create_resolve_roundtrip", _body_create_resolve_roundtrip),
         ("test_unknown_token_resolves_none", _body_unknown_token_resolves_none),
@@ -274,6 +348,7 @@ def main():
     ]:
         _run_parametrized(name, body)
     _test_redis_content_is_not_a_credential()
+    _test_ending_sessions_takes_few_round_trips()
     _test_redis_resolve_enforces_stored_expiry()
     _test_redis_count_ignores_other_namespaces()
     _drop_run_keys()

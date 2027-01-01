@@ -2,8 +2,6 @@
 // console (services/ws7-dashboard/templates/default.conf.template). No mocks:
 // an unreachable backend yields `ok:false` and the views say so.
 
-import { DEMO } from "../demo/flag";
-
 export type Level = "critical" | "high" | "medium" | "low" | "info" | string;
 
 export interface Mitre { tactic?: string; technique?: string; tactics?: string[]; techniques?: string[] }
@@ -128,6 +126,13 @@ let tenant: string | null = null;
 export const setTenant = (t: string | null) => { tenant = t; };
 const scopeQuery = (scope?: string, sep: "?" | "&" = "&") => (scope ? `${sep}tenant_id=${encodeURIComponent(scope)}` : "");
 const tq = (sep: "?" | "&") => (tenant ? `${sep}tenant_id=${encodeURIComponent(tenant)}` : "");
+/** The path of one record. An id holds what a log's author wrote, so it can hold any character. Browsers and nginx
+ *  resolve a dot segment in a path even when it is encoded, so an id with one goes into the query (`-` in its place). */
+const one = (base: string, id: string, rest = "", query = "") => {
+  const enc = encodeURIComponent(id);
+  return id.split("/").some((part) => part === "." || part === "..")
+    ? `${base}/-${rest}?id=${enc}${query.replace("?", "&")}` : `${base}/${enc}${rest}${query}`;
+};
 export const setCsrf = (t: string | null) => { csrf = t; };
 
 function headers(extra: Record<string, string> = {}): Record<string, string> {
@@ -140,14 +145,27 @@ function headers(extra: Record<string, string> = {}): Record<string, string> {
   return h;
 }
 
+let sessionEnd: (() => void) | null = null;
+/** `f` runs when WS-3 no longer knows this page's session: it expired, or the account's password, role or status changed. */
+export const onSessionEnd = (f: (() => void) | null) => { sessionEnd = f; };
+
+/* A 401 alone does not say so: the second-factor forms get one for a wrong password too. /auth/me decides, once for
+   all calls refused at the same time, and before they return: the sign-in page comes up instead of their errors. */
+let asked: Promise<void> | null = null;
+const askSession = () => asked ??= api.me().then((me) => {
+  asked = null;
+  if (!me.ok && me.status === 401) sessionEnd?.();
+});
+
 async function call<T>(path: string, init: RequestInit = {}): Promise<Result<T>> {
-  if (DEMO) return (await import("../demo/adapter")).demoCall(path, init) as Promise<Result<T>>;
+  if (import.meta.env.VITE_DEMO === "1") return (await import("../demo/adapter")).demoCall(path, init) as Promise<Result<T>>;
   try {
     const r = await fetch(path, {
       credentials: "same-origin", ...init,
       headers: headers((init.headers as Record<string, string>) || {}),
     });
     if (!r.ok) {
+      if (r.status === 401 && path !== "/api/auth/me" && path !== "/api/auth/login") await askSession();
       let reason = r.statusText || `HTTP ${r.status}`;
       try { const b = await r.json(); reason = b.error || b.detail || reason; } catch { /* non-JSON error body */ }
       return { ok: false, status: r.status, reason };
@@ -181,8 +199,8 @@ export const api = {
   events: async (gte: number, scope?: string) => unwrap(await call<Hits<OcsfEvent>>(`/api/events?gte=${gte}${scopeQuery(scope)}`)),
   aiTriage: async (scope?: string) => unwrap(await call<Hits<Alert>>(`/api/ai-triage${scopeQuery(scope, "?")}`)),
   incidents: () => call<{ incidents: Incident[]; count: number }>(`/api/incidents${tq("?")}`),
-  incidentGraph: (id: string) => call<IncidentGraph>(`/api/incidents/${encodeURIComponent(id)}/graph${tq("?")}`),
-  incidentEvidence: (id: string) => call<EvidencePackage>(`/api/incidents/${encodeURIComponent(id)}/evidence${tq("?")}`),
+  incidentGraph: (id: string) => call<IncidentGraph>(one("/api/incidents", id, "/graph", tq("?"))),
+  incidentEvidence: (id: string) => call<EvidencePackage>(one("/api/incidents", id, "/evidence", tq("?"))),
   rules: () => call<{ rules: Rule[]; count: number }>(`/api/rules${tq("?")}`),
   assets: () => call<Asset[]>(`/api/inventory/assets?limit=200${tq("&")}`),
   asset: (mac: string) => call<Asset>(`/api/inventory/assets/${encodeURIComponent(mac)}${tq("?")}`),
@@ -200,7 +218,7 @@ export const api = {
       body: JSON.stringify(totp_code ? { password, totp_code } : { password }),
     }),
   mfaVerify: (password: string, totp_code: string) =>
-    call<{ username: string; mfa_active: boolean }>("/api/auth/mfa/verify", {
+    call<{ username: string; mfa_active: boolean; warning?: string }>("/api/auth/mfa/verify", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password, totp_code }),
     }),
   // Admin-only routes (WS-3 session RBAC; other roles get 404, no session 401).
@@ -208,23 +226,23 @@ export const api = {
   createUser: (b: { username: string; password: string; role: string; tenant_id?: string }) =>
     call<UserRow>("/api/triage/users", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }),
   updateUser: (name: string, b: { role?: string; password?: string; disabled?: boolean }) =>
-    call<UserRow>(`/api/triage/users/${encodeURIComponent(name)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }),
+    call<UserRow>(one("/api/triage/users", name), { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }),
   webhooks: () => call<{ webhooks: WebhookRow[]; count: number }>("/api/triage/webhooks"),
   setRuleEnabled: (id: string, enabled: boolean) =>
-    call<{ id: string; enabled: boolean }>(`/api/triage/rules/${encodeURIComponent(id)}/enabled`, {
+    call<{ id: string; enabled: boolean }>(one("/api/triage/rules", id, "/enabled"), {
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(tenant ? { enabled, tenant_id: tenant } : { enabled }),
     }),
   ops: (ws: "ws1"| "ws2" | "ws3" | "ws4" | "ws5" | "ws8") => call<OpsMetrics>(`/api/ops/${ws}`),
   setTriage: (alertId: string, status: string, note: string) =>
-    call<{ status: string; note: string }>(`/api/triage/alerts/${encodeURIComponent(alertId)}/triage`, {
+    call<{ status: string; note: string }>(one("/api/triage/alerts", alertId, "/triage"), {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status, note }),
     }),
   report: (alertId: string, query: string) =>
-    call<{ body?: string }>(`/api/triage/alerts/${encodeURIComponent(alertId)}/report${query}`, { method: "POST" }),
+    call<{ body?: string }>(one("/api/triage/alerts", alertId, "/report", query), { method: "POST" }),
   incidentReport: (id: string, lang: string) =>
-    call<{ body?: string; report_id?: string }>(`/api/incidents/${encodeURIComponent(id)}/report?lang=${lang}${tq("&")}`, { method: "POST" }),
-  entity: (id: string) => call<Record<string, unknown>>(`/api/entities/${encodeURIComponent(id)}${tq("?")}`),
+    call<{ body?: string; report_id?: string }>(one("/api/incidents", id, "/report", `?lang=${lang}${tq("&")}`), { method: "POST" }),
+  entity: (id: string) => call<Record<string, unknown>>(one("/api/entities", id, "", tq("?"))),
   // Read-only Prometheus window (nginx allows exactly these two GET paths).
   promTargets: () => call<PromEnvelope<{ activeTargets: PromTarget[] }>>("/api/prom/api/v1/targets?state=active"),
   promQuery: (q: string) => call<PromEnvelope<{ resultType: string; result: PromSample[] }>>(`/api/prom/api/v1/query?query=${encodeURIComponent(q)}`),

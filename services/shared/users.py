@@ -23,7 +23,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Optional
+from typing import ContextManager, Optional
 
 # FENGARDE E3 MFA: the stdlib-only TOTP primitive is `shared/mfa.py`, a SIBLING
 # of this module. It imports nothing from shared, so there is no circular
@@ -243,19 +243,26 @@ class UserStore:
     def _init(self):
         migrate(self.db)
 
+    def locked(self) -> ContextManager[bool]:
+        """`with users.locked():` nobody reads or changes an account meanwhile (this process). For a check and the
+        write that depends on it. Hash a password before, not inside: every request waits for this lock."""
+        return self._write_lock
+
     def count(self) -> int:
         with self._write_lock:
             return self.db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
 
     def create_user(self, username: str, password: str, role: str,
-                     tenant_id: str = DEFAULT_TENANT) -> None:
+                     tenant_id: str = DEFAULT_TENANT, *, password_hash: Optional[str] = None) -> None:
+        """`password_hash` is the hash_password() of `password`, for a caller that holds locked()."""
         if role not in ROLES:
             raise ValueError(f"unknown role {role!r}, must be one of {ROLES}")
+        password_hash = password_hash or hash_password(password)  # scrypt outside the lock
         with self._write_lock:
             self.db.execute(
                 "INSERT INTO users (username, password_hash, role, tenant_id, created_at) "
                 "VALUES (?, ?, ?, ?, ?)",
-                (username, hash_password(password), role, tenant_id, int(time.time())),
+                (username, password_hash, role, tenant_id, int(time.time())),
             )
             self.db.commit()
 
@@ -373,10 +380,11 @@ class UserStore:
         # check, and both write counter=6 (the TOCTOU this finding fixed).
         with self._write_lock:
             row = self.db.execute(
-                "SELECT totp_active, totp_last_counter FROM users WHERE username = ?",
+                "SELECT totp_secret, totp_last_counter FROM users WHERE username = ?",
                 (username,),
             ).fetchone()
-            if row is None:
+            # A new secret in the meantime: the code was for the old one and must not switch the new one on.
+            if row is None or row["totp_secret"] != secret:
                 return False
             if matched_counter <= row["totp_last_counter"]:
                 return False
@@ -408,12 +416,12 @@ class UserStore:
         if matched_counter is None:
             return False
         with self._write_lock:
-            self.db.execute(
-                "UPDATE users SET totp_active = 1 WHERE username = ?",
-                (username,),
-            )
+            changed = self.db.execute(
+                "UPDATE users SET totp_active = 1 WHERE username = ? AND totp_secret = ?",
+                (username, secret),
+            ).rowcount
             self.db.commit()
-        return True
+        return changed == 1
 
 
     def list_users(self) -> list[sqlite3.Row]:
@@ -430,14 +438,16 @@ class UserStore:
                 "SELECT COUNT(*) FROM users WHERE role = 'admin' AND disabled = 0").fetchone()[0]
 
     def update_user(self, username: str, *, role: Optional[str] = None,
-                    password: Optional[str] = None, disabled: Optional[bool] = None) -> bool:
+                    password: Optional[str] = None, disabled: Optional[bool] = None,
+                    password_hash: Optional[str] = None) -> bool:
         """Apply any of role / password / disabled to one account. False if no
         such user. Raises LastAdminError (nothing written) if the change would
         leave zero active admins: the guard and the write share one lock, so
-        two concurrent demotions cannot both pass the count."""
+        two concurrent demotions cannot both pass the count. `password_hash`: see
+        create_user()."""
         if role is not None and role not in ROLES:
             raise ValueError(f"unknown role {role!r}, must be one of {ROLES}")
-        pw_hash = hash_password(password) if password is not None else None  # scrypt outside the lock
+        pw_hash = password_hash or (hash_password(password) if password is not None else None)  # scrypt outside the lock
         with self._write_lock:
             row = self.db.execute(
                 "SELECT role, disabled FROM users WHERE username = ?", (username,)).fetchone()

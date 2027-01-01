@@ -321,6 +321,15 @@ def test_observed(section: dict) -> None:
     _check("(e) NEGATIVE: a declared NON-agent key still breaks scope_verified",
            report.causal_links_pooled(with_agent, scope="observed")["trust"]["scope_verified"] is False)
 
+    # The scorecard reads this count from the pooled block; without it the scorecard check stops with a KeyError.
+    with_ungraded = copy.deepcopy(obs["scenarios"])
+    for v in with_ungraded.values():
+        if v["status"] == "graded":
+            v["trust_census"]["ungraded_same_process_links"] = 0
+    with_ungraded[first]["trust_census"]["ungraded_same_process_links"] = 3
+    _check("(e) the pooled trust block sums the ungraded same_process links for the scorecard",
+           report.causal_links_pooled(with_ungraded, scope="observed")["trust"].get("ungraded_same_process_links") == 3)
+
     nc = obs["negative_controls"]
     _check("(e) NEGATIVE: with FENGARDE_WS1_DIRECT=1, no authenticated sender, no siem.sender or one shared gateway ip "
            "nothing reads observed",

@@ -25,7 +25,9 @@ Run: python services/ws10-sealer/test_tail_crash.py [--part steps|errors] [--run
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import os
 import random
 import shutil
@@ -41,13 +43,15 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 from shared import seal_tiles as st  # noqa: E402
-from shared import sealing  # noqa: E402
+from shared import sealing, tail_record  # noqa: E402
 from shared.log import Logger  # noqa: E402
 
+import copy_command  # noqa: E402
 import insecure_test_signer as its  # noqa: E402
 import log_store  # noqa: E402
 import sealer as sl  # noqa: E402
 import service as svc  # noqa: E402
+import tail_copy  # noqa: E402
 from fault_disk import FaultDisk, Stop, accept, snapshot, temp_store  # noqa: E402
 
 FAILS: list[str] = []
@@ -74,12 +78,27 @@ def leaf_of(m: dict) -> bytes:
     return sealing.doc_leaf_input("t1", m["doc_type"], m["doc_id"], m["doc_sha256"])
 
 
+def copy_of(root: Path) -> Path:
+    """Where the second copy of a test's store is."""
+    return root.with_name(root.name + "-copy")
+
+
+def newest_of(slots: bytes) -> tail_record.TailRecord | None:
+    recs = [r for i in range(0, len(slots), tail_record.SLOT_SIZE)
+            if (r := tail_record.parse_slot(slots[i:i + tail_record.SLOT_SIZE]).record)]
+    return max(recs, key=lambda r: r.seq, default=None)
+
+
 class World:
     """A store, the sealer processes that run on it one after the other, and what
-    the outside was promised: it outlives them."""
+    the outside was promised: it outlives them. With `disk` the store has a second
+    copy (ADR-013 Amendment 4), and nothing may be promised before it is on disk
+    there too, unless the tenant is `behind`."""
 
-    def __init__(self, root: Path, sent: dict[str, dict] | None = None):
+    def __init__(self, root: Path, sent: dict[str, dict] | None = None, disk: FaultDisk | None = None):
         self.root = root
+        self.disk = disk
+        self.copy = copy_of(root) if disk is not None else None
         self.now = T0
         self.sent: dict[str, dict] = dict(sent or {})              # every message ever sent, to be delivered again
         self.receipts: dict[bytes, int] = {}                       # leaf hash -> index
@@ -87,7 +106,30 @@ class World:
         self.older: list[dict] = []                                # leaves from before the index, for the catch-up
         self.files: dict[str, bytes] = {}                          # what the files held before the step
 
+    def on_disk(self, place: Path) -> log_store.Held:
+        """What the newest record on disk in one place says."""
+        assert self.disk is not None
+        path = log_store.tenant_dir(place, "t1") / "tail.sig"
+        inode = self.disk.entries.get(str(path))
+        if str(path.parent) in self.disk.new_dirs or inode is None and str(path) in self.disk.seen:
+            return log_store.EMPTY_LOG           # its name, or its directory's, is not on disk yet
+        rec = newest_of(inode.disk if inode is not None else path.read_bytes() if path.exists() else b"")
+        return rec.held if rec is not None else log_store.EMPTY_LOG
+
+    def in_both(self, who: str) -> None:
+        """The record of what the open log holds is on disk in both places."""
+        if self.copy is None or self.fatal or self.service.sealer.open_log("t1") is None:
+            return
+        for place in (self.root, self.copy):
+            if place == self.root or self.service.sealer.copy_info()["copy"] == "ok":
+                check(self.on_disk(place) == self.log.held, f"{who}: the record is not on disk in {place.name[-12:]}")
+
     def produce(self, topic: str, key: str = "", payload: Any = None) -> None:
+        if self.copy is not None and self.service.sealer.copy_info()["copy"] == "ok":
+            has = self.on_disk(self.copy)
+            check(has.size >= payload["tree_size"], f"{topic} for {payload['tree_size']} leaves, the copy has {has.size}")
+            check(topic != svc.TOPIC_CHECKPOINTS or has.checkpoints > len(self.published) - (payload["tree_size"] in self.published),
+                  f"a checkpoint is published that the copy does not count ({has.checkpoints})")
         if topic == svc.TOPIC_RECEIPTS:
             for x in payload["leaves"]:
                 h = sealing.leaf_hash(sealing.doc_leaf_input("t1", x["doc_type"], x["id"], x["sha256"]))
@@ -98,9 +140,11 @@ class World:
 
     def start(self, fast: bool = True) -> None:
         self.fatal: list[str] = []
-        self.service = svc.SealerService(sl.Sealer(self.root, KEYS, allow_test_signer=True, defer_verify=fast), self,
-                                         clock=lambda: self.now, on_fatal=self.fatal.append)
+        self.service = svc.SealerService(
+            sl.Sealer(self.root, KEYS, allow_test_signer=True, defer_verify=fast, copy=self.copy, copy_threaded=False), self,
+            clock=lambda: self.now, on_fatal=self.fatal.append)
         self.service.verify_all()
+        self.service.sealer.copy_wait(["t1"])    # the verify can reopen a log, which writes a record; the thread copies it
 
     @property
     def log(self) -> log_store.TenantLog:
@@ -109,10 +153,16 @@ class World:
     def send(self, *msgs: dict) -> list[Exception | None]:
         for m in msgs:
             self.sent[f"{m['doc_id']}/{m['doc_sha256']}"] = m
-        return self.service.handle_batch(list(msgs))
+        acks = self.service.handle_batch(list(msgs))
+        if acks == [None] * len(acks):
+            self.in_both("after a batch")
+        return acks
 
     def catch_up(self, *indexes: int) -> list[Exception | None]:
-        return svc.CatchupHandler(self.service).handle_batch([{**self.older[i], "leaf_index": i} for i in indexes])
+        acks = svc.CatchupHandler(self.service).handle_batch([{**self.older[i], "leaf_index": i} for i in indexes])
+        if acks == [None] * len(acks):
+            self.in_both("after a catch-up")
+        return acks
 
     def tick(self) -> dict:
         self.now += 61_000
@@ -165,6 +215,23 @@ def crashed(w: World, step: Callable[[World], Any]) -> str:
     return "done"
 
 
+def set_up(w: World) -> None:
+    """A new store, and the copy that the command makes for it."""
+    if w.copy is not None:
+        w.root.mkdir(exist_ok=True)
+        w.copy.mkdir(exist_ok=True)
+        run_command(copy_command.set_up, w)
+
+
+def run_command(command: Callable[..., int], w: World, code: int = 0) -> str:
+    """`--copy set-up` or `--copy stop` with `--yes`; what it printed."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        got = command(w.root, w.copy, KEYS, yes=True)
+    check(got == code, f"{command.__name__}: {got}: {out.getvalue()}")
+    return out.getvalue()
+
+
 # --- the stores the steps begin with ----------------------------------------------------------------
 
 def new_store(w: World) -> None:
@@ -192,7 +259,12 @@ def older_leaves(w: World) -> None:
     w.older = [msg(f"o{i}") for i in range(5)]
     w.send(*w.older)
     (w.log.dir / st.INPUTS).unlink()
+    if w.copy is not None:                       # as in an upgrade: accepted first, then `--copy set-up`
+        w.service.sealer.close()
+        for f in [*w.copy.rglob("*.*"), w.root / tail_copy.MARK]:
+            f.unlink()
     accept(w.root, KEYS)
+    set_up(w)
     w.start()
     w.send(msg("a"), msg("b"))
 
@@ -254,7 +326,8 @@ def left_by(base: Callable[[World], None], step: Callable[[World], None], call: 
 
 def probe_calls(w: World, disk: FaultDisk, step: Callable[[World], None], base: Callable[[World], None]) -> list[str]:
     """The calls of a step, from a run on a second store."""
-    other = World(w.root.with_name(w.root.name + "-probe"))
+    other = World(w.root.with_name(w.root.name + "-probe"), disk=w.disk)
+    set_up(other)
     base(other)
     disk.arm()
     step(other)
@@ -299,12 +372,13 @@ def modes_for(at: int, call: str, every: bool) -> list[tuple[str, bool, tuple[st
     return [power]
 
 
-def prepare(tmp: Path, name: str, base: Callable[[World], None], left: str) -> Callable[[], World]:
-    """Build the store once; the result copies it for each case, with what the
-    outside was promised."""
+def prepare(tmp: Path, name: str, base: Callable[[World], None], left: str, copied: bool = False) -> Callable[..., World]:
+    """Build the store once, with `copied` also its second copy; the result copies
+    it for each case, with what the outside was promised."""
     origin = tmp / f"{name.replace(' ', '-').replace(',', '')}-origin"
-    w0 = World(origin)
     with FaultDisk() as disk:
+        w0 = World(origin, disk=disk if copied else None)
+        set_up(w0)
         if left:
             left_by(base, *LEFT[left])(w0, disk)
         else:
@@ -313,11 +387,13 @@ def prepare(tmp: Path, name: str, base: Callable[[World], None], left: str) -> C
     files = {os.path.relpath(p, origin): data for p, data in snapshot(origin).items()}
     n = [0]
 
-    def case() -> World:
+    def case(disk: FaultDisk | None = None) -> World:
         n[0] += 1
         root = origin.with_name(f"{origin.name}-{n[0]}")
         shutil.copytree(origin, root)
-        w = World(root, w0.sent)
+        if disk is not None:
+            shutil.copytree(copy_of(origin), copy_of(root))
+        w = World(root, w0.sent, disk)
         w.now, w.receipts, w.published, w.older = w0.now, dict(w0.receipts), dict(w0.published), w0.older
         w.files = files
         return w

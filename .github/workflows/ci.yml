@@ -505,6 +505,11 @@ jobs:
           FENGARDE_E2E_STRICT: "1"
           REDIS_URL: redis://localhost:6379/0
         run: python services/ws4-detection/test_window_lua_live.py
+      - name: ws8 track state and member records on real Redis
+        env:
+          FENGARDE_E2E_STRICT: "1"
+          REDIS_URL: redis://localhost:6379/0
+        run: python services/ws8-correlation/test_track_state_redis_live.py
 
   # Q11 (owner decision 2026-10-14, proven 2026-10-20): the hit_distinct Lua fallback on a REAL Redis older
   # than 6.2 (no ZADD GT). The redis-integration job above runs Redis 7 with the Lua path merely FORCED; this
@@ -533,6 +538,11 @@ jobs:
           REDIS_URL: redis://localhost:6379/0
           REDIS_EXPECT_LEGACY: "1"
         run: python services/ws4-detection/test_window_redis_live.py
+      - name: ws8 track state and member records on a real Redis 6.0
+        env:
+          FENGARDE_E2E_STRICT: "1"
+          REDIS_URL: redis://localhost:6379/0
+        run: python services/ws8-correlation/test_track_state_redis_live.py
 
   # FIX M26 (2026-08-06): live OpenSearch integration. ws3's storage layer and
   # the migration tool have live-cluster paths that no other CI job exercises
@@ -1035,6 +1045,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - name: Build all service images
         run: docker compose -f infra/docker-compose.yml build
+      - name: Install the browser driver of tools/console_e2e
+        run: npm ci --prefix tools/console_e2e --no-audit --no-fund
+      - name: Ids with a slash, a percent sign or a dot segment through the shipped nginx, ws3 and the console
+        run: python3 services/ws7-dashboard/live_id_routes_check.py --ws3 infra-ws3-indexer --ws7 infra-ws7-dashboard --console
 
   # P3-2/P3-3 (2026-07-21 audit fix plan): declared ATT&CK/ATLAS coverage
   # scorecard, published as a CI artifact every run (SigmaHQ does the
@@ -1102,6 +1116,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - name: HA profile resolves (docker compose config, no containers started)
         run: |
+          python3 tools/hardened_env.py --redis-users infra/.env
           REDIS_PASSWORD=ci-config-check-only \
             docker compose -f infra/docker-compose.yml -f infra/docker-compose.ha.yml \
               --profile ha config >/dev/null
@@ -1134,11 +1149,13 @@ jobs:
           python-version: "3.12"
       - name: OpenSearch needs vm.max_map_count >= 262144
         run: sudo sysctl -w vm.max_map_count=262144
-      - name: Generate the run's Redis password (masked, never printed)
+      - name: Generate the run's Redis passwords, one per user (masked, never printed)
         run: |
           pw=$(openssl rand -hex 16)
           echo "::add-mask::$pw"
           echo "REDIS_PASSWORD=$pw" >> "$GITHUB_ENV"
+          python3 tools/hardened_env.py --redis-users infra/.env
+          grep -h '^REDIS_.*PASSWORD=' infra/.env | cut -d= -f2- | sed 's/^/::add-mask::/'
       - name: Boot the HA profile on fresh volumes
         run: docker compose up -d --build
       - name: Wait for the stack to report healthy
@@ -1167,16 +1184,19 @@ jobs:
           FENGARDE_E2E_STRICT: "1"
           OPENSEARCH_URL: http://127.0.0.1:9201,http://127.0.0.1:9202,http://127.0.0.1:9203
         run: python services/ws3-indexer/storage/test_opensearch_ha_failover_live.py
-      - name: Collect service logs on failure or cancel (Redis password scrubbed)
+      - name: Collect service logs on failure or cancel (Redis passwords scrubbed)
         if: failure() || cancelled()
         run: |
           mkdir -p "$RUNNER_TEMP/ha-logs"
           docker compose ps -a > "$RUNNER_TEMP/ha-logs/ps.txt" 2>&1 || true
           docker compose logs --timestamps --no-color > "$RUNNER_TEMP/ha-logs/compose.log" 2>&1 || true
-          # The password is hex (openssl rand -hex), so it is safe as a sed pattern.
-          if [ -n "${REDIS_PASSWORD:-}" ]; then
-            sed -i "s/${REDIS_PASSWORD}/***/g" "$RUNNER_TEMP/ha-logs/ps.txt" "$RUNNER_TEMP/ha-logs/compose.log"
-          fi
+          # The one in the environment and every one in infra/.env. They hold only letters, digits, - and _
+          # (openssl rand -hex, tools/hardened_env.py), so they are safe as sed patterns.
+          { printf '%s\n' "${REDIS_PASSWORD:-}"; sed -n 's/^REDIS_[A-Z0-9_]*PASSWORD=//p' infra/.env; } | while read -r pw; do
+            if [ -n "$pw" ]; then
+              sed -i "s/${pw}/***/g" "$RUNNER_TEMP/ha-logs/ps.txt" "$RUNNER_TEMP/ha-logs/compose.log"
+            fi
+          done
           docker compose logs --tail=200 || true
       - name: Upload service logs on failure or cancel
         if: failure() || cancelled()

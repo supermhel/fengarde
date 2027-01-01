@@ -53,10 +53,36 @@ RAW_PORT="${REDIS_SENTINEL_PRIMARY_PORT:-6379}"
 # in the container's ephemeral layer. Treat the volume as secret-bearing.
 SENTINEL_CONF="${REDIS_SENTINEL_CONF:-/data/sentinel.conf}"
 
+# Own users (infra/redis-sentinel-users.acl), when REDIS_SENTINEL_PASSWORD is set: who may ask this Sentinel, how the
+# Sentinels log in to each other, and how they log in to the Redis nodes. These lines are renewed at EVERY start, also
+# in a state file that is kept, so a new password counts; everything else in that file is Sentinel's and stays.
+# Without REDIS_SENTINEL_PASSWORD (the small proof stacks) nothing here applies.
+USERS="${REDIS_SENTINEL_USERS_FILE:-/tmp/redis-sentinel-users.acl}"
+if [ -n "${REDIS_SENTINEL_PASSWORD:-}" ]; then
+  sh "${REDIS_USERS_SCRIPT:-/redis-users.sh}" "${REDIS_SENTINEL_USERS_TEMPLATE:-/redis-sentinel-users.acl}" "$USERS"
+fi
+logins() {
+  [ -n "${REDIS_SENTINEL_PASSWORD:-}" ] || return 0
+  # Through a temporary file, so that a crash while writing cannot cost Sentinel its state.
+  ( umask 077
+    grep -vE '^(aclfile|user|requirepass|sentinel (auth-pass|auth-user|sentinel-user|sentinel-pass)) ' \
+      "$SENTINEL_CONF" > "$SENTINEL_CONF.tmp"
+    cat >> "$SENTINEL_CONF.tmp" <<EOF
+aclfile $USERS
+sentinel auth-user ${MASTER_NAME} sentinel
+sentinel auth-pass ${MASTER_NAME} ${REDIS_SENTINEL_PASSWORD}
+sentinel sentinel-user sentinel
+sentinel sentinel-pass ${REDIS_SENTINEL_PASSWORD}
+EOF
+  )
+  mv "$SENTINEL_CONF.tmp" "$SENTINEL_CONF"
+}
+
 if [ -s "$SENTINEL_CONF" ] && [ "${REDIS_SENTINEL_FORCE_RECONFIG:-0}" != "1" ]; then
   echo "Reusing existing Sentinel state at $SENTINEL_CONF (myid, known peers and"
   echo "current master preserved across restart). Set"
   echo "REDIS_SENTINEL_FORCE_RECONFIG=1 to regenerate it from the environment."
+  logins
   exec redis-sentinel "$SENTINEL_CONF"
 fi
 
@@ -134,6 +160,19 @@ esac
 # comment. "yes" reintroduces blocking DNS on Sentinel's event loop and with it
 # the perpetual-tilt failover deadlock.
 #
+# down-after-milliseconds: 5000 here, and 6500 for ONE of the three Sentinels (docker-compose.ha.yml sets it for
+# redis-sentinel-3). Keep it that way; tools/check_ha_sentinel_timing.py checks it. When the master dies, all three
+# lose their connection in the same instant, reconnect on their next timer tick, and count from there, so with
+# equal values they notice within about 0.1 s of each other. A Sentinel that stands for election votes for itself, and syncs
+# its config file before its requests go out. If all three stand before one hears another's request, the votes split three
+# ways. One Sentinel that is later never stands: it votes for whoever asks first, also when it does not see the
+# master down yet. It costs nothing in the normal case: the failover starts when the SECOND Sentinel notices.
+# Why 6500 and not 7000: with Sentinel 1 or 2 already down, the other one notices at about 5.0 s and then asks its peers again
+# every 1.0 to 1.1 s, so at about 6.1 and 7.2 s. If Sentinel 3 notices just before such a question, both learn in the same moment
+# that the other agrees, both stand, and two votes split two ways: with 7000 in 8 of 20 kills on a slow disk, up to 89 s.
+# 6500 lies halfway between two questions, and so does 7500, which only makes that failover a second slower.
+# Never raise only one of the two early ones: that delays every failover. Measured: docs/reports/sentinel-split-vote-2026-12-29.md.
+#
 # failover-timeout is 20s (default below), not the 60s this script used to carry. Sentinel's
 # leader election is Raft-like and CAN split: all three Sentinels see the master go objectively
 # down within milliseconds of each other, each votes for itself, none reaches the 2-vote
@@ -167,5 +206,6 @@ sentinel failover-timeout ${MASTER_NAME} ${REDIS_SENTINEL_FAILOVER_TIMEOUT_MS:-2
 EOF
 # The file carries the Redis password; keep it off other users on the volume.
 chmod 600 "$SENTINEL_CONF"
+logins
 echo "Generated Sentinel config at $SENTINEL_CONF (monitoring ${PRIMARY_IP}:${RAW_PORT})"
 exec redis-sentinel "$SENTINEL_CONF"

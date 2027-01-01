@@ -110,7 +110,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NoReturn
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 _HERE = Path(__file__).resolve().parent
 for _p in (str(_HERE), str(_HERE.parent)):
@@ -142,6 +142,8 @@ _MAX_NOTE_CHARS = 2000
 _STATUSES = {"new", "triaged", "closed", "false_positive", "true_positive"}
 _CAS_MAX_RETRIES = 5  # optimistic-concurrency retry bound (see route_post_triage)
 _SESSION_COOKIE = "fengarde_session"
+# What a session is made from: a login does not count when one of these columns changed during it.
+_SESSION_BASIS = ("password_hash", "role", "tenant_id", "disabled", "totp_active", "totp_secret")
 
 
 def _admin_mfa_required() -> bool:
@@ -358,6 +360,8 @@ class _Deps:
 
 def route_auth_me(self):
     session = self._current_session()
+    if session is None and self.session_store_away:
+        return self._send(503, {"error": "session store unavailable; try again"})   # nobody knows: not "logged out"
     if session is None:
         return self._send(401, {"error": "not logged in"})
     # csrf_token is included here too so a page reload (JS state
@@ -674,7 +678,7 @@ def route_post_incident_report(self, incident_id: str):
         self.rfile.read(length)
     if not incident_id:
         raise _BadRequest("incident_id required")
-    session = self._require_role("analyst")  # report generation is a write action, mirrors route_post_report
+    session = self._check_write("analyst")  # report generation is a write action, mirrors route_post_report
     if session is None:
         return
     found = self.deps.store.find_incident(incident_id)
@@ -695,6 +699,9 @@ def route_post_incident_report(self, incident_id: str):
                                 "detail": EVIDENCE_409_DETAIL, "failures": failures})
 
     report = nis2_template.build_incident_report(pkg, chain_intact=True, lang=lang)
+    session = self._check_write("analyst")  # building the package takes a while
+    if session is None or not self._tenant_gate(session, incident, "incident not found"):
+        return
     report_index = reporting._report_index()
     self.deps.store.index(report_index, report["report_id"], report)
     self._audit("incident_report_generated",
@@ -829,6 +836,14 @@ def route_auth_login(self):
     # S3b (c): the session records whether THIS login presented a second factor.
     token = self.deps.sessions.create(row["username"], row["role"], row["tenant_id"], mfa=second_factor)
     new_session = self.deps.sessions.resolve(token)
+    # The account may have changed while the password was checked. That change ended the sessions it found, so read the
+    # account once more: a change from now on finds this session, an earlier one is seen here.
+    now = self.deps.users_db.get_user(row["username"])
+    if new_session is None or now is None or any(now[k] != row[k] for k in _SESSION_BASIS):
+        self.deps.sessions.invalidate(token)
+        self._audit("login_failure", actor=username,
+                    detail={"reason": "account_changed", "username": username})
+        return self._send(401, {"error": "invalid credentials"})
     csrf_token = new_session.csrf_token
     # An admin without a second factor gets an enrolment-only session (see the module docstring).
     mfa_setup_required = mfa_setup_pending(self.deps, new_session)
@@ -948,7 +963,26 @@ def route_mfa_enable(self):
     if session is None:
         return self._send(401, {"error": "not logged in"})
     body = self._read_json_body(_MAX_BODY_BYTES)
-    if not mfa_reauth(self, session, body):
+    session = _check_mfa_write(self)
+    if session is None or not mfa_reauth(self, session, body):
+        return
+    with self.deps.users_db.locked():
+        return _enable_totp(self, body)
+
+
+def _check_mfa_write(self):
+    """_check_write for the two MFA routes: any role, also a session that may only enrol."""
+    if not self._check_csrf():
+        return None
+    session = self._current_session()
+    if session is None:
+        self._send(401, {"error": "not logged in"})
+    return session
+
+
+def _enable_totp(self, body):
+    session = _check_mfa_write(self)    # the password check took a while
+    if session is None:
         return
     target = mfa_target(self, session, body)
     if target is None:
@@ -986,16 +1020,20 @@ def route_mfa_enable(self):
     revoked = _end_sessions(self, target, keep)
     self._audit("mfa_reset" if reset else "mfa_enable", actor=session.username,
                 tenant_id=session.tenant_id, detail={"target": target, "sessions_ended": revoked})
+    if revoked == -1:
+        return self._send(503, {"error": "a new secret is stored, but the open sessions could not be ended "
+                                         "(session store unavailable): send the same request again"})
     return self._send(200, {"username": target, "otpauth_uri": uri,
                              "status": "pending-secret-verification"})
 
 
 def _end_sessions(self, username: str, keep: str = "") -> int:
     """End every session of `username` except `keep`. A store without the method, or an error,
-    ends none (-1 in the audit), never fails the request that already changed the TOTP state."""
+    gives -1, which the caller must put into the audit entry and into its answer."""
     try:
         return int(self.deps.sessions.invalidate_user(username, keep=keep))
-    except Exception:  # noqa: BLE001 - best effort; enrolment-only gating still applies
+    except Exception as e:  # noqa: BLE001 - reported by the caller
+        _LOG.error("sessions of a changed account could not be ended", username=username, error=type(e).__name__)
         return -1
 
 
@@ -1007,7 +1045,16 @@ def route_mfa_verify(self):
     if session is None:
         return self._send(401, {"error": "not logged in"})
     body = self._read_json_body(_MAX_BODY_BYTES)
-    if not mfa_reauth(self, session, body):
+    session = _check_mfa_write(self)
+    if session is None or not mfa_reauth(self, session, body):
+        return
+    with self.deps.users_db.locked():
+        return _verify_totp(self, body)
+
+
+def _verify_totp(self, body):
+    session = _check_mfa_write(self)    # the password check took a while
+    if session is None:
         return
     target = mfa_target(self, session, body)
     if target is None:
@@ -1041,7 +1088,11 @@ def route_mfa_verify(self):
     revoked = _end_sessions(self, target, keep)
     self._audit("mfa_verify_success", actor=session.username,
                 tenant_id=session.tenant_id, detail={"target": target, "sessions_ended": revoked})
-    return self._send(200, {"username": target, "mfa_active": True})
+    answer: dict = {"username": target, "mfa_active": True}
+    if revoked == -1:       # the code is used up, so this cannot be sent again
+        answer["warning"] = ("the second factor is active, but other open sessions of this account could not be ended "
+                             "(session store unavailable); a new password set by an admin ends them")
+    return self._send(200, answer)
 
 
 def route_post_report(self, report_alert_id: str):
@@ -1064,7 +1115,7 @@ def route_post_report(self, report_alert_id: str):
         self.rfile.read(length)
     if not report_alert_id:
         raise _BadRequest("alert_id required")
-    session = self._require_role("analyst")  # report generation is a write action
+    session = self._check_write("analyst")  # report generation is a write action
     if session is None:
         return
     found = self.deps.store.find_alert(report_alert_id)
@@ -1088,6 +1139,9 @@ def route_post_report(self, report_alert_id: str):
     else:
         report = reporting.generate_report(
             reporting.attach_ai(self.deps.store, alert_doc), triage)
+    session = self._check_write("analyst")
+    if session is None or not self._tenant_gate(session, alert_doc):
+        return
     report_index = reporting._report_index()
     self.deps.store.index(report_index, report["report_id"], report)
     self._audit("report_generated",
@@ -1109,8 +1163,7 @@ def route_post_triage(self, alert_id: str):
     if not alert_id:
         raise _BadRequest("alert_id required")
 
-    session = self._require_role("analyst")  # triage status/note is a write action
-    if session is None:
+    if self._require_role("analyst") is None:  # triage status/note is a write action
         return
 
     try:
@@ -1140,6 +1193,9 @@ def route_post_triage(self, alert_id: str):
         note = note[:_MAX_NOTE_CHARS]
 
     for _attempt in range(_CAS_MAX_RETRIES):
+        session = self._check_write("analyst")
+        if session is None:
+            return
         found = self.deps.store.find_alert_versioned(alert_id)
         if found is None:
             return self._send(404, {"error": "alert not found"})
@@ -1156,6 +1212,9 @@ def route_post_triage(self, alert_id: str):
 
         doc = dict(doc)
         doc["triage"] = triage
+        session = self._check_write("analyst")      # the store was read in between
+        if session is None or not self._tenant_gate(session, doc):
+            return
         if self.deps.store.index_cas(index, alert_id, doc, version):
             self._audit("triage_update",
                         actor=self._audit_actor(session),
@@ -1238,26 +1297,35 @@ class Handler(BaseHTTPRequestHandler):
         return urlparse(self.path).query
 
     def _alert_id_from_path(self, path: str, resource: str = "triage") -> str | None:
-        # /alerts/{alert_id}/{resource}  (resource: "triage" | "report")
-        parts = path.strip("/").split("/")
-        if len(parts) == 3 and parts[0] == "alerts" and parts[2] == resource:
-            return parts[1]
-        return None
+        """The id in /alerts/{alert_id}/{resource} (resource: "triage" | "report")."""
+        return self._id_from_path(path, "alerts", resource)
 
     def _id_from_path(self, path: str, prefix: str, resource: str | None = None) -> str | None:
-        """Generic sibling of _alert_id_from_path (Phase 5, 2026-09-04):
-        /{prefix}/{id} when resource is None, /{prefix}/{id}/{resource}
-        otherwise. Kept separate rather than generalizing
-        _alert_id_from_path itself -- that one's docstring/name is
-        alerts-specific and every existing call site relies on that."""
+        """The id in /{prefix}/{id} when resource is None, in /{prefix}/{id}/{resource} otherwise.
+
+        An id holds what a log's author wrote (an ARN, a user name typed at a login prompt), so it can hold
+        any character. The path is split as it was sent and only then decoded, once: a decoded slash is part
+        of the id and never of the route. No other code decodes an id."""
         parts = path.strip("/").split("/")
-        if resource is None:
-            if len(parts) == 2 and parts[0] == prefix:
-                return parts[1]
+        if len(parts) < 2 or parts[0] != prefix or parts[2:] != ([] if resource is None else [resource]):
             return None
-        if len(parts) == 3 and parts[0] == prefix and parts[2] == resource:
-            return parts[1]
-        return None
+        return self._decoded_id(parts[1])
+
+    def _decoded_id(self, segment: str) -> str:
+        """`segment` decoded; for the segment `-` with an `id` query parameter, that parameter. A query is the
+        only place that keeps an id with a dot segment (`x/../y`): browsers and proxies resolve it in a path,
+        encoded or not."""
+        try:  # http.server reads the request line as latin-1
+            if segment == "-":
+                query = self._query().encode("latin-1").decode("utf-8")
+                given = parse_qs(query, keep_blank_values=True, errors="strict").get("id", [])
+                if len(given) > 1:
+                    raise _BadRequest("more than one id")
+                if given:
+                    return given[0]
+            return unquote(segment.encode("latin-1").decode("utf-8"), errors="strict")
+        except UnicodeError:
+            raise _BadRequest("the id is not valid UTF-8")
 
     # -- M4.2 session helpers (no-ops when RBAC is off) ----------------------
 
@@ -1270,7 +1338,11 @@ class Handler(BaseHTTPRequestHandler):
         morsel = jar.get(_SESSION_COOKIE)
         return morsel.value if morsel else ""
 
+    # True when the last _current_session() could not ask the session store.
+    session_store_away = False
+
     def _current_session(self):
+        self.session_store_away = False
         if not self.deps.rbac_enabled:
             return None
         token = self._session_token()
@@ -1279,18 +1351,21 @@ class Handler(BaseHTTPRequestHandler):
         try:
             session = self.deps.sessions.resolve(token)
         except Exception:  # noqa: BLE001 - a session-store outage must never 500
+            self.session_store_away = True
             return None
         if session is None:
             return None
-        # Admin user management (2026-10-15): a session carries the role it was
-        # minted with. Re-check the account on every request so disabling or
-        # re-roling a user takes effect immediately on both session backends,
-        # instead of at session expiry. One primary-key SQLite read.
+        # Admin user management (2026-10-15): a session carries the role and the
+        # tenant it was minted with. Re-check the account on every request so a
+        # change takes effect immediately on both session backends, also one made
+        # past PATCH /users (which ends the sessions itself), instead of at
+        # session expiry. One primary-key SQLite read.
         try:
             row = self.deps.users_db.get_user(session.username)
         except Exception:  # noqa: BLE001 - fail closed on a broken user store
             row = None
-        if row is None or row["disabled"] or row["role"] != session.role:
+        if (row is None or row["disabled"] or row["role"] != session.role
+                or row["tenant_id"] != session.tenant_id):
             try:
                 self.deps.sessions.invalidate(token)
             except Exception:  # noqa: BLE001 - best effort; still refused below
@@ -1326,6 +1401,15 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, {"error": "no such path"})
             return None
         return session
+
+    def _check_write(self, minimum_role: str):
+        """The whole access check once more, for a route that changes something: CSRF, second factor, session or key,
+        role; and the customer, for a session of another customer has ended. Ask when the body has arrived, because its
+        sender decides how long that takes, and again right before the write if something slow came in between. Only
+        this answer counts. Returns like _require_role."""
+        if not self._check_csrf() or not self._check_mfa_setup() or not self._check_auth():
+            return None
+        return self._require_role(minimum_role)
 
     def _tenant_gate(self, session, doc: dict, not_found_msg: str = "alert not found") -> bool:
         """True if `session` (real Session, or True when RBAC is off) may access

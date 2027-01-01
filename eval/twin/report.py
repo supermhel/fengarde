@@ -1962,6 +1962,9 @@ def causal_links_pooled(per_story: dict, scope: str = "asserted") -> dict:
         "keyed_coverage_consistent": keyed_coverage.check_consistent(kc_pool, n_keyed, n_alerts) is None,
         "trust": {"keys": dict(sorted(key_t.items())), "links": dict(sorted(link_t.items())),
                   "agent_keys_declared": dict(sorted(agent_t.items())),
+                  # same_process links among those: emitted by ws8, never graded (shown apart by the scorecard).
+                  "ungraded_same_process_links": sum(v["trust_census"]["ungraded_same_process_links"]
+                                                     for v in graded.values()),
                   "scope_verified": bool(link_t) and set(link_t) == {scope} and set(key_t) == {scope}},
         "controls": controls,
         "order_controls": order,

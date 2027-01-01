@@ -4,11 +4,12 @@ Consumes `seal.leaves` (group `cg-seal`) and produces `seal.receipts` and
 `seal.checkpoints` (contracts/bus-topics.md, "Evidence sealing"). `raw.events`
 is not consumed yet: raw leaves are WP-5. WS-3 produces `seal.leaves` (WP-3).
 
-Memory is bounded per tenant: the tree and the checkpoints stay on disk
+What it keeps in memory on purpose is bounded per tenant: the tree and the checkpoints stay on disk
 (`tile_store`, `log_store.CheckpointIndex`), and the dedupe map holds at most
 `dedupe_window` entries. A tick publishes at most `PUBLISH_MAX_PER_TICK`
 checkpoints per tenant, read from the file as it goes, so a lost watermark
-republishes the backlog over several ticks instead of loading it at once.
+republishes the backlog over several ticks instead of loading it at once. The memory
+for one checkpoint grows with its leaves, at most 10,000 of them (INTERFACE.md, "Capacity").
 
 Delivery is at-least-once. The rules (the WP-2a design note, PR #264):
 
@@ -52,26 +53,37 @@ Delivery is at-least-once. The rules (the WP-2a design note, PR #264):
   `defer_verify=True`, logs are opened fast and take, fsync and ack leaves at
   once, while `verify_all()` (a thread in `main.py`) recomputes each log from
   `leaves.bin` without the lock. Until a log passes, nothing is signed or
-  published for it. A log whose leaves or checkpoints do not verify halts the
-  sealer and writes `HALT`; one where only `nodes.bin` differs is reopened in
+  published for it. A log whose leaves or checkpoints do not verify is halted
+  and gets a `HALT`; one where only `nodes.bin` differs is reopened in
   full, which rebuilds it, as at a full start. `verify_all(periodic=True)`
   re-checks every log at low priority and halts on any mismatch.
 - **A checkpoint never signs over a leaf, input or map record changed under the
   open log** (ADR-013 Amendment 1). The cut checks what it reads back: leaves
   against the tree in memory, input lines against the leaves and the positions
   in memory, records of `map.bin` up to the last signed map root
-  (`seal_index.DocIndex.prepare`). A mismatch signs nothing and halts as a
-  failed verify does: `HALT`, `verify_failures`, stopped.
+  (`seal_index.DocIndex.prepare`). A mismatch signs nothing and halts the log as
+  a failed verify does: `HALT`, `verify_failures`.
+- **A bad log stops itself, not the others.** A log that does not verify, at the
+  start or later, is halted (`Sealer.halt`): nothing is appended, signed,
+  published or begun for that tenant until the files are repaired and the
+  service is started again. A log that cannot be read at the start is not
+  opened, and is tried again by the verify thread. The messages of both wait on
+  the bus (`sealer.LogStopped`), then go to the dead letters, from which they
+  can be put back. An error line names the tenant, the reason and what to do, at
+  once and every hour; `/health` and `/metrics` count such logs. When not one log
+  is left, or for what is no matter of one log (the signer fails, the verify
+  thread ends), the service stops: `on_fatal`.
 - **A poisoned log** (`LogPoisoned`: a failed write that could not be undone, a
   failed fsync) fails that tenant's messages and is reopened at once, which
-  re-reads and re-verifies it. The reopened log must hold exactly the leaves
+  re-reads and re-verifies it. If that or the next try fails, further tries
+  back off, until the write that failed works (`SealerService._poisoned`);
+  one that fails now and then goes on where the last back-off ended. The reopened log must hold exactly the leaves
   and inputs the open one had fsynced (`log_store.Held`): what was never fsynced
   is cut (its messages were not acked), and any other difference counts as a
   failed verify, with `HALT`. If the reopen finds a log that no longer
   verifies (also a leaf that no longer fits its stored input; no `HALT`
-  then), `on_fatal` is called: `main.py` stops the service, which then
-  refuses to start until an operator looks (startup verifies every log). A
-  failed fsync whose cut-back fails too is fatal as well, without a reopen;
+  then), the log is halted, and every later start checks it again. A
+  failed fsync whose cut-back fails too halts the log as well, without a reopen;
   the log store then writes the tenant's `HALT` file, so every later start
   refuses that log until an operator removes it. A reopen that fails with an
   I/O error is logged and retried by the tenant's next message.
@@ -93,7 +105,8 @@ from shared.tenant_allowlist import TenantAllowList, TenantListError, TenantList
 
 import log_store
 import seal_index
-from sealer import Sealer
+import tile_store
+from sealer import LogStopped, Sealer, Stopped
 
 TOPIC_IN = "seal.leaves"
 GROUP = "cg-seal"
@@ -106,6 +119,15 @@ RECEIPT_MAX_LEAVES = 1000                 # contracts/bus-topics.md: <= 1,000 le
 DEFAULT_DEDUPE_WINDOW = 100_000           # per tenant; about 200 bytes per entry in memory
 PUBLISH_MAX_PER_TICK = 500                # checkpoints per tenant per tick
 UNKNOWN_LOG_PER_MIN = 10                  # error lines a minute for tenants not on the allow-list
+STOPPED_SAY_EVERY_MS = 3_600_000          # an error line for each log that is not sealed
+MAX_HANDED_BACK = 100_000                 # catch-up records per tenant that are known to wait on the bus
+STOOD_MAX_S = 3600.0                      # after so long another waiting record is watched (`_gap_may_close`)
+DROPPED_NAMES = 10                        # tenants named in one line about dropped catch-up records
+RETRY_S, MAX_BACKOFF_S = 5.0, 3600.0      # between two tries to open a log that fails: doubling, at most
+# A write that fails now and then: a failure less than CALM_S after the write worked again goes on with the last wait,
+# doubled, but waits no longer than FLAKY_MAX_S, because most of its writes work
+CALM_S, FLAKY_MAX_S = 600.0, 300.0
+LEAVES, CATCHUP, CHECKPOINT = WRITES = ("leaves", "catch-up", "checkpoint")
 UNKNOWN_REASON = "tenant_id is not on the deployment's tenant allow-list"
 
 _log = get_logger("ws10-sealer")
@@ -188,6 +210,15 @@ def unwrap_requeued(payload: Any) -> Any:
     return None
 
 
+def _waits(exc: Exception) -> LogStopped:
+    """What the runner gets when one tenant's log failed: the messages wait and those
+    of the others go on. Left as an endless redelivery, one of them would keep the
+    whole stream behind it from being trimmed until Redis is full."""
+    out = LogStopped(f"the log of a tenant ({type(exc).__name__})")
+    out.__cause__ = exc
+    return out
+
+
 _LOOKUP = object()
 
 
@@ -233,9 +264,11 @@ class SealerService:
 
     def __init__(self, sealer: Sealer, bus, *, dedupe_window: int = DEFAULT_DEDUPE_WINDOW,
                  clock: Callable[[], int] | None = None, on_fatal: Callable[[str], None] | None = None,
-                 tenants: TenantAllowList | None = None):
+                 tenants: TenantAllowList | None = None, catchup_settle_s: float = 0.0):
         """`tenants`: the allow-list. `main.py` always passes one; None takes
-        every tenant and is for tests only."""
+        every tenant and is for tests only. `catchup_settle_s`: for so long after the
+        start a catch-up record that leaves a gap waits, because the one before it
+        may still be pending from the last run (`handle_catchup_batch`)."""
         if dedupe_window < 1:
             raise ValueError("dedupe_window must be positive")
         self.sealer = sealer
@@ -243,9 +276,10 @@ class SealerService:
         self.dedupe_window = dedupe_window
         self.clock = clock or (lambda: int(time.time() * 1000))
         self.on_fatal = on_fatal or (lambda reason: None)
-        self.lock = threading.Lock()
+        self.lock = sealer.lock                          # the copy's writer takes it too, to compare
         self.fatal: str | None = None
         self.last_tick_ms: int | None = None
+        self.backlog = False                  # the last tick left more to sign: `tick_loop` does not wait
         self.counters = {"leaves_appended": 0, "duplicates_suppressed": 0, "invalid_deadlettered": 0,
                          "unsealable_deadlettered": 0,
                          "receipts_published": 0, "checkpoints_written": 0, "checkpoints_published": 0,
@@ -254,10 +288,21 @@ class SealerService:
                          "verify_errors": 0, "nodes_rebuild_reopens": 0, "tenant_list_errors": 0,
                          "requeued_leaves": 0, "catchup_accepted": 0, "catchup_duplicate": 0, "catchup_gap": 0,
                          "catchup_refused": 0, "catchup_invalid": 0, "catchup_no_log": 0,
+                         "catchup_not_allowed": 0, "catchup_waiting": 0,
                          # leaves not covered by the signed tail record, set aside when a log was opened
                          "tail_cut_leaves": 0}
         self.tenants_allowed = tenants
         self._catchup_warned: dict[str, int] = {}       # tenant -> frontier last warned about (L2)
+        self.catchup_settle_s = catchup_settle_s
+        # tenant -> leaf indexes of the catch-up records that were not acked and come again
+        self._handed_back: dict[str, set[int]] = {}
+        self._not_noted: set[str] = set()        # tenants with more of them than `MAX_HANDED_BACK`
+        # tenant -> (where its run stands, a record that waits since then, since when): `_gap_may_close`
+        self._stood: dict[str, tuple[int, int, float]] = {}
+        # why catch-up records were dropped -> (time of the last line, records since then, whose and which)
+        self._dropped_log: dict[str, tuple[int, int, dict[str, tuple[int, int]]]] = {}
+        # directory -> (reason, time) of the last line about a log that is not sealed
+        self._stopped_said: dict[str, tuple[str, int]] = {}
         if tenants is not None and tenants.stale is not None:
             self.counters["tenant_list_errors"] += 1     # started on the last good list (main logs it)
         self.verify_backoff_s = 0.0                      # longest back-off of a failing log (verify_all); a metric
@@ -270,12 +315,18 @@ class SealerService:
         self._verified_at: dict[str, float] = {}
         # per-tenant back-off of a log failing with I/O errors: tenant -> (wait s, monotonic retry time)
         self._backoff: dict[str, tuple[float, float]] = {}
+        # tenant -> what poisoned its log and has not worked since (WRITES). A reopen reads the whole log and proves
+        # nothing about the next write, so only that write, once it works, ends this and the back-off
+        self._failing: dict[str, set[str]] = {}
+        # tenant -> write -> (its last wait, 0 for none; when it worked again): `CALM_S`
+        self._recovered: dict[str, dict[str, tuple[float, float]]] = {}
         self._dedupe: dict[str, OrderedDict[bytes, int]] = {}
         # tenant -> number of its stored checkpoints already published, kept
         # in the tenant's `published` file across restarts and reopens.
         self._published: dict[str, int] = {}
         for t in sealer.tenants():
-            self._reset_tenant(t)
+            self._try_reset(t)
+        self._say_stopped()
 
     # --- per-tenant state -----------------------------------------------------
     def _reset_tenant(self, tenant: str) -> None:
@@ -291,9 +342,25 @@ class SealerService:
                       checkpoints=len(log.checkpoints))
         self._published[tenant] = min(stored or 0, len(log.checkpoints))
         self.counters["tail_cut_leaves"] += log.tail_cut_leaves
-        self._backoff.pop(tenant, None)          # the log is open again: a new failure backs off from the start
+        if tenant not in self._failing:
+            self._backoff.pop(tenant, None)      # the log is open again: a new failure backs off from the start
         for r in log.repairs:
             _log.warn("crash repair at open", tenant=tenant, repair=r)
+        for strange in log.strange:
+            _log.warn("a file in a log's directory is not from WS-10", tenant=tenant, file=strange)
+
+    def _try_reset(self, tenant: str) -> str:
+        """`_reset_tenant` for a log just opened: "reopened", or "error" when it
+        cannot be read after all. The log is then opened again later."""
+        try:
+            self._reset_tenant(tenant)
+        except Exception as exc:  # noqa: BLE001 -- e.g. an OSError; the log is dropped, so nothing is taken for it
+            self.counters["reopen_errors"] += 1
+            self._dedupe.pop(tenant, None)
+            self.sealer.drop(tenant)
+            _log.error("reading a log failed; it is opened again later", tenant=tenant, error=repr(exc))
+            return "error"
+        return "reopened"
 
     def _remember(self, tenant: str, h: bytes, index: int) -> None:
         d = self._dedupe.setdefault(tenant, OrderedDict())
@@ -302,38 +369,69 @@ class SealerService:
         while len(d) > self.dedupe_window:
             d.popitem(last=False)
 
-    def _poisoned(self, tenant: str, exc: BaseException) -> None:
-        """Reopen a poisoned log (caller holds the lock). A reopen that finds a
-        log which no longer verifies is fatal."""
+    def _poisoned(self, tenant: str, exc: BaseException, what: str) -> None:
+        """Reopen a log poisoned by `what`, one of WRITES (caller holds the lock).
+        A reopen that finds a log which no longer verifies halts it. The first
+        failure is tried again at once, as a disk may fail once; if the reopen
+        fails, or the same write again, the next try waits for the back-off. So
+        it does if the write worked in between, but for less than `CALM_S`."""
         old = self.sealer.open_log(tenant)
         if old is not None and old.cut_back_failed:
-            self._fail(f"{old.cut_back_failed}; not reopening, because a reopen could read leaves whose write "
+            self._stop_tenant(tenant, f"{old.cut_back_failed}; not reopening, because a reopen could read leaves whose write "
                        "failed back from the page cache")
             return
         self.counters["poison_reopens"] += 1
         _log.error("tenant log poisoned; reopening to re-verify", tenant=tenant, error=repr(exc))
-        self._reopen(tenant)
+        result = self._reopen(tenant)
+        if result == "halted":
+            return
+        failing = self._failing.setdefault(tenant, set())
+        last, worked_at = self._recovered.get(tenant, {}).pop(what, (0.0, -CALM_S))
+        flaky = time.monotonic() - worked_at < CALM_S
+        if flaky and last and tenant not in self._backoff:
+            self._backoff[tenant] = (min(last, FLAKY_MAX_S / 2), 0.0)
+        if result == "error" or flaky or what in failing:
+            # the writes share the pause: failing in turn, none of them twice in a row, they must not add up to an hour
+            self._back_off(tenant, RETRY_S, MAX_BACKOFF_S if result == "error" or what in failing else FLAKY_MAX_S)
+        failing.add(what)
+
+    def _must_wait(self, tenant: str, what: str) -> bool:
+        """Whether this write of the tenant waits: a back-off runs, and the write
+        would open the log, or failed the last time."""
+        return (self._backoff.get(tenant, (0.0, 0.0))[1] > time.monotonic()
+                and (what in self._failing.get(tenant, ()) or tenant in self.sealer.awaiting_reopen()))
+
+    def _worked(self, tenant: str, what: str) -> None:
+        """This write works. That ends its back-off, but not the memory of it."""
+        failing = self._failing.get(tenant)
+        if failing is None or what not in failing:
+            return
+        self._recovered.setdefault(tenant, {})[what] = (self._backoff.get(tenant, (0.0, 0.0))[0], time.monotonic())
+        failing.discard(what)
+        if not failing:
+            del self._failing[tenant]
+            self._backoff.pop(tenant, None)
 
     def _reopen(self, tenant: str) -> str:
         """Open the tenant's log again (caller holds the lock): "reopened",
-        "halted", or "error" (retried by the tenant's next message and by the
-        verify thread)."""
+        "halted", or "error" (retried after a back-off, which the caller starts,
+        by the tenant's next message or by the verify thread)."""
         self._dedupe.pop(tenant, None)
         try:
             self.sealer.reopen(tenant)
-            self._reset_tenant(tenant)
         except log_store.LogIntegrityError as integrity:
-            self._refused(tenant, integrity)
+            self._refused(tenant, integrity, "the log does not verify when reopened: ")
             return "halted"
         except Exception as io_exc:  # noqa: BLE001 -- e.g. an OSError
             self.counters["reopen_errors"] += 1
             _log.error("reopening a log failed; it is retried", tenant=tenant, error=repr(io_exc))
             return "error"
-        return "reopened"
+        return self._try_reset(tenant)
 
-    def _retry_reopen(self, tenant: str) -> str:
+    def _retry_reopen(self, tenant: str, retry_s: float, max_backoff_s: float) -> str:
         """The verify thread's retry of a reopen that failed. The open verifies
-        the log in full. "stale": a message has opened it meanwhile."""
+        the log in full. "stale": a message has opened it meanwhile. An "error"
+        starts the back-off here, before a message can get the lock."""
         with self.lock:
             if self.fatal is not None:
                 return "halted"
@@ -343,15 +441,79 @@ class SealerService:
             if result == "reopened":
                 self.last_full_verify_ms[tenant] = self.clock()
                 self._verified_at[tenant] = time.monotonic()
+            elif result == "error":
+                self._back_off(tenant, retry_s, max_backoff_s)
             return result
 
-    def _refused(self, tenant: str, exc: log_store.LogIntegrityError) -> None:
-        """A log that does not verify when it is opened again: stop. One that
-        lost what the open log had fsynced (`LogChanged`; the log store wrote
-        `HALT`) counts as a failed verify."""
+    def _retry_unread(self, stopped: Stopped) -> str:
+        """The verify thread's retry of a log that could not be read at the start."""
+        with self.lock:
+            if self.fatal is not None:
+                return "halted"
+            try:
+                tenant = self.sealer.retry(stopped.name)
+            except log_store.TailNotSigned as exc:
+                self._fail(str(exc))
+                return "halted"
+            except Exception as exc:  # noqa: BLE001 -- `retry` has noted what it is
+                now = self.sealer.stopped_at(stopped.name)
+                self.counters["reopen_errors"] += 1
+                if now is None or not now.halted:
+                    _log.error("a log still cannot be read; it is retried", directory=stopped.name, error=repr(exc))
+                    return "error"
+                self.counters["verify_failures"] += 1
+                self._say_stopped()
+                return "halted"
+            self._stopped_said.pop(stopped.name, None)
+            log = self.sealer.open_log(tenant) if tenant is not None else None
+            if log is None or (log.size == 0 and not log.checkpoints):
+                # With a second copy its record would have halted the log here
+                _log.warn("the directory of a log that could not be read holds no entries now: the tenant's next message "
+                          "goes into a new log. If there was a log, its disk is not mounted or its files are gone",
+                          tenant=tenant, directory=stopped.name)
+            else:
+                _log.info("a log that could not be read is open", tenant=tenant, directory=stopped.name)
+            return self._try_reset(tenant) if tenant is not None else "reopened"
+
+    def _refused(self, tenant: str, exc: log_store.LogIntegrityError, when: str = "") -> None:
+        """This log is not good. A signer that does not sign is a matter of every log.
+        One that lost what the open log had fsynced (`LogChanged`; the log
+        store wrote `HALT`) counts as a failed verify."""
+        if isinstance(exc, log_store.TailNotSigned):
+            self._fail(str(exc))
+            return
         if isinstance(exc, log_store.LogChanged):
             self.counters["verify_failures"] += 1
-        self._fail(f"tenant {tenant!r}: the log does not verify when reopened ({exc})")
+        self._stop_tenant(tenant, f"tenant {tenant!r}: {when}{exc}")
+
+    def _stop_tenant(self, tenant: str, reason: str) -> None:
+        """Halt this log and go on with the others (caller holds the lock). Without
+        any other the service stops, as a start with no good log is refused."""
+        self.sealer.halt(tenant, reason)
+        for of_tenant in (self._dedupe, self._published, self._backoff, self._failing, self._recovered, self._verified_at,
+                          self.last_full_verify_ms):
+            of_tenant.pop(tenant, None)          # type: ignore[attr-defined]
+        self._say_stopped()
+        if not self.sealer.tenants() and not self.sealer.awaiting_reopen():
+            self._fail(reason)
+
+    def _say_stopped(self) -> None:
+        """An error line for each log that is not sealed, at once and every hour."""
+        now = self.clock()
+        for s in self.sealer.stopped():
+            reason, at = self._stopped_said.get(s.name, ("", 0))
+            if reason == s.reason and now - at < STOPPED_SAY_EVERY_MS:
+                continue
+            self._stopped_said[s.name] = (s.reason, now)
+            who = {"tenant": ascii(s.tenant_id) if s.tenant_id is not None else "unknown", "directory": s.name,
+                   "reason": s.reason[:2000]}
+            if s.halted:
+                _log.error("THIS TENANT IS NOT SEALED: its log is halted, the other tenants go on", **who,
+                           do="find out who or what changed the files, repair or restore them, then restart WS-10 "
+                              "(INTERFACE.md, A log that is stopped)")
+            else:
+                _log.error("THIS TENANT IS NOT SEALED: its log cannot be read, the other tenants go on; it is retried", **who,
+                           do="check the disk and the permissions of the directory; no restart is needed")
 
     def _fail(self, reason: str) -> None:
         if self.fatal is None:
@@ -400,8 +562,9 @@ class SealerService:
                     results[i] = err
                 continue
             by_tenant.setdefault(leaf["tenant_id"], []).append((i, leaf))
+        copy_waited = [0.0]                      # by all tenants of this batch together
         for tenant, items in by_tenant.items():
-            err = self._seal_tenant(tenant, items)
+            err = self._seal_tenant(tenant, items, copy_waited)
             if err is not None:
                 for i, _ in items:
                     results[i] = err
@@ -431,10 +594,20 @@ class SealerService:
         self._unknown_log = (start, lines)
         return None
 
-    def _seal_tenant(self, tenant: str, items: list[tuple[int, dict]]) -> Exception | None:
+    def _back_off(self, tenant: str, retry_s: float, max_s: float) -> None:
+        prev = self._backoff.get(tenant, (0.0, 0.0))[0]
+        wait = min(prev * 2, max_s) if prev else min(retry_s, max_s)
+        self._backoff[tenant] = (wait, time.monotonic() + wait)
+
+    def _seal_tenant(self, tenant: str, items: list[tuple[int, dict]], copy_waited: list[float]) -> Exception | None:
         with self.lock:
             if self.fatal is not None:
                 return RuntimeError(f"sealer stopped: {self.fatal}")
+            # A message opens a log that waits for its reopen, and one whose write fails has it opened again, but
+            # not while the back-off runs: an open reads the whole log, and under this lock everybody waits for it.
+            if self._must_wait(tenant, LEAVES):
+                return LogStopped("the log of a tenant, which failed and is tried again later")
+            reopens = tenant in self.sealer.awaiting_reopen()
             try:
                 if tenant not in self._dedupe:
                     self.sealer.tenant(tenant)
@@ -465,26 +638,30 @@ class SealerService:
                         index_of[leaf["leaf_hash"]] = index
                         self._remember(tenant, leaf["leaf_hash"], index)
                     self.counters["leaves_appended"] += len(new)
+                    self._worked(tenant, LEAVES)
                 elif unsynced_hit:
                     log.sync()
                 tree_size = log.size
                 entries = [{"leaf_kind": "doc", "doc_type": leaf["doc_type"], "id": leaf["doc_id"],
                             "sha256": leaf["doc_sha256"], "leaf_index": index_of[leaf["leaf_hash"]]}
                            for _, leaf in items]
+            except LogStopped as exc:
+                return exc
             except log_store.LogPoisoned as exc:
-                self._poisoned(tenant, exc)
-                return exc
-            except log_store.LogChanged as exc:      # the retry of a reopen that failed with an I/O error
+                self._poisoned(tenant, exc, LEAVES)
+                return _waits(exc)
+            except log_store.LogIntegrityError as exc:    # LogChanged: the retry of a reopen that failed
                 self._refused(tenant, exc)
-                return exc
-            except log_store.LogIntegrityError as exc:
-                self._fail(f"tenant {tenant!r}: {exc}")
-                return exc
+                return _waits(exc)
             except Exception as exc:  # noqa: BLE001 -- an append undone by log_store; redelivered
                 self.counters["tenant_errors"] += 1
+                if reopens and self.sealer.open_log(tenant) is None:
+                    self._back_off(tenant, RETRY_S, MAX_BACKOFF_S)
                 _log.error("sealing a batch failed; not acked", tenant=tenant, error=repr(exc))
-                return exc
-        # The leaves are durable: publish their receipts (outside the lock).
+                return _waits(exc)
+        # The leaves are durable: publish their receipts (outside the lock), once the second copy has the record that
+        # counts them, or the tenant is behind (ADR-013 Amendment 4, A2). The runner acks after that.
+        copy_waited[0] += self.sealer.copy_wait([tenant], copy_waited[0])
         try:
             for start in range(0, len(entries), RECEIPT_MAX_LEAVES):
                 chunk = entries[start:start + RECEIPT_MAX_LEAVES]
@@ -497,12 +674,16 @@ class SealerService:
 
     # --- seal.catchup (ADR-013 Amendment 1, owner answer 2) ---------------------
     def handle_catchup_batch(self, payloads: list) -> list[Exception | None]:
-        """Record catch-up inputs, gap-free (`TenantLog.add_catchup`). Every
-        record that is not taken (invalid, a tenant not allowed or without a
-        log, a duplicate, a gap, a record that does not match its leaf) is
-        counted and acked: the catch-up is a one-shot command that can be run
-        again. Only an I/O error leaves the batch unacked, also one that keeps
-        the tenant's log from being opened again."""
+        """Record catch-up inputs, gap-free (`TenantLog.add_catchup`). A record that
+        is not taken (invalid, a tenant not allowed or without a log, a
+        duplicate, a gap, a record that does not match its leaf) is counted, and
+        acked: the catch-up is a one-shot command that can be run again. All but
+        duplicates are logged too.
+
+        Not acked is what may be taken later: every record of a log that is
+        stopped or fails with an I/O error, and a gap when the record it needs
+        has not been acked either (`_gap_may_close`). WS-3 sends a log's records in
+        falling order, so without that one failed batch would lose all behind it."""
         results: list[Exception | None] = [None] * len(payloads)
         if self.fatal is not None:
             return [RuntimeError(f"sealer stopped: {self.fatal}")] * len(payloads)
@@ -515,57 +696,150 @@ class SealerService:
                 _log.warn("invalid seal.catchup message dropped", reason=str(exc))
                 continue
             if self.tenants_allowed is not None and not self.tenants_allowed.allows(rec["tenant_id"]):
-                self.counters["catchup_invalid"] += 1
+                self.counters["catchup_not_allowed"] += 1
+                self._say_dropped("the tenant is not on the allow-list: add it, then run the catch-up again",
+                                  rec["tenant_id"], [rec["leaf_index"]])
                 continue
             by_tenant.setdefault(rec["tenant_id"], []).append((i, rec))
+        taken = []
         for tenant, items in by_tenant.items():
             with self.lock:
-                if self.fatal is not None:
-                    err: Exception | None = RuntimeError(f"sealer stopped: {self.fatal}")
-                elif tenant in self.sealer.awaiting_reopen():
-                    err = RuntimeError(f"tenant {tenant!r}: the log waits to be opened again")
-                elif self.sealer.open_log(tenant) is None:
-                    self.counters["catchup_no_log"] += len(items)
-                    continue
-                else:
-                    err = None
-                    try:
-                        statuses = self.sealer.add_catchup(tenant, [(r["leaf_index"], r["leaf_input"]) for _, r in items],
-                                                           self.clock())
-                        for s in statuses:
-                            self.counters[f"catchup_{s}"] += 1
-                        if "gap" in statuses or "refused" in statuses:
-                            # One warning per stop, not per batch (review of #340, L2): a replay past a
-                            # refused or missing record sends many batches that all stop at the same leaf.
-                            frontier = self.sealer.tenant(tenant).index.frontier
-                            if self._catchup_warned.get(tenant) != frontier:
-                                self._catchup_warned[tenant] = frontier
-                                _log.warn("catch-up stopped: the leaf below the run held has no matching record "
-                                          "(refused or missing); documents below it keep the WP-4 limits",
-                                          tenant=tenant, next_needed=frontier - 1,
-                                          refused=self.counters["catchup_refused"],
-                                          gap=self.counters["catchup_gap"])
-                    except log_store.LogPoisoned as exc:
-                        self._poisoned(tenant, exc)
-                        err = exc
-                    except log_store.LogIntegrityError as exc:
-                        self._fail(f"tenant {tenant!r}: {exc}")
-                        err = exc
-                    except Exception as exc:  # noqa: BLE001 -- not acked, redelivered
-                        self.counters["tenant_errors"] += 1
-                        _log.error("recording catch-up inputs failed; not acked", tenant=tenant, error=repr(exc))
-                        err = exc
-            if err is not None:
-                for i, _ in items:
-                    results[i] = err
+                errs = self._take_catchup(tenant, [rec for _, rec in items])
+            for (i, _), err in zip(items, errs):
+                results[i] = err
+            if not all(errs):
+                taken.append(tenant)
+        self.sealer.copy_wait(taken)             # before the acks
         return results
+
+    def _take_catchup(self, tenant: str, recs: list[dict]) -> list[Exception | None]:
+        """One tenant's records (caller holds the lock): None for each that is acked."""
+        err: Exception
+        if self.fatal is not None:
+            return [RuntimeError(f"sealer stopped: {self.fatal}")] * len(recs)
+        if self.sealer.stopped_log(tenant) is not None:
+            err = LogStopped("the log of a tenant, which is stopped")
+        elif tenant in self.sealer.awaiting_reopen():
+            err = LogStopped("the log of a tenant, which waits to be opened again")
+        elif self._must_wait(tenant, CATCHUP):
+            err = LogStopped("the log of a tenant, which failed and is tried again later")
+        elif self.sealer.open_log(tenant) is None:
+            self.counters["catchup_no_log"] += len(recs)
+            self._say_dropped("the store has no log of the tenant: is it the right store?", tenant,
+                              [r["leaf_index"] for r in recs])
+            return [None] * len(recs)
+        else:
+            try:
+                statuses = self.sealer.add_catchup(tenant, [(r["leaf_index"], r["leaf_input"]) for r in recs],
+                                                   self.clock())
+                if "accepted" in statuses:
+                    self._worked(tenant, CATCHUP)
+                return self._caught_up(tenant, recs, statuses)
+            except log_store.LogPoisoned as exc:
+                self._poisoned(tenant, exc, CATCHUP)
+                err = _waits(exc)
+            except log_store.LogIntegrityError as exc:
+                self._refused(tenant, exc)
+                err = _waits(exc)
+            except Exception as exc:  # noqa: BLE001 -- not acked, redelivered
+                self.counters["tenant_errors"] += 1
+                _log.error("recording catch-up inputs failed; not acked", tenant=tenant, error=repr(exc))
+                err = _waits(exc)
+        self._hand_back(tenant, [r["leaf_index"] for r in recs])
+        self._stood.pop(tenant, None)            # nobody could be tried meanwhile
+        return [err] * len(recs)
+
+    def _caught_up(self, tenant: str, recs: list[dict], statuses: list[str]) -> list[Exception | None]:
+        """Count what became of the records. A gap that may close is handed back."""
+        frontier = self.sealer.tenant(tenant).index.frontier
+        waiting = self._handed_back.setdefault(tenant, set())
+        for rec, status in zip(recs, statuses):
+            if status != "gap":
+                waiting.discard(rec["leaf_index"])
+        out: list[Exception | None] = [None] * len(recs)
+        gaps = [i for i, status in enumerate(statuses) if status == "gap"]
+        if gaps and self._gap_may_close(tenant, frontier, [recs[i]["leaf_index"] for i in gaps]):
+            for i in gaps:
+                out[i] = LogStopped("an earlier catch-up record of a tenant")
+            self._hand_back(tenant, [recs[i]["leaf_index"] for i in gaps])
+            self.counters["catchup_waiting"] += len(gaps)
+            statuses = [status for status in statuses if status != "gap"]
+        else:
+            for rec in recs:
+                waiting.discard(rec["leaf_index"])
+        if not waiting:
+            self._handed_back.pop(tenant, None)
+        for status in statuses:
+            self.counters[f"catchup_{status}"] += 1
+        if ("gap" in statuses or "refused" in statuses) and self._catchup_warned.get(tenant) != frontier:
+            # One warning per stop, not per batch (review of #340, L2): a replay past a
+            # refused or missing record sends many batches that all stop at the same leaf.
+            self._catchup_warned[tenant] = frontier
+            _log.warn("catch-up stopped: the leaf below the run held has no matching record "
+                      "(refused or missing); documents below it keep the WP-4 limits",
+                      tenant=tenant, next_needed=frontier - 1, refused=self.counters["catchup_refused"],
+                      gap=self.counters["catchup_gap"])
+        return out
+
+    def _gap_may_close(self, tenant: str, frontier: int, gaps: list[int]) -> bool:
+        """Whether the record that is needed next, `frontier - 1`, can still come: it
+        was handed back here, more were than are noted, or it may have been read by
+        the last run, whose pending messages are claimed only after a while.
+
+        Not for ever: the needed one may have gone to the dead letters. The runner
+        tries every waiting message, the oldest first, before it begins again. So
+        when one that waits comes a second time and the run still stands where it
+        stood, the needed one, which was sent earlier, is not on the bus."""
+        now, needed = time.monotonic(), frontier - 1
+        if now - self._started_at < self.catchup_settle_s:
+            return True
+        if needed not in self._handed_back.get(tenant, ()) and tenant not in self._not_noted:
+            return False
+        at, seen, since = self._stood.get(tenant, (-1, -1, 0.0))
+        if at == frontier and seen in gaps and now - since >= self.catchup_settle_s:
+            del self._stood[tenant]
+            self._not_noted.discard(tenant)
+            self._handed_back.get(tenant, set()).discard(needed)
+            return False
+        if at != frontier or now - since >= STOOD_MAX_S:         # `seen` may be a dead letter by now: look for another
+            self._stood[tenant] = (frontier, min(gaps), now)
+        return True
+
+    def _hand_back(self, tenant: str, indexes: list[int]) -> None:
+        waiting = self._handed_back.setdefault(tenant, set())
+        for index in indexes:
+            if len(waiting) >= MAX_HANDED_BACK and index not in waiting:
+                self._not_noted.add(tenant)
+                return
+            waiting.add(index)
+
+    def _say_dropped(self, why: str, tenant: str, indexes: list[int]) -> None:
+        """Note dropped catch-up records, for at most one line a minute for each reason."""
+        at, count, who = self._dropped_log.get(why, (self.clock() - 60_000, 0, {}))
+        if tenant in who or len(who) <= DROPPED_NAMES:           # one more than are named: it shows that there are more
+            low, high = who.get(tenant, (min(indexes), max(indexes)))
+            who[tenant] = (min(low, *indexes), max(high, *indexes))
+        self._dropped_log[why] = (at, count + len(indexes), who)
+        self._say_what_dropped()
+
+    def _say_what_dropped(self) -> None:
+        now = self.clock()
+        for why, (at, count, who) in self._dropped_log.items():
+            if not count or now - at < 60_000:
+                continue
+            names = [f"{ascii(t[:64])} (leaves {low} to {high})" for t, (low, high) in list(who.items())[:DROPPED_NAMES]]
+            _log.error("seal.catchup records dropped: their documents keep the WP-4 limits", why=why,
+                       tenant=", ".join(names) + (" and others" if len(who) > DROPPED_NAMES else ""), dropped=count)
+            self._dropped_log[why] = (now, 0, {})
 
     # --- checkpoints ----------------------------------------------------------
     def tick(self) -> dict:
         """Cut every due checkpoint and publish every stored checkpoint not yet
         published. Returns {"written": n, "published": n, "errors": {tenant: repr}}."""
         now = self.clock()
+        self.backlog = False
         out: dict[str, Any] = {"written": 0, "published": 0, "errors": {}}
+        self.sealer.copy_remind()
         if self.tenants_allowed is not None:
             was_unsaved = self.tenants_allowed.unsaved
             try:
@@ -584,20 +858,25 @@ class SealerService:
                 _log.error("the tenant allow-list file is not usable; keeping the previous list",
                            error=str(list_exc))
         with self.lock:
+            self._say_stopped()
+            self._say_what_dropped()
             if self.fatal is not None:
                 return out
-            res = self.sealer.tick(now)
+            res = self.sealer.tick(now, [t for t in self._failing if self._must_wait(t, CHECKPOINT)])
+            for cp in res.checkpoints:
+                self._worked(cp["tenant_id"], CHECKPOINT)
             out["written"] = len(res.checkpoints)
+            self.backlog = any(self.sealer.full_part_waits(cp["tenant_id"]) for cp in res.checkpoints)
             self.counters["checkpoints_written"] += len(res.checkpoints)
             for tenant, exc in res.errors.items():
                 out["errors"][tenant] = repr(exc)
                 self.counters["tenant_errors"] += 1
                 if isinstance(exc, log_store.LogPoisoned):
-                    self._poisoned(tenant, exc)
+                    self._poisoned(tenant, exc, CHECKPOINT)
                 elif isinstance(exc, log_store.MapMismatch):
                     self._halt(self.sealer.tenant(tenant), f"checkpoint refused: {exc}")
                 elif isinstance(exc, log_store.LogIntegrityError):
-                    self._fail(f"tenant {tenant!r}: {exc}")
+                    self._refused(tenant, exc)
                 else:
                     _log.error("checkpoint failed", tenant=tenant, error=repr(exc))
             todo: list[tuple[str, int, dict]] = []
@@ -608,15 +887,29 @@ class SealerService:
                 done = self._published.get(tenant, 0)
                 if done >= len(log.checkpoints):
                     continue
+                msgs: list[tuple[str, int, dict]] = []
                 try:
+                    log.check_files()
                     prev = log.checkpoints[done - 1] if done > 0 else None
                     for n, cp in enumerate(log.checkpoints.iter_from(done, done + PUBLISH_MAX_PER_TICK), done + 1):
-                        todo.append((tenant, n, checkpoint_message(log, cp, prev)))
+                        msgs.append((tenant, n, checkpoint_message(log, cp, prev)))
                         prev = cp
                 except log_store.LogIntegrityError as exc:   # a stored line changed on disk
-                    self._fail(f"tenant {tenant!r}: {exc}")
-                    return out
+                    out["errors"][tenant] = repr(exc)
+                    self._refused(tenant, exc)
+                    if self.fatal is not None:
+                        return out
+                    continue
+                except Exception as exc:  # noqa: BLE001 -- e.g. an OSError; what was read goes out, the rest next time
+                    out["errors"][tenant] = repr(exc)
+                    self.counters["tenant_errors"] += 1
+                    if isinstance(exc, tile_store.TreeReadError):
+                        log.vouched = False       # the full verify says which file is wrong
+                    _log.error("reading the checkpoints to publish failed; retried on the next tick", tenant=tenant,
+                               error=repr(exc))
+                todo += msgs
             self.last_tick_ms = now
+        self.sealer.copy_wait({tenant for tenant, _, _ in todo})
         # In order per tenant; the first failure stops that tenant's run, so the
         # watermark never passes a checkpoint that did not go out.
         stopped: set[str] = set()
@@ -726,7 +1019,8 @@ class SealerService:
                     self._dedupe.pop(tenant, None)
                     _log.error("reopening a log to rebuild nodes.bin failed", tenant=tenant, error=repr(exc))
                     return "error"
-                self._reset_tenant(tenant)
+                if self._try_reset(tenant) == "error":
+                    return "error"
                 self.last_full_verify_ms[tenant] = self.clock()
                 self._verified_at[tenant] = time.monotonic()
                 return "rebuilt"
@@ -743,17 +1037,18 @@ class SealerService:
     def _halt(self, log: log_store.TenantLog, reason: str) -> None:
         """A failed background verify, or a checkpoint refused over a changed
         file (caller holds the lock): write HALT, so no later start opens this
-        log until an operator looks, then stop."""
+        log until an operator looks, then stop this log."""
         self.counters["verify_failures"] += 1
         note = log.halt(reason)
-        self._fail(f"{reason}; {note}")
+        self._stop_tenant(log.tenant_id, f"{reason}; {note}")
 
     def verify_all(self, *, periodic: bool = False, pause_s: float = 0.0,
                    stop: threading.Event | None = None, reverify_s: float | None = None,
-                   retry_s: float = 5.0, max_backoff_s: float = 3600.0) -> dict[str, str]:
-        """`verify_tenant` for every open log, one at a time; stops at the
-        first halt or when `stop` is set. A log that waits for a reopen is
-        opened again here ("reopened"), with the same back-off.
+                   retry_s: float = RETRY_S, max_backoff_s: float = MAX_BACKOFF_S) -> dict[str, str]:
+        """`verify_tenant` for every open log, one at a time; stops when the
+        service or `stop` is stopped. A log that waits for a reopen, or that could
+        not be read at the start (listed by its directory), is opened again
+        here ("reopened"), with the same back-off.
 
         With `reverify_s` (the verify thread) each log is scheduled on its own
         (review of #329): a log not vouched for gets a start-up verify at once,
@@ -765,7 +1060,8 @@ class SealerService:
         results: dict[str, str] = {}
         with self.lock:
             waiting = self.sealer.awaiting_reopen()
-            tenants = self.sealer.tenants() + waiting
+            unread = {s.name: s for s in self.sealer.stopped() if not s.halted}
+            tenants = self.sealer.tenants() + waiting + list(unread)
         for tenant in tenants:
             if stop is not None and stop.is_set():
                 break
@@ -774,7 +1070,7 @@ class SealerService:
                 log = self.sealer.open_log(tenant)
                 this_periodic = log is not None and log.vouched
                 this_pause = pause_s if this_periodic else 0.0
-                if this_periodic:
+                if this_periodic and tenant not in self._failing:
                     self._backoff.pop(tenant, None)       # vouched again (e.g. a full reopen): no longer failing
                 if this_periodic and self.seconds_until_due(tenant, reverify_s) > 0:
                     results[tenant] = "not-due"
@@ -783,8 +1079,10 @@ class SealerService:
                     results[tenant] = "backing-off"
                     continue
             try:
-                if tenant in waiting:
-                    results[tenant] = self._retry_reopen(tenant)
+                if tenant in unread:
+                    results[tenant] = self._retry_unread(unread[tenant])
+                elif tenant in waiting:
+                    results[tenant] = self._retry_reopen(tenant, retry_s, max_backoff_s)
                 else:
                     results[tenant] = self.verify_tenant(tenant, periodic=this_periodic, pause_s=this_pause,
                                                          stop=stop)
@@ -796,18 +1094,21 @@ class SealerService:
                         self._halt(log, reason)
                     else:
                         self.counters["verify_failures"] += 1
-                        self._fail(reason)
+                        if tenant in unread:
+                            self._fail(reason)
+                        else:
+                            self._stop_tenant(tenant, reason)
                 results[tenant] = "halted"
-            if results[tenant] == "error":
-                prev = self._backoff.get(tenant, (0.0, 0.0))[0]
-                wait = min(prev * 2, max_backoff_s) if prev else min(retry_s, max_backoff_s)
-                self._backoff[tenant] = (wait, time.monotonic() + wait)
-            elif results[tenant] in ("ok", "rebuilt", "reopened", "stale"):
+            if results[tenant] == "error" and tenant not in waiting:
+                self._back_off(tenant, retry_s, max_backoff_s)
+            elif results[tenant] in ("ok", "rebuilt", "reopened") and tenant not in self._failing:
                 self._backoff.pop(tenant, None)
-            if results[tenant] == "halted":
+            if self.fatal is not None:
                 break
         # the longest current back-off of a failing log (0: none failing)
-        self.verify_backoff_s = max((w for t, (w, _) in list(self._backoff.items()) if t in tenants), default=0.0)
+        now = time.monotonic()
+        self.verify_backoff_s = max((w for t, (w, until) in list(self._backoff.items()) if t in tenants
+                                     and (until > now or t not in self._failing or self.sealer.open_log(t) is None)), default=0.0)
         return results
 
     def seconds_until_due(self, tenant: str, reverify_s: float) -> float:
@@ -820,6 +1121,7 @@ class SealerService:
         due, or a failing log's back-off ending (`reverify_s` if neither)."""
         try:
             waiting = self.sealer.awaiting_reopen()
+            waiting += [s.name for s in self.sealer.stopped() if not s.halted]
             tenants = self.sealer.tenants() + waiting
         except RuntimeError:
             return 0.0
@@ -840,7 +1142,7 @@ class SealerService:
         flags without the service lock, so `/health` answers at once even
         while a full reopen holds it (a race only gives a momentary False: a
         log dropped after the flags were read is in `awaiting_reopen`, read last)."""
-        if self.fatal is not None:
+        if self.fatal is not None or self.sealer.stopped():
             return False
         try:
             logs = [self.sealer.open_log(t) for t in self.sealer.tenants()]
@@ -850,8 +1152,20 @@ class SealerService:
 
     def health_info(self) -> dict:
         """The /health split: `ingesting` (leaves are taken, fsynced and acked)
-        and `vouching` (every log verified in full, checkpoints are signed)."""
-        return {"ingesting": self.fatal is None, "vouching": self.vouching()}
+        and `vouching` (every log verified in full, checkpoints are signed). With
+        a second copy also `copy` (`ok` or `behind`) and how many tenants are
+        behind; `main.py` adds `copy: off` without one. `tenants_halted` and
+        `tenants_unreadable` count the logs that are not sealed while the others
+        are; the log names them, since nobody has to sign in for `/health`. Never
+        a reason for a 503: a restart would help none of them."""
+        info = self.sealer.copy_info()
+        return {"ingesting": self.fatal is None, "vouching": self.vouching(), **self._stopped_counts(),
+                **{k: info[k] for k in ("copy", "copy_behind_tenants") if k in info}}
+
+    def _stopped_counts(self) -> dict[str, int]:
+        stopped = self.sealer.stopped()
+        halted = sum(1 for s in stopped if s.halted)
+        return {"tenants_halted": halted, "tenants_unreadable": len(stopped) - halted}
 
     # --- health and metrics ---------------------------------------------------
     def health(self, tick_s: float) -> str | None:
@@ -868,16 +1182,17 @@ class SealerService:
             # leaves on disk (64 bytes each with nodes.bin); memory does not grow with it
             total = sum(self.sealer.tenant(t).size for t in tenants)
             waiting = len(self.sealer.awaiting_reopen())      # not open: their leaves cannot be counted
-            unvouched = waiting + sum(1 for t in tenants if not self.sealer.tenant(t).vouched)
+            stopped = self._stopped_counts()
+            unvouched = waiting + sum(stopped.values()) + sum(1 for t in tenants if not self.sealer.tenant(t).vouched)
             running = list(self.verify_progress.values())
             last = [self.last_full_verify_ms.get(t) for t in tenants]
             # ADR-013 Amendment 1 owner answer 4: the largest per-tenant map.bin (threshold 1 GB)
             map_bytes = max((self.sealer.tenant(t).index.records * seal_index.st.MAP_REC for t in tenants), default=0)
-        return {"map_bytes": map_bytes,
+        return {"map_bytes": map_bytes, **{k: v for k, v in self.sealer.copy_info().items() if k != "copy"},
                 **self.counters, "tenants": len(tenants), "leaves_total": total, "leaves_pending_checkpoint": pending,
                 "fatal": self.fatal is not None, "store": log_store.STORE_KIND, "warning": log_store.WARNING,
                 "ingesting": self.fatal is None, "vouching": self.fatal is None and unvouched == 0,
-                "tenants_unvouched": unvouched, "tenants_awaiting_reopen": waiting,
+                **stopped, "tenants_unvouched": unvouched, "tenants_awaiting_reopen": waiting,
                 "verify_progress_leaves": sum(done for done, _ in running),
                 "verify_total_leaves": sum(total_ for _, total_ in running),
                 # the oldest full verify of any open log (0: some log has none yet)

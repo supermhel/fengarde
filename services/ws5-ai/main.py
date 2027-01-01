@@ -52,6 +52,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(SERVICES))
 
 from shared.bus import Bus  # noqa: E402
+from shared.event_time import alert_time  # noqa: E402
 from classifier import LightClassifier  # noqa: E402
 from llm_adapter import make_llm  # noqa: E402
 
@@ -322,7 +323,7 @@ def _alert_payload(result: dict, event: dict) -> dict:
     stable_id = _stable_event_id(result, event)
     alert = {
         "alert_id": f"ai-{stable_id}",
-        "time": event.get("time"),
+        "time": alert_time(event),
         "level": result["level"],
         "classification": result["classification"],
         # Gap-hunt (2026-08-27) #2: `siem` may be an explicit null -- coerce to

@@ -115,6 +115,62 @@ def report_times_from_the_daemon_clock_and_fails_only_at_eight_seconds():
         ha_promotion.measure = orig  # type: ignore[assignment]
 
 
+def _log(at: float, event: str) -> str:
+    sec, ms = divmod(round(at * 1000), 1000)
+    return f"2026-06-15T18:{sec // 60:02d}:{sec % 60:02d}.{ms:03d}Z 1:X 15 Jun 2026 18:00:00.000 # {event}"
+
+
+MASTER_ARGS = "master mymaster 172.28.0.11 6379"
+
+
+def _sentinel_log(own: str, voted: str, down: float, lost: bool, switch: float) -> str:
+    lines = [_log(down, f"+sdown {MASTER_ARGS}"), _log(down, "+sdown slave 172.28.0.12:6379 172.28.0.12 6379 @ mymaster"),
+             _log(down + 0.1, f"+vote-for-leader {voted * 40} 5")]
+    if own == voted:
+        lines.insert(2, _log(down + 0.09, f"+try-failover {MASTER_ARGS}"))
+    if lost:
+        lines.append(_log(down + 10.8, f"-failover-abort-not-elected {MASTER_ARGS}"))
+    return "\n".join([*lines, _log(switch, "+switch-master mymaster 172.28.0.11 6379 172.28.0.12 6379")])
+
+
+@case
+def a_split_vote_is_told_from_an_elected_and_from_a_slow_promotion():
+    def events(*logs: str) -> dict:
+        return {str(i): ha_promotion.election_events(t, KILL) for i, t in enumerate(logs)}
+    # CI run 51747111449: all three vote for themselves within 50 ms, all give up, the next election is 40 s later.
+    split = [_sentinel_log(x, x, 5.2 + d, True, 46.97) for x, d in (("a", 0.0), ("b", 0.03), ("c", 0.04))]
+    assert ha_promotion.is_split(events(*split))
+    # Two stand, the third votes for one of them: elected at once.
+    two = [_sentinel_log("a", "a", 5.0, False, 6.2), _sentinel_log("b", "b", 5.0, False, 6.2),
+           _sentinel_log("c", "a", 5.0, False, 6.2)]
+    assert not ha_promotion.is_split(events(*two))
+    # The loser of a decided election may give up after the switch: no split.
+    late = [two[0], two[1] + "\n" + _log(15.9, f"-failover-abort-not-elected {MASTER_ARGS}"), two[2]]
+    assert not ha_promotion.is_split(events(*late))
+    first = ha_promotion.election_events(split[0], KILL)
+    assert first["+sdown"] == 5.2 and first["voted:aaaaaaaa"] == 5.3, first
+    # An event of an earlier failover does not count.
+    assert ha_promotion.election_events(split[0], KILL + 60) == {}
+
+
+@case
+def a_split_vote_still_fails_and_is_named():
+    import contextlib
+    import io
+
+    def docker(logs: dict[str, str]):
+        def run(cmd, **_k):
+            return _done(0, "2026-06-15T18:00:00Z\n") if cmd[1] == "inspect" else _done(0, logs[cmd[-1]])
+        return run
+    split = {s: _sentinel_log(x, x, 5.2, True, 46.97) for s, x in zip(ha_promotion.SENTINELS, "abc")}
+    slow = {s: _sentinel_log(x, "a", 12.0, False, 13.2) for s, x in zip(ha_promotion.SENTINELS, "abc")}
+    for logs, want in ((split, "SPLIT VOTE: 3 Sentinels"), (slow, "No split vote")):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert ha_promotion.report("c", KILL, run=docker(logs)) == 1
+        assert want in buf.getvalue(), buf.getvalue()
+
+
 @case
 def warnings_are_github_annotations_and_only_outside_five_to_seven():
     import contextlib

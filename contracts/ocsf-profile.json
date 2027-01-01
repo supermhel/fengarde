@@ -44,7 +44,7 @@
         "2": {"fengarde": "Logoff", "emitted_by": "active_directory, linux_ssh, n8n_audit, opcua_audit, windows_eventlog"},
         "3": {"fengarde": "Authentication Ticket", "emitted_by": "active_directory 4768"},
         "4": {"fengarde": "Failure", "emitted_by": "active_directory 4625 / 4771, cef, linux_ssh, m365_audit (upstream, a failed logon is activity 1 with status_id 2)"},
-        "99": {"fengarde": "Other", "emitted_by": "ruggedcom_ros and siemens_netsyslog lockout (activity_name Lockout)"}
+        "99": {"fengarde": "Other", "emitted_by": "opcua_audit (a rejected certificate or a refused CreateSession); ruggedcom_ros and siemens_netsyslog lockout (activity_name Lockout); neither is a logon"}
       }
     },
     "3003": {
@@ -65,8 +65,9 @@
       "fengarde_name": "Network Activity",
       "upstream_name": "Network Activity",
       "upstream_equivalent_uid": 4001,
-      "upstream_activities": {"1": "Open", "2": "Close", "3": "Reset", "4": "Fail", "5": "Refuse", "6": "Traffic", "7": "Listen", "99": "Other"},
+      "upstream_activities": {"0": "Unknown", "1": "Open", "2": "Close", "3": "Reset", "4": "Fail", "5": "Refuse", "6": "Traffic", "7": "Listen", "99": "Other"},
       "activities": {
+        "0": {"fengarde": "Unknown", "emitted_by": "cisco_asa, a message whose outcome the parser does not know (status Unknown)"},
         "1": {"fengarde": "Open", "emitted_by": "inventory_diff (a new device seen on the network; see source_mismatches)"},
         "2": {"fengarde": "Close", "emitted_by": "suricata_eve flow, zeek_json conn.log"},
         "6": {"fengarde": "Deny / Traffic", "emitted_by": "cisco_asa and cef deny (Deny), modbus_anomaly every frame (Traffic)"},

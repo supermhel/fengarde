@@ -106,7 +106,9 @@
     rest share one overflow bucket, counted in `http_sender_label_overflow`) → 429,
     malformed records counted in `skipped` (never abort the batch; also a record
     that cannot be serialised for the digest or the bus), bus down →
-    spool (202) or 503 without a spool. Idempotent redelivery via the
+    spool (202, or 200 when a part reached the bus, or 429 when a part was rate
+    limited) or 503 without a spool; the
+    counts in the answer add up to `received`. Idempotent redelivery via the
     `X-Fengarde-Idempotency-Key` header (deterministic `ingest_id`; it also
     hashes the sender under a per-sender token). Full
     contract detail and response precedence: `docs/guides/ingest-http.md`.
@@ -147,7 +149,7 @@
   `services/shared/envelope.py`) gets its own token bucket, so one tenant flooding
   the listener sheds only its own excess and can't consume another tenant's
   configured rate. Unknown/unset tenants share a bounded `_default` bucket.
-- Opt-in zero-loss spool (`SYSLOG_SPOOL_PATH`, off by default;
+- Opt-in, size-capped spool (`SYSLOG_SPOOL_PATH`, off by default;
   `SYSLOG_SPOOL_MAX_BYTES`): shed/undelivered events buffered to a bounded on-disk
   JSONL file and replayed. See SECURITY.md §8 (cleartext on disk).
 - `WS1_SEED_MOCK` (default on): seed the bundled mock events and assets once per start (demo, e2e tests, quick-start).

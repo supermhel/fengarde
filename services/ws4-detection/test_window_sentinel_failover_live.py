@@ -66,6 +66,7 @@ def check(cond, msg):
 def _sentinel_and_client():
     import redis  # type: ignore
     from redis.sentinel import Sentinel  # type: ignore
+    from shared.redis_login import sentinel_login
 
     hosts = []
     for part in os.getenv("REDIS_SENTINEL_HOSTS", "").split(","):
@@ -74,15 +75,14 @@ def _sentinel_and_client():
             continue
         host, _, port = part.partition(":")
         hosts.append((host.strip(), int(port.strip()) if port.strip() else 26379))
-    password = os.getenv("REDIS_PASSWORD", "") or None
     master_name = os.getenv("REDIS_SENTINEL_MASTER", "mymaster")
-    sentinel = Sentinel(hosts, password=password, socket_timeout=1,
+    sentinel = Sentinel(hosts, **sentinel_login(), socket_timeout=1,
                         decode_responses=True)
     # Identical construction to services/ws4-detection/main.py's HA branch --
     # if that changes, this test must change with it or it stops proving
     # anything about the code that actually runs.
     client = sentinel.master_for(master_name, redis_class=redis.Redis,
-                                 password=password, decode_responses=True)
+                                 decode_responses=True)
     return sentinel, client, master_name
 
 

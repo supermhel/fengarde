@@ -16,11 +16,10 @@ Raw bus payload ``raw`` is the parsed winevent record as a dict, e.g.::
 from __future__ import annotations
 
 import json
-import time
 from typing import Optional
 
 from .base import Parser, SEV_HIGH, SEV_INFO
-from .timeutil import to_epoch_ms
+from .timeutil import receipt_ms, to_epoch_ms
 from shared.ocsf import valid_ip, valid_mac, safe_str
 from shared.causal_keys import canon_logon_id
 
@@ -143,11 +142,12 @@ class ActiveDirectoryParser(Parser):
         # a FAILED logon must never fall back to SubjectUserName -- that is the
         # requesting process (usually the machine account, e.g. WIN11-LAB$),
         # not the account that failed, so the failure was misattributed.
-        user = _hostname(rec.get("TargetUserName"))
-        domain = _hostname(rec.get("TargetDomainName"))
-        if user is None and activity_id != 4:
-            user = _hostname(rec.get("SubjectUserName"))
-            domain = domain or _hostname(rec.get("SubjectDomainName"))
+        # Name, domain and SID come from the same side, and a "-" there means "unknown", as in windows_eventlog.py.
+        side = "Target"
+        if rec.get("TargetUserName") is None and activity_id != 4:
+            side = "Subject"
+        user = _hostname(rec.get(f"{side}UserName"))
+        domain = _hostname(rec.get(f"{side}DomainName"))
         ip = valid_ip(rec.get("IpAddress") or meta.get("ip"))
         host = _hostname(rec.get("WorkstationName")) or _hostname(rec.get("Computer"))
         mac = valid_mac(rec.get("MacAddress"))
@@ -192,7 +192,7 @@ class ActiveDirectoryParser(Parser):
             actor_user: dict = {"name": user}
             if domain:
                 actor_user["domain"] = domain
-            user_sid = rec.get("TargetUserSid")
+            user_sid = rec.get(f"{side}UserSid")
             if user_sid is not None and str(user_sid).strip() not in _NULL_SIDS:
                 # str(), not safe_str(): a SID is schema-typed as a plain
                 # string (no format pattern), same convention
@@ -227,10 +227,9 @@ class ActiveDirectoryParser(Parser):
     def _time_ms(rec: dict, meta: dict) -> int:
         # TimeCreated may be epoch s/ms, an ISO-8601 string, or a Windows FILETIME
         # -- to_epoch_ms handles all three (the old int-only check turned an ISO
-        # string into now() and a FILETIME into a year-33000 timestamp).
+        # string into the current time and a FILETIME into a year-33000 timestamp).
         return (to_epoch_ms(rec.get("TimeCreated"))
-                or to_epoch_ms(meta.get("received_at"))
-                or int(time.time() * 1000))
+                or receipt_ms(meta))
 
     @staticmethod
     def _logged_time(rec: dict, meta: dict) -> Optional[int]:

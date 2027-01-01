@@ -1,0 +1,3 @@
+appended 100000 anon,total peak [38, 49]
+one checkpoint 10 peak [59, 97] 5s
+start check 100000 peak [45, 56] 5s

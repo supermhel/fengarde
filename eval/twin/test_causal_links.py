@@ -616,6 +616,7 @@ def main() -> int:
     test_mutations()
     test_declared()
     test_same_program()
+    test_combine_sums_every_excluded_count()
     print()
     if _FAILURES:
         print(f"FAILED: {len(_FAILURES)} check(s)")
