@@ -5,4 +5,5 @@
   everything stays as it was, except that a demo without any API key answers 503 while WS-3 is down.
 - **WS-6 checks a write again when its body has arrived**, for logins, API keys and the demo without keys. If the
   access ended, became read-only or changed its customer in the meantime, the write is refused and nothing is stored;
-  before, it still went through with the old rights.
+  before, it still went through with the old rights. A request that waits more than 3 s for the store is checked again
+  (a write) or answered with 503 (a read by login).

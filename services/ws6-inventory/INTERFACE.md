@@ -76,11 +76,17 @@ The same gate, list, variables and order as ws3-indexer and ws4-detection
 
 ### Login sessions (roadmap C11, ADR-014, `session_access.py`, on with `WS3_AUTH_URL`)
 - WS-6 has no users and no secret for sessions. It sends the cookie `fengarde_session` to WS-3 `GET /auth/me` and takes
-  role, customer and CSRF token from the answer, on every request, with no cache: a logout, a disabled account or a new
+  role, customer and CSRF token from the answer, on every request, with no cache: a logout, a new password, a disabled account or a new
   role counts on the next request. A write asks again once its body is there.
   This is an exception to bus-only coupling (`tools/test_bus_only_coupling.py`).
 - A request with `X-Api-Key` is judged by the key alone, as before, and before a write the key too is looked up again
   once the body is there. If the customer of the key or login changed in between, the write is refused (401).
+- **How old an answer can be.** A new password, a new role, another customer, a disabled account and a logout end the
+  session in WS-3, and WS-6 sees that on its next question. One answer counts for at most 3 s from the question
+  (`MAX_ANSWER_AGE_S`), then: a write that waited longer for the store asks again before it writes (503 after three
+  such waits), a read answers 503. So a change can be up to 3 s late for a request that was already running, never for
+  a new one. Only SQLite's own file lock can add to that for a write, when another process (`manage_keys.py`) is
+  writing at that moment.
   An empty keystore means open only while WS-3 answers that it has no users (RBAC off).
 - Rights (the table `RIGHTS`), with the existing roles:
 
@@ -94,7 +100,9 @@ The same gate, list, variables and order as ws3-indexer and ws4-detection
   a stored device from one customer to another: the store's key is `(tenant_id, mac)`.
 - 401 no valid session; 403 role too low, wrong `X-CSRF-Token` on a write, another customer's device, or an admin without
   the second factor while `FENGARDE_REQUIRE_ADMIN_MFA` is on; **503 when WS-3 does not answer within 2 s,
-  or with anything but a complete identity** (never open; redirects are not followed).
+  or with anything but a complete identity** (never open; redirects are not followed). That includes WS-3's own 503 while
+  its session store (Redis) is away: nobody is logged out, and the login works again when it is back. WS-6 itself asks no
+  Redis for a request. Through the console, nginx asks WS-3 `/auth/check` first, which answers 401 in that case.
 - At start, a `WS3_AUTH_URL` that is no plain `http(s)://host:port` ends the process with one sentence. WS-3 need not run yet.
 - To WS-3 every login request comes from WS-6's address: with `RATE_LIMIT_REQUESTS_PER_MIN` on (off by default) WS-3 counts
   them as one client, and past the limit WS-6 answers 503.

@@ -15,10 +15,12 @@ customer and CSRF token from that answer only (`services/ws6-inventory/session_a
 
 - The address is fixed in the configuration (`WS3_AUTH_URL`). No redirect is followed, no proxy is used, and only the
   login cookie is sent, never the browser's other cookies. No log line holds it.
-- 2 seconds for the whole answer. No answer, a 5xx, a redirect, an answer that is not JSON, cut or not complete: 503, never data.
+- 2 seconds for the whole answer. No answer, a 5xx (also WS-3's 503 while its session store is away), a redirect, an answer that is not JSON, cut or not complete: 503, never data.
   WS-3 says "not logged in": 401.
 - Nothing is cached: WS-3 is asked on every request, and before a write a second time, once the body is there. The body
   can arrive long after the headers, and the account may have been blocked in between.
+  One answer counts for at most 3 seconds: a request that waited longer for the inventory's store asks again (a write)
+  or answers 503 (a read).
 - WS-6 decides itself what a role may do in the inventory.
 
 **This is no opening for other calls.** Services talk only through the bus. `tools/test_bus_only_coupling.py` names

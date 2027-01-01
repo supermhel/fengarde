@@ -345,6 +345,45 @@ def test_the_open_demo_counts_when_the_body_is_there():
                 late_write(s, {}, lambda: change(s), f"open demo, logins={logins} {label}", want, customer, tenant_id="acme")
 
 
+def while_the_store_is_busy(s: Service, asked: int, path: str, headers: dict, body: dict | None, change):
+    """The answer to a request that waits for the store longer than an answer about the caller counts."""
+    got: list = []
+    with mock.patch.object(ws6, "MAX_ANSWER_AGE_S", 0.2, create=True):
+        with ws6.STORE.write_lock:
+            t = threading.Thread(target=lambda: got.append(s.call(path, headers, body)))
+            t.start()
+            end = time.monotonic() + 5
+            while len(s.ws3.seen) < asked and time.monotonic() < end:
+                time.sleep(0.01)
+            time.sleep(0.1)     # past the check, now at the store
+            change()
+            time.sleep(0.4)
+        t.join(10)
+    return got[0]
+
+
+def test_no_old_answer_after_a_wait_for_the_store():
+    """What WS-3 or the key list said counts for MAX_ANSWER_AGE_S; whoever waited longer is asked about again."""
+    def revoke():
+        for row in ws6.KEYSTORE.list_keys():
+            ws6.KEYSTORE.revoke(row["key_id"])
+
+    for label, by_key, change, want in (("nothing changed", False, lambda s: None, 200),
+                                        ("blocked", False, lambda s: s.ws3.users.clear(), 401),
+                                        ("key, nothing changed", True, lambda s: None, 200),
+                                        ("key revoked", True, lambda s: revoke(), 401)):
+        with Service() as s:
+            headers = {"X-Api-Key": "acme-key"} if by_key else s.login("admin", "acme")
+            code, _ = while_the_store_is_busy(s, 0 if by_key else 2, "/assets/upsert", headers, device(NEW),
+                                              lambda c=change, s=s: c(s))
+            check(code == want, f"{label} while the write waits for the store: {code}, not {want}")
+            check((NEW in stored("acme")) == (want == 200), f"{label}: stored {stored('acme')}")
+    with Service() as s:
+        code, body = while_the_store_is_busy(s, 1, "/assets", s.login("analyst", "acme"), None, s.ws3.users.clear)
+        check(code == 503 and isinstance(body, dict), f"a read that waited too long: {code} {body}")
+        check(s.call("/assets", s.login("analyst", "acme"))[0] == 200, "the next read works")
+
+
 def test_one_request_counts_once():
     """The limit for failed logins sees one request, whether it fails at its headers or after its body."""
     with Service() as s:

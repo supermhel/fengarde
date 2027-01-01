@@ -76,13 +76,15 @@ With RBAC on, the inventory API (ws6) asks ws3 whose login a request carries
 - `read_only` and `analyst` users read the devices of their own customer, an
   `admin` those of every customer (`?tenant_id=`). Only an `admin` may write
   (`POST /assets/upsert`, with the `csrf_token` of the login in `X-CSRF-Token`).
-- A logout, a disabled account and a new role count on the next request.
-- ws3 away means no access by login (503). A request with `X-Api-Key` is judged
+- A logout, a new password, a disabled account and a new role count on the next request; for a request already
+  running, at most 3 s later.
+- ws3 or its session store away means no access by login (503). A request with `X-Api-Key` is judged
   by the key alone and does not need ws3.
 - With users in ws3, ws6 is never open, also when it has no key at all.
 
-**Upgrading.** The repository's compose files need no new setting and nobody signs
-in again. Update ws3, ws6 and ws7 together (`up -d --build`). With users (RBAC on), if
+**Upgrading.** The repository's compose files need no new setting. Update ws3, ws6 and ws7
+together (`up -d --build`). Users may have to sign in again, as after every restart of ws3 that keeps its sessions in
+memory (the default). With users (RBAC on), if
 
 | you | then |
 |---|---|

@@ -1057,7 +1057,7 @@ TABLE = {
     "HTTP ingest (WS-1)": {"http-ingest-auth"},
     "Sender ids on the bus (ADR-012 S2)": {"sender-auth-integrity", "sender-tokens"},
     "Client-certificate ingest (ADR-012 S2-M)": {"client-cert-ingest"},
-    "Inventory API (WS-6)": {"inventory-api-auth"},
+    "Inventory API (WS-6)": {"inventory-api-auth", "inventory-user-scope"},
     "Rule files are executed": {"security-md-3"},
     "Demo credentials": {"security-md-4"},
     "Syslog UDP (unauthenticated)": {"syslog-udp"},

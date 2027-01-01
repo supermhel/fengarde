@@ -43,7 +43,7 @@ components:
         customer it may not write for, or which is an admin's without the second factor while
         FENGARDE_REQUIRE_ADMIN_MFA is on (error: mfa_setup_required)
     TooMany: { description: "too many failed attempts from this address" }
-    StoreAway: { description: "WS-3 did not say who is logged in (away, slow, or an answer that is not a complete identity): no access by session, keys still work" }
+    StoreAway: { description: "the inventory was busy for too long, or WS-3 did not say who is logged in (away, slow, its session store away, or an answer that is not a complete identity): no access by session, keys still work" }
   schemas:
     IpInterval:
       type: object

@@ -16,6 +16,7 @@ import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 SERVICES = Path(__file__).resolve().parents[1] / "services"
 for d in ("ws6-inventory", "ws3-indexer", "."):
@@ -25,6 +26,7 @@ import app as ws6  # noqa: E402
 import session_access  # noqa: E402
 import triage_api  # noqa: E402
 from shared.rbac import LoginRateLimiter  # noqa: E402
+from shared.sessions import SessionStore  # noqa: E402
 from shared.users import UserStore  # noqa: E402
 from storage.memory import MemoryStore  # noqa: E402
 
@@ -61,8 +63,9 @@ class Stack:
         for tenant, mac in (("acme", "AA:00:00:00:00:01"), ("globex", "BB:00:00:00:00:02")):
             ws6.STORE.upsert({"mac": mac, "ip": "10.0.0.1", "seen_at": "2026-01-01T00:00:00+00:00", "tenant_id": tenant})
         self.audit = NoAudit()
-        handler = triage_api.make_handler(MemoryStore(), users_db=self.users if self.rbac else None, rate_limiter=LoginRateLimiter(),
-                                          audit_log=self.audit)
+        self.sessions = SessionStore()
+        handler = triage_api.make_handler(MemoryStore(), users_db=self.users if self.rbac else None, sessions=self.sessions,
+                                          rate_limiter=LoginRateLimiter(), audit_log=self.audit)
         self.servers = {"ws3": ThreadingHTTPServer(("127.0.0.1", 0), handler),
                         "ws6": ThreadingHTTPServer(("127.0.0.1", 0), ws6.Handler)}
         ws6.LOGINS = session_access.LoginService(f"http://127.0.0.1:{self.servers['ws3'].server_address[1]}")
@@ -108,7 +111,8 @@ def test_login_and_logout():
 
 
 def test_account_changes_end_the_session():
-    for label, change in (("disabled", {"disabled": True}), ("lower role", {"role": "read_only"}), ("higher role", {"role": "admin"})):
+    for label, change in (("disabled", {"disabled": True}), ("lower role", {"role": "read_only"}), ("higher role", {"role": "admin"}),
+                          ("new password", {"password": "ana-password-5678"})):
         with Stack() as s:
             root, ana = s.login("root"), s.login("ana")
             check(s.sees(ana) == 200, "setup: ana's session works")
@@ -125,11 +129,33 @@ def test_account_changes_end_the_session():
         check(s.sees(root) == 401, "an admin who lowers the own role loses the admin session at WS-6 too")
 
 
+def test_a_change_taken_back_does_not_bring_the_session_back():
+    with Stack() as s:
+        root, ana = s.login("root"), s.login("ana")
+        for change in ({"disabled": True}, {"disabled": False}):
+            check(s.call("ws3", "PATCH", "/users/ana", root, change)[0] == 200, f"setup: {change}")
+        check(s.sees(ana) == 401, "disabled and enabled again: the old session stays ended at WS-6")
+        check(s.sees(s.login("ana")) == 200, "a new login works")
+
+
+def test_an_admins_own_new_password():
+    with Stack() as s:
+        here, elsewhere = s.login("root"), s.login("root")
+        check(s.call("ws3", "PATCH", "/users/root", here, {"password": "root-password-456"})[0] == 200, "setup")
+        check(s.sees(here) == 200, "the session in use goes on")
+        check(s.sees(elsewhere) == 401, "the admin's other session ends at WS-6 too")
+
+
 def test_account_changed_in_the_user_store():
     """Also a change that does not go through WS-3's API counts on the next request."""
     with Stack() as s:
         ana = s.login("ana")
         check(s.sees(ana) == 200, "setup")
+        rob = s.login("rob")
+        with s.users.locked():
+            s.users.db.execute("UPDATE users SET tenant_id = 'acme' WHERE username = 'rob'")
+            s.users.db.commit()
+        check(s.sees(rob) == 401, "a session of another customer than the account's has ended")
         s.users.update_user("ana", disabled=True)
         check(s.sees(ana) == 401, "an account disabled in the store must be refused on the next request")
 
@@ -155,6 +181,24 @@ def test_ws3_without_users_keeps_the_demo():
         check(s.sees({}) == 200, "no users, no keys: the demo stays open")
         ws6.KEYSTORE.provision("acme", "acme-key")
         check(s.sees({}) == 401 and s.sees({"X-Api-Key": "acme-key"}) == 200, "no users, one key: the key is needed")
+
+
+def test_session_store_away():
+    """WS-3 cannot look a session up (its Redis is away): nobody is logged out, nobody gets in, keys still work."""
+    device = {"mac": "CC:00:00:00:00:03", "ip": "10.0.0.3", "seen_at": "2026-01-01T00:00:00+00:00"}
+    with Stack() as s:
+        ana, root = s.login("ana"), s.login("root")
+        ws6.KEYSTORE.provision("acme", "acme-key")
+
+        def away(token):
+            raise ConnectionError("no session store")
+
+        with mock.patch.object(s.sessions, "resolve", away):
+            check(s.sees(ana) == 503, f"a read while the session store is away: {s.sees(ana)}, not 503")
+            check(s.call("ws6", "POST", "/assets/upsert", root, device)[0] == 503, "a write while it is away")
+            check(s.sees({"X-Api-Key": "acme-key"}) == 200, "a key does not need it")
+        check(len(ws6.STORE.list(tenant_id="default")) == 0, "a refused write must store nothing")
+        check(s.sees(ana) == 200, "the same login goes on when it is back")
 
 
 def test_ws3_down():
@@ -190,7 +234,7 @@ def main() -> int:
         for f in FAILS:
             print("   -", f)
         return 1
-    print("[OK] shared login: one login for WS-3 and WS-6; logout, disabled account and new role end it in both; "
+    print("[OK] shared login: one login for WS-3 and WS-6; logout, new password, disabled account and new role end it in both; "
           f"WS-3 down, no access; {cost()}")
     return 0
 
