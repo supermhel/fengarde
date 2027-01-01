@@ -31,6 +31,15 @@ cost moved for the worse, the rows say that they need what the first list asks f
 * Seen before the second series: the result of the first one, and one short trial of `seal_small.py` with 30,000 leaves (2.65 s on `c50832da`, 2.62 on
   `82f3cfd4`).
 
+## What came out
+
+* **First series:** sealing in batches of 20 moved (+8.8%, 7 of 8 rounds), nothing else. So `perf-live` and `perf-measured-capacity` go to INSUFFICIENT.
+* **Second series:** no time moved; the memory for one checkpoint did, for the better. The branch was merged right after it (pull request 436, `3439658a`; WS-10's
+  code is that of `82f3cfd4` but for one comment), so the rows now say that instead of "not yet on main".
+* **The cause:** `seal_cause.sh`, written after the first result. Not part of the rule.
+
+`evaluate.py` learned the second series after the first had run; no measured code changed. While the series ran, this session read files and wrote texts.
+
 ## Files
 
 | File | What |
@@ -39,4 +48,5 @@ cost moved for the worse, the rows say that they need what the first list asks f
 | `seal_small.py` | sealing in batches of 20, written for this comparison. The other scripts are those of the older directories |
 | `sealer_cost.txt`, `sealer_memory.txt`, `host.jsonl` | the output, and the machine before, during and after |
 | `run2.sh`, `limit_cost.txt`, `limit_memory.txt`, `host2.jsonl` | the same for the second series |
+| `seal_cause.sh`, `seal_cause.txt` | sealing in batches of 20 with the file check of 434 switched off |
 | `evaluate.py` | medians, spread, the rule |

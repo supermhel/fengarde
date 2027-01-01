@@ -901,6 +901,13 @@ the same 5,902 records are read before and after compaction. Compaction helps on
   needs: a checkpoint of 10,000 leaves takes 3.6 to 3.8 s CPU however the records are read, and the sample there held 121,000 records where the formula expects 174,000,
   so a real one is nearer 5 s **[estimate]**. Today every tenant waits for that time.
 
+**Built ahead of step 6 (2026-12-29): the limit of 10,000 leaves per checkpoint**, still under the service lock. Two things differ
+from the text above. No tree frontier is kept per 10,000 leaves: only the leaf, the input position and the highest gap are. The root
+is hashed from the last signed root and the leaves after it, which are first checked against the tree in memory, so it does not
+come from `nodes.bin` alone either. And catch-up lines have the same limit. 10,000 is the leaf limit of the policy, so a log that
+keeps up is cut as before; and it is the size the thresholds of Part 6 are written for. Step 6 still has to move the map update
+out of the lock.
+
 ### Part 7: effect on evidence already issued
 
 - **Packages** carry their checkpoint, inclusion proofs and map lookup. `fengarde-verify` never reads WS-10's files.

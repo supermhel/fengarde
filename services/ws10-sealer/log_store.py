@@ -1600,8 +1600,9 @@ class TenantLog:
         if cp["store"] != STORE_KIND:
             raise LogIntegrityError(f"{who} claims store {cp['store']!r}, but this store is {STORE_KIND!r}")
 
-    def _validate(self, cp: dict, prev: dict | None) -> None:
-        """Every check a stored checkpoint must pass, at load and before a write."""
+    def _validate(self, cp: dict, prev: dict | None, root: bytes | None = None) -> None:
+        """Every check a stored checkpoint must pass, at load and before a write.
+        `root`: the tree's root at its size, if `prepare_checkpoint` has it."""
         self._check_signed(cp)
         n = cp["_line"]
         who = f"tenant {self.tenant_id!r}: checkpoint {n}"
@@ -1609,7 +1610,7 @@ class TenantLog:
             raise LogIntegrityError(f"{who} {why}")
         if cp["tree_size"] > self.size:
             raise LogIntegrityError(f"{who} covers {cp['tree_size']} leaves, the log holds {self.size}")
-        if self.log.root(cp["tree_size"]).hex() != cp["root_hash"]:
+        if (self.log.root(cp["tree_size"]) if root is None else root).hex() != cp["root_hash"]:
             raise LogIntegrityError(f"tenant {self.tenant_id!r}: stored leaves do not match checkpoint {n} "
                                     f"(tree_size {cp['tree_size']})")
 
@@ -1783,10 +1784,10 @@ class TenantLog:
         """Write the input lines of the leaves about to be appended (before the
         leaves). Returns the undo for a failed leaf write."""
         idx = self.index
-        self._inputs_pending = (0, 0, -1)
+        self._inputs_pending: tuple[int, int, int, list[seal_index.Cut]] = (0, 0, -1, [])
         if idx.N is None:
             return lambda exc: None
-        data, gap = idx.encode_inputs(self.size, inputs)
+        data, gap, cuts = idx.encode_inputs(self.size, inputs)
         start = idx.inputs_bytes
         with _open_append(idx.inputs_path) as f:
             actual = os.fstat(f.fileno()).st_size
@@ -1800,7 +1801,7 @@ class TenantLog:
             except BaseException as exc:
                 self._undo(f, start, seal_index.st.INPUTS, exc)
                 raise
-        self._inputs_pending = (len(inputs), len(data), gap)
+        self._inputs_pending = (len(inputs), len(data), gap, cuts)
 
         def undo(exc: BaseException) -> None:
             with open(idx.inputs_path, "r+b", buffering=0, opener=_no_follow) as f:
@@ -1874,6 +1875,10 @@ class TenantLog:
         self._record(self.held._replace(catchup_bytes=idx.catchup_bytes))   # fsynced above; the leaves may not be yet
         return out
 
+    def catchup_waiting(self) -> int:
+        """How many catch-up lines no checkpoint has applied yet."""
+        return self.index.back_from - self.index.frontier if self.index.N is not None else 0
+
     def catchup_unapplied(self) -> bool:
         """Catch-up lines held that no checkpoint has applied yet."""
         return self.index.N is not None and self.index.catchup_bytes > self.index.back_off
@@ -1911,8 +1916,14 @@ class TenantLog:
             with self._poison_on_error(f"fsync of the directory entry for a new {seal_index.st.MAP}"):
                 _fsync_dir(self.dir)
 
+    def _next_cut(self) -> "seal_index.Cut":
+        last = self.last_checkpoint
+        return self.index.next_cut(last["tree_size"] if last is not None else 0)
+
     def prepare_checkpoint(self) -> "seal_index.Prepared | None":
-        """The map update the next checkpoint signs (None: no index, v1).
+        """The map update and the root the next checkpoint signs (None: no
+        index, v1). It covers at most `seal_index.MAX_CHECKPOINT_LEAVES` new
+        leaves; the rest waits for the ones after it.
         Raises MapMismatch when what it reads was changed on disk, and an
         `OSError` when it cannot be read: no verdict, nothing was written, and the
         next tick tries again."""
@@ -1920,7 +1931,11 @@ class TenantLog:
         if self.index.N is None:
             return None
         try:
-            return self.index.prepare(self.size, self.log.checked_leaves)
+            cut, last = self._next_cut(), self.last_checkpoint
+            prep = self.index.prepare(self.size, cut, self.log.checked_leaves)
+            signed = last["tree_size"] if last is not None else 0
+            before = bytes.fromhex(last["root_hash"]) if last is not None else sealing.EMPTY_ROOT
+            return prep._replace(root=self.log.root_after(signed, before, cut.size, seal_index.MAX_CHECKPOINT_LEAVES))
         except (seal_index.IndexCorrupt, tile_store.TreeReadError, FileNotFoundError) as exc:
             raise MapMismatch(str(self._index_error(exc))) from None
 
@@ -1944,7 +1959,7 @@ class TenantLog:
             rec["local"] = {**(prep.local if prep is not None else {}), "tail": 1}     # an older WS-10 refuses the key
             line = json.dumps(rec, separators=(",", ":"), sort_keys=True).encode("ascii")
             cp = self._parse_line(line, len(self.checkpoints) + 1)
-            self._validate(cp, self.last_checkpoint)
+            self._validate(cp, self.last_checkpoint, prep.root if prep is not None else None)
             self._match_prepared(cp, prep)
         except (LogIntegrityError, ValueError, AttributeError) as exc:
             raise ValueError(f"refusing to write the checkpoint: {exc}") from None
@@ -1984,7 +1999,7 @@ class TenantLog:
             if (cp["tree_size"] != prep.tree_size or cp["map_root"] != prep.delta.root_hash.hex()
                     or cp["map_size"] != prep.delta.size or cp["map_from"] != prep.map_from):
                 raise ValueError("the checkpoint does not sign the prepared map update")
-            if prep.tree_size != self.size:
+            if prep.tree_size != self._next_cut().size:
                 raise ValueError("the prepared map update is stale")
         else:
             if prep is not None:

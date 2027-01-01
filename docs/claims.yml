@@ -1692,7 +1692,9 @@ claims:
     and checkpoints on disk (tile_store.py): test_tile_store.py checks every root and proof
     against the in-memory reference, a restart, nodes.bin rebuilt at open, and what it keeps held
     flat at four times the leaves (tracemalloc), and that a finished checkpoint frees its data at once (pull request 432; before it the
-    process grew under load, benchmark/loadtest.md section 11h). What one checkpoint needs has no limit yet, so sealing is on in every profile, homelab
+    process grew under load, benchmark/loadtest.md section 11h). One checkpoint covers at most 10,000 leaves, which
+    bounds what it needs (test_checkpoint_limit.py); a log that already holds a larger one still needs the memory for that one at every
+    full check. So sealing is on in every profile, homelab
     included. Live only by hand: docs/reports/sealer-upgrade-live-2026-12-24.md (Compose stack with Redis and OpenSearch, logs up to 1,459 leaves); no CI job seals on a live stack. The store is local, not write-once. Evidence
     packages cite the checkpoints and proofs since WP-4 (row evidence-tamper-evident, sealed blocks only).
     Path to a live claim: a CI job that seals on a live stack (L1 lane).
@@ -2055,9 +2057,9 @@ claims:
     INSUFFICIENT since 2027-01-01, not because a run failed: pull request 434 changed WS-10 after the live runs, and one cost moved by the rule written down
     before the comparison. 434 compared in turn without Docker on 2027-01-01 (be24e6e3 and c50832da, 8 rounds, loadtest section 11o): sealing +1.5% in batches of 200 and +8.8% in
     batches of 20, verifying 100,000 leaves -0.9%, -2.0% and -1.7%. The batches of 20 moved
-    (7 of 8 rounds), about two thirds of it from the file check that 434 makes twice per batch. That is 0.15 to 0.23 ms per batch, so another result of a live run
-    is unlikely, but that is an argument, not a measurement. Path back to PASS: the live runs of capacity.sh on a main with 434, best after the next change
-    of WS-10 is merged, so that one series covers both. Compared, not yet on main: 82f3cfd4, a limit of 10,000 leaves for one checkpoint, against c50832da: sealing +0.6% and +2.8%, verifying
+    (7 of 8 rounds), about two thirds of it from the file check that 434 makes twice per batch. 434 costs 0.15 to 0.23 ms per batch, so another result of a live run
+    is unlikely, but that is an argument, not a measurement. Path back to PASS: the live runs of capacity.sh on a main with
+    434 and 436, best once that check is cheaper, so that one series covers all three. Pull request 436 (a limit of 10,000 leaves for one checkpoint) in turn with c50832da, as 82f3cfd4, whose WS-10 code is that of main 3439658a: sealing +0.6% and +2.8%, verifying
     -1.2%, +0.4% and +5.1%, own memory to sign one checkpoint 53 to 19 MB (it then covers 10,000 of the 100,000 leaves). Only the memory moved, for the better.
     Before that: PASS from 2026-12-31 to 2027-01-01 by a rule committed on its own before the runs (f6af3e96, README.md and verdict.py of benchmark/raw/cloud-2026-12-31-live): the live stack ran on
     7dadc7e4, which has pull requests 407, 420, 425, 427, 429, 430 and 432 and the cheaper date reading (loadtest section 11n). 100 events/s: 72,010 events offered and stored, at most 34 messages
@@ -2066,7 +2068,7 @@ claims:
     that code. Reading each date text once left about 3% (section 11m). Not covered: the login per service, as these runs set no Redis password, and
     sshd lines with a date that is used: the harness's all say 10 June, too far from the time of receipt. With the day's date in them WS-4 cost about 5%
     more per event (114.7 to 120.8 us), which counts as moved by the rule of section 11l.
-    Code merged after 7dadc7e4, so 434 as well, has no live run.
+    Code merged after 7dadc7e4, so 434 and 436 as well, has no live run.
     Earlier runs: 2026-12-25 on commit a27545ff, which has the member records of incidents in WS-3 and WS-8 (benchmark/loadtest.md
     section 11k), dfacdb69 the same morning (11i), d5206c32 on the evening of 2026-12-24 (11g), a53149d1 that
     morning (11d).
@@ -3308,9 +3310,9 @@ claims:
     INSUFFICIENT since 2027-01-01, not because a run failed: pull request 434 changed WS-10 after the live runs, and one cost moved by the rule written down
     before the comparison. 434 compared in turn without Docker on 2027-01-01 (be24e6e3 and c50832da, 8 rounds, loadtest section 11o): sealing +1.5% in batches of 200 and +8.8% in
     batches of 20, verifying 100,000 leaves -0.9%, -2.0% and -1.7%. The batches of 20 moved
-    (7 of 8 rounds), about two thirds of it from the file check that 434 makes twice per batch. That is 0.15 to 0.23 ms per batch, so another result of a live run
-    is unlikely, but that is an argument, not a measurement. Path back to PASS: the live runs of capacity.sh on a main with 434, best after the next change
-    of WS-10 is merged, so that one series covers both. Compared, not yet on main: 82f3cfd4, a limit of 10,000 leaves for one checkpoint, against c50832da: sealing +0.6% and +2.8%, verifying
+    (7 of 8 rounds), about two thirds of it from the file check that 434 makes twice per batch. 434 costs 0.15 to 0.23 ms per batch, so another result of a live run
+    is unlikely, but that is an argument, not a measurement. Path back to PASS: the live runs of capacity.sh on a main with
+    434 and 436, best once that check is cheaper, so that one series covers all three. Pull request 436 (a limit of 10,000 leaves for one checkpoint) in turn with c50832da, as 82f3cfd4, whose WS-10 code is that of main 3439658a: sealing +0.6% and +2.8%, verifying
     -1.2%, +0.4% and +5.1%, own memory to sign one checkpoint 53 to 19 MB (it then covers 10,000 of the 100,000 leaves). Only the memory moved, for the better.
     Before that: PASS from 2026-12-31 to 2027-01-01 by a rule committed on its own before the runs (f6af3e96, README.md and verdict.py of benchmark/raw/cloud-2026-12-31-live): the live stack ran on
     7dadc7e4, which has pull requests 407, 420, 425, 427, 429, 430 and 432 and the cheaper date reading (loadtest section 11n). The rule wanted the holds at 100 (one run)
@@ -3319,7 +3321,7 @@ claims:
     that code. Reading each date text once left about 3% (section 11m). Not covered: the login per service, as these runs set no Redis password, and
     sshd lines with a date that is used: the harness's all say 10 June, too far from the time of receipt. With the day's date in them WS-4 cost about 5%
     more per event (114.7 to 120.8 us), which counts as moved by the rule of section 11l.
-    Code merged after 7dadc7e4, so 434 as well, has no live run.
+    Code merged after 7dadc7e4, so 434 and 436 as well, has no live run.
     Was INSUFFICIENT with the figures of one busy laptop on the 46-rule build, before evidence sealing (loadtest sections
     4d, 5b, 5c, which stay). Measured again with the same rates and durations: 150 events/s with one WS-4 replica held in all six
     runs with a flat backlog, better than the laptop, where the lag grew; the 300 events/s step held in all six, 400 as well, 600 in
@@ -3380,8 +3382,8 @@ claims:
     cmd: "python3 services/ws10-sealer/test_tile_store.py --bench-docs N, six times per row, three times with --cold, once with a million leaves"
     output: benchmark/raw/cloud-2026-12-30-after-429-430-432/verify_affe4f26.txt
   why_manual: "Times on a shared CI runner say nothing about this machine, and a million leaves take minutes. The gate compares the table with the recorded output."
-  note: "Recorded again on 2026-12-30 on the code with pull request 432, which changed the verify (it frees each checkpoint's data at once). INSUFFICIENT for some hours that day, until this and the comparison existed. Compared in turn on one machine, eight runs each (loadtest section 11l), c055a3c3 before and 8cf63c17 after: verifying 100,000 leaves took 4.02 s of CPU before and after with 10,000 leaves per checkpoint, 3.34 and 3.29 with 1,200, and 5.88 and 5.55 with 1,000, which is a move (6% faster) by the rule written down before the runs. So the exit asked for a new recorded run, and the table shows it. Its figures are lower than those of 2026-12-24 (up to 11.7 and 97.9 s) because of the machine, not the code: the old code took 57.7 s at a million leaves on the new machine, the new code 57.9. The older series: INSUFFICIENT until the evening of 2026-12-24: the first series had no raw output, no million leaves and no cold cache. The second one has them and was slower, so the table showed it until 2026-12-30; the guide still names it. A gate test compares each range of the table with the raw output. One shared machine, with other load on it; one run at a million leaves, and none with a cold cache there. The test signer is used, no network or OpenSearch. Pull request 407 changed WS-10 after the run of 2026-12-24 (a second copy of its newest record, off by default; the open and the verify share the changed files). Compared on 2026-12-29 on another shared machine, main c055a3c3 before it and 46840886 with it in turn: verifying 100,000 leaves took 3.3 to 4.6 s of CPU before and 4.0 to 4.4 after with 10,000 leaves per checkpoint (five runs each), and 2.8 to 4.2 before and after with 1,200 (13 each). No cost change seen. Pull request 434 compared in turn without Docker on 2027-01-01 (be24e6e3 and c50832da, 8 rounds, loadtest section 11o): sealing +1.5% in batches of 200 and +8.8% in batches of 20, verifying 100,000 leaves -0.9%, -2.0% and -1.7%. No verify or open moved, so no new recorded run was needed; only the batches of 20 did, which this row does not claim. Compared, not yet on main: 82f3cfd4, a limit of 10,000 leaves for one checkpoint, against c50832da: sealing +0.6% and +2.8%, verifying -1.2%, +0.4% and +5.1%, own memory to sign one checkpoint 53 to 19 MB (it then covers 10,000 of the 100,000 leaves). No verify or open moved by the rule (+5.1% in 5 of 8 rounds)."
-  exit: "A change to the sealer's open or verify needs a recorded before and after comparison, as pull requests 407 (2026-12-29), 432 (2026-12-30) and 434 (2027-01-01) got, and a new recorded run if the cost moved. A run on server hardware gets its own recorded run. The table and the raw output differ -> the gate fails."
+  note: "Recorded again on 2026-12-30 on the code with pull request 432, which changed the verify (it frees each checkpoint's data at once). INSUFFICIENT for some hours that day, until this and the comparison existed. Compared in turn on one machine, eight runs each (loadtest section 11l), c055a3c3 before and 8cf63c17 after: verifying 100,000 leaves took 4.02 s of CPU before and after with 10,000 leaves per checkpoint, 3.34 and 3.29 with 1,200, and 5.88 and 5.55 with 1,000, which is a move (6% faster) by the rule written down before the runs. So the exit asked for a new recorded run, and the table shows it. Its figures are lower than those of 2026-12-24 (up to 11.7 and 97.9 s) because of the machine, not the code: the old code took 57.7 s at a million leaves on the new machine, the new code 57.9. The older series: INSUFFICIENT until the evening of 2026-12-24: the first series had no raw output, no million leaves and no cold cache. The second one has them and was slower, so the table showed it until 2026-12-30; the guide still names it. A gate test compares each range of the table with the raw output. One shared machine, with other load on it; one run at a million leaves, and none with a cold cache there. The test signer is used, no network or OpenSearch. Pull request 407 changed WS-10 after the run of 2026-12-24 (a second copy of its newest record, off by default; the open and the verify share the changed files). Compared on 2026-12-29 on another shared machine, main c055a3c3 before it and 46840886 with it in turn: verifying 100,000 leaves took 3.3 to 4.6 s of CPU before and 4.0 to 4.4 after with 10,000 leaves per checkpoint (five runs each), and 2.8 to 4.2 before and after with 1,200 (13 each). No cost change seen. Pull request 434 compared in turn without Docker on 2027-01-01 (be24e6e3 and c50832da, 8 rounds, loadtest section 11o): sealing +1.5% in batches of 200 and +8.8% in batches of 20, verifying 100,000 leaves -0.9%, -2.0% and -1.7%. No verify or open moved, so no new recorded run was needed; only the batches of 20 did, which this row does not claim. Pull request 436 (a limit of 10,000 leaves for one checkpoint) in turn with c50832da, as 82f3cfd4, whose WS-10 code is that of main 3439658a: sealing +0.6% and +2.8%, verifying -1.2%, +0.4% and +5.1%, own memory to sign one checkpoint 53 to 19 MB (it then covers 10,000 of the 100,000 leaves). No verify or open moved by the rule (+5.1% in 5 of 8 rounds)."
+  exit: "A change to the sealer's open or verify needs a recorded before and after comparison, as pull requests 407 (2026-12-29), 432 (2026-12-30), 434 and 436 (2027-01-01) got, and a new recorded run if the cost moved. A run on server hardware gets its own recorded run. The table and the raw output differ -> the gate fails."
 
 - id: ops-bucket-age
   area: pipeline-core

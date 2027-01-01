@@ -1377,7 +1377,8 @@ machine, same tool, mix, services and replicas: WS-4 x3, evidence sealing on, `w
 
 **Fixed afterwards: pull request 432 (2026-12-29) frees a finished checkpoint's data at once.** All figures, causes and line numbers in this
 section, and the sealer's memory in 11d, 11g and 11k, are from before it and stay as history. Before and after it without Docker: section 11l. In the
-live stack since: section 11n. Still open: the memory for one checkpoint has no limit (`services/ws10-sealer/INTERFACE.md`, Capacity).
+live stack since: section 11n. Still open then: the memory for one checkpoint had
+no limit. It has one since (10,000 leaves, `services/ws10-sealer/INTERFACE.md`, Capacity).
 
 **The duplicate check is bounded; old checkpoint data is what grows.** Each checkpoint builds the new records of the per-document
 map in a list (`services/ws10-sealer/seal_index.py:126`, filled at `:134`). The functions that fill it call each other
@@ -1606,7 +1607,7 @@ rounds point the same way.
   them, as real lines have, WS-4 cost about 5% more per event, just past the rule.
 * **Redis scripts:** WS-4 sent its script by EVALSHA before as well. WS-8 now sends all by EVALSHA, before half of them; no move in either
   direction. No alert of this mix became an incident, so WS-8's promotion was not run through.
-* **The sealer's memory:** the fix holds in every shape of log. What one checkpoint needs is as before, and still has no limit.
+* **The sealer's memory:** the fix holds in every shape of log. What one checkpoint needs is as before, and had no limit in these runs (it has since: 10,000 leaves).
 
 Not measured: the login per service (these runs have no Redis password), a second copy of the seal, the live stack. Raw files, scripts and
 the rule: `raw/cloud-2026-12-30-after-429-430-432/` (`README.md`; `evaluate.py --tables` prints both tables).
@@ -1704,7 +1705,7 @@ rule is that of 11l and was committed before the runs, with what follows from it
 quarters of the rounds agree.
 
 **Sealing small batches got dearer, nothing else moved.** By that rule `perf-live` and `perf-measured-capacity` are INSUFFICIENT until the live stack
-has run with 434; `sealer-verify-time-linux` keeps its figures.
+has run with it; `sealer-verify-time-linux` keeps its figures.
 
 | Median (lowest to highest) | Before, `be24e6e3` | After, `c50832da` | Difference | Rounds that agree | Moved |
 |---|---|---|---|---|---|
@@ -1722,7 +1723,8 @@ has run with 434; `sealer-verify-time-linux` keeps its figures.
 (`log_store.py`, `check_files`). Eight more rounds with 20 a batch: 4.94 s before, 5.63 with 434, 5.19 with 434 and this check switched
 off, so the check is about two thirds of it. The rest was not looked for. Per batch it is 0.15 to 0.23 ms in all.
 
-**Compared, not yet on `main`:** `82f3cfd4` (branch `feat/sealer-checkpoint-limit`) limits one checkpoint to 10,000 leaves. Second series, same rule:
+**Pull request 436** limits one checkpoint to 10,000 leaves. Second series, same rule, `c50832da` and `82f3cfd4` in turn. That commit of its branch was not on
+`main` yet; WS-10's code on `main` at `3439658a` is the same but for one comment:
 
 | Median (lowest to highest) | Before, `c50832da` | After, `82f3cfd4` | Difference | Rounds that agree | Moved |
 |---|---|---|---|---|---|
@@ -1739,7 +1741,7 @@ off, so the check is about two thirds of it. The rest was not looked for. Per ba
 Only the memory moved, for the better, but not for the same work: with the limit that one checkpoint covers 10,000 of the 100,000 leaves. What the limit
 costs when more than 10,000 leaves wait is not in this series.
 
-Not known: how many leaves a batch has in the live stack at 100 events/s, and what 434 changes there. Raw files, scripts and the rule:
+Not known: how many leaves a batch has in the live stack at 100 events/s, and what 434 and 436 change there. Raw files, scripts and the rule:
 `raw/cloud-2027-01-01-sealer-434/`.
 
 ## What this does and does not show

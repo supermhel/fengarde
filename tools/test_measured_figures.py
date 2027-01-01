@@ -237,8 +237,8 @@ def current_stack_speed_is_the_recorded_one(docs: Docs) -> None:
          f"grew from {mb(HOLD100[0][2], 'start')} to {mb(HOLD100[0][2], 'end')} MB at 100 events/s "
          f"and from {mb(HOLD500[0][2], 'start')} to {mb(HOLD500[0][2], 'end')} MB at 500 (one run each, loadtest section 11n)")
     for path in (HARDENED, SEALER_DOC):
-        says(path, docs[path], f"grew from {mb(HOLD100[0][2], 'start')} to {mb(HOLD100[0][2], 'end')} MB in 12 minutes at 100 events/s "
-             f"and from {mb(HOLD500[0][2], 'start')} to {mb(HOLD500[0][2], 'end')} MB at 500 (section 11n, one run each")
+        says(path, docs[path], f"grew from {mb(HOLD100[0][2], 'start')} to {mb(HOLD100[0][2], 'end')} MB in 12 minutes at 100 "
+             f"events/s and from {mb(HOLD500[0][2], 'start')} to {mb(HOLD500[0][2], 'end')} MB at 500 (section 11n, one run each")
     runs100, runs500 = [HOLD100[1], HOLD100[3]], HOLD500[1:2] + HOLD500[3:6]
     ends = {rate: sorted({mb(n, "end") for _, _, n in runs})
             for rate, runs in ((100, runs100), (500, runs500))}
@@ -519,8 +519,8 @@ def the_costs_before_and_after_are_the_recorded_ones(docs: Docs) -> None:
     was, now = (c.split()[0] for c in row[1:3])
     assert row[5] == "**yes**", row
     for name in ("perf-live", "perf-measured-capacity"):
-        says(name, claim(docs, name), f"WS-4 cost about {float(row[3].strip('%+')):.0f}% more per event ({was} to {now} us), which counts as "
-             "moved by the rule of section 11l")
+        says(name, claim(docs, name), f"WS-4 cost about {float(row[3].strip('%+')):.0f}% more per event ({was} to {now} us), "
+             "which counts as moved by the rule of section 11l")
     says("loadtest.md, 11n", docs[LOADTEST].split("### 11n.", 1)[1],
          f"With today's date WS-4 cost about {float(row[3].strip('%+')):.0f}% more per event, which counts as moved")
 
@@ -530,13 +530,14 @@ SEALER_434 = "cloud-2027-01-01-sealer-434"
 
 @functools.lru_cache(maxsize=None)
 def sealer_434(*which: str) -> list[list[str]]:
-    text = subprocess.run([sys.executable, str(RAW / SEALER_434 / "evaluate.py"), *which], capture_output=True, text=True, check=True).stdout
+    text = subprocess.run([sys.executable, str(RAW / SEALER_434 / "evaluate.py"), *which], capture_output=True, text=True,
+                          check=True).stdout
     return [[c.strip() for c in ln.strip("|\n").split("|")] for ln in text.splitlines()[2:]]
 
 
 @case
 def the_sealer_costs_of_434_are_the_recorded_ones(docs: Docs) -> None:
-    """Loadtest section 11o, and what the three rows say about pull request 434 and about the limit that is not on main yet."""
+    """Loadtest section 11o, and what the three rows say about pull request 434 and about 436, the limit of a checkpoint."""
     section = docs[LOADTEST].split("### 11o.", 1)[1]
     shown = [[list(r) for r in t.rows] for t in md_tables.tables(section) if t.header[0].startswith("Median (lowest")]
     costs, limit = sealer_434(), sealer_434("limit")
@@ -549,9 +550,10 @@ def the_sealer_costs_of_434_are_the_recorded_ones(docs: Docs) -> None:
     mem = [c.split()[0] for c in limit[-1][1:3]]
     for name in ("perf-live", "perf-measured-capacity", "sealer-verify-time-linux"):
         says(name, claim(docs, name),
-             f"434 compared in turn without Docker on 2027-01-01 (be24e6e3 and c50832da, 8 rounds, loadtest section 11o): sealing {s200} in "
-             f"batches of 200 and {s20} in batches of 20, verifying 100,000 leaves {v1}, {v2} and {v3}.",
-             "Compared, not yet on main: 82f3cfd4, a limit of 10,000 leaves for one checkpoint, against c50832da: sealing "
+             "434 compared in turn without Docker on 2027-01-01 (be24e6e3 and c50832da, 8 rounds, loadtest section 11o): "
+             f"sealing {s200} in batches of 200 and {s20} in batches of 20, verifying 100,000 leaves {v1}, {v2} and {v3}.",
+             "Pull request 436 (a limit of 10,000 leaves for one checkpoint) in turn with c50832da, as 82f3cfd4, whose WS-10 code is "
+             "that of main 3439658a: sealing "
              f"{l200} and {l20}, verifying {w1}, {w2} and {w3}, own memory to sign one checkpoint {mem[0]} to {mem[1]} MB")
     runs: dict[str, list[float]] = {}
     for ln in (RAW / SEALER_434 / "seal_cause.txt").read_text(encoding="utf-8").splitlines():
@@ -561,9 +563,9 @@ def the_sealer_costs_of_434_are_the_recorded_ones(docs: Docs) -> None:
     per_batch = [(b - a) / 3000 * 1000 for a, b in ((float(costs[1][1].split()[0]), float(costs[1][2].split()[0])), (was, now))]
     assert 0.6 < (now - off) / (now - was) < 0.7, "not about two thirds"
     for name in ("perf-live", "perf-measured-capacity"):
-        says(name, claim(docs, name), f"That is {per_batch[0]:.2f} to {per_batch[1]:.2f} ms per batch")
-    says("loadtest.md, 11o", section, f"Eight more rounds with 20 a batch: {was:.2f} s before, {now + 1e-9:.2f} with 434, {off + 1e-9:.2f} with 434 and "
-         "this check switched off, so the check is about two thirds of it.",
+        says(name, claim(docs, name), f"434 costs {per_batch[0]:.2f} to {per_batch[1]:.2f} ms per batch")
+    says("loadtest.md, 11o", section, f"Eight more rounds with 20 a batch: {was:.2f} s before, {now + 1e-9:.2f} with 434, "
+         f"{off + 1e-9:.2f} with 434 and this check switched off, so the check is about two thirds of it.",
          f"Per batch it is {per_batch[0]:.2f} to {per_batch[1]:.2f} ms in all.")
 
 
@@ -712,7 +714,7 @@ GUARDED = [(SIZING, "Configuration", "", slice(None)), (SIZING, "Live stack (Red
            (LOADTEST, "| Run 1", "### 11n.", slice(None)), (LOADTEST, "Run (12 minutes)", "### 11n.", slice(None)),
            (LOADTEST, "Offered ev/s", "### 11n.", slice(None)),
            (LOADTEST, "Median (lowest to highest)", "### 11o.", slice(None)),
-           (LOADTEST, "Median (lowest to highest)", "**Compared, not yet on `main`:**", slice(None))]
+           (LOADTEST, "Median (lowest to highest)", "**Pull request 436** limits", slice(None))]
 SENTENCES = [(CLAIMS, "- id: perf-live\n", "  source:"), (CLAIMS, "- id: perf-zero-infra\n", "  source:"),
              (REPRODUCE, "sealing held 100 events/s", "OpenSearch without its memory lock"),
              (CLAIMS, "- id: homelab-outage-buffer\n", "  source:"), (CLAIMS, "- id: visit-counter-cookies\n", "  source:"),
@@ -721,9 +723,10 @@ SENTENCES = [(CLAIMS, "- id: perf-live\n", "  source:"), (CLAIMS, "- id: perf-ze
              (SIZING, " grew from 46 to 74", ", loadtest section 11n)"),
              (HARDENED, "the process grew from 46 to 74", " (section 11n, one run each"),
              (SEALER_DOC, "the process\n  grew from 46 to 74", " (section 11n, one run each"),
-             (LOADTEST, "500 events/s came closer", " One run does not say why"), (CLAIMS, "% more per event", "), which counts as moved"),
-             (CLAIMS, "WS-4 cost about 5%", " more per event"), (CLAIMS, "434 compared in turn", "%."),
-             (CLAIMS, "Compared, not yet on main", " MB"), (CLAIMS, "That is 0.15 to", " ms per batch"),
+             (LOADTEST, "500 events/s came closer", " One run does not say why"),
+             (CLAIMS, "WS-4 cost about 5%", "), which counts as moved"),
+             (CLAIMS, "434 compared in turn", "%."),
+             (CLAIMS, "Pull request 436 (a limit", " MB"), (CLAIMS, "434 costs", " ms per batch"),
              (LOADTEST, "Eight more rounds", "is about two thirds"), (LOADTEST, "Per batch it is", " ms in all"),
              (SIZING, "grew from 46 to 96", " (loadtest section 11g and the first run of 11k)"),
              (SIZING, "in one more run at 500 it fell", ". What is bounded is"),
