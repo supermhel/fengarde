@@ -575,7 +575,8 @@ The following are **known** and **deferred** to later releases:
   failover (`make ha-up`) is built and live-kill-tested (automatic promotion,
   every service resumes by itself, no acknowledged message lost from the bus in the
   measured rounds, all nodes on one machine: `docs/reports/ha-recovery-2026-12-24.md`; replication is asynchronous,
-  so this is a measurement, not a guarantee). 3-node OpenSearch HA ships in
+  so this is a measurement, not a guarantee: a master that dies with both replicas already cut off loses up to 10 s of
+  acknowledged writes, `docs/reports/sentinel-split-vote-2026-12-29.md`). 3-node OpenSearch HA ships in
   the same compose profile and is now also live-kill-tested (2026-08-07,
   `services/ws3-indexer/storage/test_opensearch_ha_failover_live.py`: brought
   up the real 3-node cluster, `docker kill`'d `opensearch-1` directly,
