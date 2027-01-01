@@ -68,6 +68,44 @@ and exits 1. Known-default credentials (`admin`, `password`, `changeme`,
 `fengarde`, `admin123`, ...) are REFUSED — a known admin password with RBAC
 on is still default-open.
 
+## The inventory API and the console's users
+
+With RBAC on, the inventory API (ws6) asks ws3 whose login a request carries
+(`WS3_AUTH_URL`, set by compose to `http://ws3-indexer:8013`; ADR-014):
+
+- `read_only` and `analyst` users read the devices of their own customer, an
+  `admin` those of every customer (`?tenant_id=`). Only an `admin` may write
+  (`POST /assets/upsert`, with the `csrf_token` of the login in `X-CSRF-Token`).
+- A logout, a new password, a disabled account and a new role count on the next request; for a request already
+  running, at most 3 s later.
+- ws3 or its session store away means no access by login (503). A request with `X-Api-Key` is judged
+  by the key alone and does not need ws3.
+- With users in ws3, ws6 is never open, also when it has no key at all.
+
+**Upgrading.** The repository's compose files need no new setting. Update ws3, ws6 and ws7
+together (`up -d --build`). Users may have to sign in again, as after every restart of ws3 that keeps its sessions in
+memory (the default). With users (RBAC on), if
+
+| you | then |
+|---|---|
+| use a compose file of your own and do not set `WS3_AUTH_URL` for ws6 | only the console's inventory page fails: "401" for every login. Without any inventory key, ws6 stays as open as before |
+| update ws7 but not ws6 | the same |
+| update ws6 but not ws7 | nothing fails, but every login still sees the devices of the one server key |
+| have no inventory key (`FENGARDE_API_KEY`, `FENGARDE_API_KEYS`, `INVENTORY_API_KEY`) | adding a device in the console fails (502), and so do scripts without a key (401): set one |
+| add devices for a customer other than `default` in the console | refused (502) while WS-3 has only `FENGARDE_API_KEY`, which is the inventory key of `default`. Make a key for all customers (in ws6-inventory: `python manage_keys.py provision '*'`) and set it as `INVENTORY_API_KEY`. Earlier, the device was stored under `default` |
+
+Alerts, incidents, rules, triage, detection and indexing do not depend on this step.
+`tools/check_open_surfaces.py` shows the state as `inventory-user-scope`.
+
+Try it, with the user's name and password in place of the examples:
+
+```sh
+curl -s -c jar -H 'Content-Type: application/json' -d '{"username":"ana","password":"..."}' \
+  http://localhost:8080/api/auth/login
+curl -s -b jar http://localhost:8000/assets          # the inventory API, directly
+curl -s -b jar http://localhost:8080/api/inventory/assets
+```
+
 ## First-boot admin password into a FILE (not a log)
 
 In prod, instead of choosing `FENGARDE_ADMIN_PASSWORD`, set:
@@ -143,7 +181,7 @@ Safety rails:
 | Service | Gate | Why |
 |---|---|---|
 | ws3-indexer daemon (`main.py`) and triage API `serve()` | full surface (API key, RBAC DB, admin credential, Redis password) | authenticated write/RBAC surface |
-| ws6-inventory `serve()` | prod needs at least one provisioned per-tenant key (else it serves open writes) + Redis password | own hashed keystore, no RBAC DB / admin password |
+| ws6-inventory `serve()` | prod needs at least one provisioned per-tenant key (else it serves open writes) + Redis password | own hashed keystore; users and roles come from ws3 |
 | ws2, ws4, ws5, ws8, ws9 `main` | Redis-bus password only | bus consumers/producers with a health port, no authenticated API |
 | ws10-sealer `main` | Redis-bus password, a signing key file that only its owner can read, and no OpenSearch setting | signs the evidence log; no API |
 | ws1 `main` | Redis-bus password, and `FENGARDE_INGEST_DEV_LOOPBACK` not set | the switch opens the HTTP ingest without a token |

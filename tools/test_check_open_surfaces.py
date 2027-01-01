@@ -137,8 +137,8 @@ def test_hardened() -> None:
     opened = [s for s, x in f.items() if x.status == "OPEN"]
     check(not opened, f"hardened profile must have no OPEN surface, got {opened}")
     for s in ("opensearch-security", "dashboards-security", "console-login", "triage-api-auth", "prod-gate",
-              "redis-auth", "redis-users", "inventory-api-auth", "api-key-pepper", "tls-edge", "syslog-udp",
-              "grafana-default-credential", "published-on-all-interfaces", "session-cookie-secure", "console-mfa",
+              "redis-auth", "redis-users", "inventory-api-auth", "inventory-user-scope", "api-key-pepper", "tls-edge",
+              "syslog-udp", "grafana-default-credential", "published-on-all-interfaces", "session-cookie-secure", "console-mfa",
               "dashboards-cookie-password", "dashboards-password-option", "volumes-from-demo"):
         check(f[s].status == "CLOSED", f"hardened {s} should be CLOSED, got {f[s].status}: {f[s].detail}")
     for s in ("opensearch-transport-certs", "opensearch-http-tls", "opensearch-tls-keys"):
@@ -551,6 +551,7 @@ def test_mutations() -> None:
                               "tls-edge"),
         "cookie not Secure": (lambda c: env_of(c, "ws3-indexer").pop("FENGARDE_COOKIE_SECURE"), "session-cookie-secure"),
         "admin MFA not enforced": (lambda c: env_of(c, "ws3-indexer").pop("FENGARDE_REQUIRE_ADMIN_MFA"), "console-mfa"),
+        "WS-6 does not ask WS-3": (lambda c: env_of(c, "ws6-inventory").pop("WS3_AUTH_URL"), "inventory-user-scope"),
         "ingest dev loopback": (lambda c: env_of(c, "ws1-collectors").update(
             {"FENGARDE_INGEST_TOKEN": "", "FENGARDE_INGEST_DEV_LOOPBACK": "1"}), "http-ingest-auth"),
         # the hardened profile is prod, where ws1 exits on any value of the switch, with a token too
@@ -1056,7 +1057,7 @@ TABLE = {
     "HTTP ingest (WS-1)": {"http-ingest-auth"},
     "Sender ids on the bus (ADR-012 S2)": {"sender-auth-integrity", "sender-tokens"},
     "Client-certificate ingest (ADR-012 S2-M)": {"client-cert-ingest"},
-    "Inventory API (WS-6)": {"inventory-api-auth"},
+    "Inventory API (WS-6)": {"inventory-api-auth", "inventory-user-scope"},
     "Rule files are executed": {"security-md-3"},
     "Demo credentials": {"security-md-4"},
     "Syslog UDP (unauthenticated)": {"syslog-udp"},

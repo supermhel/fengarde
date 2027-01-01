@@ -226,9 +226,8 @@ session sharing between replicas by default (sessions live in
 the WS-3 process; several replicas need `FENGARDE_SESSION_BACKEND=redis` and
 `FENGARDE_SESSION_SECRET`, above; CI tests that session store against a real
 Redis, `services/shared/test_sessions.py`), or
-coverage of the WS-6 inventory API itself (RBAC is wired into WS-3's routes;
-WS-6 checks only API keys, and the console reaches it through a session check in
-nginx). If you need
+users of its own in WS-6 (it asks WS-3 who is logged in, see "Inventory route"
+below). If you need
 TLS or don't yet need real per-user accounts, `FENGARDE_API_KEY` behind a
 reverse proxy/VPN you control remains the right minimum for a trusted LAN.
 
@@ -566,8 +565,9 @@ The following are **known** and **deferred** to later releases:
   `docs/guides/deployment.md` for a reverse-proxy TLS example). The hardened profile
   has Caddy TLS at the edge and OpenSearch HTTPS + transport TLS with
   FENGARDE's own CA, verified by every client (roadmap S3b d); the Redis bus
-  and the internal HTTP hops (nginx to WS-3, WS-3 to WS-6) stay plaintext inside
-  the compose network there too (docs/guides/hardened-profile.md, "Known limits").
+  and the internal HTTP hops (nginx to WS-3 and WS-6, WS-3 to WS-6, and WS-6 to
+  WS-3, which carries the login cookie) stay plaintext inside the compose network
+  there too (docs/guides/hardened-profile.md, "Known limits").
 - OpenSearch security in the **demo** profile (§1: the security plugin stays
   disabled; mitigation is the network boundary only). The hardened profile turns
   it on with its own users, its own certificates and `make rotate-hardened`.
@@ -802,7 +802,7 @@ Read the limits before exposing port 8080:
   anonymous; 403 for any other role. With RBAC on and the key unset an anonymous
   caller gets 401 (same fail-closed rule as `GET /auth/check`, fixed in review
   of PR #165). `GET /auth/check` (any valid credential) still exists and only
-  `/api/inventory/` uses it (see below; session-gated, not tenant-scoped).
+  `/api/inventory/` uses it (see below).
 - **RBAC off.** With RBAC off and no key (zero-config demo) the new routes are
   open and unscoped, as before; with RBAC off and a key set they need the key.
 - **What still holds.** OpenSearch itself has no authentication
@@ -816,12 +816,16 @@ Read the limits before exposing port 8080:
   (`docs/reports/live-verification-2026-11-19.md`, section 2).
 - **Inventory route.** `/api/inventory/` (GET/HEAD only, ws6) is gated with the same
   `auth_request /api/auth/check` (session or key). Browsers hold no key, so nginx
-  sends the server-side key `WS6_INVENTORY_KEY` (compose: `INVENTORY_API_KEY`, else
-  `FENGARDE_API_KEY`, else empty = zero-config demo) upstream; a caller-supplied
-  `X-Api-Key` takes precedence for machine clients (it must also pass the ws3
-  gate). ws6 IS tenant-aware, but it scopes by the key it receives, so every
-  session reads what that one key sees: the route is session-gated, NOT
-  tenant-scoped. The key stays inside nginx and is never sent to the browser.
+  passes the login cookie on, and ws6 asks ws3 (`GET /auth/me`, ADR-014) whose
+  session it is: every role reads the devices of its own customer, `admin` those
+  of every customer. A blocked account is refused on its next request; if ws3 does
+  not answer, ws6 answers 503, never the list. ws6 holds no secret for this. Only
+  `admin` may write at ws6 directly (`POST /assets/upsert`, port 8000, with the
+  CSRF token). Without users (RBAC off) nginx sends the server-side key
+  `WS6_INVENTORY_KEY` (compose: `INVENTORY_API_KEY`, else `FENGARDE_API_KEY`, else
+  empty = zero-config demo) and every caller reads what that key sees. The key
+  stays inside nginx and is never sent to the browser. A caller-supplied
+  `X-Api-Key` takes precedence for machine clients (it must also pass the ws3 gate).
 - **Legacy `ai-*` documents (WP-6.2 upgrade note).** AI-triage documents
   (`alert_id` prefix `ai-`) written before the ws5 tenant fix carry no
   `tenant_id`, so every scoped read treats them as tenant `default`: a `default`

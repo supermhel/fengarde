@@ -181,8 +181,7 @@ def test_url_encoded_mac_lookup_works_within_own_tenant():
 
 
 def test_tenant_scoped_key_cannot_write_another_tenant():
-    """A scoped key upserting with a spoofed tenant_id in the request body
-    must land in ITS OWN tenant, not the one it named."""
+    """A scoped key naming another tenant in the request body is refused, and nothing is stored in either tenant."""
     srv, port = _serve()
     try:
         import app as ws6
@@ -194,9 +193,8 @@ def test_tenant_scoped_key_cannot_write_another_tenant():
                             "hostname": "spoofed", "seen_at": "2026-06-16T08:00:00+00:00",
                             "tenant_id": "globex"},
                            api_key="acme-key")
-        check(code == 200, f"acme's upsert should succeed, got {code}")
-        check(body["tenant_id"] == "acme",
-              f"acme's key must force tenant_id='acme' regardless of the body, got {body.get('tenant_id')}")
+        check(code == 403, f"acme's key naming globex must be refused, got {code} {body}")
+        check(ws6.STORE.get("10:00:00:00:00:09", tenant_id="acme") is None, "nor may it land in acme's own inventory")
 
         globex_asset = ws6.STORE.get("10:00:00:00:00:09", tenant_id="globex")
         check(globex_asset is None,

@@ -111,7 +111,7 @@ PORT_REASONS = {
     "dashboards": "OpenSearch Dashboards (see dashboards-security)",
     "ws1-collectors": ("ingest: syslog UDP (see syslog-udp), syslog TCP unauthenticated, HTTP (see http-ingest-auth), "
                        "client-certificate HTTPS and syslog over TLS (see client-cert-ingest)"),
-    "ws6-inventory": "inventory API (see inventory-api-auth)",
+    "ws6-inventory": "inventory API (see inventory-api-auth, inventory-user-scope)",
     "ws7-dashboard": "console over plain HTTP (see console-login, tls-edge)",
     "prometheus": "metrics UI, unauthenticated by design (see metrics-endpoints)",
     "grafana": "Grafana (see grafana-default-credential)",
@@ -549,6 +549,16 @@ def _entrypoint_text(svc: dict) -> str:
     return " ".join(ep) if isinstance(ep, list) else str(ep or "")
 
 
+def _inventory_users(ws6: dict, rbac: bool) -> tuple[str, str, str, str]:
+    """ADR-014: does the inventory API tell the console's users apart (it asks ws3 at WS3_AUTH_URL)?"""
+    if not rbac:
+        return "INFO", "inventory-user-scope", "2", "no users (RBAC off): the inventory API knows keys only"
+    if not ws6.get("WS3_AUTH_URL", "").strip():
+        return ("OPEN", "inventory-user-scope", "2",
+                "WS3_AUTH_URL is not set for ws6-inventory: it cannot see which user asks, and refuses or ignores logins")
+    return "CLOSED", "inventory-user-scope", "2", "the inventory API asks ws3 who the user is and applies role and customer"
+
+
 def evaluate(cfg: dict) -> list[Finding]:
     svcs = cfg["services"]
     found: list[Finding] = []
@@ -746,6 +756,7 @@ def evaluate(cfg: dict) -> list[Finding]:
             add("CLOSED", "inventory-api-auth", "2", "inventory API needs a key")
         else:
             add("OPEN", "inventory-api-auth", "2", "inventory API (POST /assets/upsert) without a key")
+        add(*_inventory_users(ws6, bool(rbac)))
         if ws6.get("FENGARDE_API_KEY_PEPPER"):
             add("CLOSED", "api-key-pepper", "10", "API key pepper set")
         else:

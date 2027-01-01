@@ -37,6 +37,7 @@ def check(cond, msg):
 class _FakeWS6(BaseHTTPRequestHandler):
     received: list = []
     reject_with_400 = False
+    stores_for: str | None = None
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
@@ -45,6 +46,7 @@ class _FakeWS6(BaseHTTPRequestHandler):
             payload, code = {"error": "mac collides with a retired asset"}, 400
         else:
             payload, code = {**body, "status": "active", "new_device": True}, 200
+            payload["tenant_id"] = type(self).stores_for or body["tenant_id"]
         raw = json.dumps(payload).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
@@ -147,6 +149,14 @@ def test_add_device_over_http():
         code, _ = _request(port, "POST", "/inventory/assets", body, cookie=ac, csrf=acs)
         check(code == 404 and len(_FakeWS6.received) == n_before,
               f"analyst must be refused (404) without reaching WS-6, got {code}")
+
+        _FakeWS6.stores_for = "default"
+        code, resp = _request(port, "POST", "/inventory/assets", {**body, "tenant_id": "acme"}, cookie=ck, csrf=cs)
+        check(code == 502 and "default" in resp["error"], f"a WS-6 that stores for another customer: {code} {resp}")
+        last = [e for e in audit.entries if e["event"] == "inventory_asset_upsert"].pop()
+        check(last["tenant_id"] == "default", f"the audit entry names the customer that has the device: {last}")
+        audit.entries.remove(last)
+        _FakeWS6.stores_for = None
 
         _FakeWS6.reject_with_400 = True
         code, resp = _request(port, "POST", "/inventory/assets", body, cookie=ck, csrf=cs)

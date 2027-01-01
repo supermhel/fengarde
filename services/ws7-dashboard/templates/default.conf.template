@@ -44,8 +44,16 @@
 # (WS6_INVENTORY_KEY, "" in the zero-config demo -> header omitted). Session
 # browsers hold no key, so nginx supplies it AFTER auth_request has accepted
 # the session. The key never reaches the browser.
+# ADR-014: a request with the login cookie goes on WITHOUT the server-side key.
+# ws6 asks ws3 whose session it is and applies that user's role and customer; the
+# key would hide the user. Any Cookie header that holds the name counts, however
+# it is written: a crafted one must not win the server's key.
+map $http_cookie $ws6_server_key {
+    default              "${WS6_INVENTORY_KEY}";
+    "~fengarde_session"  "";
+}
 map $http_x_api_key $ws6_inventory_key {
-    ""      "${WS6_INVENTORY_KEY}";
+    ""      $ws6_server_key;
     default $http_x_api_key;
 }
 
@@ -377,8 +385,8 @@ server {
         # whenever ws6 auth was on. Gate with ws3 key-OR-session like the other
         # auth-less upstreams, then send the server-side inventory key
         # upstream (WS6_INVENTORY_KEY; empty keeps the zero-config demo open).
-        # NOT tenant-scoped: ws6 scopes by its own key, so every session sees
-        # what that key sees (SECURITY.md, "Dashboard session gate").
+        # A login session is judged by ws6 itself, role and customer included; with
+        # the server's key (no users in ws3) every caller sees what that key sees.
         auth_request /api/auth/check;
         resolver 127.0.0.11 ipv6=off valid=30s;
         set $ws6_inventory "http://ws6-inventory:8000";

@@ -12,6 +12,9 @@ Endpoints:
   POST /assets/upsert          upsert from an Observation
   GET  /keys                   key metadata (id/tenant/scope/source/created/last_used,
                                 NEVER key material) -- tenant-narrowed like every GET above
+
+Credentials: an API key (keystore.py), or with WS3_AUTH_URL the console's login session
+(session_access.py asks WS-3 for the role and customer of the user). A request that carries a key is judged by the key.
 """
 from __future__ import annotations
 
@@ -33,6 +36,7 @@ from keystore import (  # noqa: E402
     warn_if_legacy_env_now_ignored, warn_missing_pepper,
 )
 from authz import require_auth_or_die, warn_if_disabled  # noqa: E402
+import session_access  # noqa: E402
 
 _INVENTORY_DB = os.getenv("INVENTORY_DB", ":memory:")
 _KEYSTORE_DB = os.getenv("INVENTORY_KEYSTORE_DB", _INVENTORY_DB)
@@ -69,6 +73,17 @@ _AUTH_FAIL_LIMIT = 25
 # race under the threaded server: any thread setting it True is correct). It
 # is only reset by tests so each test gets a fresh, empty keystore.
 _AUTH_WAS_ENABLED = False
+# How long the answer about a caller (WS-3's, or the key list's) counts while the request waits for the store. Above
+# session_access.TIMEOUT_S, and inside nginx's 5 s.
+MAX_ANSWER_AGE_S = 3.0
+_WAITED = {"error": "the inventory is busy and the login or key could not be checked again in time: try again"}
+# WS-3 (inventory_write.py) knows this refusal by its "error".
+OTHER_CUSTOMER = {"error": "this API key belongs to another customer",
+                  "detail": "nothing is stored: leave tenant_id out, name the key's own customer, or use a key for all "
+                            "customers (manage_keys.py provision '*')"}
+# WS-3, which knows the logins (session_access.login_service_or_die), set by serve(); None = API keys only. While it
+# is set and WS-3 has users, a request without a credential is refused even with an empty keystore.
+LOGINS = None
 # NEW-hunt read-plane #4: `_auth_fail_by_ip` buckets are otherwise pruned only
 # on the NEXT failure from the SAME IP, so a "deceased" IP's bucket (and its
 # now-empty/lingering list) stays in the dict for the process lifetime --
@@ -127,8 +142,17 @@ class Handler(BaseHTTPRequestHandler):
     # Slowloris guard: drop a client that stalls mid-request instead of pinning
     # this connection's thread indefinitely.
     timeout = 15
+    # The login session this request is judged by; None = API key, or auth off.
+    session = None
+    # time.monotonic() before the key list or WS-3 was asked about the caller: the answer is not older than this.
+    asked_at = 0.0
+
+    def _too_old(self) -> bool:
+        return time.monotonic() - self.asked_at > MAX_ANSWER_AGE_S
 
     def _send(self, code: int, payload):
+        if self.command == "GET" and code < 400 and self._too_old():
+            code, payload = 503, _WAITED    # the store kept the request waiting; the login or key may have ended since
         body = json.dumps(payload).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
@@ -160,9 +184,25 @@ class Handler(BaseHTTPRequestHandler):
         leaves auth ON: every request needs a key (and none verifies),
         instead of silently serving unauthenticated traffic again."""
         global _AUTH_WAS_ENABLED
+        self.session = None
+        # Before the first question to the key list or WS-3: each may wait after it has looked (a lock, a slow answer).
+        self.asked_at = time.monotonic()
         if KEYSTORE.count() > 0:
             _AUTH_WAS_ENABLED = True
-        if KEYSTORE.count() == 0 and not _AUTH_WAS_ENABLED:
+        keys_off = KEYSTORE.count() == 0 and not _AUTH_WAS_ENABLED
+        key = self.headers.get("X-Api-Key")
+        # A request with a key is judged by the key alone. But an empty keystore means "open" only while WS-3 has no
+        # users, so then WS-3 is asked whatever the request carries.
+        if LOGINS is not None and (keys_off or (not key and session_access.session_token(self.headers))):
+            try:
+                session = LOGINS.who(self.headers)
+                keys_off = False
+                if session is not None and not key:
+                    self.session = session
+                    return True, None, None  # role and customer: the route asks session_access
+            except session_access.NoUsers:
+                pass
+        if keys_off:
             return True, None, None
         ok, bound, scope = KEYSTORE.verify(self.headers.get("X-Api-Key", ""))
         if not ok:
@@ -195,7 +235,8 @@ class Handler(BaseHTTPRequestHandler):
                 for k in stale:
                     _auth_fail_by_ip.pop(k, None)
             total, in_window = _auth_fail_total, len(window)
-        _log_http_line("warning", "failed API-key authentication",
+        _log_http_line("warning", "failed API-key authentication" if self.headers.get("X-Api-Key") or LOGINS is None
+                       else "request without a valid session or API key",
                        client_ip=ip, method=self.command, path=self.path,
                        auth_fail_total=total, auth_fail_in_window=in_window)
         if in_window > _AUTH_FAIL_LIMIT:
@@ -211,7 +252,11 @@ class Handler(BaseHTTPRequestHandler):
             ok, bound_tenant, _scope = self._check_auth()
             if not ok:
                 return
+            if self.session is not None:
+                session_access.require(self.session, session_access.READ)
             self._route_get(bound_tenant)
+        except session_access.Refused as e:
+            self._send(e.status, e.body)
         except _BadRequest as e:
             self._send(400, {"error": str(e)})
         except InvalidTenantId as e:
@@ -239,6 +284,8 @@ class Handler(BaseHTTPRequestHandler):
         # triage_api.py::_list_tenant_filter (scope narrowing, never a
         # rejection that would confirm/deny another tenant's existence).
         tenant_id = bound_tenant if bound_tenant is not None else q.get("tenant_id")
+        if self.session is not None:
+            tenant_id = session_access.read_tenant(self.session, q.get("tenant_id"))
         if u.path == "/assets/resolve":
             if "ip" not in q or "at" not in q:
                 return self._send(400, {"error": "ip and at required"})
@@ -261,6 +308,9 @@ class Handler(BaseHTTPRequestHandler):
             # tenant-narrowing convention as every other GET here: the '*' admin
             # key (bound_tenant is None) or auth-disabled (KEYSTORE empty) sees
             # every tenant's keys; a tenant-scoped key sees only its own.
+            # A login session is treated like a key of its customer; an admin's like the '*' key.
+            if self.session is not None and self.session.role != "admin":
+                bound_tenant = self.session.tenant_id
             return self._send(200, {"keys": KEYSTORE.list_keys(tenant_id=bound_tenant)})
         if u.path.startswith("/assets/"):
             # unquote: a raw path segment is never URL-decoded by urlparse
@@ -273,15 +323,27 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, asset) if asset else self._send(404, {"error": "not found"})
         return self._send(404, {"error": "no such path"})
 
+    def _check_write(self) -> tuple[bool, str | None]:
+        """May this request write? (True, bound_tenant), or (False, None) with the refusal sent (or raised)."""
+        ok, bound_tenant, scope = self._check_auth()
+        if not ok:
+            return False, None
+        if scope == SCOPE_READ_ONLY:
+            self._send(403, {"error": "this key is read-only"})
+            return False, None
+        if self.session is not None:
+            session_access.require_csrf(self.session, self.headers)
+            session_access.require(self.session, session_access.CHANGE_DEVICE)
+        return True, bound_tenant
+
     def do_POST(self):
         try:
-            ok, bound_tenant, scope = self._check_auth()
-            if not ok:
-                return
-            if scope == SCOPE_READ_ONLY:
-                self._send(403, {"error": "this key is read-only"})
-                return
-            self._route_post(bound_tenant)
+            # Before the body, so that nobody without access makes WS-6 read one; _route_post asks again after it.
+            ok, bound_tenant = self._check_write()
+            if ok:
+                self._route_post(bound_tenant)
+        except session_access.Refused as e:
+            self._send(e.status, e.body)
         except _BadRequest as e:
             self._send(400, {"error": str(e)})
         except InvalidTenantId as e:
@@ -310,13 +372,35 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             raise _BadRequest("body must be a JSON object")
         if u.path == "/assets/upsert":
-            # F1 follow-up: a per-tenant-key caller (bound_tenant is not
-            # None) has its own tenant_id forced into the body, silently
-            # overriding whatever tenant_id it tried to upsert as -- a
-            # scoped key must not be able to WRITE into another tenant's
-            # inventory any more than it can read one.
+            # The sender decides how long the body takes, so ask again. A key or login that ended or lost the right to
+            # write since the headers is refused, and so is one with another customer: the device was meant for the
+            # first. A login that is gone because the logins were switched off differs here too.
+            before = (bound_tenant, self.session and self.session.tenant_id)
+            for _ in range(3):
+                ok, bound_tenant = self._check_write()
+                if not ok:
+                    return None
+                if (bound_tenant, self.session and self.session.tenant_id) != before:
+                    return self._send(401, {"error": "unauthorized"})
+                answer = self._upsert(body, bound_tenant)
+                if answer is not None:
+                    return self._send(*answer)
+            return self._send(503, _WAITED)
+        return self._send(404, {"error": "no such path"})
+
+    def _upsert(self, body: dict, bound_tenant: str | None) -> tuple[int, dict] | None:
+        """Write the device and return the answer; None when the store was busy for so long that the check is too old."""
+        with STORE.write_lock:
+            if self._too_old():
+                return None
+            # A key of one customer writes for that customer only (F1). Naming another one is refused, not redirected:
+            # the sender would take the 200 for the customer it named.
             if bound_tenant is not None:
+                if body.get("tenant_id") not in (None, "", bound_tenant):
+                    return 403, OTHER_CUSTOMER
                 body = {**body, "tenant_id": bound_tenant}
+            if self.session is not None:
+                body = {**body, "tenant_id": session_access.write_tenant(self.session, body.get("tenant_id"))}
             try:
                 asset, is_new_device = STORE.upsert_with_diff(body)
             except ValueError as e:
@@ -326,7 +410,10 @@ class Handler(BaseHTTPRequestHandler):
                 # fault: a clean 400 naming the reason, never a 500.
                 raise _BadRequest(str(e))
             if not asset:
-                return self._send(400, {"error": "mac required"})
+                return 400, {"error": "mac required"}
+            if self.session is not None:
+                _log_http_line("info", "device written by a login session", actor=self.session.username,
+                               role=self.session.role, tenant_id=asset.get("tenant_id"), mac=asset.get("mac"))
             # M7 Track Y: an alertable first-ever sighting for this tenant.
             # Additive field -- existing callers that ignore it are unaffected.
             # This is the SIGNAL on this response; the durable new-device
@@ -334,13 +421,13 @@ class Handler(BaseHTTPRequestHandler):
             # (which consumes `assets.updates` and republishes in the shape
             # the `inventory_diff` parser expects) when `BUS_BACKEND` wiring is
             # present -- see SSOT.md's M7 Track Y rows for the transport path.
-            return self._send(200, {**asset, "new_device": is_new_device})
-        return self._send(404, {"error": "no such path"})
+            return 200, {**asset, "new_device": is_new_device}
 
 
 def serve(host="0.0.0.0", port=8000):
-    global _AUTH_WAS_ENABLED
+    global _AUTH_WAS_ENABLED, LOGINS
     require_auth_or_die("ws6-inventory", KEYSTORE)
+    LOGINS = session_access.login_service_or_die("ws6-inventory")
     warn_if_disabled("ws6-inventory", KEYSTORE)
     warn_missing_pepper()
     if KEYSTORE.count() > 0:

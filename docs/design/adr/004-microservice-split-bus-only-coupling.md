@@ -27,7 +27,10 @@ for cross-workstream imports has been run and re-checked twice (independently)
 with zero hits (`docs/status/log/2026-08-13-claim-bus-only-coupling.md`).
 Checked 2026-12-25: that file also records that the grep had missed one real
 import from 2026-08-07 to 2026-08-13 (`shared/users.py` reached into WS-6; fixed).
-The grep is run by hand; no CI gate repeats it.
+Since then `tools/test_bus_only_coupling.py` checks it in every gate run, and names the two
+direct HTTP calls that exist: WS-6 asks WS-3 who is calling
+([ADR 014](014-ws6-asks-ws3-who-is-calling.md)), and WS-3 passes a device added by an
+admin on to WS-6. A new one needs its own decision.
 
 ## Consequences
 

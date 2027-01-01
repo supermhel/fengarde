@@ -87,6 +87,10 @@ tables_without_claim:
   table: "The console › (no header)"
   table_rows: 2
   why: "Four screenshots."
+- page: docs/guides/secure-defaults.md
+  table: "you | then"
+  table_rows: 5
+  why: "An upgrade note: what happens when one of the parts is not updated or not set."
 - page: docs/guides/syslog-tcp.md
   table: "Value | Meaning"
   table_rows: 2

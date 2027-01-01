@@ -356,7 +356,7 @@ Sections refer to [SECURITY.md](../../SECURITY.md) "Threat boundary".
 | 2 | HTTP ingest (WS-1) | listener refuses to start without a token | `FENGARDE_INGEST_TOKEN` required (`:?`); reached only through `https://ingest.internal` |
 | 2, 5 | Sender ids on the bus (ADR-012 S2) | per-sender tokens need `FENGARDE_SENDER_AUTH_KEY`, empty by default | `FENGARDE_SENDER_AUTH_KEY` required (`:?`, 48 random characters, letter or digit first), passed to ws1 and ws2-normalization only: ws1 signs each per-sender id, ws2 copies it only with a valid signature |
 | 2 | Client-certificate ingest (ADR-012 S2-M) | off | off; `make up-hardened MTLS=1` adds ws1's HTTPS (8555) and syslog-over-TLS (6514) listeners, loopback unless `FENGARDE_MTLS_BIND`, a client certificate from the operator's client CA required (row `client-cert-ingest`) |
-| 2 | Inventory API (WS-6) | no key | `FENGARDE_API_KEY` required, pepper set |
+| 2 | Inventory API (WS-6) | no key, no users | `FENGARDE_API_KEY` required, pepper set; a console login reads the devices of its own customer, WS-6 asks WS-3 who it is (ADR-014; also in the base profile once RBAC is on) |
 | 3 | Rule files are executed | operator responsibility | unchanged (operator responsibility) |
 | 4 | Demo credentials | the demo has defaults | no default credential anywhere; secrets come from `infra/hardened.env` (git-ignored) |
 | 5 | Syslog UDP (unauthenticated) | all interfaces | loopback; `FENGARDE_SYSLOG_BIND` puts it on a management segment you choose. Authenticated ingest is HTTPS via `https://ingest.internal` with `FENGARDE_INGEST_TOKEN`. |
@@ -513,9 +513,10 @@ The check prints a LIMIT line only for an enabled ingest spool (`spool-cleartext
   `/auth/check-admin`, so it reaches `/api/ops/*` and the Prometheus routes. Whoever can read the
   env file holds a credential that MFA does not cover.
 - **Other internal traffic is plaintext.** OpenSearch now uses TLS inside the compose network,
-  but the Redis bus (AUTH, no TLS), nginx to WS-3 and WS-3 to WS-6 do not. None of them is
-  published; anyone who can join the compose network can read that traffic. Follow-up: TLS for
-  the bus and the internal HTTP hops.
+  but the Redis bus (AUTH, no TLS), nginx to WS-3 and WS-6, WS-3 to WS-6, and WS-6 to WS-3
+  (carries the login cookie, as nginx does) do not. Of these only WS-6 is
+  published, on `127.0.0.1:8000`; anyone who can join the compose network can read that traffic.
+  Follow-up: TLS for the bus and the internal HTTP hops.
 - **Anyone with Docker access on the host reads every secret.** The secrets are container
   environment variables (`docker inspect`, `docker compose config`), and the OpenSearch CA key is
   a file in a Docker volume (`opensearch-tls-ca`), next to `ca.pass`, the password that unlocks
