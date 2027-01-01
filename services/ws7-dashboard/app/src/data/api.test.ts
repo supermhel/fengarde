@@ -1,5 +1,46 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { api, setTenant } from "./api";
+import { api, onSessionEnd, setTenant } from "./api";
+
+/* Answers of the backend by path; every other path gives 200 {}. */
+function backend(status: Record<string, number>) {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (path: string) => {
+    asked.push(path);
+    const code = status[path] ?? 200;
+    return new Response(JSON.stringify(code < 400 ? {} : { error: "not logged in" }), { status: code });
+  });
+  return asked;
+}
+
+afterEach(() => { onSessionEnd(null); setTenant(null); vi.unstubAllGlobals(); });
+
+test("a session that has ended is reported once, before the refused panels get their answer", async () => {
+  const asked = backend({ "/api/auth/me": 401, "/api/rules": 401, "/api/incidents": 401 });
+  const order: string[] = [];
+  onSessionEnd(() => order.push("end"));
+  await Promise.all([api.rules(), api.incidents()].map((c) => c.then((r) => order.push(r.ok ? "ok" : "refused"))));
+  expect(order).toEqual(["end", "refused", "refused"]);
+  expect(asked.filter((p) => p === "/api/auth/me")).toHaveLength(1);
+});
+
+test("a 401 with a live session is not the end of it", async () => {
+  backend({ "/api/auth/mfa/enable": 401 }); // the wrong password in the second-factor form
+  const end = vi.fn();
+  onSessionEnd(end);
+  expect(await api.mfaEnable("wrong")).toMatchObject({ ok: false, status: 401 });
+  expect(end).not.toHaveBeenCalled();
+});
+
+test("neither a backend that does not answer nor a failed sign-in ends a session", async () => {
+  const end = vi.fn();
+  onSessionEnd(end);
+  backend({ "/api/rules": 401, "/api/auth/me": 502 });
+  await api.rules();
+  const asked = backend({ "/api/auth/login": 401 });
+  await api.login("ana", "wrong");
+  expect(asked).toEqual(["/api/auth/login"]);
+  expect(end).not.toHaveBeenCalled();
+});
 
 const ARN = "acme:actor:arn:aws:iam::123456789012:user/alice:27400000";
 
@@ -20,8 +61,6 @@ function idOf(url: string, before: string, after: string): string | null {
   if (part.includes("/")) return null;
   return part === "-" && u.searchParams.has("id") ? u.searchParams.get("id") : decodeURIComponent(part);
 }
-
-afterEach(() => { vi.unstubAllGlobals(); setTenant(null); });
 
 test("each route with an id sends exactly that id, whatever it holds", async () => {
   const routes: [(id: string) => Promise<unknown>, string, string][] = [

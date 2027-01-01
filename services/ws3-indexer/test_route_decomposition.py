@@ -24,6 +24,7 @@ venv python.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import sys
 import threading
@@ -286,6 +287,12 @@ class _RouteHarness:
             return None
         return self._session
 
+    _check_write = _require_role
+    session_store_away = False
+
+    def _check_csrf(self):
+        return True
+
     def _current_session(self):
         return self._session if self.deps.rbac_enabled else None
 
@@ -426,12 +433,14 @@ def test_auth_routes_with_fake_rbac_deps():
         def __init__(self):
             self.totp = set()
         def verify_login(self, u, p):
-            return {"username": u, "role": "admin", "tenant_id": "acme"} \
-                if u == "alice" and p == "pw" else None
+            return self.get_user(u) if u == "alice" and p == "pw" else None
         def is_totp_enabled(self, u): return u in self.totp
         def verify_totp(self, u, code): return True
-        def get_user(self, u): return {"username": u} if u == "bob" else None
+        def get_user(self, u):
+            return {"username": u, "role": "admin", "tenant_id": "acme", "password_hash": "h", "disabled": 0,
+                    "totp_active": 0, "totp_secret": None} if u in ("alice", "bob") else None
         def provision_totp(self, u): return "otpauth://totp/x?secret=ABC"
+        def locked(self): return contextlib.nullcontext(True)
 
     class _Sessions:
         def __init__(self): self.active = {}
@@ -442,6 +451,7 @@ def test_auth_routes_with_fake_rbac_deps():
         def resolve(self, tok):
             return self.active.get(tok)
         def invalidate(self, tok): self.active.pop(tok, None)
+        def invalidate_user(self, u, keep=""): return 0
 
     class _Limiter:
         def is_locked_out(self, k): return False
