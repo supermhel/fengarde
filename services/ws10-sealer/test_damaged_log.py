@@ -555,7 +555,7 @@ def check_names(stores: Stores) -> None:
     (d / "other").mkdir()                        # not a name of WS-10
     kinds: dict[str, Callable[[Path], Any]] = {"a directory": Path.mkdir}
     if POSIX:
-        kinds |= {"a FIFO": os.mkfifo, "a link to a file": lambda p: p.symlink_to("plain"),
+        kinds |= {"a FIFO": lambda p: os.mkfifo(p), "a link to a file": lambda p: p.symlink_to("plain"),
                   "a link to nothing": lambda p: p.symlink_to("gone"),
                   "a link to itself": link_to_itself}
     names = (*log_store.LOG_FILES, *log_store.LEFTOVERS)
