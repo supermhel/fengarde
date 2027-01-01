@@ -113,6 +113,11 @@ DEFAULT_HORIZON_S = 86400  # 24h -- a starting default, not a measured one (see 
 DEFAULT_MEMBER_CAP = 200
 
 _DAY_MS = 86_400_000
+#: OpenSearch takes document ids up to 512 bytes; WS-3 stores a report under "{incident_id}:incident-report".
+INCIDENT_ID_MAX_BYTES = 512 - len(":incident-report")
+#: The number at the end of an incident id: from here on a creation time (this one is in 1973), below it a time
+#: bucket (a horizon has at least a second, so a bucket number is a count of seconds at most: the year 5138).
+_CREATED_FROM = 100_000_000_000
 
 _ALLOWLIST_NAME = "shared_infrastructure"
 
@@ -921,8 +926,33 @@ class Correlator:
     def _horizon_bucket(self, basis_ms: int) -> int:
         return basis_ms // self.horizon_ms
 
-    def _incident_id(self, tenant: str, entity_type: str, entity_value: str, basis_ms: int) -> str:
-        return f"{tenant}:{entity_type}:{entity_value}:{self._horizon_bucket(basis_ms)}"
+    def _incident_id(self, tenant: str, entity_type: str, entity_value: str, first_seen: int,
+                     created_ms: "int | None", now_ms: int) -> str:
+        """The id of an incident that has none yet: ``{tenant}:{entity_type}:{entity_value}:{number}``.
+
+        The number is the time bucket of ``first_seen`` when no earlier, expired track of this entity can
+        have had it (`_bucket_is_free`). Otherwise it is the time the track was created, in epoch
+        milliseconds: two tracks of one entity are created at least a horizon apart. For a track without
+        that time (an older ws8 began it) it is now; `_bind_id` keeps the first answer.
+        The two kinds cannot meet: a bucket counts horizons of a second or more, see _CREATED_FROM."""
+        bucket = self._horizon_bucket(first_seen)
+        number = bucket if self._bucket_is_free(bucket, created_ms) else (created_ms or now_ms)
+        # What does not fit is cut in the id only; entity_value stays as it is. (- 2: a cut inside a
+        # character leaves a replacement character that is up to two bytes longer.)
+        room = INCIDENT_ID_MAX_BYTES - len(f"{tenant}:{entity_type}::{number}".encode()) - 2
+        return f"{tenant}:{entity_type}:{_bounded_entity_value_fn(entity_value, room)}:{number}"
+
+    def _bucket_is_free(self, bucket: int, created_ms: "int | None") -> bool:
+        """Is it certain that no earlier, expired track of the entity had this time bucket in its id?
+
+        That track saw its last alert at least one horizon before this one was created, and no event time is
+        accepted more than MAX_CLOCK_SKEW_MS ahead of the clock. So the bucket is free when it starts later than
+        that. The skew counts twice, for replicas whose clocks differ. A bucket after the creation was
+        made under another horizon setting. In doubt the answer is no."""
+        if created_ms is None:
+            return False
+        margin = 2 * MAX_CLOCK_SKEW_MS
+        return created_ms - self.horizon_ms + margin < bucket * self.horizon_ms <= created_ms + margin
 
     def _bounded_entity_value(self, entity_value) -> str:
         """Bound entity_value so the incident doc id -- which embeds it --
@@ -1323,34 +1353,30 @@ class Correlator:
                 self._unregister_causal_keys(incident_id)
                 self.state.forget_incident(incident_id)
 
-    def _bind_id(self, key: str, tenant: str, entity_type: str, entity_value: str, first_seen: int) -> str:
+    def _bind_id(self, key: str, tenant: str, entity_type: str, entity_value: str, meta: dict, now_ms: int) -> str:
         """The track's incident id. Bound to the track (first caller wins, shared across replicas): a late
         alert that lowers first_seen across a horizon boundary must not mint a second id for the same chain."""
-        return self.state.bind_incident_id(
-            key, self._incident_id(tenant, entity_type, entity_value, first_seen))
+        return self.state.bind_incident_id(key, self._incident_id(
+            tenant, entity_type, entity_value, meta["first_seen"], meta["recorded_since"], now_ms))
 
     def _members_recorded(self, incident_id: str, recorded_since: "int | None") -> bool:
         """Is it certain that every member that left this incident has a record?
 
         Not for a track without the mark (an older ws8 began it), and not when an earlier, expired
-        track may have had the same incident id: its members went without a record. The id names a
-        bucket of event time. An earlier track saw its last alert at least one horizon before this
-        one was created, and no event time is accepted more than MAX_CLOCK_SKEW_MS ahead of the
-        clock. So the id is this track's alone when its bucket starts later than that. The skew
-        counts twice, for replicas whose clocks differ. A bucket after the creation is an id made
-        under another horizon setting. In doubt the answer is no."""
+        track may have had the same incident id (an older ws8 beside this one bound it): its members
+        went without a record."""
         if recorded_since is None or self.on_leave is None:
             return False
-        bucket = int(incident_id.rsplit(":", 1)[1]) * self.horizon_ms
-        margin = 2 * MAX_CLOCK_SKEW_MS
-        return recorded_since - self.horizon_ms + margin < bucket <= recorded_since + margin
+        number = int(incident_id.rsplit(":", 1)[1])
+        return number == recorded_since or self._bucket_is_free(number, recorded_since)
 
     def _member_record(self, tenant: str, incident_id: str, entry: dict, now_ms: int) -> dict:
         """The `incident.members` payload (contracts/bus-topics.md) for one member that leaves."""
-        # The day the incident id's own time bucket starts on: the same for every delivery, so a
-        # repeated record reaches the same index. An id minted under another horizon setting can
+        # The day the number in the incident id stands for (_incident_id): the same for every delivery,
+        # so a repeated record reaches the same index. An id minted under another horizon setting can
         # give a day that never was; the alert's own day is as stable.
-        day = int(incident_id.rsplit(":", 1)[1]) * self.horizon_ms
+        number = int(incident_id.rsplit(":", 1)[1])
+        day = number if number >= _CREATED_FROM else number * self.horizon_ms
         if not now_ms - 400 * _DAY_MS < day <= now_ms + _DAY_MS:
             day = entry["time"]
         return {"v": 1, "incident_id": incident_id, "tenant_id": tenant, "alert_id": entry["alert_id"],
@@ -1449,7 +1475,7 @@ class Correlator:
             loses one. The incident need not exist yet; the id it will get is bound now."""
             nonlocal incident_id
             if incident_id is None:
-                incident_id = self._bind_id(key, tenant, entity_type, entity_value, meta["first_seen"])
+                incident_id = self._bind_id(key, tenant, entity_type, entity_value, meta, now_ms)
             if self.on_leave is not None:
                 for m in ids:
                     self.on_leave(self._member_record(tenant, incident_id, side[m], now_ms))
@@ -1520,7 +1546,7 @@ class Correlator:
         # long as the track itself stays live.
         first_seen = meta["first_seen"]
         if incident_id is None:
-            incident_id = self._bind_id(key, tenant, entity_type, entity_value, first_seen)
+            incident_id = self._bind_id(key, tenant, entity_type, entity_value, meta, now_ms)
         incident = {
             "incident_id": incident_id,
             "tenant_id": tenant,

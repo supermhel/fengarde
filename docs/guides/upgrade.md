@@ -290,8 +290,7 @@ itself was not rehearsed there; its cases are tested in memory (`services/ws8-co
 What to expect:
 
 - Incidents that were open during the upgrade keep `members_recorded: false`. Alerts that leave them from now on are
-  recorded; those that left before cannot be restored. Incidents that begin after it read `true`, except where that is
-  not certain (events that arrive a day late, tracks that begin in the last 10 minutes of a UTC day).
+  recorded; those that left before cannot be restored. Incidents that begin after it read `true`.
 - A new ws8 with an old ws3 loses nothing: the records wait on the bus, and the new ws3 reads them from the first one
   on. Until then the stream `incident.members` grows.
 - **Records that cannot be stored.** The incident does not show it: `members_recorded` stays `true`, because ws8 sent
@@ -308,6 +307,23 @@ What to expect:
   on a track that began under the new version and is still open: it reads `members_recorded: true`.
   Treat incidents that were open during the rollback as not recorded. The old ws3 leaves the new index and the topic
   alone.
+
+### Incident ids: an attack that returns gets an incident of its own (first release after 2026-12-25)
+
+An incident id used to end with the day of its first event (`default:actor:mallory:20254`). When the same attack came
+back after a day of silence with event times of that day, the new incident replaced the old one. Now such an incident
+gets an id that ends with the time ws8 began to watch it (`default:actor:mallory:1750113000000`,
+`contracts/bus-topics.md`, "Incident ids").
+
+- Nothing is converted. Stored incidents and links to them stay as they are, and an incident that is open during the
+  upgrade keeps its id. Incidents that were replaced before the upgrade cannot be brought back.
+- **Stop every old ws8 replica before the first new one starts** (the standard procedure does). An old one next to a
+  new one still gives ids that can replace an incident.
+- If you send old alerts through the pipeline again after more than `CORRELATION_HORIZON_SECONDS` (default one day),
+  you now get a second incident with the same alerts, where the first one used to be updated.
+- A script that reads the day from the end of an id must read `first_seen` instead.
+- **Rollback:** the old ws8 keeps the ids of open incidents, the new form included. New incidents can replace old ones
+  again.
 
 ## Documented rollback
 

@@ -292,7 +292,10 @@ def test_redelivery_emits_identical_graph():
                 time_ms=1000, event_ids=["ev-1"])
     r2 = _alert("r2", tactic="TA0002", actor="frank", time_ms=2000, event_ids=["ev-2"])
 
-    c = _new_correlator()
+    def clock():
+        return 5.0                  # fixed: the id of an incident from old alerts names the time its track began
+
+    c = _new_correlator(now_fn=clock)
     c.ingest_alert(r1)
     incs = c.ingest_alert(r2)
     iid = incs[0]["incident_id"]
@@ -313,7 +316,7 @@ def test_redelivery_emits_identical_graph():
     check(c.incident_graph(iid) == g1, "c: full replay must keep the same graph")
 
     # a FRESH, independently-constructed correlator re-derives the same graph
-    c2 = _new_correlator()
+    c2 = _new_correlator(now_fn=clock)
     c2.ingest_alert(dict(r1))
     incs_new = c2.ingest_alert(dict(r2))
     check(c2.incident_graph(incs_new[0]["incident_id"]) == g1,

@@ -62,8 +62,8 @@ That holds when the incident reads `members_recorded: true`, see below.
 - WS-8 publishes the record **before** it takes the alert out of the track, whether an incident exists yet or not. If
   the publish fails, the alert stays and its message is delivered again. A record whose incident never forms points to
   nothing and expires.
-- `alert_time` and `incident_day` are epoch milliseconds. `incident_day` is 00:00 UTC of the day the time bucket in
-  the incident id starts on (the alert's own day if that is not a day of the last 400), so it is the same on every
+- `alert_time` and `incident_day` are epoch milliseconds. `incident_day` is 00:00 UTC of the day the number in the
+  incident id stands for (the alert's own day if that is not a day of the last 400), so it is the same on every
   delivery and names the index.
 - Records repeat (redelivery, two replicas). The document id is a hash of tenant, incident id and alert id, and the
   first one stored stays. A message of another shape goes to `incident.members.deadletter`; it is never routed as an
@@ -71,11 +71,8 @@ That holds when the incident reads `members_recorded: true`, see below.
 - `incidents` carries two more fields: `members_left` (true once an alert left, for the cap or with the horizon;
   `truncated` still means the cap only) and `members_recorded` (true only when it is certain that each of them has a
   record). It is false for a track that began before WS-8 wrote records, for a track whose member table was lost, and
-  whenever an earlier, expired track may have had the same `incident_id`: when the id's time bucket does not start
-  later than one `CORRELATION_HORIZON_SECONDS`, less 10 minutes, before the track was created. So events that arrive
-  late, from before the current bucket, give false, and so does a track that begins in the last 10 minutes of a bucket.
-  This assumes that the clocks of the WS-8 replicas differ by at most 5 minutes. Missing on incidents of an older
-  WS-8: read that as "not recorded".
+  for an id that an older WS-8 gave where an earlier incident may have had it. Missing on incidents of an older WS-8:
+  read that as "not recorded".
 - **`members_recorded: true` can still be wrong** when
   - all of a track's state was lost (Redis data lost; every restart with `BUS_BACKEND=memory`);
   - an older WS-8 ran beside a new one, or during a rollback;
@@ -86,12 +83,32 @@ That holds when the incident reads `members_recorded: true`, see below.
 - With several WS-8 replicas the last message about an incident carries the newest state of its track, on `incidents`
   and on `incident.graph`. Every alert that belongs to an incident sends one message
   at once; a replica that finds its message out of date sends another (`services/ws8-correlation/INTERFACE.md`).
-- **Limit: an `incident_id` can come twice.** A track expires after one horizon without an alert. If alerts with event
-  times in the same bucket come later (a daily log upload, a device clock that stands still), the new track gets the
-  same id and its incident replaces the older document, with the older list of members. `members_recorded` is then
-  false. This is older than the records and not solved by them.
 - One reader group, `cg-index`. The group reads from the first message on, so records sent before WS-3 knew the topic
   are not skipped, and nothing may be trimmed before that group exists.
+
+### Incident ids (`incident_id`)
+
+`{tenant_id}:{entity_type}:{entity_value}:{number}`, for example `default:actor:mallory:20254` or
+`default:actor:mallory:1750113000000`. **Treat it as opaque:** it names one incident and is safe as a link; read the
+entity and the times from the incident's own fields.
+
+- The number is normally the time bucket of `first_seen` (`first_seen` divided by `CORRELATION_HORIZON_SECONDS`, by
+  default the day). Since 2026-12-25 it is the time at which WS-8 began the track, in epoch milliseconds, whenever an
+  earlier incident of the same entity may already have the bucket's number: when the bucket does not start later than
+  one horizon, less 10 minutes, before the track began. That is so for events that arrive late, from before the current
+  bucket, and for a track that begins in the last 10 minutes of a bucket.
+- So an attack that comes back after its track expired (one horizon without an alert) gets an incident of its own, also
+  if its event times are those of the first one: a log uploaded in parts, a device clock that stands still. The older
+  incident, its graph, reports and records stay as they are. Before, the new incident replaced it.
+- An incident keeps its id for as long as its track lives: a second delivery, a restart, another replica, a late alert.
+  An incident that is open during the upgrade keeps the id it has.
+- **The other side of it:** old alerts that are sent once more when their track has expired make a second incident
+  that lists the same alerts. Before, they updated the first one.
+- An `entity_value` that does not fit into the id is cut there with a hash (OpenSearch takes 512 bytes); the incident
+  has it in full.
+- Still open: if WS-8 loses its state (Redis data lost; every restart with `BUS_BACKEND=memory`), alerts of the same
+  bucket get the same id again and replace the document. An older WS-8 beside a new one still gives ids of the old
+  kind. The rule assumes that the clocks of the WS-8 replicas differ by at most 5 minutes.
 
 ## Envelope v1 (M1 correctness gate, additive)
 
