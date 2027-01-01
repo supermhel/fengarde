@@ -214,8 +214,9 @@ Read these before you quote a result.
 - **Laptop-scale capacity.** Throughput was measured on one contended laptop, on GitHub-hosted
   4-vCPU CI runners and on a shared 4-vCPU cloud machine (idle inside the guest, physical host
   unknown), never on server hardware. On that cloud machine the live stack with 60 rules and evidence
-  sealing held 100 events/s for 12 minutes with three detection replicas and one WS-2, in all four runs, and did not
-  hold 500 with two WS-2 in any of six runs (370 to 484 stored a second), OpenSearch without its memory lock. On the laptop (Intel
+  sealing held 100 events/s for 12 minutes with three detection replicas and one WS-2, in all five runs, and did not
+  hold 500 with two WS-2 in any of seven runs (370 to 498 stored a second), OpenSearch without its memory lock. Those are runs on five commits, the
+  newest `7dadc7e4` of 2026-12-31; code merged after a run is not in it. On the laptop (Intel
   i5-8365U, 8 vCPU, 7.9 GB Docker VM): about 150 events/s for 12 minutes with one detection replica (event-path lag flat only for the
   first 6 minutes, so not a flat hold), 100
   events/s sustained with three. On the CI runners (two WS-2 and three detection replicas), one run

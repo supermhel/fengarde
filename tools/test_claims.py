@@ -290,7 +290,7 @@ def measured_claim_with_a_typed_rule_count_fails():
         assert code == 1, out
         for field in ("claim", "quote"):
             assert (f"{MEASURED}its {field} names [61] rules, but benchmark/raw/"
-                    "cloud-2026-12-30-after-429-430-432/full-affe4f26-1.json "
+                    "cloud-2026-12-31-ws2-line-dates/full-e7e251eb-1.json "
                     "was measured with 60. Do not type the count: run `python tools/fengarde_loadtest.py") in out, out
         assert f"{MEASURED}mentions [61] rules" in out, out
 
@@ -328,7 +328,7 @@ def measured_row_that_is_not_pass_keeps_its_own_count():
 
 @case
 def measured_row_with_an_unusable_raw_file_fails():
-    raw = "benchmark/raw/cloud-2026-12-30-after-429-430-432/full-affe4f26-1.json"
+    raw = "benchmark/raw/cloud-2026-12-31-ws2-line-dates/full-e7e251eb-1.json"
     for content, want in (('{"runs": [{"scenario": "e2e"}]}', "must hold one rule count, found []"),
                           ('{"runs": [{"rules": 60}, {"rules": 61}]}', "must hold one rule count, found [60, 61]"),
                           ("", "cannot read the rule count")):
@@ -470,8 +470,8 @@ def swept_doc_count_reworded_fails():
 def changed_quote_on_other_page_fails():
     # a claim moved out of the README (performance summary, 2026-12-16) stays checked word for word on its page
     t = make_tree()
-    edit(t, "docs/guides/sizing.md", "it held 100 events/s for 12 minutes, in all four runs",
-         "it held 900 events/s for 12 minutes, in all four runs")
+    edit(t, "docs/guides/sizing.md", "it held 100 events/s for 12 minutes, in all five runs",
+         "it held 900 events/s for 12 minutes, in all five runs")
     code, out = run(claims.main, t, "--check")
     assert code == 1 and "(perf-live): quote no longer in docs/guides/sizing.md" in out, out
 
