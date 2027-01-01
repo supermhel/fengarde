@@ -51,7 +51,7 @@ Rejected: writing the leaf past the limit by a Lua script (`allow-oom`): no boun
 - `used_memory` is read with `INFO`, at most every 0.5 s or 1 MiB written per process, so each writer can overshoot its
   share by about that much. 2 % of 768 MB is 15 MB.
 - A Redis user without the right to `INFO` keeps today's behaviour, with one warning. With one Redis user per service,
-  every service that writes one of the topics above needs `+info`.
+  every service that writes one of the topics above needs `+info` (`tools/redis_rights.py` grants it since 2027-01-01).
 - Without `maxmemory` there is no share and nothing changes.
 - A Redis that is already completely full when this version is installed, or that something outside the shares filled
   (dead letters, for example), still needs the limit raised once.

@@ -1,0 +1,45 @@
+14:30:31 commit 6c2a29ddbd6a16aa18849e990097fcb196f341dc, rate 900/s, mean 245 characters, until lost
+14:30:51 up exit 0
+14:30:58 maxmemory 805306368, container limit 1073741824
+14:30:58 logged in to Redis:  1 user=admin 2 user=ws1-collectors 2 user=ws10-sealer 2 user=ws2-normalization 11 user=ws3-indexer 2 user=ws4-detection 4 user=ws5-ai 1 user=ws6-inventory 1 user=ws8-correlation 2 user=ws9-resolver 
+14:49:35 sent 1000195 lines; mean JSON bytes of the last 2000 messages:
+  raw.events 0.0
+  normalized.events 841.4
+  scored.events 0.0
+14:49:36 spool after the last line:
+total 65536
+-rw-r--r-- 1 app app        0 Jan  1 14:30 http-spool.jsonl
+-rw------- 1 app app 67108841 Jan  1 14:48 spool.jsonl
+       0 /var/lib/fengarde/spool/http-spool.jsonl
+  127713 /var/lib/fengarde/spool/spool.jsonl
+  127713 total
+14:49:36 ws3 /ready: 200
+14:49:37 ws4-detection started again
+15:02:55 spool after the catch-up:
+total 0
+-rw-r--r-- 1 app app 0 Jan  1 14:30 http-spool.jsonl
+-rw------- 1 app app 0 Jan  1 14:52 spool.jsonl
+0 /var/lib/fengarde/spool/http-spool.jsonl
+0 /var/lib/fengarde/spool/spool.jsonl
+0 total
+15:03:44 verify: {"run": "users-ws4-down", "sent": 1000195, "documents": 972250, "distinct_lines_stored": 972250, "stored_twice": 0, "stored_without_receipt": 0, "missing": 27945, "missing_ranges": 1, "first_ranges": [[972250, 1000194]]}
+15:03:44 dead letters: 
+15:03:44 may not run INFO: 0
+15:03:44 redis killed or restarted: false 0
+  ws1-collectors      31 {"ts": "-", "level": "warn", "service": "wsN-collectors", "trace_id": "-", "msg": "spool append refused", "reason": "cap", "max_bytes": N, "size": N}
+  ws1-collectors      31 {"ts": "-", "level": "warn", "service": "wsN-collectors", "trace_id": "-", "msg": "dropped syslog event: bus produce failed", "src": "N.N", "error": "Redis is N% full and raw.events may fill it to N%: the rest is kept for the stages behind it", "spool_full": true}
+  ws1-collectors       1 {"ts": "-", "level": "warn", "service": "wsN-collectors", "trace_id": "-", "msg": "no syslog datagrams received recently", "seconds_since_last_event": N, "threshold_s": N}
+  ws2-normalization      47 {"ts": "-", "level": "warn", "service": "wsN-normalization", "trace_id": "-", "msg": "topic backlog crossed warning threshold", "topic": "normalized.events", "backlog": N, "threshold": N}
+  ws3-indexer       1 {"ts": "-", "level": "warn", "service": "wsN-indexer-triage", "trace_id": "-", "msg": "auth disabled: FENGARDE_API_KEY not set"}
+  ws3-indexer       1 {"ts": "-", "level": "warn", "service": "wsN-indexer", "trace_id": "-", "msg": "no tenant allow-list is configured: enforcement is OFF and every tenant is processed (set FENGARDE_TENANTS, or FENGARDE_TENANTS_FILE, or create allowed-tenants.txt)"}
+  ws3-indexer       1 {"level":"warning","service":"wsN-indexer-audit","msg":"audit log /app/wsN-indexer/data/audit.jsonl not found (treating as empty): [Errno N] No such file or directory: '/app/wsN-indexer/data/audit.jsonl'"}
+  ws4-detection      20 {"ts": "-", "level": "warn", "service": "wsN-detection", "trace_id": "-", "msg": "topic backlog crossed warning threshold", "topic": "scored.events", "backlog": N, "threshold": N}
+  ws4-detection       2 {"ts": "-", "level": "warn", "service": "wsN-detection", "trace_id": "-", "msg": "no tenant allow-list is configured: enforcement is OFF and every tenant is processed (set FENGARDE_TENANTS, or FENGARDE_TENANTS_FILE, or create allowed-tenants.txt)"}
+  redis      30 N:C N Jan N N:N:N * Fork CoW for RDB: current N MB, peak N MB, average N MB
+  redis      23 N:M N Jan N N:N:N * Successfully renamed the temporary AOF base file temp-rewriteaof-bg-N.aof into appendonly.aof.N.base.rdb
+  redis      23 N:M N Jan N N:N:N * Creating AOF incr file appendonly.aof.N.incr.aof on background rewrite
+  redis      23 N:M N Jan N N:N:N * Background AOF rewrite terminated with success
+  redis      23 N:M N Jan N N:N:N * Background AOF rewrite finished successfully
+  redis      23 N:C N Jan N N:N:N * Successfully created the temporary AOF base file temp-rewriteaof-bg-N.aof
+  redis      23 N:C N Jan N N:N:N * Fork CoW for AOF rewrite: current N MB, peak N MB, average N MB
+15:03:59 done

@@ -1,0 +1,18 @@
+15:03:59 commit 6c2a29ddbd6a16aa18849e990097fcb196f341dc, rate 900/s, mean 245 characters, until lost
+15:04:19 up exit 0
+15:04:26 maxmemory 805306368, container limit 1073741824
+15:04:26 logged in to Redis:  1 user=admin 3 user=ws1-collectors 2 user=ws10-sealer 2 user=ws2-normalization 11 user=ws3-indexer 2 user=ws4-detection 4 user=ws5-ai 1 user=ws6-inventory 1 user=ws8-correlation 2 user=ws9-resolver 
+15:34:08 sent 1598344 lines; mean JSON bytes of the last 2000 messages:
+  raw.events 0.0
+  normalized.events 0.0
+  scored.events 0.0
+15:34:08 spool after the last line:
+total 65540
+-rw-r--r-- 1 app app        0 Jan  1 15:04 http-spool.jsonl
+-rw------- 1 app app 67108815 Jan  1 15:33 spool.jsonl
+       0 /var/lib/fengarde/spool/http-spool.jsonl
+  127715 /var/lib/fengarde/spool/spool.jsonl
+  127715 total
+15:34:09 ws3 /ready: 200
+15:34:11 ws10-sealer started again
+--- cut off: the machine was restarted after 15:48:58, when the bus was empty but before the stored lines were read back. Not counted; repeated from the start.

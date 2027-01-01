@@ -109,6 +109,16 @@ docker compose -f infra/docker-compose.yml -f infra/docker-compose.ha.yml --prof
 docker compose -f infra/docker-compose.yml -f infra/docker-compose.ha.yml --profile ha up -d --build
 ```
 
+**After an update that changes a right** (the changelog says so), when you already had one user per service: Redis reads the rights only
+when its container starts, and `up -d` does not recreate it when only the file with the rights changed. So do it once, and the
+services after it, because one that was refused does not ask again:
+
+```sh
+docker compose <your -f files> up -d --build --force-recreate
+```
+
+The messages stay, as with every restart. In HA use the two commands above, with `--force-recreate` at the end of the second.
+
 A log shipper on the host (`tools/agent_log_shipper.py`) needs its new login:
 `REDIS_URL=redis://shipper:<REDIS_SHIPPER_PASSWORD>@127.0.0.1:6379/0`.
 

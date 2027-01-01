@@ -1,10 +1,10 @@
-# A full Redis gets going again by itself (cloud, 2026-12-25 and 2026-12-29)
+# A full Redis gets going again by itself (cloud, 2026-12-25, 2026-12-29 and 2027-01-01)
 
 **Question:** Redis filled up during a long OpenSearch outage. Does the pipeline recover alone when OpenSearch is back?
 Before this change it did not, or only by luck ([report](live-claims-2026-12-25-cloud.md#getting-out-of-a-full-redis)).
 Design: [`2026-12-25-redis-full-recovery.md`](../design/proposals/2026-12-25-redis-full-recovery.md).
 
-**Answer: yes, in all four cases, with nobody helping.**
+**Answer: yes, in all seven runs that count, with nobody helping:** five with OpenSearch down, one with WS-4, one with WS-10.
 
 **Machine:** a shared cloud machine (4 CPUs, 16 GB), homelab profile, 768 MB for Redis. The two fast runs were made on
 2026-12-25 while the slow ones of that day ran beside them (a restart cut those off; they are not used); the slow ones on
@@ -40,6 +40,38 @@ seal is looked up by the event's hash. Raw files: `benchmark/raw/cloud-2026-12-2
 longer count at the end. So `hours = (0.92 x 768 MiB - 1.9 MB) / (rate x bytes) / 3600`: 391,000 events of 1.7 KB or 164,500 of
 4 KB; the slow runs took 390,936 and 164,542. The rows for 1 and 5 per second are calculated from that.
 
+## With one Redis user per service, on a later version (2027-01-01)
+
+After merging main at `fd92e5c5` (one Redis user per service, a changed sealer), on the same kind of cloud machine, alone on it:
+each service logged in to Redis as its own user (`redis client list` is in each `.txt`), 900 lines per second of 1.7 KB until the
+spool was full as well, and nobody helping. Raw files: `benchmark/raw/cloud-2027-01-01-redis-users-recovery/`.
+
+| Run | Down | Intake refused after | Caught up after | Sent | Dropped by ws1 = missing | Stored twice | Without a receipt |
+|---|---|---|---|---|---|---|---|
+| `users-fast-1700` | OpenSearch | 412 s | **11.6 min** | 589,823 | 27,708 | 0 | 0 |
+| `users-ws4-down` | `ws4-detection` | 873 s, started again after 17.6 min | **13.3 min** | 1,000,195 | 27,945 | 0 | 0 |
+| `users-ws10-down` | `ws10-sealer` | 1,247 s, started again after 28.8 min | **15.3 min** | 1,602,117 | 27,611 | 0 | 0 |
+
+`users-ws10-down-cut-off` is a first try of the last row: the machine was restarted when nothing waited any more, but before the stored
+lines were read back. It proves nothing and does not count; the run above was made again from the start.
+
+**Where lines were lost, and why:** only at `ws1-collectors`, and only after its syslog spool had reached its 64 MiB. That is on
+purpose: these runs go on sending for about 30 seconds after the first lost line, to see that the loss is counted. The number missing in
+OpenSearch is the number ws1 counted, and the missing lines are the last ones sent. Until the spool is full nothing is lost: Redis is full
+first (the time in the table of the guide), then the spool takes another 128,000 to 155,000 short lines. The guide says the same:
+"Lines that no longer fit there are lost and counted for syslog".
+
+Redis refused nothing itself, no dead letters, and no service said that it may not run `INFO`.
+
+**Slower than the first time:** `users-fast-1700` took 11.6 minutes, `fast-1700` 7.9. Both have a first phase of about three to
+four minutes in which Redis stays full while the spool empties into it; after that the indexer did about 830 events per second instead
+of 1,350. Whether that is the machine or the newer version was not looked into.
+
+**The shares against what main changed since:** the sealer writes at most 500 small checkpoints per tenant and tick, and one receipt
+message for up to 1,000 leaves, both before it releases leaves, so they stay at 100 %. `incident.members` is in the clean-up's list. WS-3
+ends sessions by deleting keys, which a full Redis allows, and new sessions profit from the room kept free. The one-shot
+`seal.catchup` is a bulk nobody waits for, and the clean-up does not touch it: it may fill Redis only to 92 % now.
+
 ## Tests
 
 `services/ws3-indexer/test_full_redis.py` runs the same chain in virtual time on the real bus and runner code, with the store,
@@ -50,6 +82,8 @@ is acknowledged without its leaf, and an update while Redis is completely full (
 
 ## Not proven
 
-- On a running stack: a long stop of WS-2, WS-4 or WS-10 (only in the test above), events that raise alerts, the HTTP ingest and
+- On a running stack: a long stop of WS-2 (only in the test above), events that raise alerts, the HTTP ingest and
   its spool, the high-availability profile, and an update while Redis is completely full.
+- Dead letters have no share and no clean-up. When the sealer gives up on the log of one tenant, every waiting leaf becomes a larger
+  dead letter; enough of them fill Redis to the end, and then somebody has to requeue or remove them.
 - One run per case.

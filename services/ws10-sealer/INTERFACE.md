@@ -609,7 +609,9 @@ collector's spool if there is one, get a 503, or are dropped (`docs/guides/homel
 file sets no limit; there Redis grows until the host runs out of memory. Calculated from the 0.7 KB: 768 MB last about 13 hours at
 24 events per second, if nothing else used them.
 
-**If Redis is already at its limit, mounting the copy is not enough:** the sealer starts, but cannot write its receipts
+**If Redis is at its limit,** the sealer gets going again by itself once the copy is back: the intake stops at 92 % of the limit, so there is
+room for its receipts (run live once with the sealer stopped, 2027-01-01, `docs/reports/redis-full-recovery-2026-12-25-cloud.md`).
+**If Redis was filled by an older version, mounting the copy is not enough:** the sealer starts, but cannot write its receipts
 (`"waiting_for": "Redis: OutOfMemoryError"` in its log), and stands still. Raise the limit for a while (homelab; stay below the
 container's 1 GiB), and give the sealer 4 GiB of memory before it starts: `docs/guides/homelab.md`, Redis memory cap, has the steps.
 

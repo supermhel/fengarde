@@ -240,7 +240,7 @@ out. The 50 per second row was measured on a running homelab stack, the other tw
 
 After that Redis takes no new lines, the services before the indexer wait as well, and ws1 writes new lines to its spools (on in
 this profile, 64 MiB each: about 128,000 of the short lines, 40,000 of the long ones). Lines that no longer fit there are lost
-and counted for syslog (`events_dropped` on ws1's `/metrics`; in nine runs exactly the lines counted there were missing
+and counted for syslog (`events_dropped` on ws1's `/metrics`; in twelve runs exactly the lines counted there were missing
 afterwards, no others); HTTP senders get a 503 (not run). You see
 the outage on `ws3-indexer`: `/ready` answers 503, `/metrics` shows `<topic>.waiting_s`, and the log has an error line every
 minute.
@@ -265,8 +265,8 @@ stay in Redis until you put them back, without a limit of their own, so they tak
 **If Redis is full when OpenSearch comes back, leave it alone: it gets going again by itself.** New lines are taken only until
 Redis is 92 % full. The rest is kept for the services nearer to OpenSearch, because the indexer has to write a small sealing
 record to Redis before it may release a message; and while Redis is nearly full, what is done with is cleaned up every 5
-seconds. In four runs with nobody helping, two of them with a full spool, everything was stored after 4 to 8 minutes
-([report](../reports/redis-full-recovery-2026-12-25-cloud.md)).
+seconds. In five runs with nobody helping, three of them with a full spool, everything was stored after 4 to 12 minutes, and after
+a long stop of `ws4-detection` or `ws10-sealer` instead of OpenSearch it took 13 and 15 ([report](../reports/redis-full-recovery-2026-12-25-cloud.md)).
 
 **Help is needed only if nothing moves**: the lag of `cg-index` (command below) has not become smaller for ten minutes. That can
 happen when you updated from a version without this while Redis was already full, or when a service logs that its Redis
@@ -318,8 +318,11 @@ spool, all steps, done after 5.5 minutes; with a full syslog
 spool, without the last step, done after 9. Every line ws1 had taken was in OpenSearch afterwards. A restart of the Redis
 container also brings the 768 MB back.
 
-**If Redis is full because the evidence sealer stood still** (its second copy was missing, for example), mounting the copy is not
-enough: the sealer starts, but cannot write its receipts. Use the same steps, with these differences:
+**If Redis is full because the evidence sealer stood still** (its second copy was missing, for example), it also
+gets going again by itself since the intake stops at 92 %: after a stop of 29 minutes with Redis and the spool full, 2.8 million waiting
+messages for the sealer were worked off in 15 minutes with the memory limits of this profile (one run on 2027-01-01, on a new log). Only if
+nothing moves, for example after an update from an older version, mounting the copy is not enough: the sealer starts, but cannot
+write its receipts. Then use the same steps, with these differences:
 
 - **Give the sealer 4 GiB of memory before it starts again**, unless its log is new since a checkpoint covers at most 10,000
   leaves. A log from before can hold one very large checkpoint, and then the 256 MiB of this
