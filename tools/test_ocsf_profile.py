@@ -158,7 +158,8 @@ def pairs(events: list) -> set:
 def listed_activities(md: str) -> tuple:
     """(used, reserved) pairs, as ``contracts/ocsf-classes.md`` lists them under "Common activity_id values"."""
     section = _section(md, _LIST_HEADER)
-    used, reserved = set(), set()
+    used: set[str] = set()
+    reserved: set[str] = set()
     heads = list(_LIST_CLASS.finditer(section))
     for head, nxt in zip(heads, [*heads[1:], None]):
         body = section[head.end():nxt.start() if nxt else len(section)]
