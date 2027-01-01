@@ -101,7 +101,10 @@ def test_redelivery_and_fresh_instance_byte_identical():
                 time_ms=1000, event_ids=["e1"])
     r2 = _alert("d2", tactic="TA0002", actor="dan", ip="10.40.0.4", time_ms=4000,
                 event_ids=["e2"])
-    c = _new_correlator()
+    def clock():
+        return 5.0                  # fixed: the id of an incident from old alerts names the time its track began
+
+    c = _new_correlator(now_fn=clock)
     c.ingest_alert(r1)
     incs = c.ingest_alert(r2)
     iid = incs[0]["incident_id"]
@@ -112,7 +115,7 @@ def test_redelivery_and_fresh_instance_byte_identical():
     check(_enc(g1) == _enc(g2), "redelivery: payload must be byte-identical")
     check(all(e["evidence_count"] == 2 for e in g2["edges"]),
           f"redelivery: evidence_count counts distinct members, not deliveries: {g2['edges']}")
-    c2 = _new_correlator()
+    c2 = _new_correlator(now_fn=clock)
     c2.ingest_alert(dict(r1))
     incs2 = c2.ingest_alert(dict(r2))
     check(_enc(c2.incident_graph(incs2[0]["incident_id"])) == _enc(g1),

@@ -1,11 +1,11 @@
-"""Where a one-document-per-id record (entity, incident graph) is written.
+"""Where a one-document-per-id record (entity, incident graph, incident) is written.
 
 ``router.route()`` proposes a day bucket from the record's own first-seen time.
 That time is not stable enough to BE the location: WS-9 forgets an entity after
 a silent horizon or a restart and then reports a later ``first_seen_ms``, a late
 older alert can move it earlier, and an incident graph's oldest edge can change
-the same way. Writing every version to the proposed bucket would leave several
-documents under one id.
+the same way (so can an incident's ``first_seen``). Writing every version to the proposed
+bucket would leave several documents under one id.
 
 So a record stays where it already is: look the id up first (including the flat
 ``entities`` / ``incident-graphs`` indices written before S7b), and use the
@@ -33,17 +33,21 @@ import weakref
 from collections import OrderedDict
 from datetime import date, datetime, timezone
 
-# Must stay below the min_index_age of ism-entities-365d / ism-incident-graphs-365d
+# Must stay below the min_index_age of ism-entities-365d / ism-incident-graphs-365d /
+# ism-incidents-365d
 # (tools/test_ism_coverage.py checks it).
 REHOME_AFTER_DAYS = 330
 CACHE_CAP = 50_000
 CACHE_TTL_S = 300.0
 _DATE_SUFFIX_RE = re.compile(r"-(\d{4}\.\d{2}\.\d{2})$")
-_CANONICAL_FAMILIES = ("incident-graphs", "entities")
+# family -> the store method that finds one record by id
+CANONICAL_FINDERS = {"entities": "find_entity", "incident-graphs": "find_incident_graph",
+                     "incidents": "find_incident"}
+_CANONICAL_FAMILIES = tuple(CANONICAL_FINDERS)
 
 
 def canonical_base(index_name: str) -> str | None:
-    """For an entity or incident-graph index, its name without the day bucket
+    """For an entity, incident-graph or incident index, its name without the day bucket
     (``entities-acme-2026.01.02`` and the pre-S7b flat ``entities-acme`` both give
     ``entities-acme``). None for every other index."""
     if not index_name.startswith(_CANONICAL_FAMILIES):
@@ -52,8 +56,8 @@ def canonical_base(index_name: str) -> str | None:
 
 
 def _family(base: str) -> str:
-    """``entities`` or ``incident-graphs`` for a canonical base (tenant part dropped)."""
-    return "entities" if base.startswith("entities") else "incident-graphs"
+    """``entities``, ``incident-graphs`` or ``incidents`` for a canonical base (tenant part dropped)."""
+    return next(f for f in _CANONICAL_FAMILIES if base.startswith(f))
 
 
 def preferred_index(names: "list[str]") -> str:
@@ -107,7 +111,7 @@ class CanonicalLocator:
             if hit is not None and hit[1] > now:
                 self._cache.move_to_end(key)
                 return hit[0]
-        found = (store.find_entity if _family(base) == "entities" else store.find_incident_graph)(doc_id)
+        found = getattr(store, CANONICAL_FINDERS[_family(base)])(doc_id)
         return self._settle(key, index, found[0] if found is not None else None, now)
 
     def place_many(self, store, items: "list[tuple[str, str]]") -> list:

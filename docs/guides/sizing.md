@@ -230,7 +230,7 @@ not apply.
 | `incidents-*` | `ism-incidents-365d.json` | hot → **delete at 365d** (matches the alerts lifetime: an incident is only as substantiable as the member alerts it cites) |
 | `incident-members-*` (alerts that left an incident's list, incl. tenant ones) | `ism-incident-members-365d.json` | hot → **delete at 365d**. One record of about 155 bytes (JSON, before indexing) per alert and entity track (at most three) that goes past the 200 newest or past 24 hours, also for tracks that never become an incident: with steady traffic up to three small documents per alert |
 | `reports-*` | `ism-reports-365d.json` | hot → **delete at 365d** (matches alerts; a NIS2/compliance report must not outlive the alert it cites) |
-| `entities-*.*.*` (WS-9 entity records, incl. `entities-<tenant>-*`) | `ism-entities-365d.json` | hot → **delete at 365d**; records still updated are moved first (below) |
+| `entities-*.*.*` (WS-9 entity records, incl. `entities-<tenant>-*`) | `ism-entities-365d.json` | hot → **delete at 365d**; records still updated go on in today's bucket (below) |
 | `incident-graphs-*.*.*` (incident graphs, incl. tenant ones) | `ism-incident-graphs-365d.json` | hot → **delete at 365d**; same rule |
 | `seal-checkpoints-*`, `seal-receipts-*` (ADR-013 sealing records, incl. tenant ones) | `ism-seal-400d.json` | hot → **delete at 400d** (the longest document retention, `events-bank-*`, so a document's leaf and checkpoint outlive it). One receipt per sealed version: two per event (normalized and scored copies) and one per alert write. They are kept 400 days while `events-common-*` goes at 90, so a steady-state cluster holds about 2 × 400 / 90 ≈ 9 receipts per live `events-common` document, each about 300 bytes **[estimate]** |
 
@@ -299,20 +299,26 @@ curl -X POST 'localhost:9200/_plugins/_ism/add/<index>' \
 
 ### Entities and incident graphs (day-bucketed since S7b)
 
-These two are **one document per id, updated in place**, so they need a rule on
-top of the policy:
+These two are **one document per id, updated in place** (incidents follow the same
+rule), so they need a rule on top of the policy:
 
-- A new id goes into the day bucket of its first-seen time (`first_seen_ms` of
-  the entity; the oldest edge of the graph; today if neither is usable).
+- A new entity goes into the day bucket of its first-seen time (`first_seen_ms`; today
+  if that is not usable).
+- A new incident and its graph go into the bucket of `incident_day`, the day in the
+  incident id. That is about the day the alerts arrived, also when the events are older
+  (`contracts/bus-topics.md`, "One document per incident").
 - Later versions are written where the record already is (`canonical.py` looks
   the id up), even if the producer now reports another first-seen time.
 - Because ISM deletes a whole index, a record updated while its bucket is more
   than 330 days old is written into **today's** bucket, and so is a new id whose
-  first-seen bucket is already that old (a backfill). Reads prefer the newest
-  bucket; the old copy disappears with its index. A record that gets no update
+  first-seen bucket is already that old (a backfill). Reads by id prefer the newest
+  bucket. **The old copy is not moved or updated: it stays until its index is deleted,
+  for up to about 35 days**, and a list shows both, the incident list of the console
+  too. WS-3 does not delete it: if the write of the new copy were lost, the record would
+  be gone. This concerns only records that still change 330 days after their day. A record that gets no update
   in the last 35 days before its bucket expires is deleted with it.
 
-**Late and backfilled records.** The bucket name comes from the source's
+**Late and backfilled entities.** The bucket name comes from the source's
 first-seen time, but ISM counts the 365 days from the day the bucket index was
 *created*. So how long a record that arrives late is kept depends on its age:
 
@@ -320,19 +326,19 @@ first-seen time, but ISM counts the 365 days from the day the bucket index was
 |---|---|---|
 | more than 330 days ago (a backfill) | today's | 365 days after it arrived |
 | 330 days ago or less, its day's bucket already exists | that day's | that bucket's delete, 365 days after the bucket was created (its day, or later if it was first created late): as little as 35 days after it arrived |
-| 330 days ago or less, no bucket for that day yet | that day's, created now | 365 days after it arrived; an update after day 330 moves it to today's |
+| 330 days ago or less, no bucket for that day yet | that day's, created now | 365 days after it arrived; an update after day 330 goes into today's |
 
-An update keeps a record alive in every case: it is moved before its bucket is
-deleted (the rule above).
+An update keeps a record alive in every case: it goes on in today's bucket before its
+own is deleted (the rule above).
 
-**Why the bucket keeps the source time (S7b follow-up F6).** Bucketing these two
-families by WS-3's processing day instead would cap their bucket count at one
-per day of operation. It would not cap the cluster's: `events-*`, `alerts-*` and
-`incidents-*` are day-bucketed by source time too, with no floor, so a source
+**Why the entity bucket keeps the source time (S7b follow-up F6).** Bucketing entities
+by WS-3's processing day instead would cap their bucket count at one
+per day of operation. It would not cap the cluster's: `events-*` and `alerts-*`
+are day-bucketed by source time too, with no floor, so a source
 that sends logs spread over N past days already creates up to N buckets in each
-of those families. Entities and graphs add two more buckets per such day. A
-floor on source time belongs in one rule for every family, not in these two
-alone; it is a follow-up, not built. Until then, watch the shard count after a
+of those families, and entities add one more per such day (incidents and graphs do
+not, see above). A floor on source time belongs in one rule for every family, not in
+entities alone; it is a follow-up, not built. Until then, watch the shard count after a
 replay or backfill (`GET _cat/shards?v`): each bucket is one primary shard and
 one replica (the index templates below).
 
@@ -350,7 +356,7 @@ Dashboards may show a field as conflicting across old and new buckets.
 
 **Placement lookups (S7b follow-up F2).** WS-3 looks up where each id already
 lives once per batch: one `terms` search on `_id` over `entities*` (or
-`incident-graphs*`) per 500 ids that its 300-second cache does not know. That
+`incident-graphs*`, `incidents*`) per 500 ids that its 300-second cache does not know. That
 replaced one search per id. A 429 or 5xx answer is retried once in place; a
 second failure fails every uncached message of that family in the batch, so two
 versions of one id still fail together. Each search still fans out to every
@@ -360,7 +366,9 @@ measured under load.
 Limits: if you shorten the delete age below 330 days, lower
 `canonical.REHOME_AFTER_DAYS` too, or live records are deleted with their bucket
 and only come back with their next update. Until the old index is gone,
-OpenSearch Dashboards can show both copies of a moved record. One bucket per day
+OpenSearch Dashboards can show both copies of such a record. With several ws3 replicas
+an entity can be stored twice, if two messages with different first-seen days are written
+within about a second. One bucket per day
 and tenant adds shards; count them on a small cluster. The live OpenSearch CI
 lane (`storage/test_opensearch_live.py`, 2.13.0) tests that the policy patterns
 (`entities-*.*.*`, `incident-graphs-*.*.*`) attach to day buckets and not to

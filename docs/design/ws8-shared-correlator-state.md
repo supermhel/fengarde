@@ -60,9 +60,11 @@ Design (`services/ws8-correlation/track_state.py`):
   candidate, SET NX picks one, both read it back. `first_seen` in the payload stays the true min.
   Since 2026-12-24 the id is bound at the first departure of a member if that comes before the promotion, so the
   records carry the id the incident will get.
-- One id, two tracks: a track that expired and a later one with event times in the same bucket get the same id, and the
-  later incident replaces the older document. `members_recorded` is false whenever that is possible
-  (`Correlator._members_recorded`); the replacing itself is open (`docs/design/proposals/2026-12-incident-members.md`).
+- One id per track (2026-12-25): a track that expired and a later one with event times in the same bucket used to get
+  the same id, and the later incident replaced the older document. Where that is possible, the id now ends with the
+  time the track began (`recorded` in the meta hash, set once by the same atomic step that creates the track, so every
+  replica and every redelivery reads the same one) in place of the bucket. That step also deletes the bound id of the
+  expired track, which lives a moment longer than the track (`_RECORD_LUA`).
 - Trade-off: the id is now fixed by the FIRST promotion's `first_seen` bucket, not by the final min, so it is
   order-dependent across different arrival orders of the same alert set (it was already, between promotions);
   it is identical across replicas and redeliveries, which is what WS-3's CAS needs. A track that goes idle past
