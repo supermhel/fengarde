@@ -226,7 +226,8 @@ def _in_zone(dt: datetime, zone, received_ms: int) -> datetime:
     (see TZ_ENV), so the offset is used only to choose between the two times of a repeated hour, and never for a time
     that had not come yet when the record was received."""
     first, second = dt.replace(tzinfo=zone), dt.replace(tzinfo=zone, fold=1)
-    if dt.utcoffset() != second.utcoffset() or first.utcoffset() <= second.utcoffset():
+    before, after = first.utcoffset(), second.utcoffset()
+    if before is None or after is None or dt.utcoffset() != after or before <= after:
         return first    # no repeated hour (in the skipped spring hour the second offset is the larger one)
     if received_ms != NO_TIME and second.timestamp() * 1000 > received_ms + _CLOCK_TOLERANCE_MS:
         return first

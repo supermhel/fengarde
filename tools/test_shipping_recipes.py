@@ -276,7 +276,8 @@ def check_windows_channels(page: str, rows: list[dict[str, str]]) -> list[str]:
     maps = {m.__name__.rsplit(".", 1)[-1]: m._EVENT_MAP for m in (active_directory, sysmon, windows_eventlog)}
     table = next(t for t in md_tables.tables(page) if t.header[:1] == ["Channel"])
     cells = {re.match(r"`([^`]+)`", r[0])[1]: r[3] for r in table.rows}  # type: ignore[index]
-    errs, reached = [], {}
+    errs: list[str] = []
+    reached: dict = {}
     for row in rows:
         channel, eid, where = row["channel"], int(row["event_id"]), f"{row['shipper']} {row['channel']} {row['event_id']}"
         rec = {"Channel": channel, "EventID": eid, "ProviderName": CHANNEL_PROVIDER[channel], "Computer": "c",
@@ -672,12 +673,12 @@ def main() -> int:
     check(ssh_ev is not None and ssh_ev["status"] == "Failure" and ssh_ev["src_endpoint"]["ip"] == "198.51.100.23"
           and ssh_ev["actor"]["user"]["name"] == "root", f"docker-sshd capture: field mapping wrong: {ssh_ev}")
     # Sysmon as shipped with Windows Server 2025, read by Fluent Bit with the committed config: fields and join keys arrive.
-    sys_ev = {}
-    for eid_ in (1, 3, 5, 11):
-        raw_ = load(f"windows-sysmon-{eid_}.fluentbit-capture.json")
+    sys_ev: dict = {}
+    for num in (1, 3, 5, 11):
+        raw_ = load(f"windows-sysmon-{num}.fluentbit-capture.json")
         ev_, _ = normalize_one(adapt_record({"source_type": "windows_eventlog", "raw": raw_,
                                              "meta": {"received_at": 1798180162, "shipper": "fluentbit-winevtlog"}}))
-        sys_ev[eid_] = ev_ or {}
+        sys_ev[num] = ev_ or {}
     proc = sys_ev[1].get("actor", {}).get("process", {})
     check(proc.get("name", "").endswith("sc.exe") and proc.get("uid", "").startswith("5e2f1a7c-")
           and proc.get("parent_process", {}).get("name", "").endswith("powershell.exe")
@@ -720,7 +721,8 @@ def main() -> int:
         check(args != (conf_, lua_, clock, win_page) and bool(check_windows_utc(*args)),
               f"self-test: broken UTC recipe {n} not detected")
     # The adapter table names every parser a labelled sample reaches; a cell that forgets one is reported.
-    page, reached = (ROOT / "docs" / "guides" / "input-adapters.md").read_text(encoding="utf-8"), {}
+    page = (ROOT / "docs" / "guides" / "input-adapters.md").read_text(encoding="utf-8")
+    reached: dict = {}
     for c in CASES:
         if c[3] in ADAPTERS:
             reached.setdefault(c[3], set()).add(c[4])
@@ -735,11 +737,11 @@ def main() -> int:
           f"captured System 7045: {svc_ev and svc_ev['message']!r}")
 
     # the windows_eventlog-owned logon/process/account mappings must be untouched by the re-route
-    for eid_, cls_ in ((4624, 3002), (4688, 1002), (4720, 3003)):
-        rec_ = dict(fraw, EventID=eid_)
+    for num, cls_ in ((4624, 3002), (4688, 1002), (4720, 3003)):
+        rec_ = dict(fraw, EventID=num)
         p_ = resolve(adapt_record({"source_type": "windows_eventlog", "raw": rec_, "meta": {"shipper": "fluentbit-winevtlog"}}))
         check(p_ is not None and p_.SOURCE_TYPE == "windows_eventlog",
-              f"{eid_} must stay on windows_eventlog, got {p_ and p_.SOURCE_TYPE}")
+              f"{num} must stay on windows_eventlog, got {p_ and p_.SOURCE_TYPE}")
 
     # every sample file is used, every recipe doc is indexed in the README
     used = {c[0] for c in CASES} | {PIHOLE_CAPTURE, WIN_CAPTURE}
