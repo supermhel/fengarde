@@ -89,11 +89,13 @@ def consistent(tr) -> str:
                 return f"{key}: held-exit indexes disagree"
             if any(not xs for xs in h.held_pid.values()) or len(h.held) > tr.exit_hold_cap:
                 return f"{key}: an empty held-exit list is kept, or the host is over EXIT_HOLD_CAP"
+    if getattr(tr, "_doubts", 0) != sum(len(getattr(h, "doubt", ())) for h in tr._hosts.values()):
+        return "doubted exits: total != sum of hosts"
     for fid, s in all_senders(tr).items():
         mine = [h for h in tr._hosts.values() if h.snd is s]
         if s.hosts != len(mine) or s.hosts == 0:
             return f"sender {fid}: {s.hosts} hosts counted, {len(mine)} held"
-        if s.units != sum(h.size + len(h.tomb) + len(getattr(h, "held", ())) for h in mine):
+        if s.units != sum(h.size + len(h.tomb) + len(getattr(h, "held", ())) + len(getattr(h, "doubt", ())) for h in mine):
             return f"sender {fid}: units {s.units} != its hosts' lifetimes + tombstones + held exits"
     if any(h.snd is None or all_senders(tr).get(h.snd.fid) is not h.snd for h in tr._hosts.values()):
         return "a host's sender is not in the sender table"
@@ -1596,6 +1598,158 @@ def restart_and_reload_cases() -> None:
         os.environ.pop(L.RESERVED_ENV, None)
 
 
+def same_second_exit_cases() -> None:
+    """A pid and its reuse can start AND exit in one whole second. The second exit must not be lost as a repeat:
+    a false link is worse than a missing one."""
+    a, b, c = r"c:\x\a.exe", r"c:\x\b.exe", r"c:\x\c.exe"
+
+    def late_child(tr, t, parent_image):
+        kid = ev("start", 300, t, ppid=120, image=c, parent_image=parent_image)
+        tr.observe(kid)
+        return chain(tr, kid)
+
+    def base():
+        tr = L.LineageTracker()
+        warm(tr)
+        tr.observe(ev("start", 100, T0 - 5 * S))
+        tr.observe(ev("start", 104, T0 - 5 * S))
+        tr.observe(ev("exit", 9999, T0 - 4 * S, image=r"c:\w\idle.exe"))
+        return tr
+
+    orders = {"in order": "a1 a2 b1 b2", "second exit before its start": "a1 a2 b2 b1",
+              "both exits before both starts": "a2 b2 a1 b1"}
+    for what, image, ppid in (("other image", b, 100), ("same image, other parent", a, 104)):
+        for order, seq in orders.items():
+            # distinct ids: two records. Same id: what a collector that hashes identical lines would send (not tested)
+            rec = {"a1": ev("start", 120, T0, ppid=100, image=a, iid="a1"), "a2": ev("exit", 120, T0, iid="a2"),
+                   "b1": ev("start", 120, T0, ppid=ppid, image=image, iid="b1"),
+                   "b2": ev("exit", 120, T0, image=image, iid="b2")}
+            tr = base()
+            for k in seq.split():
+                tr.observe(rec[k])
+            got = late_child(tr, T0 + 60 * S, image)
+            check(got == [], f"same second, {what}, {order}: both exited, no link from a later child: {got}")
+            check(consistent(tr) == "", f"same second, {what}, {order}: accounting {consistent(tr)}")
+            tr.observe(ev("start", 120, T0 + 90 * S, ppid=100, image=a, iid="d1"))
+            check(tr.stats["missed_exit_total"] <= (1 if order == "both exits before both starts" else 0),
+                  f"same second, {what}, {order}: no missed exit counted: {tr.stats['missed_exit_total']}")
+
+        # the same with no record id at all: fail closed, not open
+        tr = base()
+        for e in (ev("start", 120, T0, ppid=100, image=a), ev("exit", 120, T0),
+                  ev("start", 120, T0, ppid=ppid, image=image), ev("exit", 120, T0, image=image)):
+            del e["siem"]["ingest_id"]
+            tr.observe(e)
+        got = late_child(tr, T0 + 60 * S, image)
+        check(got == [], f"same second, {what}, no record ids: no link: {got}")
+
+    # the clock step of the commit's case, and the second holder exits at the second the first one did
+    for what, image in (("other image", b), ("same image", a)):
+        tr = L.LineageTracker()
+        warm(tr)
+        tr.observe(ev("start", 100, T0))
+        tr.observe(ev("start", 120, T0 + 100 * S, ppid=100, image=a))
+        tr.observe(ev("exit", 120, T0 + 101 * S, iid="a2"))
+        tr.observe(ev("start", 108, T0 + 130 * S))
+        tr.observe(ev("start", 120, T0 + 100 * S, ppid=104, image=image, iid="b1"))
+        tr.observe(ev("exit", 120, T0 + 101 * S, image=image, iid="b2"))
+        got = late_child(tr, T0 + 160 * S, image)
+        check(got == [], f"step back, second exit at the same second ({what}): no link: {got}")
+
+    # a true redelivery (same record id) is still dropped and changes nothing, also next to a live reuse
+    tr = base()
+    first = [ev("start", 120, T0, ppid=100, image=a, iid="a1"), ev("exit", 120, T0, iid="a2")]
+    live = ev("start", 120, T0, ppid=104, image=a, iid="b1")
+    for e in (*first, live, ev("start", 108, T0 + 30 * S)):
+        tr.observe(e)
+    before = (_state(tr), dict(tr.stats))
+    for e in (*first, live):
+        tr.observe(copy.deepcopy(e))
+    after = (_state(tr), dict(tr.stats))
+    before[1]["redelivered_total"] += 3
+    check(before == after, f"true redeliveries: dropped, no epoch, no count, no state change: {before} {after}")
+    got = late_child(tr, T0 + 60 * S, a)
+    check(bool(got) and got[0][2] == "lifetime_tracked", f"the live reuse keeps its tracked link: {got}")
+
+    # a redelivery without image or record id is dropped too, without moving the clock or counting an exit
+    tr = base()
+    tr.observe(ev("start", 120, T0, ppid=100, image=a))
+    tr.observe(ev("exit", 120, T0))
+    tr.observe(ev("start", 108, T0 + 30 * S))
+    n = (tr.stats["observed_exit"], tr.stats["clock_step_total"])
+    bare = ev("exit", 120, T0)
+    del bare["siem"]["ingest_id"], bare["siem"]["lineage"]["image"]
+    tr.observe(bare)
+    check((tr.stats["observed_exit"], tr.stats["clock_step_total"]) == n and tr.stats["redelivered_total"] == 1,
+          f"redelivery with fields missing: dropped: {tr.stats}")
+
+
+def unheld_exit_cases() -> None:
+    """A needed exit that cannot wait for its late start among the held exits still keeps that start from linking."""
+    a, b, c = r"c:\x\a.exe", r"c:\x\b.exe", r"c:\x\c.exe"
+
+    def late_child(tr, t, parent_image):
+        kid = ev("start", 300, t, ppid=120, image=c, parent_image=parent_image)
+        tr.observe(kid)
+        return chain(tr, kid)
+
+    def base(**kw):
+        tr = L.LineageTracker(**kw)
+        warm(tr)
+        tr.observe(ev("start", 100, T0 - 5 * S))
+        tr.observe(ev("start", 104, T0 - 5 * S))
+        tr.observe(ev("exit", 9999, T0 - 4 * S, image=r"c:\w\idle.exe"))
+        return tr
+
+    # the clock steps back 30 s and the reuse's exit arrives before its start
+    tr = base()
+    tr.observe(ev("start", 120, T0 + 100 * S, ppid=100, image=a))
+    tr.observe(ev("exit", 120, T0 + 101 * S, image=a, iid="a2"))
+    tr.observe(ev("start", 108, T0 + 130 * S))
+    tr.observe(ev("exit", 120, T0 + 101 * S, image=a, iid="b2"))
+    tr.observe(ev("start", 120, T0 + 100 * S, ppid=104, image=a, iid="b1"))
+    got = late_child(tr, T0 + 160 * S, a)
+    check(got == [], f"step back, the reuse's exit before its start: no link: {got}")
+
+    # 600 exits sent again under new ids must not push out a real exit that waits for its start
+    tr = base()
+    ex = [(ev("start", 1000 + 4 * i, T0, ppid=100, image=b, iid=f"s{i}"),
+           ev("exit", 1000 + 4 * i, T0 + S, image=b, iid=f"x{i}")) for i in range(600)]
+    for st, _ in ex:
+        tr.observe(st)
+    for _, end in ex:
+        tr.observe(end)
+    tr.observe(ev("exit", 120, T0 + S, image=a, iid="a2"))
+    for _, end in ex:
+        again = copy.deepcopy(end)
+        again["siem"]["ingest_id"] += "r"
+        tr.observe(again)
+    check(tr.stats["exit_held_capped_total"] == 0, f"repeats take no held-exit place: {tr.stats['exit_held_capped_total']}")
+    tr.observe(ev("start", 120, T0, ppid=100, image=a, iid="a1"))
+    got = late_child(tr, T0 + 60 * S, a)
+    check(got == [], f"an early exit, 600 re-sent exits, then its start: no link: {got}")
+    check(consistent(tr) == "", f"re-sent exits: accounting {consistent(tr)}")
+
+    # real exits past EXIT_HOLD_CAP: the one that is pushed out still keeps its start from linking
+    tr = base(exit_hold_cap=2)
+    for pid in (120, 124, 128):
+        tr.observe(ev("exit", pid, T0 + S, image=a))
+    tr.observe(ev("start", 120, T0, ppid=100, image=a))
+    got = late_child(tr, T0 + 60 * S, a)
+    check(tr.stats["exit_held_capped_total"] == 1 and got == [], f"a held exit pushed out at the cap: no link: {got}")
+    check(consistent(tr) == "", f"capped exit: accounting {consistent(tr)}")
+
+    # what is remembered for such exits is bounded like tombstones: past TOMB_CAP the host goes and comes back cold
+    tr = base(tomb_cap=4)
+    for i in range(6):
+        tr.observe(ev("start", 400 + 4 * i, T0, ppid=100, image=b))
+        tr.observe(ev("exit", 400 + 4 * i, T0 + S, image=b, iid=f"x{i}"))
+    for i in range(6):
+        tr.observe(ev("exit", 400 + 4 * i, T0 + S, image=b, iid=f"y{i}"))
+    check(tr.stats["evicted_hosts_tomb_cap_total"] == 1 and consistent(tr) == "",
+          f"the memory limit holds: {tr.stats['evicted_hosts_tomb_cap_total']} {consistent(tr)}")
+
+
 def main() -> int:
     # --- rproc identity -------------------------------------------------------------------------------------------
     check("rproc" not in ck.CANONICALISERS, "rproc must not be a causal_keys namespace")
@@ -1786,6 +1940,25 @@ def main() -> int:
           f"no link straddles a clock step: steps={tr.stats['clock_step_total']} chain={got}")
     check(tr.reject_counts.get("clock_step") == 1, "rejected as clock_step")
 
+    # A step back can put a new process on the very second an older holder of its pid started at. It is another
+    # start (other image or other parent), not a redelivery, and must not take over the older epoch.
+    for what, image, ppid in (("image", r"c:\x\b.exe", 100), ("parent", r"c:\x\a.exe", 104)):
+        tr = L.LineageTracker()
+        warm(tr)
+        tr.observe(ev("start", 100, T0))
+        tr.observe(ev("start", 104, T0 + S))
+        tr.observe(ev("start", 120, T0 + 100 * S, ppid=104 if what == "image" else 100))
+        tr.observe(ev("exit", 120, T0 + 101 * S))
+        tr.observe(ev("start", 108, T0 + 130 * S))
+        new = ev("start", 120, T0 + 100 * S, ppid=ppid, image=image, iid="after-the-step")  # clock is 30 s back
+        tr.observe(new)
+        got = chain(tr, new)
+        check(tr.stats["clock_step_total"] == 1 and tr.stats["redelivered_total"] == 0 and got == [],
+              f"pid reused at the same second after a step (other {what}): a new start, no link across: "
+              f"{tr.stats['clock_step_total']} {tr.stats['redelivered_total']} {got}")
+        tr.observe(copy.deepcopy(new))
+        check(tr.stats["redelivered_total"] == 1 and chain(tr, new) == got, "its own redelivery is still dropped")
+
     # --- horizon pruning keeps a tombstone ----------------------------------------------------------------------------
     tr = L.LineageTracker()
     warm(tr)
@@ -1821,6 +1994,8 @@ def main() -> int:
     tokenless_loss_cases()
     identity_and_unit_cases()
     restart_and_reload_cases()
+    same_second_exit_cases()
+    unheld_exit_cases()
 
     # --- replicas / switch --------------------------------------------------------------------------------------------
     check(L.lineage_enabled({})[0] is True, "default: on (one replica)")
