@@ -60,6 +60,7 @@ from shared.redis_scripts import run_script
 DEFAULT_SESSION_TTL_S = 8 * 3600  # 8-hour session, a work-day
 
 _REDIS_KEY_PREFIX = "fengarde:session:"
+_SCAN_BATCH = 1000       # keys per round trip when all sessions are looked through
 # mark_mfa's compare-and-set: KEYS[1] the row, ARGV[1] the signature read, ARGV[2] the new one.
 _MARK_MFA_LUA = (
     "if redis.call('HGET', KEYS[1], 'sig') ~= ARGV[1] then return 0 end "
@@ -321,13 +322,22 @@ class RedisSessionStore:
         return bool(run_script(self.r, _MARK_MFA_LUA, [key], [str(sig), _sign(data, key)]))
 
     def invalidate_user(self, username: str, keep: str = "") -> int:
-        """End every session of `username` except the token `keep` (a scan, like count())."""
+        """End every session of `username` except the token `keep`. A scan, like count(), but in batches: the caller
+        holds the account lock, and one round trip per session would keep every other request waiting."""
         keep_key = _redis_key(keep) if keep else ""
-        n = 0
-        for key in self.r.scan_iter(match=_REDIS_KEY_PREFIX + "*", count=100):
-            if key != keep_key and self.r.hget(key, "username") == username:
-                self.r.delete(key)
-                n += 1
+        keys = {k for k in self.r.scan_iter(match=_REDIS_KEY_PREFIX + "*", count=_SCAN_BATCH) if k != keep_key}
+        todo, n = sorted(keys), 0
+        for i in range(0, len(todo), _SCAN_BATCH):
+            batch = todo[i:i + _SCAN_BATCH]
+            pipe = self.r.pipeline(transaction=False)
+            for key in batch:
+                pipe.hget(key, "username")
+            gone = [key for key, name in zip(batch, pipe.execute()) if name == username]
+            if gone:
+                pipe = self.r.pipeline(transaction=False)
+                for key in gone:
+                    pipe.delete(key)
+                n += sum(pipe.execute())
         return n
 
     def count(self) -> int:

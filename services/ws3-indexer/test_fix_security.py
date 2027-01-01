@@ -207,7 +207,8 @@ def test_redis_session_store_refuses_without_secret():
 def test_failing_session_store_logs_no_token():
     """redis-py puts the start of the failed command into the text of a pipeline error, and WS-3 logs that text."""
     class _Full(FakeSessionRedis):
-        def execute(self):
+        def execute(self, calls):
+            super().execute(calls)
             raise RuntimeError(f"Command # 1 ({self.sent[-2][:100]}) of pipeline caused error: OOM")
 
     minted, entries = [], []
