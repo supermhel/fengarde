@@ -7,6 +7,7 @@ runs of 2026-12-31 (`../cloud-2026-12-31-live/`). Register rows `perf-live`, `pe
 |---|---|
 | `be24e6e3` | `main` before it. WS-10 and `services/shared` are those of `7dadc7e4`, the commit of the live runs |
 | `c50832da` | `main` with it |
+| `82f3cfd4` | branch `feat/sealer-checkpoint-limit`: that `main` with one checkpoint limited to 10,000 leaves. Not on `main` when this ran |
 
 ## The rule, committed before the runs
 
@@ -19,12 +20,23 @@ The one of `../cloud-2026-12-30-after-429-430-432/README.md`: one value per proc
 
 Eight rounds (memory: three). None is dropped or repeated; if the series breaks, this file says so and it starts again from nothing.
 
+## Second series: the limit of 10,000 leaves per checkpoint
+
+Asked for while the first series ran; `run2.sh` and this part were committed before the second one started. `c50832da` and `82f3cfd4` in turn, the same
+scripts, rounds and rule. The three rows name the result as "compared, not yet on main"; it changes no status, because the code is not on `main`. If a
+cost moved for the worse, the rows say that they need what the first list asks for once that branch is merged.
+
+* **The memory is not for the same work.** `sign 100000` signs one checkpoint: on `82f3cfd4` that covers 10,000 of the 100,000 leaves.
+* No script here leaves more than 10,000 leaves waiting while it seals, so what the limit costs when leaves have piled up is not in this series.
+* Seen before the second series: the result of the first one, and one short trial of `seal_small.py` with 30,000 leaves (2.65 s on `c50832da`, 2.62 on
+  `82f3cfd4`).
+
 ## Files
 
 | File | What |
 |---|---|
 | `run.sh` | the runs, in order |
 | `seal_small.py` | sealing in batches of 20, written for this comparison. The other scripts are those of the older directories |
-| `sealer_cost.txt`, `sealer_memory.txt` | the output |
-| `host.jsonl` | the machine before, during and after |
+| `sealer_cost.txt`, `sealer_memory.txt`, `host.jsonl` | the output, and the machine before, during and after |
+| `run2.sh`, `limit_cost.txt`, `limit_memory.txt`, `host2.jsonl` | the same for the second series |
 | `evaluate.py` | medians, spread, the rule |
