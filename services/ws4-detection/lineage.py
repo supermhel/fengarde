@@ -56,7 +56,15 @@ CLOCK STEP (4.3): a host record more than EPS earlier than that host's latest re
 host (``clock_step_total``); a hop never joins two lifetimes of different epochs, so no link straddles the step.
 A REDELIVERED record (at-least-once delivery: the same start or exit again) is dropped before the clock check, so it
 never opens an epoch; a UNIQUE record more than EPS late still does (the disclosed jitter
-limit). BOUNDS (5.3): exited lifetimes older than HORIZON (event time) are pruned, at most HOST_CAP lifetimes per host,
+limit). SECOND EXIT: 4689 times have whole seconds, so a dropped exit that only MATCHES an applied one (no
+``ingest_id``, or another one) may be the exit of a second lifetime of the pid in that second. It is still not counted
+and moves no clock, but every lifetime of the pid started by then ends "unknown" at that second (no later child links
+to it). Only the same record under the same ``ingest_id`` is certainly a redelivery; an exit naming another image than
+the lifetime ended at that second is not a repeat at all. DOUBT: for such an exit, and for a held exit pushed out at
+EXIT_HOLD_CAP, the host keeps (pid, latest such time); a start of the pid at or before it is born ended "unknown",
+whenever it arrives. One entry per pid, counted like a tombstone (memory guard; past TOMB_CAP the host is dropped) and
+pruned like one. A repeat never takes a held-exit place.
+BOUNDS (5.3): exited lifetimes older than HORIZON (event time) are pruned, at most HOST_CAP lifetimes per host,
 MAX_HOSTS hosts and MAX_LIFETIMES lifetimes in all (``FENGARDE_LINEAGE_MAX_LIFETIMES``), evicted per (host, pid) unit
 (least recently active first) or per host: the least recently ARRIVED host (a sender's clock never decides which host
 stays, review S4) of the sender most past its reservation (fair share, reviews S6/S7; ``FENGARDE_LINEAGE_RESERVED_HOSTS``
@@ -173,7 +181,7 @@ def _key_digest(key: tuple) -> int:
 
 def _units(h: "_Host") -> int:
     """What a host counts against MAX_LIFETIMES and its sender's share: lifetimes, tombstones and held exits."""
-    return h.size + len(h.tomb) + len(h.held)
+    return h.size + len(h.tomb) + len(h.held) + len(h.doubt)
 
 
 def _act(lives: list) -> int:
@@ -207,6 +215,20 @@ def _img(x: Any) -> Optional[int]:
     if not isinstance(x, str) or not x:
         return None
     return int.from_bytes(hashlib.blake2b(x.lower().encode("utf-8", "surrogatepass"), digest_size=16).digest(), "big")
+
+
+def _same_start(lf: "_Life", f: dict) -> bool:
+    """Whether lifetime ``lf`` is the start record ``f``. The second and the pid are not enough: a 4688 time has
+    whole seconds, and after a clock step back a new process can reuse a pid at the very second an older holder
+    started at. Taken for a redelivery, it would inherit the older epoch and link across the step."""
+    return lf.start == f["ts"] and lf.image == f["image"] and lf.ppid == f["ppid"]
+
+
+def _rec(x: Any) -> Optional[int]:
+    """A record id (``siem.ingest_id``) as a fixed-size 128-bit digest; None when absent or empty."""
+    if not isinstance(x, str) or not x:
+        return None
+    return int.from_bytes(hashlib.blake2b(x.encode("utf-8", "surrogatepass"), digest_size=16).digest(), "big")
 
 
 def _d(x: Any) -> dict:
@@ -315,11 +337,12 @@ class _DropQ:
 
 class _Host:
     __slots__ = ("procs", "tomb", "warm_since", "max_ts", "last_exit", "buckets", "touched", "size", "epoch",
-                 "last_prune", "act", "heap", "tok", "peak", "snd", "floor", "hi", "held", "held_pid")
+                 "last_prune", "act", "heap", "tok", "peak", "snd", "floor", "hi", "held", "held_pid", "doubt")
 
     def __init__(self, ts: int):
         # Exits that found no open lifetime to close (HELD EXITS): (pid, ts, image) in arrival order, and per pid.
         self.held: dict[tuple[int, int, Optional[int]], None] = {}
+        self.doubt: dict[int, int] = {}         # pid -> a start at or before this is born ended "unknown" (DOUBT)
         self.held_pid: dict[int, list[tuple[int, Optional[int]]]] = {}
         # act/heap: each pid unit's last activity and a lazy min-heap of (activity, pid), so evicting the least
         # recently active unit at HOST_CAP is O(log n) instead of a scan of every pid (review B1 on PR #311).
@@ -373,7 +396,8 @@ class LineageTracker:
         self._lifetimes = 0                                  # lifetimes held over all hosts
         self._tombs = 0                                      # tombstones held over all hosts
         self._held = 0                                       # held exits over all hosts (count like tombstones)
-        self._seen: dict[tuple, None] = {}                   # insertion-ordered recent record identities
+        self._doubts = 0                                     # DOUBT entries over all hosts (count like tombstones)
+        self._seen: dict[tuple, Optional[int]] = {}          # recent record identities -> an exit's record id
         self.stats = {"observed_start": 0, "observed_exit": 0, "missed_exit_total": 0, "clock_step_total": 0,
                       "exit_held_total": 0, "exit_held_applied_total": 0, "exit_held_expired_total": 0,
                       "exit_held_capped_total": 0, "exit_displaced_total": 0,
@@ -396,7 +420,8 @@ class LineageTracker:
         ppid = _int(lin.get("ppid"))
         return {"family": lin["family"], "op": lin["op"], "host": host.strip(), "pid": pid, "ts": ts,
                 "ppid": ppid if ppid is not None and 0 < ppid < 2 ** 32 else None,
-                "image": _img(lin.get("image")), "parent_image": _img(lin.get("parent_image"))}
+                "image": _img(lin.get("image")), "parent_image": _img(lin.get("parent_image")),
+                "rec": _rec(_d(event.get("siem")).get("ingest_id"))}
 
     @staticmethod
     def _host_key(event: dict, fact: dict) -> tuple:
@@ -506,6 +531,7 @@ class LineageTracker:
         self._lifetimes -= hh.size
         self._tombs -= len(hh.tomb)
         self._held -= len(hh.held)
+        self._doubts -= len(hh.doubt)
         s, units = hh.snd, _units(hh)
         s.hosts -= 1
         s.units -= units
@@ -608,24 +634,52 @@ class LineageTracker:
             pool.rank(s)
         return h
 
-    def _redelivered(self, key: tuple, h: Optional[_Host], f: dict) -> bool:
-        """True for a record already applied (at-least-once delivery): it must not move the clock reference, open an
-        epoch or count twice. Checked against the held state first, then a bounded set of recent record identities
-        (which also covers a record whose lifetime was pruned or evicted since)."""
+    def _redelivered(self, key: tuple, h: Optional[_Host], f: dict) -> Optional[str]:
+        """None for a new record. Otherwise it was already applied or looks like one that was (at-least-once delivery)
+        and must not move the clock reference, open an epoch or count twice: ``"same"``, or ``"second"`` for an exit
+        that may also be another lifetime's (SECOND EXIT). Checked against the held state and a bounded set of recent
+        record identities (which also covers a record whose lifetime was pruned or evicted since)."""
+        pid, ts, image = f["pid"], f["ts"], f["image"]
+        rid = (key, f["op"], pid, ts, image, f.get("ppid"))
+        exit_ = f["op"] == "exit"
+        if exit_ and f["rec"] is not None and self._seen.get(rid) == f["rec"]:
+            return "same"                           # the very record, not just one that reads alike
         if h is not None:
-            lives = h.procs.get(f["pid"]) or ()
-            if f["op"] == "start" and any(lf.start == f["ts"] for lf in lives):
-                return True
-            if f["op"] == "exit" and (any(lf.end == f["ts"] for lf in lives)
-                                      or (f["pid"], f["ts"], f["image"]) in h.held):
-                return True
-        rid = (key, f["op"], f["pid"], f["ts"], f["image"])
+            lives = h.procs.get(pid) or ()
+            if not exit_:
+                if any(_same_start(lf, f) for lf in lives):
+                    return "same"
+            # A process that exited with another image than this record's was not ended by it.
+            elif ((pid, ts, image) in h.held
+                  or any(lf.end == ts and (image is None or lf.image is None or lf.image == image) for lf in lives)):
+                return "second"
         if rid in self._seen:
-            return True
-        self._seen[rid] = None
+            return "second" if exit_ else "same"
+        self._seen[rid] = f["rec"] if exit_ else None
         if len(self._seen) > self.seen_cap:
             del self._seen[next(iter(self._seen))]
-        return False
+        return None
+
+    def _end_unknown(self, h: _Host, pid: int, ts: int) -> None:
+        """Every lifetime of ``pid`` started by ``ts`` and not ended before it now ends "unknown" at ``ts``: no child
+        from then on links to it. Not a missed exit: nothing is counted."""
+        for lf in h.procs.get(pid) or ():
+            if lf.start <= ts and (lf.end is None or lf.end > ts):
+                lf.end = None
+                lf.end_unknown = ts if lf.end_unknown is None else min(ts, lf.end_unknown)
+        self._touch_pid(h, pid)
+
+    def _doubt(self, h: _Host, pid: int, ts: int) -> None:
+        """An exit of ``pid`` at ``ts`` that cannot be applied to one known lifetime (DOUBT): end what is held now, and
+        remember it for a start that is late. Never a held exit: a repeat must not push out a real one."""
+        self._end_unknown(h, pid, ts)
+        old = h.doubt.get(pid)
+        if old is None:
+            self._doubts += 1
+            h.doubt[pid] = ts
+            h.peak = max(h.peak, len(h.procs) + len(h.tomb) + len(h.held) + len(h.doubt))
+        elif ts > old:
+            h.doubt[pid] = ts
 
     def observe(self, event: dict) -> None:
         """Update the state from one normalized event (call BEFORE rule evaluation). A redelivered record is
@@ -634,8 +688,14 @@ class LineageTracker:
         if fact is None:
             return
         key = self._host_key(event, fact)
-        if self._redelivered(key, self._hosts.get(key), fact):
+        held = self._hosts.get(key)
+        again = self._redelivered(key, held, fact)
+        if again is not None:
             self.stats["redelivered_total"] += 1
+            if again == "second" and held is not None:
+                units_before = _units(held)
+                self._doubt(held, fact["pid"], fact["ts"])
+                self._account(key, held, units_before)
             return
         h = self._host(key, fact["ts"], self._fair_id(event, key))
         if h is None:
@@ -673,10 +733,14 @@ class LineageTracker:
             self._start(h, fact)
         else:
             self._exit(h, fact)
-        h.peak = max(h.peak, len(h.procs) + len(h.tomb) + len(h.held))
+        h.peak = max(h.peak, len(h.procs) + len(h.tomb) + len(h.held) + len(h.doubt))
         if h.max_ts - h.last_prune >= 10_000:
             h.last_prune = h.max_ts
             self._prune(h)
+        self._account(key, h, units_before)
+
+    def _account(self, key: tuple, h: _Host, units_before: int) -> None:
+        """Book what host ``key`` gained or lost on its sender, then apply the tombstone cap and the memory guard."""
         snd = h.snd
         assert snd is not None
         more = _units(h) - units_before
@@ -686,12 +750,12 @@ class LineageTracker:
             snd.pool.rank(snd)
         # Tombstone cap (review S3): a host past TOMB_CAP is dropped whole and comes back cold. Dropping one tombstone
         # alone could unblock a false link; dropping the host cannot (nothing it held links, and it is cold again).
-        if len(h.tomb) > self.tomb_cap:
+        if len(h.tomb) > self.tomb_cap or len(h.doubt) > self.tomb_cap:
             self._drop_host(key)
             self.stats["evicted_hosts_tomb_cap_total"] += 1
         # Memory guard: past MAX_LIFETIMES (lifetimes + tombstones) over all hosts, the least recently arrived host of
         # the sender holding the most units goes (never this one; this one is bounded by HOST_CAP and TOMB_CAP).
-        while self._lifetimes + self._tombs + self._held > self.max_lifetimes:
+        while self._lifetimes + self._tombs + self._held + self._doubts > self.max_lifetimes:
             if not self._evict_host(by_units=True, me=snd.fid, keep=key):
                 # The last token-less host would push the table past the guard, and the next verified record would
                 # pay for it: it goes itself. With no verified host held there is nobody to protect: it stays.
@@ -710,7 +774,7 @@ class LineageTracker:
 
     def _start(self, h: _Host, f: dict) -> None:
         lives = h.procs.setdefault(f["pid"], [])
-        if any(lf.start == f["ts"] for lf in lives):
+        if any(_same_start(lf, f) for lf in lives):
             return  # redelivery of the same start record
         new = _Life(f["ts"], f["image"], f["ppid"], f["parent_image"], h.epoch)
         insort(lives, new)
@@ -728,6 +792,9 @@ class LineageTracker:
                 self.stats["missed_exit_total"] += 1
         if i + 1 < len(lives) and new.end is None:
             new.end_unknown = lives[i + 1].start  # a late start record: it ended before the next start of the pid
+        doubted = h.doubt.get(f["pid"])
+        if doubted is not None and new.start <= doubted:
+            new.end_unknown = doubted if new.end_unknown is None else min(doubted, new.end_unknown)
         self._replay_held(h, f["pid"], new.start)
         self._touch_pid(h, f["pid"])
         self._cap(h)
@@ -787,7 +854,9 @@ class LineageTracker:
         self._held += 1
         self.stats["exit_held_total"] += 1
         while len(h.held) > self.exit_hold_cap:
-            self._unhold(h, next(iter(h.held)))
+            old_pid, old_ts, old_image = next(iter(h.held))
+            self._unhold(h, (old_pid, old_ts, old_image))
+            self._doubt(h, old_pid, old_ts)             # it was needed and cannot wait: its start must not link
             self.stats["exit_held_capped_total"] += 1
 
     def _unhold(self, h: _Host, k: tuple) -> None:
@@ -867,9 +936,12 @@ class LineageTracker:
         # Python dicts never shrink on delete: a host that filled and then emptied kept its peak-sized tables (about
         # 2.4 MiB) while the guard counted only what it holds (review S5). Rebuild them once the host holds less than
         # a quarter of its peak; amortised O(1) per deleted entry.
-        live = len(h.procs) + len(h.tomb) + len(h.held)
+        for pid in [p for p, t in h.doubt.items() if t < cutoff and p not in h.procs]:
+            del h.doubt[pid]
+            self._doubts -= 1
+        live = len(h.procs) + len(h.tomb) + len(h.held) + len(h.doubt)
         if h.peak >= COMPACT_MIN and 4 * live < h.peak:
-            h.procs, h.act, h.tomb = dict(h.procs), dict(h.act), dict(h.tomb)
+            h.procs, h.act, h.tomb, h.doubt = dict(h.procs), dict(h.act), dict(h.tomb), dict(h.doubt)
             h.held, h.held_pid = dict(h.held), dict(h.held_pid)
             h.heap = [(v, p) for p, v in h.act.items()]
             heapq.heapify(h.heap)
@@ -969,10 +1041,10 @@ class LineageTracker:
         h = self._hosts.get(key)
         if h is None:
             return out
-        mine = [lf for lf in h.procs.get(fact["pid"]) or () if lf.start == fact["ts"]]
+        mine = [lf for lf in h.procs.get(fact["pid"]) or () if _same_start(lf, fact)]
         if not mine:
             return out  # not (or no longer) held: no chain, never a guess
-        ppid, t, cpid, pimg, epoch = fact["ppid"], fact["ts"], fact["pid"], fact["parent_image"], mine[0].epoch
+        ppid, t, cpid, pimg, epoch = fact["ppid"], fact["ts"], fact["pid"], fact["parent_image"], mine[-1].epoch
         worst = "lifetime_tracked"
         for hops in range(1, self.max_hops + 1):
             got = self._hop(h, ppid, t, cpid, pimg, epoch)
@@ -993,6 +1065,7 @@ class LineageTracker:
     def metrics(self) -> dict:
         return {**self.stats, "hosts": len(self._hosts), "tokenless_hosts": self._tokenless.hosts,
                 "lifetimes": self._lifetimes, "tombstones": self._tombs, "exits_held": self._held,
+                "exit_doubts": self._doubts,
                 "dropped_hosts_held": len(self._dropped),
                 # configured reservations no host has been seen for: a typo reserves for nobody and shrinks the
                 # unreserved slots (ws4 exports it as lineage_reserved_unseen)
