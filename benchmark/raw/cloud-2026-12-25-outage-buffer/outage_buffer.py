@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import re
 import socket
@@ -44,7 +45,8 @@ def ip_of(cid: str) -> str:
 
 class Probe:
     def __init__(self, a):
-        self.r = redis.Redis(host="127.0.0.1", port=a.redis_port, decode_responses=True)
+        self.r = redis.Redis(host="127.0.0.1", port=a.redis_port, decode_responses=True,
+                             password=os.getenv("REDIS_PASSWORD") or None, username="admin" if os.getenv("REDIS_PASSWORD") else None)
         self.ws1 = f"http://{ip_of(container(a.project, 'ws1-collectors'))}:8001/metrics"
         self.redis_cid = container(a.project, "redis")
 
@@ -126,9 +128,9 @@ def fill(a) -> None:
         while True:
             now = time.monotonic()
             if down["t"] is None and now - t0 >= a.before_s:
-                docker("stop", container(a.project, "opensearch"))
+                docker("stop", container(a.project, a.stop))
                 down.update(t=time.monotonic(), sent=state["sent"])
-                note("opensearch_stopped")
+                note(a.stop + "_stopped")
                 base = p.light()["oom_errors"]
             if now >= next_full:
                 note("sample", **p.full())
@@ -228,6 +230,7 @@ for name, fn in (("fill", fill), ("watch", watch), ("verify", verify)):
     q.add_argument("--before-s", type=float, default=60)
     q.add_argument("--after-s", type=float, default=30)
     q.add_argument("--until", choices=("refused", "lost"), default="refused")
+    q.add_argument("--stop", default="opensearch", help="the service that is down")
     q.add_argument("--max-s", type=float, default=36000)
     q.add_argument("--sample-s", type=float, default=30)
     q.add_argument("--label", default="watch")

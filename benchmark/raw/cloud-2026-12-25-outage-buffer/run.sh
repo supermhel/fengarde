@@ -4,6 +4,9 @@
 #   run.sh <label> <events per second> <mean message characters> <port offset>
 # REMEDY=hold: ws2 and ws4 stay stopped until the indexer has caught up, 900 MB, a clean-up every 5 s.
 # REMEDY=none (with UNTIL=lost): nobody helps, as in the runs of docs/reports/redis-full-recovery-2026-12-25-cloud.md.
+# DOWN=ws4-detection: this service is stopped instead of OpenSearch.
+# With REDIS_PASSWORD and the other passwords of tools/hardened_env.py --redis-users in the environment, each service
+# logs in to Redis as its own user.
 # OUT_DIR: where the output goes, instead of next to this file.
 # REMEDY=reap5 (with UNTIL=lost): besides the higher limit, a clean-up every 5 s during the catch-up.
 # EXTRA_OVERLAY: a further compose file for the machine at hand. PYTHON: a Python with the redis package.
@@ -16,12 +19,13 @@ DC="docker compose -f $ROOT/infra/docker-compose.yml -f $ROOT/infra/docker-compo
 OUT="${OUT_DIR:-$HERE}/$LABEL.jsonl"; TXT="${OUT_DIR:-$HERE}/$LABEL.txt"; : > "$OUT"; : > "$TXT"
 say() { echo "$(date -u +%H:%M:%S) $*" | tee -a "$TXT"; }
 tool() { "$PY" "$HERE/outage_buffer.py" "$@" --project "$COMPOSE_PROJECT_NAME" --redis-port "$OB_REDIS_PORT" --os-port "$OB_OS_PORT" --syslog-port "$OB_SYSLOG_PORT" --run "$LABEL" --out "$OUT"; }
-redis() { $DC exec -T redis redis-cli "$@"; }
+redis() { $DC exec -T redis sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ${REDIS_PASSWORD:+--user admin} "$@"' _ "$@"; }
 say "commit $(git -C "$ROOT" rev-parse HEAD), rate $RATE/s, mean $CHARS characters, until ${UNTIL:-refused}"
 $DC up -d --quiet-pull >> "$TXT.up" 2>&1; say "up exit $?"
 for _ in $(seq 60); do [ "$($DC ps --format '{{.Health}}' ws3-indexer)" = healthy ] && break; sleep 2; done
 say "maxmemory $(redis config get maxmemory | tail -1), container limit $(docker inspect -f '{{.HostConfig.Memory}}' "$($DC ps -q redis)")"
-tool fill --rate "$RATE" --chars "$CHARS" --until "${UNTIL:-refused}" --sample-s "${SAMPLE_S:-30}" --after-s "${AFTER_S:-30}"
+say "logged in to Redis: $(redis client list | grep -o ' user=[^ ]*' | sort | uniq -c | tr -s ' \n' ' ')"
+tool fill --stop "${DOWN:-opensearch}" --rate "$RATE" --chars "$CHARS" --until "${UNTIL:-refused}" --sample-s "${SAMPLE_S:-30}" --after-s "${AFTER_S:-30}"
 SENT=$(tail -1 "$OUT" | "$PY" -c 'import json,sys; print(json.loads(sys.stdin.read())["sent"])')
 say "sent $SENT lines; mean JSON bytes of the last 2000 messages:"
 for t in raw.events normalized.events scored.events; do
@@ -33,7 +37,7 @@ say "ws3 /ready: $($DC exec -T ws3-indexer python -c 'import urllib.request as u
 try: print(u.urlopen("http://127.0.0.1:8003/ready").status)
 except Exception as e: print(e.code, e.read().decode()[:300])' 2>&1)"
 [ "${REMEDY:-}" != hold ] || { $DC stop ws2-normalization ws4-detection >> "$TXT.up" 2>&1; say "ws2-normalization and ws4-detection stopped"; }
-$DC start opensearch >> "$TXT.up" 2>&1; say "opensearch started again"
+$DC start "${DOWN:-opensearch}" >> "$TXT.up" 2>&1; say "${DOWN:-opensearch} started again"
 if [ "${REMEDY:-}" = hold ]; then
   say "maxmemory 900mb: $(redis config set maxmemory 900mb)"
   $DC -f "$HERE/overlay-reap-5s.yml" up -d --no-deps ws3-indexer >> "$TXT.up" 2>&1; say "ws3-indexer started again with STREAM_REAP_INTERVAL_S=5: exit $?"
@@ -50,6 +54,7 @@ tool watch --label catchup --sample-s 10 --max-s 5400
 say "spool after the catch-up:"; spool
 say "verify: $(tool verify --sent "$SENT")"
 say "dead letters: $(redis --scan --pattern '*deadletter*' | tr '\n' ' ')"
+say "may not run INFO: $($DC logs 2>&1 | grep -c "may not run INFO")"
 say "redis killed or restarted: $(docker inspect -f '{{.State.OOMKilled}} {{.RestartCount}}' "$($DC ps -q redis)")"
 for s in ws1-collectors ws2-normalization ws3-indexer ws4-detection redis; do
   $DC logs --no-log-prefix "$s" 2>&1 | grep -iE '"(warn|warning|error)"|OOM|fork|rewrite' | sed -E 's/"ts": "[^"]*"/"ts": "-"/; s/[0-9]+(\.[0-9]+)?/N/g' | sort | uniq -c | sort -rn | head -12 | cut -c1-420 | sed "s/^/  $s /" >> "$TXT"
