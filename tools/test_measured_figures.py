@@ -543,6 +543,15 @@ def the_sealer_costs_of_434_are_the_recorded_ones(docs: Docs) -> None:
     costs, limit = sealer_434(), sealer_434("limit")
     same_table("loadtest.md, 11o", shown[0], costs)
     same_table("loadtest.md, 11o, limit", shown[1], limit)
+    cheaper, before = sealer_434("check"), sealer_434("before")
+    same_table("loadtest.md, 11o, cheaper check", shown[2], cheaper)
+    same_table("loadtest.md, 11o, cheaper check against before 434", shown[3], before)
+    small = "Sealing 60,000 leaves, 20 a batch, CPU s"
+    assert [r[0] for r in cheaper if r[5] != "no"] == [small] and cheaper[1][3].startswith("-"), "the check is not cheaper"
+    assert [r[0] for r in before if r[5] != "no"] == [before[-1][0]], "more than the memory moved since before 434"
+    checks = [r[3] for r in before if r[0].startswith("Verify")]
+    third = (f"The cheaper file check (55f327d9) in turn with both: sealing batches of 20 {cheaper[1][3]} against 3439658a and "
+             f"{before[1][3]} against be24e6e3, verifying {checks[0]}, {checks[1]} and {checks[2]} against be24e6e3.")
     moved_434, moved_limit = ([r[0] for r in rows if r[5] != "no"] for rows in (costs, limit))
     assert moved_434 == ["Sealing 60,000 leaves, 20 a batch, CPU s"] and moved_limit == [limit[-1][0]], (moved_434, moved_limit)
     (s200, s20, v1, v2, v3), (l200, l20, w1, w2, w3) = (
@@ -554,7 +563,7 @@ def the_sealer_costs_of_434_are_the_recorded_ones(docs: Docs) -> None:
              f"sealing {s200} in batches of 200 and {s20} in batches of 20, verifying 100,000 leaves {v1}, {v2} and {v3}.",
              "Pull request 436 (a limit of 10,000 leaves for one checkpoint) in turn with c50832da, as 82f3cfd4, whose WS-10 code is "
              "that of main 3439658a: sealing "
-             f"{l200} and {l20}, verifying {w1}, {w2} and {w3}, own memory to sign one checkpoint {mem[0]} to {mem[1]} MB")
+             f"{l200} and {l20}, verifying {w1}, {w2} and {w3}, own memory to sign one checkpoint {mem[0]} to {mem[1]} MB", third)
     runs: dict[str, list[float]] = {}
     for ln in (RAW / SEALER_434 / "seal_cause.txt").read_text(encoding="utf-8").splitlines():
         if ln.startswith("{"):
@@ -714,7 +723,9 @@ GUARDED = [(SIZING, "Configuration", "", slice(None)), (SIZING, "Live stack (Red
            (LOADTEST, "| Run 1", "### 11n.", slice(None)), (LOADTEST, "Run (12 minutes)", "### 11n.", slice(None)),
            (LOADTEST, "Offered ev/s", "### 11n.", slice(None)),
            (LOADTEST, "Median (lowest to highest)", "### 11o.", slice(None)),
-           (LOADTEST, "Median (lowest to highest)", "**Pull request 436** limits", slice(None))]
+           (LOADTEST, "Median (lowest to highest)", "**Pull request 436** limits", slice(None)),
+           (LOADTEST, "Median (lowest to highest)", "**The cheaper file check**", slice(None)),
+           (LOADTEST, "Median (lowest to highest)", "Against the code before 434", slice(None))]
 SENTENCES = [(CLAIMS, "- id: perf-live\n", "  source:"), (CLAIMS, "- id: perf-zero-infra\n", "  source:"),
              (REPRODUCE, "sealing held 100 events/s", "OpenSearch without its memory lock"),
              (CLAIMS, "- id: homelab-outage-buffer\n", "  source:"), (CLAIMS, "- id: visit-counter-cookies\n", "  source:"),
@@ -727,6 +738,7 @@ SENTENCES = [(CLAIMS, "- id: perf-live\n", "  source:"), (CLAIMS, "- id: perf-ze
              (CLAIMS, "WS-4 cost about 5%", "), which counts as moved"),
              (CLAIMS, "434 compared in turn", "%."),
              (CLAIMS, "Pull request 436 (a limit", " MB"), (CLAIMS, "434 costs", " ms per batch"),
+             (CLAIMS, "The cheaper file check (55f327d9) in turn", "% against be24e6e3."),
              (LOADTEST, "Eight more rounds", "is about two thirds"), (LOADTEST, "Per batch it is", " ms in all"),
              (SIZING, "grew from 46 to 96", " (loadtest section 11g and the first run of 11k)"),
              (SIZING, "in one more run at 500 it fell", ". What is bounded is"),

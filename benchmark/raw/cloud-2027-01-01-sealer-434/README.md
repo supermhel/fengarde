@@ -36,6 +36,9 @@ cost moved for the worse, the rows say that they need what the first list asks f
 * **First series:** sealing in batches of 20 moved (+8.8%, 7 of 8 rounds), nothing else. So `perf-live` and `perf-measured-capacity` go to INSUFFICIENT.
 * **Second series:** no time moved; the memory for one checkpoint did, for the better. The branch was merged right after it (pull request 436, `3439658a`; WS-10's
   code is that of `82f3cfd4` but for one comment), so the rows now say that instead of "not yet on main".
+* **Third series:** sealing in batches of 20 moved down from `3439658a` to `55f327d9` (-6.6%, 7 of 8 rounds): cheaper. From `be24e6e3` to `55f327d9` it has not moved
+  (+4.3%, 6 of 8 rounds): taken back by the rule, not to zero. No verify or open moved. One run of `3439658a` in the first round took 8.45 s, far more than the
+  others; it stays in.
 * **The cause:** `seal_cause.sh`, written after the first result. Not part of the rule.
 
 `evaluate.py` learned the second series after the first had run; no measured code changed. While the series ran, this session read files and wrote texts.

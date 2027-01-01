@@ -1705,7 +1705,7 @@ rule is that of 11l and was committed before the runs, with what follows from it
 quarters of the rounds agree.
 
 **Sealing small batches got dearer, nothing else moved.** By that rule `perf-live` and `perf-measured-capacity` are INSUFFICIENT until the live stack
-has run with it; `sealer-verify-time-linux` keeps its figures.
+has run with it (what that series has to contain: `docs/claims.yml`, the exit of `perf-live`); `sealer-verify-time-linux` keeps its figures.
 
 | Median (lowest to highest) | Before, `be24e6e3` | After, `c50832da` | Difference | Rounds that agree | Moved |
 |---|---|---|---|---|---|
@@ -1740,6 +1740,38 @@ off, so the check is about two thirds of it. The rest was not looked for. Per ba
 
 Only the memory moved, for the better, but not for the same work: with the limit that one checkpoint covers 10,000 of the 100,000 leaves. What the limit
 costs when more than 10,000 leaves wait is not in this series.
+
+**The cheaper file check** (`55f327d9`) joins the 13 paths as plain strings instead of building 13 path objects, which had cost more than asking. The files, the moments
+and the verdicts are the same, in 337 cases of damage word for word (`verdicts_*.txt`). Third series, three trees in turn, same rule. Against `main` without it:
+
+| Median (lowest to highest) | Before, `3439658a` | After, `55f327d9` | Difference | Rounds that agree | Moved |
+|---|---|---|---|---|---|
+| Sealing 200,000 leaves, 200 a batch, CPU s | 14.29 (14.06 to 19.69) | 14.36 (13.94 to 16.12) | +0.5% | 4 of 8 | no |
+| Sealing 60,000 leaves, 20 a batch, CPU s | 5.605 (5.38 to 8.45) | 5.235 (4.84 to 5.76) | -6.6% | 7 of 8 | **yes** |
+| Verify 100,000 leaves, 10,000 per checkpoint, CPU s | 3.99 (3.89 to 4.74) | 4.035 (3.93 to 4.77) | +1.1% | 5 of 8 | no |
+| Full open of the same, 10,000 per checkpoint, CPU s | 3.98 (3.94 to 4.45) | 3.965 (3.91 to 4.72) | -0.4% | 6 of 8 | no |
+| Verify 100,000 leaves, 1,200 per checkpoint, CPU s | 3.35 (3.21 to 3.6) | 3.285 (3.2 to 3.51) | -1.9% | 5 of 8 | no |
+| Full open of the same, 1,200 per checkpoint, CPU s | 3.325 (3.17 to 4.9) | 3.265 (3.23 to 3.67) | -1.8% | 5 of 8 | no |
+| Verify 100,000 leaves, 1,000 per checkpoint, CPU s | 5.625 (5.5 to 6.16) | 5.58 (5.43 to 5.81) | -0.8% | 6 of 8 | no |
+| Full open of the same, 1,000 per checkpoint, CPU s | 5.73 (5.48 to 6.17) | 5.635 (5.38 to 5.72) | -1.7% | 5 of 8 | no |
+| Own memory to sign 100,000 leaves, peak, MB | 18 (18 to 19) | 19 (19 to 19) | +5.6% | 2 of 3 | no |
+
+Against the code before 434 (the same runs of `55f327d9`):
+
+| Median (lowest to highest) | Before, `be24e6e3` | After, `55f327d9` | Difference | Rounds that agree | Moved |
+|---|---|---|---|---|---|
+| Sealing 200,000 leaves, 200 a batch, CPU s | 14.2 (13.69 to 14.63) | 14.36 (13.94 to 16.12) | +1.1% | 6 of 8 | no |
+| Sealing 60,000 leaves, 20 a batch, CPU s | 5.02 (4.79 to 5.43) | 5.235 (4.84 to 5.76) | +4.3% | 6 of 8 | no |
+| Verify 100,000 leaves, 10,000 per checkpoint, CPU s | 3.955 (3.77 to 5.53) | 4.035 (3.93 to 4.77) | +2.0% | 5 of 8 | no |
+| Full open of the same, 10,000 per checkpoint, CPU s | 3.95 (3.85 to 5.4) | 3.965 (3.91 to 4.72) | +0.4% | 4 of 8 | no |
+| Verify 100,000 leaves, 1,200 per checkpoint, CPU s | 3.235 (3.18 to 4.27) | 3.285 (3.2 to 3.51) | +1.5% | 5 of 8 | no |
+| Full open of the same, 1,200 per checkpoint, CPU s | 3.245 (3.16 to 4.05) | 3.265 (3.23 to 3.67) | +0.6% | 4 of 8 | no |
+| Verify 100,000 leaves, 1,000 per checkpoint, CPU s | 5.55 (5.38 to 7.7) | 5.58 (5.43 to 5.81) | +0.5% | 5 of 8 | no |
+| Full open of the same, 1,000 per checkpoint, CPU s | 5.53 (5.29 to 6.65) | 5.635 (5.38 to 5.72) | +1.9% | 7 of 8 | no |
+| Own memory to sign 100,000 leaves, peak, MB | 51 (51 to 58) | 19 (19 to 19) | -62.7% | 3 of 3 | **yes** |
+
+So sealing small batches got cheaper, and by the rule the cost of 434 is taken back: the +4.3% that are left are below its 5%, though 6 of 8 rounds still
+point up. What they are was not looked for.
 
 Not known: how many leaves a batch has in the live stack at 100 events/s, and what 434 and 436 change there. Raw files, scripts and the rule:
 `raw/cloud-2027-01-01-sealer-434/`.

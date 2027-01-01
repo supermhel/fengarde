@@ -15,8 +15,8 @@ not been measured; assume nothing between the rows.
 All four rows are the current stack: 60 rules, evidence sealing on, on a **shared cloud machine** (4 vCPU, idle inside
 the guest, physical host unknown), with OpenSearch without its memory lock (`no-memlock.yml`, so not exactly as shipped). **"Current" means these commits:**
 the newest runs, of 2026-12-31, are on `7dadc7e4`, whose services are the `main` of that day plus the cheaper date reading. What is merged later is not in them.
-Pull requests 434 (a damaged log stops its own tenant only) and 436 (at most 10,000 leaves a checkpoint) came after them; 434 made sealing small batches dearer without Docker (loadtest section 11o), so
-the register has these rows as INSUFFICIENT until the live stack has run with both.
+Pull requests 434 (a damaged log stops its own tenant only) and 436 (at most 10,000 leaves a checkpoint) came after them; 434 made sealing small batches
+dearer without Docker, most of which a cheaper file check took back (loadtest section 11o). The register has these rows as INSUFFICIENT until the live stack has run with all three.
 Pull request 430 made WS-2 about 8% dearer per event (loadtest section 11l); since each date text is read only once, about 3% are left (loadtest section 11m).
 Measured on 2026-12-24, 25 and 31 with synthetic events on commits `7dadc7e4`, `a27545ff`, `dfacdb69`, `d5206c32`, `a53149d1` and `711db02d`; loadtest section 11 says
 which run had which. The older figures of the busy laptop, on a 46-rule build and before evidence sealing, are below the table;
