@@ -244,7 +244,7 @@ on `raw.events` (WS-10, ADR-013 WP-5).
 
 With a `maxmemory`, a topic takes new messages only up to a share of it, higher the closer the topic is to the store
 (`FILL_UP_TO` in `services/shared/bus.py`: `raw.events` 92 %, `normalized.events` 94 %, `scored.events` and `alerts` 96 %,
-`seal.leaves` 98 %, every other topic 100 %). Above it `produce` raises the error Redis raises when it is full. So after a
+`seal.leaves` 98 %, the one-shot `seal.catchup` 92 %, every other topic 100 %). Above it `produce` raises the error Redis raises when it is full. So after a
 long outage each stage still has room to write what lets it release its input. Payloads, keys and order do not change.
 
 ## Consumer groups the clean-up waits for

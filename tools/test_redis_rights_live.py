@@ -226,6 +226,18 @@ def print_matrix(got: dict[str, dict[str, set[str]]]) -> None:
         print(f"| `{pattern}` keys | " + " | ".join("RW" if got.get(u, {}).get(pattern) else "." for u in users) + " |")
 
 
+def what_info_tells(client, env: dict[str, str], user: str) -> None:
+    """INFO cannot be limited to its memory section. It must hold no password (nor its hash), user, key or group."""
+    text = str(client.execute_command("INFO", "everything"))
+    check("used_memory" in text, f"{user}: INFO without used_memory")
+    secrets = [*env.values(), *(hashlib.sha256(v.encode()).hexdigest() for v in env.values())]
+    names = [u for u, _ in rr.USERS if u not in ("replica", "admin", "health", "sentinel")]
+    topics = [t for s in rr.SERVICES for t in (*s.consumes, *s.produces)]
+    keys = [k.prefix for s in rr.SERVICES for k in s.keys]
+    for what, found in (("a password", secrets), ("a user", names), ("a stream", topics), ("a key", keys)):
+        check(not any(x in text for x in found), f"{user}: INFO tells {what}")
+
+
 def real_clients(port: int, env: dict[str, str]) -> None:
     """The code the services run, each with its own user."""
     import redis
@@ -239,10 +251,14 @@ def real_clients(port: int, env: dict[str, str]) -> None:
         return f"redis://{s.user}:{env[s.secret]}@127.0.0.1:{port}/0"
 
     admin = redis.Redis(host="127.0.0.1", port=port, username="admin", password=env["REDIS_PASSWORD"], decode_responses=True)
+    admin.config_set("maxmemory", "4gb")        # so that there is a share of it to ask for
     for s in rr.SERVICES:
         bus = _RedisBus(url(s))
         for topic in s.produces:
             bus.produce(topic, key="k", payload={"from": s.user})
+        if s.consumes and rr.CAPPED.intersection(s.produces):
+            check(not bus._no_info and bus._share > 0, f"{s.user}: the bus could not ask how full Redis is")
+            what_info_tells(bus.r, env, s.user)
         for topic, groups in s.consumes.items():
             for group in groups:
                 admin.xadd(topic, {"key": "k", "payload": "{}"})

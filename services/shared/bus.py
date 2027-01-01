@@ -47,7 +47,8 @@ _log = get_logger("shared.bus")
 # A topic not named here (receipts, incidents, dead letters) may use all of it.
 # docs/design/proposals/2026-12-25-redis-full-recovery.md
 FILL_UP_TO = {"raw.events": 0.92, "normalized.events": 0.94, "scored.events": 0.96, "alerts": 0.96,
-              "seal.leaves": 0.98}
+              "seal.leaves": 0.98,
+              "seal.catchup": 0.92}     # an operator's bulk command, nothing waits for it
 # Redis is asked again after so many written bytes, or after so long.
 _ROOM_BYTES = 1 << 20
 _ROOM_S = 0.5

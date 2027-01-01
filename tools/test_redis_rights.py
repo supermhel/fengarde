@@ -51,8 +51,9 @@ KEYLESS = {"info", "script|exists", "multi", "exec", "scan", "ping"}
 _BASIC = {"ping", "client|setinfo"}
 _WINDOWS = _BASIC | {"info", "script|exists", "multi", "exec"}
 MAY_WITHOUT_KEY: dict[str, set[str]] = {
-    "ws1-collectors": _BASIC, "ws2-normalization": _BASIC, "ws3-indexer": _BASIC | {"scan", "multi", "exec"},
-    "ws4-detection": _WINDOWS, "ws5-ai": _BASIC, "ws6-inventory": _BASIC, "ws8-correlation": _WINDOWS,
+    "ws1-collectors": _BASIC | {"info"}, "ws2-normalization": _BASIC | {"info"},
+    "ws3-indexer": _BASIC | {"info", "scan", "multi", "exec"},
+    "ws4-detection": _WINDOWS, "ws5-ai": _BASIC | {"info"}, "ws6-inventory": _BASIC | {"info"}, "ws8-correlation": _WINDOWS,
     "ws9-resolver": _BASIC, "ws10-sealer": _BASIC, "devkit-feeder": _BASIC, "shipper": _BASIC,
 }
 #: every command any service may use on a key; nothing here empties the server, changes its settings or runs foreign code
@@ -152,10 +153,18 @@ def test_bus_commands() -> None:
             reached: set[str] = set()
             need |= commands(name, reached)
             covered |= reached
+        if "produce" in names:
+            check("info" in need, f"role {role}: no longer asks how full Redis is; take the right away")
+            need.discard("info")            # without a key: MAY_WITHOUT_KEY
         check(need == set(rr.ROLE_COMMANDS[role]),
               f"role {role}: the code sends {sorted(need)}, the table grants {sorted(rr.ROLE_COMMANDS[role])}")
     using = {n for n, node in methods.items() if any(client_calls(node))}
     check(using <= covered, f"_RedisBus methods that use Redis and belong to no role: {sorted(using - covered)}")
+
+
+def test_capped_topics() -> None:
+    from shared.bus import FILL_UP_TO
+    check(set(FILL_UP_TO) == rr.CAPPED, f"CAPPED is {sorted(rr.CAPPED)}, shared/bus.py caps {sorted(FILL_UP_TO)}")
 
 
 def test_other_key_commands() -> None:

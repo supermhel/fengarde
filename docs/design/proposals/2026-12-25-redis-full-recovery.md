@@ -32,7 +32,7 @@ the spool, WS-2 and WS-4, which are many and quick. WS-3 gets almost none of it.
    without a clean-up nothing is freed.
 3. **Chosen: both, with the second one for every stage.** The nearer a topic is to the store, the fuller Redis may be
    when it is written: `raw.events` to 92 % of `maxmemory`, `normalized.events` 94 %, `scored.events` and `alerts`
-   96 %, `seal.leaves` 98 %, everything else 100 %. A stage can then always write what frees its input, whichever
+   96 %, `seal.leaves` 98 %, everything else 100 % (the operator's one-shot `seal.catchup` 92 %: nothing waits for it). A stage can then always write what frees its input, whichever
    stage was down. The check sits in one place, `_RedisBus.produce`, and raises the error Redis itself would raise,
    so spool, HTTP 503 and the runner's waiting stay as they are. From 85 % on, the clean-up runs every 5 s.
 

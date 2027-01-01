@@ -29,6 +29,8 @@ SCRIPTS_DIR = ROOT / "infra" / "redis-scripts"
 #: the files whose Lua constants Redis has to know
 SCRIPT_SOURCES = ("services/shared/sessions.py", "services/shared/window.py", "services/ws8-correlation/track_state.py")
 DEADLETTER = ".deadletter"
+#: the topics of shared/bus.py FILL_UP_TO; the test compares the two
+CAPPED = frozenset({"raw.events", "normalized.events", "scored.events", "alerts", "seal.leaves", "seal.catchup"})
 
 #: What each way of using a topic needs. ``METHODS`` names the methods of shared/bus.py behind it; the test derives
 #: the commands from their code and compares.
@@ -111,7 +113,9 @@ class Service:
         return out
 
     def without_key(self) -> set[str]:
-        return set(self.keyless).union(*(k.keyless for k in self.keys))
+        # shared/bus.py asks how full Redis is before it writes to a capped topic; the plain senders do not use it
+        info = {"info"} if self.consumes and CAPPED.intersection(self.produces) else set()
+        return set(self.keyless).union(info, *(k.keyless for k in self.keys))
 
 
 INDEXED = ("normalized.events", "scored.events", "ai.results", "alerts", "incidents", "entity.updates",

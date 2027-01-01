@@ -199,6 +199,12 @@ do it. End it with
 - **The Redis and Sentinel containers hold the passwords of all users** in their environment, and so does the env file.
   Whoever has Docker access on the host reads them.
 - **The connection is not encrypted.** The logins cross the Compose network in clear text, as before.
-- **`INFO` and `SCAN` see the whole server.** `ws3-indexer` can list key names; ws3, ws4 and ws8 see memory use and the
-  number of keys, never the content of a key they have no right to.
+- **`INFO` and `SCAN` see the whole server.** `ws3-indexer` can list key names; ws1 to ws6 and ws8
+  may run `INFO`: ws1 to ws6 ask how full Redis is before they write, so that a full Redis can empty again (docs/guides/homelab.md),
+  ws4 and ws8 also ask for the version. Redis cannot limit that right to the memory section. So a taken-over service also learns
+  what the others do not need to tell it: the version of Redis and of the system (useful for choosing an attack), how busy Redis
+  is, which commands are used how often, the number of keys, and in HA the addresses of the replicas. It learns no password, no
+  user, stream or key name, and never the content of a key it has no right to (`tools/test_redis_rights_live.py` looks for
+  them in the full answer). *What would:* a small service of its own that alone may ask and puts only the fill level where
+  the others can read it.
 - **In HA the user `replica` receives all data**, as a replica must.
