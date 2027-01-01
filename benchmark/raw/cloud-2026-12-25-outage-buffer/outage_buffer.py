@@ -95,7 +95,7 @@ def fill(a) -> None:
     sink = open(a.out, "a", encoding="utf-8")
     state = {"sent": 0, "stop": False}
     t0 = time.monotonic()
-    down = {"t": None, "sent": None}
+    down: dict = {"t": None, "sent": None}
 
     def note(kind: str, **kw) -> None:
         now = time.monotonic()
@@ -193,7 +193,8 @@ def verify(a) -> None:
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "services"))
     from shared import sealing
     receipts = {bytes.fromhex(r["sha256"]) for r in everything("seal-receipts-*", ["sha256"])}
-    pat, seen, docs, unsealed = re.compile(rf"run={re.escape(a.run)} seq=(\d+)"), {}, 0, 0
+    seen: dict = {}
+    pat, docs, unsealed = re.compile(rf"run={re.escape(a.run)} seq=(\d+)"), 0, 0
     for doc in everything("events-*", True):
         m = pat.search(doc.get("message", ""))
         if m:
