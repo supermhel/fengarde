@@ -43,11 +43,12 @@ which matches both events. EventIDs not in the table (including 4625, owned by
 the AD parser) and malformed input return ``None``.
 
 Class 3003 (Account Change) events (4720/4722/4732/4728/4726) have no logon
-source/dest -- they are an ADMIN acting on a TARGET account. The acting admin
+source/dest -- they are an ADMIN acting on a TARGET. The acting admin
 goes in ``actor.user`` (SubjectUserName/SubjectDomainName/SubjectUserSid, same
-fields 4688/4672 already read for the actor). The account being created/
-enabled/granted/deleted is a *different* identity than the actor and is
-exposed as ``unmapped.target_user`` (name/domain/sid), populated from
+fields 4688/4672 already read for the actor). The target is the account being
+created/enabled/deleted, but for 4728/4732 the GROUP that got a new member (the
+record names that member in MemberName/MemberSid, which this parser does not
+read). It is a *different* identity than the actor and is exposed as ``unmapped.target_user`` (name/domain/sid), populated from
 TargetUserName/TargetDomainName/TargetUserSid -- the same raw field names used
 for the logon-target identity elsewhere in this file, kept consistent here but
 under ``unmapped`` since OCSF's ``actor``/``user`` top-level slots are already
@@ -189,6 +190,13 @@ def _powershell_info(text: str) -> dict:
             "suspicious": bool(strong) or len(weak) >= 2, "indicators": (strong + weak)[:8]}
 
 
+def _value(value) -> Optional[str]:
+    """A text field, without Windows's ``-`` placeholder for "no value". A real 4624 from Winlogbeat carries
+    ``WorkstationName: "-"`` and a boot-time 4688 ``SubjectUserName: "-"``; neither is a host or an account."""
+    text = safe_str(value)
+    return None if text is None or text.strip() in ("", "-") else text
+
+
 class WindowsEventLogParser(Parser):
     SOURCE_TYPE = "windows_eventlog"
     SECTOR = "common"
@@ -220,23 +228,19 @@ class WindowsEventLogParser(Parser):
 
         time_ms = to_epoch_ms(rec.get("TimeCreated")) or receipt_ms(meta)
 
-        # Subject = the account performing the action; Target = affected account
-        # (4624/4672 carry both; logon classes prefer Target identity).
-        if event_id == 4648:
-            user = safe_str(rec.get("SubjectUserName"))
-            domain = safe_str(rec.get("SubjectDomainName"))
-            user_sid = rec.get("SubjectUserSid")
-        elif class_uid == _CLS_AUTH:
-            user = safe_str(rec.get("TargetUserName") or rec.get("SubjectUserName"))
-            domain = safe_str(rec.get("TargetDomainName") or rec.get("SubjectDomainName"))
-            user_sid = rec.get("TargetUserSid") or rec.get("SubjectUserSid")
-        else:
-            user = safe_str(rec.get("SubjectUserName") or rec.get("TargetUserName"))
-            domain = safe_str(rec.get("SubjectDomainName") or rec.get("TargetDomainName"))
-            user_sid = rec.get("SubjectUserSid") or rec.get("TargetUserSid")
+        # Subject = the account performing the action; Target = the account it was done to, for a logon the one that
+        # logged on. Name, domain and SID always come from the same side: half of each would name nobody. A "-" on that
+        # side means "unknown", never that the other side did it: the Subject of a logon is only the process that asked
+        # for it. A logon record without the Target field at all (a shipper that sends only the Subject) uses the Subject.
+        side = "Subject"
+        if class_uid == _CLS_AUTH and event_id != 4648 and rec.get("TargetUserName") is not None:
+            side = "Target"
+        user = _value(rec.get(f"{side}UserName"))
+        domain = _value(rec.get(f"{side}DomainName"))
+        user_sid = rec.get(f"{side}UserSid")
 
         ip = valid_ip(rec.get("IpAddress") or meta.get("ip"))
-        src_host = safe_str(rec.get("WorkstationName"))   # origin workstation (logon source)
+        src_host = _value(rec.get("WorkstationName"))     # origin workstation (logon source)
         target_host = safe_str(rec.get("Computer"))       # host the event occurred ON
         if event_id == 4648:
             # the server the explicit credentials were used against ('-' = none logged -> fall back to Computer)
@@ -246,8 +250,8 @@ class WindowsEventLogParser(Parser):
 
         # Account Change events (4720/4722/4726/4728/4732): the acting admin is
         # already captured above as `user` (Subject-first, via the `else` branch).
-        # The account being created/enabled/deleted/granted is a DIFFERENT
-        # identity -- exposed separately, per the module docstring, since OCSF's
+        # The account being created/enabled/deleted (4728/4732: the group that
+        # got a member) is a DIFFERENT identity -- exposed separately, per the module docstring, since OCSF's
         # actor/user slot is already spoken for by the acting admin.
         target_user = target_domain = target_user_sid = None
         if class_uid == _CLS_ACCT or event_id == 4648:

@@ -1,0 +1,37 @@
+{
+  "ProviderName": "Microsoft-Windows-Sysmon",
+  "ProviderGuid": "{5770385F-C22A-43E0-BF4C-06F5698FFBD9}",
+  "Qualifiers": "",
+  "EventID": 5,
+  "Version": 3,
+  "Level": 4,
+  "Task": 5,
+  "Opcode": 0,
+  "Keywords": "0x8000000000000000",
+  "TimeCreated": "2026-12-25 06:34:05 +0000",
+  "EventRecordID": 27,
+  "ActivityID": "",
+  "RelatedActivityID": "",
+  "ProcessID": 2160,
+  "ThreadID": 6676,
+  "Channel": "Microsoft-Windows-Sysmon/Operational",
+  "Computer": "WIN-RUNNER01",
+  "UserID": "NT AUTHORITY\\SYSTEM",
+  "Message": "Process terminated:\r\nRuleName: -\r\nUtcTime: 2026-12-25 06:34:05.934\r\nProcessGuid: {5e2f1a7c-0dc7-6b2e-1500-000000000d00}\r\nProcessId: 1276\r\nImage: C:\\Windows\\System32\\svchost.exe\r\nUser: NT AUTHORITY\\SYSTEM",
+  "EventData": {
+    "RuleName": "-",
+    "UtcTime": "2026-12-25 06:34:05.934",
+    "ProcessGuid": "{5e2f1a7c-0DC7-6B2E-1500-000000000D00}",
+    "ProcessId": 1276,
+    "Image": "C:\\Windows\\System32\\svchost.exe",
+    "User": "NT AUTHORITY\\SYSTEM"
+  },
+  "StringInserts": [
+    "-",
+    "2026-12-25 06:34:05.934",
+    "{5e2f1a7c-0DC7-6B2E-1500-000000000D00}",
+    1276,
+    "C:\\Windows\\System32\\svchost.exe",
+    "NT AUTHORITY\\SYSTEM"
+  ]
+}
