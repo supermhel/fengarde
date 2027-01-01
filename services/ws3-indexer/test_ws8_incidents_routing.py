@@ -63,13 +63,30 @@ def test_route_scoped_tenant():
 
 def test_route_stable_across_growth_day_boundary():
     """A re-emitted incident's day-index must stay STABLE even if last_seen
-    has since crossed a day boundary -- routing must key off first_seen."""
+    has since crossed a day boundary -- without an incident_day (an older
+    WS-8) routing must key off first_seen."""
     day0_ms = FIRST
     day1_ms = day0_ms + 2 * DAY_MS  # two days later
     first, _ = route(_incident("default:actor:alice:19700", first_seen=day0_ms, last_seen=day0_ms))
     grown, _ = route(_incident("default:actor:alice:19700", first_seen=day0_ms, last_seen=day1_ms))
     check(first == grown,
           f"same incident_id must route to the SAME index across growth: {first!r} vs {grown!r}")
+
+
+def test_route_by_incident_day():
+    """`incident_day` decides for the incident and its graph, whatever first_seen or the edges say. A message of an older
+    WS-8 has none, and a value that cannot be a day is not used."""
+    # The day lies outside the router's window on purpose: it counts as it is. Without it first_seen counts, inside the window.
+    day, first = (FIRST - 20 * DAY_MS) // DAY_MS * DAY_MS, FIRST
+    named = datetime.fromtimestamp(day / 1000, tz=timezone.utc).strftime("%Y.%m.%d")
+    inc = _incident("i1", first_seen=first)
+    graph = {"incident_id": "i1", "tenant_id": "acme", "nodes": [], "edges": [{"ts_ms": first}]}
+    for value, want in ((day, named), (None, FIRST_DAY), (0, FIRST_DAY), (-1, FIRST_DAY),
+                        (True, FIRST_DAY), ("2025", FIRST_DAY), (float("nan"), FIRST_DAY),
+                        (32_503_680_000_000, FIRST_DAY)):       # the year 3000
+        check(route({**inc, "incident_day": value})[0] == f"incidents-{want}", f"incident, {value!r}")
+        check(route({**graph, "incident_day": value})[0] == f"incident-graphs-acme-{want}", f"graph, {value!r}")
+    check(route(inc)[0] == f"incidents-{FIRST_DAY}" and route(graph)[0] == f"incident-graphs-acme-{FIRST_DAY}", "without one")
 
 
 def test_route_invalid_tenant_rejected():
@@ -154,14 +171,27 @@ def test_incidents_mapping_declares_entity_value_full():
           "sanity: the other incident fields must still be declared")
 
 
+def test_mappings_declare_incident_day():
+    """An undeclared field stays in the stored document but cannot be searched (dynamic:false). `incident_day` is epoch
+    milliseconds in all three families that carry it."""
+    import json
+    for name in ("incidents", "incident-graphs", "incident-members"):
+        path = HERE.parent.parent / "contracts" / "opensearch-mappings" / f"{name}.json"
+        mapping = json.loads(path.read_text(encoding="utf-8"))["template"]["mappings"]
+        check(mapping["properties"].get("incident_day") == {"type": "date", "format": "epoch_millis"},
+              f"{name}.json: incident_day is {mapping['properties'].get('incident_day')!r}")
+
+
 def run_all():
     test_route_default_tenant()
     test_route_scoped_tenant()
     test_route_stable_across_growth_day_boundary()
+    test_route_by_incident_day()
     test_route_invalid_tenant_rejected()
     test_memory_store_list_incidents_round_trip_and_filters()
     test_opensearch_store_list_incidents_wire_format()
     test_incidents_mapping_declares_entity_value_full()
+    test_mappings_declare_incident_day()
 
 
 if __name__ == "__main__":

@@ -54,6 +54,10 @@ the entire zero-infra test suite (`STORAGE_BACKEND=memory`, the default for
   when the multi-tenant tier (ADR 001's Kafka trigger, M4's RBAC work) is
   built — that tier likely needs OpenSearch's security plugin enabled for
   real per-tenant index isolation.
+  Checked 2026-12-25: still the default. The opt-in hardened profile
+  (`infra/docker-compose.hardened.yml`) turns the plugin on, with TLS and
+  its own users; WS-3 uses one account for all tenants, so it does not
+  isolate tenants by index.
 - **Trade-off (stale, corrected 2026-09-04):** this row said "no
   replica/cluster design yet" — false since 2026-08-05: a 3-node OpenSearch
   HA profile (`docker-compose.ha.yml` / `make ha-up`) is live and proven,
@@ -62,4 +66,5 @@ the entire zero-infra test suite (`STORAGE_BACKEND=memory`, the default for
   the HA profile is opt-in, not unbuilt.
 - A `docs/posts/opensearch-not-elastic.md` draft write-up expanded on this
   rationale for a public audience; it was never published and moved out of
-  this repo's working tree in the 2026-07-31 doc audit (SSOT.md §4).
+  this repo's working tree in the 2026-07-31 doc audit
+  (`docs/status/log/2026-07-31-doc-debt-public-repo-doc-rule.md`).

@@ -64,12 +64,13 @@ Same list, variables and order as ws10-sealer: `FENGARDE_TENANTS` (comma-separat
   YYYY.MM.DD`, `alerts-{tenant}-YYYY.MM.DD` (`router.py`, `tenant_id` validated
   and rejected — never normalized — before it reaches an index name).
 - The other families (`router.py` `route()`) are one-document-per-id stores:
-  `incidents[-{tenant}]-YYYY.MM.DD` (WS-8 incidents, dated by `first_seen`),
+  `incidents[-{tenant}]-YYYY.MM.DD` (WS-8 incidents),
   `entities[-{tenant}]-YYYY.MM.DD` (WS-9 `entity.updates`) and
   `incident-graphs[-{tenant}]-YYYY.MM.DD` (WS-8 `incident.graph`),
-  bucketed by first-seen when an id is new; an existing
+  incidents and graphs dated by WS-8's `incident_day` (the day in the incident id; without one by
+  `first_seen` / the oldest edge, inside the window below), entities by first-seen, when an id is new; an existing
   record is updated where it lives, including the flat pre-S7b indices, and is
-  moved to today's bucket when its own nears retention; a new id whose
+  written to today's bucket when its own nears retention (the old copy stays until its index is deleted); a new id whose
   first-seen bucket is already that old (a backfill) starts in today's bucket (`canonical.py`,
   `docs/guides/sizing.md`). The batch path looks up where ids already live once per
   batch and family (`canonical.place_many` -> `StorageAdapter.locate_canonical`:
@@ -82,20 +83,24 @@ Same list, variables and order as ws10-sealer: `FENGARDE_TENANTS` (comma-separat
   by the triage API to `reports-YYYY.MM.DD` (`reporting._report_index()`),
   pre-created at startup.
 
-### Which day (`router._day_index`, one rule for every family but `incident-members`, whose day WS-8 keeps near its clock)
+### Which day (`router._day_index`, one rule for every day that comes from a sender's date)
 The day in the name is the document's own date (`time`, `first_seen`, `first_seen_ms`, the oldest edge)
 only if that date lies between `WS3_INDEX_PAST_DAYS` (default 7) days before and 1 day after a
 **reference time**; otherwise it is the day of the reference time. The date comes from whoever sent the
 log, and every new date costs an index, so without a limit one sender could open indices until
 OpenSearch refuses new ones for everybody.
 
+- **Not under this rule: `incident_day`.** WS-8 takes it from the incident id, not from a sender, and names the same
+  day in every message of one incident. WS-3 uses it as it is for incidents, graphs and incident members, as long as
+  it is a possible date. Limiting it could give two messages of one incident different days and so two documents.
+  The rule applies to an incident or graph that carries none (from an older WS-8).
 - **Reference for events:** WS-1's receipt time, `siem.received_ms` (WS-2 stamps it from
   `meta.received_at`; WS-1 and WS-6 both set it). It is part of the message,
   so a redelivery or a replay from the bus days later picks the same index, and so do the normalized and the
   scored copy. WS-3's own clock cannot promise that. An event without a usable receipt time (from an older
   WS-2 or another producer) is measured against WS-3's clock: the limit holds, but if it is late and its
   message is redelivered on another day, it depends on the lookup below.
-- **Reference for alerts, incidents, graphs, entities:** WS-3's clock; they carry no receipt time. They are
+- **Reference for alerts, entities, and incidents and graphs without an `incident_day`:** WS-3's clock; they carry no receipt time. They are
   written where their id already is, so a later version does not move.
 - **Alerts and late events are looked up first.** A record its sender repeats under the same idempotency
   key gets a new receipt time, and versions of one alert can carry different dates, so two copies can be
@@ -442,7 +447,12 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
 - `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` (M4.2, RBAC — see
   Auth below) — session cookie + `csrf_token`. Every session-authenticated
   `POST` (including `/alerts/{id}/triage` and `/alerts/{id}/report`) must echo
-  the token back as `X-CSRF-Token` or gets 403.
+  the token back as `X-CSRF-Token` or gets 403. Every route that changes
+  something checks the whole access (session or key, role, customer, CSRF
+  token, second factor) again once the request body is there and right before
+  the write, after the last read from a store; only that answer counts
+  (`Handler._check_write`, `test_late_write.py`). `/auth/me` answers 503 when
+  the session store does not answer: only a 401 means "not logged in".
 - `POST /auth/mfa/enable`, `POST /auth/mfa/verify` (E3, 2026-08-06, opt-in
   per-user TOTP) — both require the acting user's own current password in
   the body (session cookie alone is not sufficient to touch MFA config),
@@ -454,7 +464,9 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   included, answers 403 `{"error": "mfa_setup_required"}` until the code is
   verified. The second factor is per session: only a login with a code, or
   the session that verified the enrolment, becomes a full admin session;
-  verify ends the account's other sessions. While TOTP is active, `enable`
+  verify ends the account's other sessions. If they could not be ended,
+  `enable` answers 503 (send the same request again) and `verify` 200 with a
+  `warning`, because its code is used up. While TOTP is active, `enable`
   answers 409 unless the body carries a current `totp_code` (own account) or
   `"reset": true` (an admin resetting another user); wrong codes at enable
   and verify lock out per account (429). Login and `/auth/me` return
@@ -470,7 +482,9 @@ Next: keep this list. A receipt still on the bus is not in it: let WS-3 catch up
   - `GET /users`, `POST /users {username,password,role,tenant_id?}`,
     `PATCH /users/{name} {role?,password?,disabled?}` — password min. 12
     characters (`shared/users.py password_problem`); a role change, reset or
-    disable ends that user's live sessions; the last active admin cannot be
+    disable ends that user's live sessions (503 if they could not be ended: send
+    the same change again). Admins who set their own password keep the session
+    they do it in, their other sessions end; the last active admin cannot be
     demoted or disabled (409); `password_hash`/`totp_secret` never leave the
     store; the audit entry names the changed fields, never a password.
   - `GET /webhooks` — `contracts/webhooks/*.yml` reduced to scheme + host,

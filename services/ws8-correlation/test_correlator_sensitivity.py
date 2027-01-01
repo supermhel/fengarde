@@ -53,7 +53,7 @@ class _MutatedSingleTacticPromotes(Correlator):
         tactics = sorted({m["tactic"] for m in live if m["tactic"]})
         if len(tactics) < 1:  # MUTATED: should be < 2
             return None
-        incident_id = self._incident_id(tenant, entity_type, entity_value, now_ms)
+        incident_id = self._incident_id(tenant, entity_type, entity_value, now_ms, now_ms, now_ms)
         return {"incident_id": incident_id, "tenant_id": tenant, "entity_type": entity_type,
                 "entity_value": entity_value, "tactics": tactics,
                 "member_alert_ids": sorted(m["alert_id"] for m in live),

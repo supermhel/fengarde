@@ -79,34 +79,36 @@ def test_bogus_alert_time_is_rejected_falls_back_to_now_ms():
     stamp would land the incident in a DIFFERENT bucket = forked incident).
     Non-finite/NaN is equally poisonous (would poison min/max/eviction sort).
     Both must be rejected and fall back to now_ms."""
-    # horizon_s=1 -> 1000ms buckets. now_ms=1,000,000 -> bucket 1000.
-    # A tampered time of 2,000,000 -> bucket 2000 (a different incident_id).
-    clock = _Clock(t=1000.0)
-    c = _new_correlator(horizon_s=1, now_fn=clock)
-    c.ingest_alert(_alert("t1", tactic="TA0001", actor="time-user", time_ms=2_000_000))
-    incs = c.ingest_alert(_alert("t2", tactic="TA0002", actor="time-user", time_ms=1_000_100))
+    # Buckets of a day, the clock at noon of day 1000. A tampered time of a day
+    # later would land in bucket 1001 (a different incident_id).
+    day = 86_400_000
+    noon = 1000 * day + day // 2
+    clock = _Clock(t=noon / 1000)
+    c = _new_correlator(horizon_s=86_400, now_fn=clock)
+    c.ingest_alert(_alert("t1", tactic="TA0001", actor="time-user", time_ms=noon + day))
+    incs = c.ingest_alert(_alert("t2", tactic="TA0002", actor="time-user", time_ms=noon + 100))
     key = c._track_key("default", "actor", "time-user")
     side = c._sides[key]
-    # the far-future alert's stored time must be now_ms, NOT 2,000,000
-    check(side["t1"]["time"] == 1_000_000,
+    # the far-future alert's stored time must be now_ms, NOT a day later
+    check(side["t1"]["time"] == noon,
           f"time: tampered future t1 time must be rejected and fall back to "
           f"now_ms (got {side['t1']['time']})")
     check(len(incs) == 1, "time: the two-tactic track must still promote")
     if incs:
-        check(incs[0]["first_seen"] == 1_000_000,
+        check(incs[0]["first_seen"] == noon,
               f"time: first_seen must anchor to now_ms, not the tampered "
-              f"2,000,000 (got {incs[0]['first_seen']})")
+              f"{noon + day} (got {incs[0]['first_seen']})")
         expected_id = "default:actor:time-user:1000"
         check(incs[0]["incident_id"] == expected_id,
               f"time: incident_id must bucket on the SANITIZED first_seen "
               f"(expected {expected_id!r}, got {incs[0]['incident_id']!r} -- a "
-              "future time would fork it into bucket 2000)")
+              "future time would fork it into bucket 1001)")
 
     # NaN time must also be rejected -> falls back to now_ms
     c.ingest_alert({"alert_id": "t3", "tactic": "TA0001", "time": float("nan"),
                     "score": 5, "mitre": {"tactic": "TA0003"},
                     "actor": {"user": {"name": "time-user"}}})
-    check(side["t3"]["time"] == 1_000_000,
+    check(side["t3"]["time"] == noon,
           "time: NaN time must be rejected and fall back to now_ms (got side['t3']['time'])")
 
 

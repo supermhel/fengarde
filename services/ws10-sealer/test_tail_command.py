@@ -60,7 +60,7 @@ import main as ws10  # noqa: E402
 import sealer as sl  # noqa: E402
 import tail_file  # noqa: E402
 import test_tail_start as starts  # noqa: E402
-from fault_disk import FaultDisk, Stop, close_logs, snapshot, temp_store  # noqa: E402
+from fault_disk import FaultDisk, Stop, close_logs, every_log, snapshot, temp_store  # noqa: E402
 
 FAILS: list[str] = []
 OLD = "57158f5ad5cf1d05b769b4524fa13594e369c0ae"       # WS-10 as it was before the signed tail
@@ -138,7 +138,7 @@ def command(root: Path, *, yes: bool = True, tenant: str | None = None, keys: sl
 
 
 def start(root: Path, fast: bool = True) -> sl.Sealer:
-    return sl.Sealer(root, KEYS, allow_test_signer=True, defer_verify=fast)
+    return every_log(sl.Sealer(root, KEYS, allow_test_signer=True, defer_verify=fast))
 
 
 def start_refused(root: Path, who: str, words: str = "") -> None:
@@ -148,6 +148,11 @@ def start_refused(root: Path, who: str, words: str = "") -> None:
         check(False, f"{who}: a start refuses")
     except log_store.LogIntegrityError as exc:
         check(words in str(exc), f"{who}: a start says why ({exc})")
+        if names := getattr(exc, "stopped_dirs", None):       # the other logs were opened
+            before = {p: b for p, b in before.items() if any(n in p for n in names)}
+            check({p: b for p, b in snapshot(root).items() if any(n in p for n in names)} == before,
+                  f"{who}: a stopped log's files stay as they are")
+            return
     check(snapshot(root) == before, f"{who}: a refused start changes nothing")
 
 
@@ -464,12 +469,14 @@ def test_accepted_runs(tmp: Path) -> tuple[int, int]:
         signed = tdir(root, "t1") / st.CHECKPOINTS
         before = signed.read_bytes() if signed.exists() else b""
         r = starts.Running(root)
-        log = r.service.sealer.tenant("t1")
-        check(log.repairs == [], f"{who}: accepted, and the next start has nothing to repair ({log.repairs})")
         if r.halted():
-            check(r.fatal and not log.vouched and signed.read_bytes() == before, f"{who}: halted, and nothing signed ({r.fatal})")
+            stopped = [(x.tenant_id, x.halted) for x in r.service.sealer.stopped()]
+            r.service.tick()
+            check(stopped == [("t1", True)] and signed.read_bytes() == before, f"{who}: halted, and nothing signed ({stopped})")
             r.service.sealer.close()
             return False
+        log = r.service.sealer.tenant("t1")
+        check(log.repairs == [], f"{who}: accepted, and the next start has nothing to repair ({log.repairs})")
         check(log.vouched and not r.fatal, f"{who}: accepted, and the full verify passes ({r.fatal})")
         acks = r.service.handle_batch([starts.leaf_msg("after")])
         log = r.service.sealer.tenant("t1")

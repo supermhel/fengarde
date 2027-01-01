@@ -4,15 +4,15 @@ Index selection (Contract E):
   * OCSF events  -> events-{sector}-{YYYY.MM.DD}   sector in {bank,dc,common}
                     (siem.sector 'datacenter' maps to the 'dc' index family)
   * alerts       -> alerts-{YYYY.MM.DD}
-  * incidents    -> incidents-{YYYY.MM.DD}   (WS-8 correlation, 2026-08-18)
+  * incidents    -> incidents-{YYYY.MM.DD}   (WS-8 correlation, 2026-08-18; day = `incident_day`)
   * incident members -> incident-members-{YYYY.MM.DD}  (one record per alert that left an
     incident's member list, 2026-12-24; day = `incident_day`, the same for every delivery)
   * incident graphs -> incident-graphs-{YYYY.MM.DD}, entities -> entities-{YYYY.MM.DD}
-    (S7b: day = first-seen, so an age-based retention policy can apply). These two
-    are one-document-per-id records: the day here is only where a NEW id goes;
+    (S7b: day = `incident_day` / first-seen, so an age-based retention policy can apply). These two
+    and incidents are one-document-per-id records: the day here is only where a NEW id goes;
     canonical.py keeps an existing record where it already lives.
-Which day (C17, one rule for every family but incident-members, whose day WS-8 keeps near its
-own clock: ``_day_index``): the document's own date if it
+Which day (C17, one rule for every family whose day comes from a sender's date: ``_day_index``; not for
+an `incident_day`, which WS-8 takes from the incident id): the document's own date if it
 lies within WS3_INDEX_PAST_DAYS (default 7) days before and one day after a reference time,
 else the day of that reference. The date comes from whoever sent the log, and each new date
 costs an index, so without a limit one sender could fill the cluster's shard limit and stop
@@ -31,7 +31,7 @@ Doc id (idempotency, Contract B at-least-once):
   * alerts -> alert_id
   * incident members -> sha256 of (tenant, incident_id, alert_id)
   * incidents -> incident_id (deterministic, see correlator.py -- a
-    growing incident re-routes to the SAME (index, doc_id) so WS-3's
+    growing incident keeps its doc id, and canonical.py its index, so WS-3's
     existing OCC/CAS path updates one document rather than duplicating)
 
 M4 multi-tenancy (combined roadmap): a non-"default" tenant_id
@@ -137,6 +137,15 @@ def _day_index(base: str, own_ms, received_ms=None) -> str:
     return index if first + _EDGE_MS <= own_ms <= last - _EDGE_MS else LookupIndex(index)
 
 
+def _incident_index(base: str, doc: dict, first_ms) -> str:
+    """The index of a new incident or graph. ``incident_day`` counts as it is, without the window:
+    WS-8 takes it from the incident id, not from a sender, and moving it would give two messages of
+    one incident different days. Without a usable one, ``first_ms`` comes from the alerts, so the
+    limit of :func:`_day_index` applies."""
+    day = _plausible_ms(doc.get("incident_day"))
+    return f"{base}-{_date_suffix(day)}" if day else _day_index(base, first_ms)
+
+
 def _graph_first_ms(doc: dict) -> int | None:
     """Oldest plausible edge ``ts_ms`` of an incident.graph payload (it carries no
     first_seen of its own). Only ``ts_ms``: ADR-011 keeps the evidence-interval
@@ -239,12 +248,14 @@ def route_with_tenant(doc: dict) -> tuple[str, str, str]:
     # incident_id; "nodes" is unique to the graph shape (an incidents
     # summary doc has member_alert_ids, never nodes). Each republish carries
     # the FULL current graph, not a delta: a single canonical doc per
-    # incident_id. S7b: day-bucketed by its oldest edge when first stored
-    # (canonical.py keeps it there afterwards), inside the window of _day_index.
+    # incident_id. S7b: day-bucketed when first stored (canonical.py keeps
+    # it there afterwards), by incident_day like its incident (below); by
+    # its oldest edge, inside the window of _day_index, if an older WS-8
+    # sent it without one.
     if "nodes" in doc and "incident_id" in doc:
         tenant = _validated_tenant(doc.get("tenant_id") or DEFAULT_TENANT)
         base = "incident-graphs" if tenant == DEFAULT_TENANT else f"incident-graphs-{tenant}"
-        return _day_index(base, _graph_first_ms(doc)), str(doc["incident_id"]), tenant
+        return _incident_index(base, doc, _graph_first_ms(doc)), str(doc["incident_id"]), tenant
 
     # entity.updates? (WP-2-B, WS-9, Phase 5 2026-09-04) -- entity_id +
     # entity_type together are unique to this shape. Same as incident.graph
@@ -261,15 +272,17 @@ def route_with_tenant(doc: dict) -> tuple[str, str, str]:
     if "incident_id" in doc:
         tenant = _validated_tenant(doc.get("tenant_id") or DEFAULT_TENANT)
         base = "incidents" if tenant == DEFAULT_TENANT else f"incidents-{tenant}"
-        # first_seen, not "time" or last_seen: an incident re-emits under
-        # the SAME incident_id as it grows (idempotent update, not a new
-        # doc), so the day-index it lands in must stay STABLE across
-        # re-emissions -- first_seen never changes once set, unlike
-        # last_seen, which would otherwise route a long-lived incident's
-        # later updates into a different day's index than its first write
-        # and silently fork it into two documents. A late alert can still
-        # lower first_seen, so canonical.py keeps a stored incident where it is.
-        return _day_index(base, doc.get("first_seen")), str(doc["incident_id"]), tenant
+        # incident_day: an incident re-emits under the SAME incident_id as
+        # it grows (idempotent update, not a new doc), so every message must
+        # name the same day. WS-8 derives this one from the id alone. A late
+        # alert can lower first_seen, so an index chosen by that forks the
+        # incident when two WS-3 replicas store two of its messages within
+        # one refresh (neither search finds the other's write).
+        # canonical.py still looks the id up: incidents stored before
+        # incident_day existed (2027-01-01), and those near retention.
+        # first_seen, inside the window of _day_index: an older WS-8 sends
+        # no incident_day.
+        return _incident_index(base, doc, doc.get("first_seen")), str(doc["incident_id"]), tenant
 
     # alert?
     if "alert_id" in doc:

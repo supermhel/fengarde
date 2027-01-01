@@ -1,0 +1,8 @@
+clone                                   3.3 s  exit 0  started 08:01:02Z
+a53149d1
+make-preflight                          0.6 s  exit 0  started 08:01:05Z
+pull-third-party-images                22.3 s  exit 0  started 08:01:05Z
+base-images-plus-proxy-ca               8.3 s  exit 0  started 08:01:28Z
+build                                  22.0 s  exit 0  started 08:01:36Z
+make-preflight-again                    0.3 s  exit 0  started 08:01:58Z
+wall clock, clone start to end of the console watch: 139 s

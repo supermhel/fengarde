@@ -1,0 +1,22 @@
+Tue Dec 29 21:24:11 UTC 2026
+ Container siem-sentinel-ha-2 Started 
+without login: NOAUTH Authentication required.
+fresh: 5000 5000 7000
+OK
+saved 5000, restarted with the new compose file: 5000 5000 5000
+OK
+guide's command, restarted: 5000 5000 7000
+plan: 10 kills for each of [None], load 0, merged-with-429-logins
+1 late=None 5.729 s
+2 late=None 6.338 s
+3 late=None 6.281 s
+4 late=None 6.339 s
+5 late=None 6.274 s
+6 late=None 5.951 s
+7 late=None 6.267 s
+8 late=None 6.277 s
+9 late=None 5.942 s
+10 late=None 6.029 s
+SUMMARY {"late_ms": null, "kills": 10, "measured": 10, "split_votes": 0, "split_times_s": [], "candidates_1_2_3": [10, 0, 0], "sentinel_3_was_candidate": 0, "min": 5.729, "median": 6.27, "max_without_split": 6.339, "max": 6.339, "at_or_over_8_s": 0}
+exit 0
+Tue Dec 29 21:29:09 UTC 2026

@@ -2,7 +2,8 @@
   its own date only if that lies between 7 days before and 1 day after its receipt; otherwise it goes into the index of
   the day it arrived. This is one rule in `services/ws3-indexer/router.py` for events, alerts, incidents, incident graphs
   and entities, so every source is covered: at most 9 daily indices per family and tenant on the first day of receipt
-  and one more per further day. The rule drops nothing, and `time` stays the sender's date: a search finds the event
+  and one more per further day. Incidents and graphs that carry `incident_day` keep that day as it is: WS-8 takes it from
+  the incident id, not from a sender. The rule drops nothing, and `time` stays the sender's date: a search finds the event
   under its own date as before.
 - WS-3: a redelivery days later stays one document, and so does a late record that its sender repeats under the same
   idempotency key, also when the repeats lie on two sides of the 7-day line or of midnight. Exceptions are listed in

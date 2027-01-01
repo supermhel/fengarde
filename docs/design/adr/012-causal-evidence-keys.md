@@ -4,7 +4,9 @@
 ("PRs oeffnen, Status Accepted"), together with ADR-011, which this ADR depends on. The
 sign-off checklist at the end was NOT ticked item by item and stays open as the
 list of sub-decisions and conditions. Accepting changes no file in `services/`,
-`contracts/` or `eval/`; each of those changes needs its own work package and PR. **Date:** 2026-11-06 (statements below that call PR #152 or PR #153 open or unmerged were true on that date; **merged since: both on 2026-11-19**). **Builds on:** ADR-011 (event-time ordering of
+`contracts/` or `eval/`; each of those changes needs its own work package and PR. **Checked 2026-12-25:** built and live since
+(`services/shared/causal_keys.py`, `services/ws4-detection/causal_alert.py` and `lineage.py`, `links[]` in
+`services/ws8-correlation/correlator.py`); `logon_session` keys still make no links. **Date:** 2026-11-06 (statements below that call PR #152 or PR #153 open or unmerged were true on that date; **merged since: both on 2026-11-19**). **Builds on:** ADR-011 (event-time ordering of
 graph evidence; Accepted 2026-11-13). **Amends, if
 accepted:** the no-transitive-inference rule of ADR-009 / ADR-010 by adding ONE
 narrowly defined exception (cross-alert link on an equal causal key), and the
@@ -568,6 +570,10 @@ CI lane (not local).
 
 ## Amendment S2 (2026-12-02): sender identity by credential, never by address
 
+**Checked 2026-12-25:** step 1 is merged (PR #245) and live: `observed` needs a sender that ws1 verified by credential
+(`services/ws4-detection/causal_alert.py`), and `FENGARDE_WS1_DIRECT` has no effect. The status line below is from
+before the merge.
+
 **Status: Proposed, owner decides.** The owner set the direction on 2026-12-02 ("identity by credential":
 `observed` must be reachable on real deployments, including behind NAT and Docker Desktop's gateway, and never
 granted on an address). The PR that adds this section (roadmap S2) also implements step 1 below; merging that PR is
@@ -613,6 +619,7 @@ outside sender reaches ws1's HTTP listener as the gateway `172.21.0.1`, so `FENG
    (one token per shipper, mounted read-only into ws1). This is correct behaviour, not a regression, but the profile
    should provision the file, or at least document the step, so `observed` can actually be reached there. Owned by
    the S3 work package; not changed here.
+   Checked 2026-12-25: done. The profile mounts the file into ws1, and `tools/hardened_env.py --add-sender` issues the tokens.
 
 **Credentials and what each proves.**
 
@@ -1009,6 +1016,23 @@ baseline set 0.65, precision 0.995), `state_loss`, `clock_step`, `cross_host` at
    against the held state and a bounded set of recent record identities (32 768). A UNIQUE record more than 1 s late
    still opens a clock epoch (limit 2). After a ws4 restart the tracker is cold, so a redelivered trigger re-emits
    its deterministic `alert_id` with a different (usually empty) `lineage`; ws8 keeps the first copy it saw.
+    Amended 2026-12-25 (before the second Windows recording): a start counts as redelivered only when the pid, the
+    time, the image **and** the parent pid match. 4688 times have whole seconds, so a pid reused at the second an
+    older holder started at, after a clock step back, was taken for that holder and linked across the step (found
+    by the `clock_step` control on simulated captures). Still not told apart: two starts that agree in all four;
+    and both processes keep the same `rproc` identity, which is made of host, pid and start time.
+    Amended 2027-01-01, second exit: a pid and its reuse can also **exit** in the same second, and the second 4689
+    was dropped as a repeat, so the reuse stayed alive and a later child linked to it. Now only the same record under
+    the same `siem.ingest_id` is certainly a redelivery. An exit naming another image than the lifetime ended at that
+    second is a new record. Any other exit that only matches an applied one is still not counted and moves no clock,
+    but every lifetime of the pid started by that second ends "unknown" there: no later child links to it. The host
+    remembers (pid, second) for such an exit, and for a held exit pushed out at the per-host cap, so a start that
+    arrives late is born ended "unknown" too, also after a clock step back. One entry per pid, counted and capped
+    like tombstones; a repeat never takes a held-exit place. Cost (recall only): a re-send under a new id does this
+    to a pid reused in that second. Still open: two exit lines identical byte for byte from a sender whose ids are
+    derived from the line; and, as before, a held exit that expires (10 s of event time) or is forgotten at a clock
+    step before its start arrives: that start then looks alive, and a later child of a reused pid can get a **false**
+    `lifetime_tracked` link.
 11. Grading gaps (review of PR #311, N1 / N2). A child 4688 without `ParentProcessName` (pre-Windows 10 / Server
    2016 builds) skips the reuse name check, so that hop is graded `lifetime_untracked`. ws8 links to the nearest
    alerted ancestor that is still a live member of the incident: an ancestor that was alerted but has aged out of
@@ -1058,6 +1082,8 @@ damaged capture that would count stops the run; a later damaged one is listed.
 
 **Effect on earlier results: none changes its verdict.** The synthetic pool has 61 of 61 (lower bound 0.941, recall and
 direction 1.0; per basis 40 of 40 `process_tree` and 21 of 21 `network_flow`) and stays `pass`. The one real capture (2026-12-10) stays `insufficient_n`.
+Checked 2026-12-25: a real network recording was graded since (`docs/reports/network-recording-2026-12.md`): 36 of 36
+planned `network_flow` links, none wrong, verdict still `insufficient_n`. There is no Windows recording beside it yet.
 
 **Windows storylines (owner decision 2026-12-23, second the same day).** The kit's five storylines were one process tree
 run five times, so by decision 2 they were one storyline. The owner decided to add three clearly different attacks before
@@ -1084,6 +1110,7 @@ collapses (design note, section 4). Planned and simulated only: the Windows capt
 5. Sender authentication: is `siem.sender.ip` (direct ws1, no proxy) enough for
    `observed`, or does the owner want per-host ingest credentials mapped to a
    source id? The former ships sooner; the latter is the only fix behind a proxy.
+   Checked 2026-12-25: answered by Amendment S2 as built: credentials, never the address.
 
 ## Owner sign-off checklist
 
@@ -1130,6 +1157,7 @@ may be called what" and the outcome table). (2) Ties: `concurrent` keeps causal 
 (`evidence.ts`, #220/#222) implement both.
 **Proposed 2026-12-02 (S2, owner decides):** sender identity by credential, never by address; `FENGARDE_WS1_DIRECT`
 retired. See "Amendment S2" above; it replaces the `observed` row of the section 1 "Scope trust" table if accepted.
+(Checked 2026-12-25: step 1 is merged and live.)
 No code, contract, schema or eval file is changed by this document.
 **Amendment S13 (accepted 2026-12-02, PR #243; implemented 2026-12-09):** the `reconstructed` tier for Windows
 4688 / 4689 process links, never causal. See "Amendment S13" above for what is built, the synthetic grade and the

@@ -27,6 +27,7 @@ sys.path.insert(0, str(SERVICES))
 
 from shared.bus import Bus  # noqa: E402
 from shared.envelope import valid_tenant_id  # noqa: E402
+from shared.event_time import alert_time  # noqa: E402
 from shared.tenant_gate import TenantGate  # noqa: E402
 from shared.tenant_allowlist import TenantListError  # noqa: E402
 import engine as _engine  # noqa: E402
@@ -719,7 +720,7 @@ def make_alert(event, rule, score, lineage=None):
         # T7: deterministic id so redelivery yields the SAME alert (idempotent),
         # not a fresh uuid that the indexer would store as a duplicate.
         "alert_id": rule.alert_key(event),
-        "time": event.get("time"),
+        "time": alert_time(event),  # not always the event's: see there
         "rule_id": rule.id,
         "rule_title": rule.title,
         "level": rule.level,

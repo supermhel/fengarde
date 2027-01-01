@@ -145,6 +145,18 @@ function headers(extra: Record<string, string> = {}): Record<string, string> {
   return h;
 }
 
+let sessionEnd: (() => void) | null = null;
+/** `f` runs when WS-3 no longer knows this page's session: it expired, or the account's password, role or status changed. */
+export const onSessionEnd = (f: (() => void) | null) => { sessionEnd = f; };
+
+/* A 401 alone does not say so: the second-factor forms get one for a wrong password too. /auth/me decides, once for
+   all calls refused at the same time, and before they return: the sign-in page comes up instead of their errors. */
+let asked: Promise<void> | null = null;
+const askSession = () => asked ??= api.me().then((me) => {
+  asked = null;
+  if (!me.ok && me.status === 401) sessionEnd?.();
+});
+
 async function call<T>(path: string, init: RequestInit = {}): Promise<Result<T>> {
   if (import.meta.env.VITE_DEMO === "1") return (await import("../demo/adapter")).demoCall(path, init) as Promise<Result<T>>;
   try {
@@ -153,6 +165,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<Result<T>>
       headers: headers((init.headers as Record<string, string>) || {}),
     });
     if (!r.ok) {
+      if (r.status === 401 && path !== "/api/auth/me" && path !== "/api/auth/login") await askSession();
       let reason = r.statusText || `HTTP ${r.status}`;
       try { const b = await r.json(); reason = b.error || b.detail || reason; } catch { /* non-JSON error body */ }
       return { ok: false, status: r.status, reason };
@@ -205,7 +218,7 @@ export const api = {
       body: JSON.stringify(totp_code ? { password, totp_code } : { password }),
     }),
   mfaVerify: (password: string, totp_code: string) =>
-    call<{ username: string; mfa_active: boolean }>("/api/auth/mfa/verify", {
+    call<{ username: string; mfa_active: boolean; warning?: string }>("/api/auth/mfa/verify", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password, totp_code }),
     }),
   // Admin-only routes (WS-3 session RBAC; other roles get 404, no session 401).

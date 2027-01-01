@@ -1,10 +1,11 @@
-"""S7b: entities and incident graphs are day-bucketed by first-seen time, and one id
+"""S7b: entities, incident graphs and incidents are day-bucketed by first-seen time, and one id
 stays ONE document wherever it already lives.
 
 Zero-infra (MemoryStore, memory bus).  Run: python test_canonical_bucketing.py
 """
 from __future__ import annotations
 
+import importlib.util
 import os
 import sys
 from datetime import datetime, timedelta, timezone
@@ -285,18 +286,117 @@ def test_source_time_spread():
           [f"incident-graphs-{day(4)}", f"incident-graphs-{day(3)}"], "graphs follow their oldest edge's day")
 
 
+def test_incident_whose_first_seen_moves():
+    """Roadmap E34, with WS-8's real handler: a late alert moves an incident's first_seen to an earlier day. It stays
+    one document, with the newest content, on the per-document path, the batch path and run()."""
+    ws8 = _ws8()
+    for path in ("one", "batch", "run"):
+        canonical._LOCATORS.clear()
+        bus, store = Bus(), BulkStore()
+        correlate = ws8.make_handler(bus, ws8.Correlator(now_fn=lambda: (DAY2 + 1000) / 1000))
+        batch = ws3.BatchIndexHandler(store)
+        for aid, tactic, at in (("a1", "TA0043", DAY2), ("a2", "TA0006", DAY2 + 1), ("late", "TA0008", DAY1),
+                                ("a1", "TA0043", DAY2), ("a4", "TA0006", DAY2 + 2)):
+            correlate({"alert_id": aid, "tenant_id": "acme", "time": at, "score": 5, "mitre": {"tactic": tactic},
+                       "actor": {"user": {"name": "mallory"}}})
+            if path == "run":
+                ws3.run(bus, store, leaves=False)
+                continue
+            incidents = [m.payload for m in bus.consume("incidents", group="cg-index")]
+            if path == "batch":
+                check(not any(batch.handle_batch(incidents)), "the batch path failed")
+            for doc in incidents if path == "one" else ():
+                ws3.index_doc(store, doc)
+                canonical._LOCATORS.clear()                 # WS-3 restarts: it must find the document again
+        docs = [(i, doc) for i, docs in store._indices.items() if i.startswith("incidents-") for doc in docs.values()]
+        check([i for i, _doc in docs] == [f"incidents-acme-{D2}"], f"{path}: one incident stored in {[i for i, _ in docs]}")
+        found = store.find_incident(docs[0][1]["incident_id"])
+        check(found[1]["member_count"] == 4 and found[1]["first_seen"] == DAY1, f"{path}: not the newest content: {found}")
+
+
+def _ws8():
+    ws8_dir = HERE.parent / "ws8-correlation"
+    if str(ws8_dir) not in sys.path:
+        sys.path.append(str(ws8_dir))
+    spec = importlib.util.spec_from_file_location("ws8_main_for_ws3", ws8_dir / "main.py")
+    ws8 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ws8)
+    return ws8
+
+
+class SearchLag(BulkStore):
+    """One WS-3 replica of several on one OpenSearch: writes are shared at once, a search finds a document only after
+    the next refresh (a second by default)."""
+
+    def __init__(self, shared: BulkStore, visible: BulkStore):
+        super().__init__()
+        self._indices, self._versions, self._visible = shared._indices, shared._versions, visible
+
+    def find_incident(self, incident_id):
+        return self._visible.find_incident(incident_id)
+
+    def find_incident_graph(self, incident_id):
+        return self._visible.find_incident_graph(incident_id)
+
+
+def test_two_replicas_within_one_refresh():
+    """Two WS-3 replicas each take one message of a new incident, and neither search sees the other's write. Both must
+    choose the same day index, or the incident is stored twice and the look-up by id can return the older state."""
+    ws8 = _ws8()
+    #   the late alert is from an earlier day      the log itself arrives days late: the id is a creation time
+    for case, times in (("late alert", (DAY2, DAY2 + 1, DAY1)), ("late log", (DAY1 + 2, DAY1 + 3, ms(12)))):
+        for path in ("one", "batch"):
+            canonical._LOCATORS.clear()
+            bus, shared, nothing = Bus(), BulkStore(), BulkStore()
+            correlate = ws8.make_handler(bus, ws8.Correlator(now_fn=lambda: (DAY2 + 1000) / 1000))
+            for n, at in enumerate(times):
+                correlate({"alert_id": f"a{n}", "tenant_id": "acme", "time": at, "score": 5, "event_ids": [f"e{n}"],
+                           "mitre": {"tactic": ("TA0043", "TA0006", "TA0008")[n]},
+                           "actor": {"user": {"name": "mallory"}}, "src_endpoint": {"ip": "203.0.113.5"}})
+            for topic, family in (("incidents", "incidents-"), ("incident.graph", "incident-graphs-")):
+                docs = [m.payload for m in bus.consume(topic, group="cg-index")]
+                ids = {d["incident_id"] for d in docs}
+                check(len(docs) == 2 * len(ids), f"{case}, {path}: {len(docs)} messages, {len(ids)} ids on {topic}")
+                for iid in ids:
+                    for doc in (d for d in docs if d["incident_id"] == iid):
+                        replica = SearchLag(shared, nothing)        # each replica has a store and a cache of its own
+                        if path == "batch":
+                            check(ws3.BatchIndexHandler(replica).handle_batch([doc]) == [None], "the batch path failed")
+                        else:
+                            ws3.index_doc(replica, doc)
+                    got = [i for i, found in shared._indices.items() if i.startswith(family) and iid in found]
+                    check(len(got) == 1, f"{case}, {path}: {iid} is stored in {got}")
+                    check(got and shared._indices[got[0]][iid] == docs[-1 if len(ids) == 1 else
+                          max(n for n, d in enumerate(docs) if d["incident_id"] == iid)], f"{case}, {path}: not the last state")
+
+
+def test_incident_stored_twice_before_the_upgrade():
+    """An older WS-3 left two documents: reads and writes agree on one of them, and no third one appears."""
+    store = BulkStore()
+    store.index(f"incidents-{D2}", "n1", incident(DAY2, marker="older"))
+    store.index(f"incidents-{D1}", "n1", incident(DAY1, marker="newer"))
+    canonical._LOCATORS.clear()
+    ws3.index_doc(store, incident(DAY1, marker="now"))
+    check(where(store, "n1") == sorted([f"incidents-{D1}", f"incidents-{D2}"]), f"{where(store, 'n1')}")
+    got = store.find_incident("n1")
+    check(got[0] == f"incidents-{D2}" and got[1]["marker"] == "now", f"reads do not follow the updated copy: {got}")
+
+
 def run() -> int:
     with mock.patch.object(router, "datetime", _FrozenDatetime), \
             mock.patch.object(canonical, "datetime", _FrozenDatetime):
         for t in (test_router_buckets, test_one_document_per_id, test_legacy_flat_and_tenants,
-                  test_batch_and_run_paths, test_rehome, test_cache, test_source_time_spread):
+                  test_batch_and_run_paths, test_rehome, test_cache, test_source_time_spread,
+                  test_incident_whose_first_seen_moves, test_two_replicas_within_one_refresh,
+                  test_incident_stored_twice_before_the_upgrade):
             t()
     if FAILS:
         print(f"[FAIL] canonical bucketing: {len(FAILS)} problem(s)")
         for f in FAILS:
             print("  -", f)
         return 1
-    print("[OK] canonical bucketing: day buckets from first-seen, one document per id (restart, legacy flat index, "
+    print("[OK] canonical bucketing: day buckets from first-seen, one document per id (restart, a late alert that "
+          "moves an incident, two replicas within one refresh, legacy flat index, "
           "tenants, batch, run), lookup failure retries and fails later messages of the same id, move out of an "
           "expiring bucket (existing and backfilled new ids), bounded expiring cache, source-time spread (F6), pinned clock")
     return 0

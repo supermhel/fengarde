@@ -15,10 +15,11 @@ disabled_rules:
 ## Default-off rules and per-tenant opt-in
 
 A rule that ships with `siem.default_enabled: false` is NOT evaluated for any
-tenant until that tenant opts in. Today that is
-`ot_opcua_write_unauthorized_node` (`e7a14b6d-3c52-4d90-8f1b-5a9c0d2e6b47`): its
-node allowlist ships empty, so enabling it before populating the list alerts on
-every OPC UA write. Opt in per tenant with `enabled_rules`:
+tenant until that tenant opts in. Today these are
+`ot_opcua_write_unauthorized_node` (`e7a14b6d-3c52-4d90-8f1b-5a9c0d2e6b47`) and
+`ot_write_unlisted_source` (`1256b853-33fb-425a-b954-f19add35285f`): their
+allowlists ship empty, so enabling one before populating its list alerts on
+every OPC UA write, or every Modbus/DNP3 write. Opt in per tenant with `enabled_rules`:
 
 ```yaml
 # contracts/tenants/acme.yml

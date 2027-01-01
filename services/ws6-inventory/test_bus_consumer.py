@@ -11,6 +11,7 @@ Run with:
 """
 from __future__ import annotations
 
+import importlib.util
 import os
 import sys
 import time
@@ -123,6 +124,22 @@ def run_one_observation_keeps_one_ingest_id():
               f"another device, tenant or sighting is another event: {change}")
 
 
+def run_a_sighting_without_a_time_is_announced():
+    """An assets.updates producer may send no seen_at. The device is stored at once and never announced again, so its
+    one notification must pass the real WS-2, which refuses a record without a time."""
+    spec = importlib.util.spec_from_file_location("ws2_main", HERE.parent / "ws2-normalization" / "main.py")
+    ws2 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ws2)
+    for i, seen in enumerate(({}, *({"seen_at": v} for v in (None, "", 0, True, "0001-01-01T00:00:00Z")))):
+        bus = _MemoryBus()
+        make_handler(InventoryStore(":memory:"), bus)(
+            {"mac": f"AA:BB:CC:DE:09:0{i}", "ip": "10.20.0.90", "device_type": "plc", "sector": "ot",
+             "tenant_id": "acme", **seen})
+        event, errors = ws2.normalize_one(list(bus.consume("raw.events", group="cg-test"))[0].payload)
+        check(event is not None and not errors, f"{seen}: ws2 refused the notification: {errors}")
+        check(event is not None and abs(event["time"] / 1000 - time.time()) < 60, f"{seen}: not dated by its receipt")
+
+
 def run() -> None:
     store = InventoryStore(":memory:")
     bus = Bus()
@@ -202,6 +219,7 @@ def run() -> None:
     run_dash_and_lower_case_mac_announced()
 
     run_one_observation_keeps_one_ingest_id()
+    run_a_sighting_without_a_time_is_announced()
 
 
 def run_dash_and_lower_case_mac_announced():

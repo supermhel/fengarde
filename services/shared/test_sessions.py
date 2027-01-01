@@ -232,6 +232,40 @@ def _test_redis_content_is_not_a_credential():
     print("  . test_redis_content_is_not_a_credential")
 
 
+class _ScanRepeats(FakeSessionRedis):
+    """SCAN may return a key more than once."""
+
+    def scan_iter(self, match="*", count=100):
+        keys = super().scan_iter(match, count)
+        return [*keys, *keys[:50]]
+
+
+def _test_ending_sessions_takes_few_round_trips():
+    """invalidate_user runs while the account lock is held: its time must not grow by a round trip per session."""
+    saved = os.environ.get("FENGARDE_SESSION_SECRET")
+    os.environ["FENGARDE_SESSION_SECRET"] = "test-only-session-secret"
+    try:
+        st = object.__new__(RedisSessionStore)
+        fake = _ScanRepeats()
+        st.ttl_s, st.r = 3600, fake
+        tokens = [st.create("root" if i % 5 else "alice", "admin", "default") for i in range(2500)]
+        before = fake.trips
+        ended = st.invalidate_user("root", keep=tokens[1])
+        trips = fake.trips - before
+        check(ended == 1999, f"2000 sessions of root, one kept: must count 1999, got {ended}")
+        check(st.resolve(tokens[1]) is not None and len(fake.h) == 501, f"only root's others end: {len(fake.h)} left")
+        check(trips <= 10, f"2500 sessions: {trips} round trips")
+        check(st.invalidate_user("nobody") == 0 and len(fake.h) == 501, "an unknown user ends nothing")
+    except Exception as e:
+        FAILS.append(f"test_ending_sessions_takes_few_round_trips raised: {e!r}")
+    finally:
+        if saved is None:
+            os.environ.pop("FENGARDE_SESSION_SECRET", None)
+        else:
+            os.environ["FENGARDE_SESSION_SECRET"] = saved
+    print("  . test_ending_sessions_takes_few_round_trips")
+
+
 def _run_parametrized(name, body):
     for backend_label, make_store in _BACKENDS:
         qualified = f"{name}[{backend_label}]"
@@ -314,6 +348,7 @@ def main():
     ]:
         _run_parametrized(name, body)
     _test_redis_content_is_not_a_credential()
+    _test_ending_sessions_takes_few_round_trips()
     _test_redis_resolve_enforces_stored_expiry()
     _test_redis_count_ignores_other_namespaces()
     _drop_run_keys()
