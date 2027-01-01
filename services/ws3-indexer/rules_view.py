@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import tempfile
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 import yaml
@@ -139,7 +140,8 @@ def _plugin_dirs() -> list[Path]:
 _WRITE_LOCK = threading.Lock()
 
 
-def set_rule_enabled(tenant_id: str, rule_id: str, enabled: bool) -> None:
+def set_rule_enabled(tenant_id: str, rule_id: str, enabled: bool,
+                     still_allowed: Callable[[], bool] = lambda: True) -> bool:
     """Add/remove `rule_id` in contracts/tenants/<tenant_id>.yml's
     `disabled_rules` -- the exact file WS-4's tenants.load_disabled_rules()
     reads. Other top-level keys in that file are preserved (YAML comments are
@@ -147,7 +149,9 @@ def set_rule_enabled(tenant_id: str, rule_id: str, enabled: bool) -> None:
     WS-4 never reads a half-written file.
 
     Callers validate tenant_id/rule_id first; this re-checks tenant_id so the
-    filename can never carry a path separator."""
+    filename can never carry a path separator. `still_allowed` is asked right
+    before the write, after the wait for other writers and the read of the
+    file; when it says no, nothing is written and the result is False."""
     if not valid_tenant_id(tenant_id):
         raise ValueError("invalid tenant_id")
     with _WRITE_LOCK:
@@ -177,6 +181,8 @@ def set_rule_enabled(tenant_id: str, rule_id: str, enabled: bool) -> None:
         elif rule_id not in current:
             current.append(rule_id)
         raw["disabled_rules"] = current
+        if not still_allowed():
+            return False
         fd, tmp = tempfile.mkstemp(dir=TENANTS_DIR, suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -185,6 +191,7 @@ def set_rule_enabled(tenant_id: str, rule_id: str, enabled: bool) -> None:
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise
+    return True
 
 
 def list_rule_summaries(tenant_id: str | None = None) -> list[dict]:

@@ -37,7 +37,8 @@ users at all.
 | Holder of an evidence package | not needed: checks offline with `fengarde-verify` | always | verify the package; with a pinned public key also the seal |
 
 What holds for sessions: 8 hours, cookie `HttpOnly` and `SameSite=Strict`, `Secure` in the hardened profile; writes
-need a CSRF token; 5 wrong logins lock a user name for 5 minutes (counted in memory); passwords are stored as
+need a CSRF token, and WS-3 checks the access again when the body of a write has arrived and right before the write; a new
+password, a new role, a changed second factor or a disabled account ends the sessions of that user (people who change their own password or second factor keep the session they use); 5 wrong logins lock a user name for 5 minutes (counted in memory); passwords are stored as
 scrypt hashes. A role that is too low gets 404, a missing login 401.
 
 **The inventory and the tenant of the user.** WS-6 asks WS-3 whose session a request carries (`WS3_AUTH_URL`, set by

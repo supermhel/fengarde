@@ -90,6 +90,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/SessionIdentity" }
         "401": { description: not logged in }
+        "503": { description: "the session store does not answer, so it is not known whether the caller is logged in: try again" }
       description: >
         Also read by WS-6 on every inventory request with a login (ADR-014): it needs username, role, tenant_id,
         csrf_token and mfa_setup_required, and takes a 404 with the error "no such path" as "no users here".
@@ -158,7 +159,7 @@ paths:
         "401": { description: wrong/missing password, or this user's MFA re-auth is rate-limited out }
         "409": { description: "S3b: TOTP is active and neither a valid current totp_code (own account) nor reset: true (another user) was sent" }
         "429": { description: "S3b: too many wrong codes for this account" }
-        "503": { description: "S3b: the user store failed while checking whether TOTP is active; nothing changed (fail closed)" }
+        "503": { description: "S3b: the user store failed while checking whether TOTP is active; nothing changed (fail closed). Or a new secret is stored, but the open sessions could not be ended: send the same request again" }
   /api/v1/auth/mfa/verify:
     post:
       x-rbac-only: true
@@ -182,6 +183,7 @@ paths:
                 type: object
                 properties:
                   mfa_active: { type: boolean }
+                  warning: { type: string, description: "only when other open sessions of the account could not be ended" }
         "401": { description: wrong/missing password or code, or rate-limited }
         "429": { description: "S3b: too many wrong codes for this account" }
   /api/v1/audit:
@@ -464,6 +466,7 @@ paths:
         "403": { description: missing or wrong X-CSRF-Token }
         "404": { description: "no such user, or caller role below admin" }
         "409": { description: the last active admin cannot be demoted or disabled }
+        "503": { description: "the account is changed, but its open sessions could not be ended (session store away): send the same change again" }
   /api/v1/webhooks:
     get:
       x-rbac-only: true

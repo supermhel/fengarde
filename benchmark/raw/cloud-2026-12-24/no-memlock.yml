@@ -1,0 +1,7 @@
+# This cloud machine drops CAP_SYS_RESOURCE, so the shipped `memlock: -1` cannot be set (runc: "error setting
+# rlimit type 8: operation not permitted"). No swap here, so nothing can be paged out without the lock either.
+services:
+  opensearch:
+    ulimits: !reset null
+    environment:
+      - bootstrap.memory_lock=false
