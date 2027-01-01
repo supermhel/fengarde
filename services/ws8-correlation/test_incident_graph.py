@@ -132,9 +132,9 @@ def test_single_alert_cooccurrence_yields_edge_with_provenance():
     check(graph["tactic_sources"] == {"TA0001": ["p1"], "TA0002": ["p2"]},
           f"a: tactic_sources must attribute each tactic to its member "
           f"alerts, got {graph['tactic_sources']}")
-    check(set(graph) == {"version", "incident_id", "tenant_id", "nodes",
+    check(set(graph) == {"version", "incident_id", "tenant_id", "incident_day", "nodes",
                          "edges", "tactic_sources", "links", "links_truncated"},
-          f"a: the v2 payload must have the six documented keys plus the ADR-012 additive links/links_truncated, "
+          f"a: the v2 payload must have the six documented keys plus the additive links/links_truncated (ADR-012) and incident_day, "
           f"got {sorted(graph)}")
 
 

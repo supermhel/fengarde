@@ -294,17 +294,51 @@ def _test_incident_that_moves_keeps_its_document(store: OpenSearchStore):
                 "first_seen": first, "last_seen": now, "member_alert_ids": ["a"], "severity": 1, "marker": marker}
 
     first, late = incident(now - 2 * 86_400_000, "first"), incident(now - 3 * 86_400_000, "late")
-    names = {str(route(d)[0]) for d in (first, late)}
+    # The incident's graph has the same _id, here in a later index: no search for the incident may find it.
+    graph = {"version": 2, "incident_id": iid, "tenant_id": tenant, "nodes": [], "edges": [{"ts_ms": now}]}
+    names = {str(route(d)[0]) for d in (first, late, graph)}
     try:
+        check(ws3.BatchIndexHandler(store).handle_batch([graph]) == [None], "batch write of a graph")
+        store._request("POST", f"/incident-graphs-{tenant}-*/_refresh")
         for doc in (first, late):
             canonical._LOCATORS.clear()  # as after a restart: only the cluster knows where the record is
             check(ws3.BatchIndexHandler(store).handle_batch([doc]) == [None], "batch write of an incident")
             store._request("POST", f"/incidents-{tenant}-*/_refresh")
         hits = store._request("POST", f"/incidents-{tenant}-*/_search", {"query": {"term": {"_id": iid}}})["hits"]["hits"]
-        check(len(names) == 2 and [(h["_index"], h["_source"]["marker"]) for h in hits] == [(route(first)[0], "late")],
+        check(len(names) == 3 and [(h["_index"], h["_source"]["marker"]) for h in hits] == [(route(first)[0], "late")],
               f"one incident must be one document, updated in its first index: {hits}")
         found = store.find_incident(iid)
         check(found is not None and found[1]["marker"] == "late", f"the look-up by id returns {found}")
+    finally:
+        for name in names:
+            try:
+                store._request("DELETE", f"/{name}")
+            except urllib.error.HTTPError:
+                pass
+
+
+def _test_two_replicas_store_one_incident(store: OpenSearchStore, other: OpenSearchStore):
+    """Two WS-3 replicas each store one message of a new incident before a search can find the other's write. WS-8's
+    `incident_day` sends both to one index; the days of first_seen and of the edges differ."""
+    import main as ws3
+    from router import route
+
+    now = int(time.time() * 1000)
+    tenant = f"livetest{uuid.uuid4().hex[:8]}"
+    iid = f"{tenant}:actor:mallory:1"
+    names = set()
+    try:
+        for replica, first, marker in ((store, now - 2 * 86_400_000, "first"), (other, now - 3 * 86_400_000, "late")):
+            same = {"incident_id": iid, "tenant_id": tenant, "incident_day": now // 86_400_000 * 86_400_000, "marker": marker}
+            docs = [{**same, "entity_type": "actor", "entity_value": "mallory", "first_seen": first, "last_seen": now,
+                     "member_alert_ids": ["a"], "severity": 1},
+                    {**same, "version": 2, "nodes": [], "edges": [{"ts_ms": first}]}]
+            names |= {str(route(d)[0]) for d in docs}
+            check(ws3.BatchIndexHandler(replica).handle_batch(docs) == [None, None], "batch write of two replicas")
+        for family in ("incidents", "incident-graphs"):
+            store._request("POST", f"/{family}-{tenant}-*/_refresh")
+            hits = store._request("POST", f"/{family}-{tenant}-*/_search", {"query": {"term": {"_id": iid}}})["hits"]["hits"]
+            check([h["_source"]["marker"] for h in hits] == ["late"], f"{family}: not one document with the last state: {hits}")
     finally:
         for name in names:
             try:
@@ -479,6 +513,7 @@ def main() -> None:
     _test_ism_policies_install_and_attach(store)
     _test_ism_incidents_policy_attach(store)
     _test_incident_that_moves_keeps_its_document(store)
+    _test_two_replicas_store_one_incident(store, OpenSearchStore(url=url))
     _test_ism_record_buckets_attach(store)
     _test_one_record_across_buckets(store)
     _test_bulk_index_round_trips(store)

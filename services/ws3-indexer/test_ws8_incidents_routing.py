@@ -57,13 +57,28 @@ def test_route_scoped_tenant():
 
 def test_route_stable_across_growth_day_boundary():
     """A re-emitted incident's day-index must stay STABLE even if last_seen
-    has since crossed a day boundary -- routing must key off first_seen."""
+    has since crossed a day boundary -- without an incident_day (an older
+    WS-8) routing must key off first_seen."""
     day0_ms = 1000
     day1_ms = day0_ms + 2 * 24 * 3600 * 1000  # two days later
     first, _ = route(_incident("default:actor:alice:19700", first_seen=day0_ms, last_seen=day0_ms))
     grown, _ = route(_incident("default:actor:alice:19700", first_seen=day0_ms, last_seen=day1_ms))
     check(first == grown,
           f"same incident_id must route to the SAME index across growth: {first!r} vs {grown!r}")
+
+
+def test_route_by_incident_day():
+    """`incident_day` decides for the incident and its graph, whatever first_seen or the edges say. A message of an older
+    WS-8 has none, and a value that cannot be a day is not used."""
+    day, first = 1_750_032_000_000, 1_749_900_000_000       # 2025-06-16 00:00, 2025-06-14
+    inc = _incident("i1", first_seen=first)
+    graph = {"incident_id": "i1", "tenant_id": "acme", "nodes": [], "edges": [{"ts_ms": first}]}
+    for value, want in ((day, "2025.06.16"), (None, "2025.06.14"), (0, "2025.06.14"), (-1, "2025.06.14"),
+                        (True, "2025.06.14"), ("2025", "2025.06.14"), (float("nan"), "2025.06.14"),
+                        (32_503_680_000_000, "2025.06.14")):       # the year 3000
+        check(route({**inc, "incident_day": value})[0] == f"incidents-{want}", f"incident, {value!r}")
+        check(route({**graph, "incident_day": value})[0] == f"incident-graphs-acme-{want}", f"graph, {value!r}")
+    check(route(inc)[0] == "incidents-2025.06.14" and route(graph)[0] == "incident-graphs-acme-2025.06.14", "without one")
 
 
 def test_route_invalid_tenant_rejected():
@@ -152,6 +167,7 @@ def run_all():
     test_route_default_tenant()
     test_route_scoped_tenant()
     test_route_stable_across_growth_day_boundary()
+    test_route_by_incident_day()
     test_route_invalid_tenant_rejected()
     test_memory_store_list_incidents_round_trip_and_filters()
     test_opensearch_store_list_incidents_wire_format()

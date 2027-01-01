@@ -1251,6 +1251,7 @@ class Correlator:
             "version": 2,
             "incident_id": incident["incident_id"],
             "tenant_id": incident["tenant_id"],
+            **({"incident_day": incident["incident_day"]} if "incident_day" in incident else {}),
             "nodes": [nodes[eid] for eid in sorted(nodes)],
             "edges": edges,
             "tactic_sources": tactic_sources,
@@ -1372,15 +1373,21 @@ class Correlator:
 
     def _member_record(self, tenant: str, incident_id: str, entry: dict, now_ms: int) -> dict:
         """The `incident.members` payload (contracts/bus-topics.md) for one member that leaves."""
-        # The day the number in the incident id stands for (_incident_id): the same for every delivery,
-        # so a repeated record reaches the same index. An id minted under another horizon setting can
-        # give a day that never was; the alert's own day is as stable.
+        day = self._incident_day(incident_id, now_ms)
+        if day is None:         # the alert's own day is as stable
+            day = entry["time"] // _DAY_MS * _DAY_MS
+        return {"v": 1, "incident_id": incident_id, "tenant_id": tenant, "alert_id": entry["alert_id"],
+                "alert_time": entry["time"], "incident_day": day}
+
+    def _incident_day(self, incident_id: str, now_ms: int) -> "int | None":
+        """00:00 UTC of the day the number in the incident id stands for (_incident_id), in epoch milliseconds.
+
+        It depends on the id only, so every message about one incident names the same daily index, whatever
+        happens to first_seen and whichever replicas of ws8 and ws3 handle them. None for an id minted under
+        another horizon setting, whose number gives a day that never was."""
         number = int(incident_id.rsplit(":", 1)[1])
         day = number if number >= _CREATED_FROM else number * self.horizon_ms
-        if not now_ms - 400 * _DAY_MS < day <= now_ms + _DAY_MS:
-            day = entry["time"]
-        return {"v": 1, "incident_id": incident_id, "tenant_id": tenant, "alert_id": entry["alert_id"],
-                "alert_time": entry["time"], "incident_day": day // _DAY_MS * _DAY_MS}
+        return day // _DAY_MS * _DAY_MS if now_ms - 400 * _DAY_MS < day <= now_ms + _DAY_MS else None
 
     def _update_track(self, tenant: str, entity_type: str, entity_value: str,
                        alert: dict, now_ms: int) -> dict | None:
@@ -1566,6 +1573,9 @@ class Correlator:
         }
         if entity_value_full is not None:
             incident["entity_value_full"] = entity_value_full
+        day = self._incident_day(incident_id, now_ms)
+        if day is not None:
+            incident["incident_day"] = day      # the daily index WS-3 stores it in; the graph carries it too
         is_new = self.state.claim_incident(incident_id)
         self._last_incident[incident_id] = incident
         self._built_from[incident_id] = ((key, tenant, entity_type, entity_value, entity_value_full),

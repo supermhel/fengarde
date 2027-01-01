@@ -160,6 +160,7 @@ def test_v2_emitted_shape_and_incidents_topic_untouched():
         "truncated": False,
         "members_left": False,
         "members_recorded": False,   # nobody listens here (Correlator.on_leave is not set)
+        "incident_day": 0,           # 00:00 UTC of the day in the id
     }
     check(inc == expected_incident,
           f"incidents: the incidents payload must be byte-for-byte untouched "
@@ -172,9 +173,9 @@ def test_v2_emitted_shape_and_incidents_topic_untouched():
     check(graph is not None, "shape: a graph payload must exist")
     check(graph["version"] == 2 and isinstance(graph["version"], int),
           f"shape: version must be the INTEGER 2, got {graph['version']!r}")
-    check(set(graph) == {"version", "incident_id", "tenant_id", "nodes",
+    check(set(graph) == {"version", "incident_id", "tenant_id", "incident_day", "nodes",
                          "edges", "tactic_sources", "links", "links_truncated"},
-          f"shape: the six documented v2 keys plus ADR-012 additive links/links_truncated, got {sorted(graph)}")
+          f"shape: the six documented v2 keys plus the additive links/links_truncated (ADR-012) and incident_day, got {sorted(graph)}")
     check(graph["incident_id"] == iid and graph["tenant_id"] == "default",
           "shape: incident_id/tenant_id must match the incident")
 

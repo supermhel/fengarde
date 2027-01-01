@@ -104,6 +104,71 @@ def test_ids_never_repeat_around_midnight():
         check(pairs > 4000 and plain > 1000, f"{name}: {pairs} pairs, {plain} short ids: the test lost its subject")
 
 
+def test_the_margin_covers_clocks_five_minutes_apart():
+    """The two halves of the 10 minutes: an event time up to 5 minutes ahead of the clock that reads it, and two
+    replicas whose clocks are 5 minutes apart. Here both are used up, and the second track began the earliest it can."""
+    c, store = _pair("redis")
+    NOW[0] = MIDNIGHT - 5 * MINUTE + 1              # replica one (+ 1: the attack's second event is 1 ms later)
+    first = _attack(c, "a", MIDNIGHT)["incident_id"]
+    check(first == _plain(MIDNIGHT), f"an event 5 minutes ahead is taken as it is: {first}")
+    _expire(c, store)
+    NOW[0] += DAY + 1001 - 5 * MINUTE               # replica two, 5 minutes behind, right after the first track expired
+    second = _attack(c, "b", MIDNIGHT + HOUR)["incident_id"]
+    check(second != first, f"two attacks, one id: {first}")
+
+
+def test_the_margin_to_the_millisecond():
+    """A track that begins 10 minutes before its bucket ends, or later, gets an id of its own; one that begins a
+    millisecond earlier the short one."""
+    for name in ("memory", "redis"):
+        for before_end, short in ((10 * MINUTE + 1, True), (10 * MINUTE, False), (1, False)):
+            NOW[0] = MIDNIGHT + DAY - before_end
+            c, _store = _pair(name)
+            got = _attack(c, "a", NOW[0] - HOUR)["incident_id"]
+            check(got == (_plain(MIDNIGHT) if short else f"{KEY}:{NOW[0]}"), f"{name}: {before_end} ms before the end: {got}")
+    # The other end needs a clock that is behind the one that wrote the creation time, so it is asked directly.
+    c, _store = _pair("memory")
+    for begins_in, free in ((0, True), (10 * MINUTE, True), (10 * MINUTE + 1, False)):
+        check(c._bucket_is_free(MIDNIGHT // DAY, MIDNIGHT - begins_in) is free, f"a bucket that begins in {begins_in} ms")
+    check(c._bucket_is_free(MIDNIGHT // DAY, None) is False, "a track of unknown age")
+
+
+def test_every_message_names_the_day_of_the_id():
+    """`incident_day` chooses the daily index. It is 00:00 UTC of the day in the id, the same in the incident, its graph
+    and its records, also when a late alert moves first_seen to an earlier day."""
+    for name in ("memory", "redis"):
+        for case, at, late, want in (("events of today", MIDNIGHT + 23 * HOUR, 0, MIDNIGHT),
+                                     ("the first minute of a day", MIDNIGHT, 0, MIDNIGHT),
+                                     ("events of three days ago", MIDNIGHT + 23 * HOUR, 3 * DAY, MIDNIGHT),
+                                     ("yesterday's events, after midnight", MIDNIGHT + MINUTE, DAY, MIDNIGHT),
+                                     ("a track begun in the last ten minutes", MIDNIGHT + DAY - 35 * MINUTE, HOUR, MIDNIGHT)):
+            NOW[0] = at
+            c, _store = _pair(name, member_cap=CAP)
+            records: list = []
+            c.on_leave = records.append
+            days, firsts = set(), set()
+            alerts = [dict(a, time=at - late + i) for i, a in enumerate(_stream(2 * CAP))]
+            for al in [*alerts, _alert("late", "TA0008", t=at - late - 2 * DAY), *_stream(3)]:
+                NOW[0] += HOUR // 2                                         # past midnight on the way
+                inc = _actor(c.ingest_alert(al))
+                if inc:
+                    graph = c.incident_graph(inc["incident_id"])
+                    days |= {inc["incident_day"], graph["incident_day"]}
+                    firsts.add(inc["first_seen"] // DAY)
+            check(len(records) > CAP and len(firsts) == 2, f"{name}, {case}: {len(records)} records, the test lost its subject")
+            check(days == {want} == {r["incident_day"] for r in records},
+                  f"{name}, {case}: days {days}, records {({r['incident_day'] for r in records})}, want {want}")
+
+
+def test_no_day_from_an_id_of_another_horizon():
+    """The number of such an id times this horizon is a day that never was. WS-3 then uses first_seen."""
+    NOW[0] = MIDNIGHT + 23 * HOUR
+    c, _store = _pair("memory")
+    c.state.cids[KEY] = f"{KEY}:{NOW[0] // HOUR}"
+    inc = _attack(c, "a", NOW[0])
+    check("incident_day" not in inc and "incident_day" not in c.incident_graph(inc["incident_id"]), f"{inc}")
+
+
 def test_one_track_one_id():
     """Redelivery, a restart, a second replica, a late alert, midnight: the incident keeps its id, whichever it is."""
     for case, at in (("events of today", -HOUR), ("events of yesterday", -DAY)):
@@ -141,6 +206,21 @@ def test_the_old_id_outlives_its_track_by_a_moment():
     second = _attack(c, "b", MIDNIGHT + HOUR)
     check(first == kept != second["incident_id"], f"the new track took over the id {first}")
     check(second["members_recorded"] is True, f"{second}")
+
+
+def test_lost_state():
+    """All of a track's state is gone within its horizon (Redis data lost), and the attack goes on. ws8 cannot know that
+    there was an incident: a short id comes back, so the new incident replaces the document; with a creation time in the
+    id, before or after the loss, one attack becomes two incidents."""
+    for case, at, late, again, same in (("events of now", 10 * HOUR, 0, 12 * HOUR, True),
+                                        ("events of yesterday", 10 * HOUR, DAY, 12 * HOUR, False),
+                                        ("the loss is in the last 10 minutes of the day", 10 * HOUR, 0, 24 * HOUR - 1, False)):
+        NOW[0] = MIDNIGHT + at
+        first = _attack(_pair("redis")[0], "a", NOW[0] - late)
+        NOW[0] = MIDNIGHT + again
+        second = _attack(_pair("redis")[0], "b", NOW[0] - late)
+        check((first["incident_id"] == second["incident_id"]) is same, f"{case}: {first['incident_id']}, {second['incident_id']}")
+        check(second["member_count"] == 2 and not second["members_left"], f"{case}: {second}")
 
 
 class Crash(Exception):
@@ -240,7 +320,7 @@ def main():
             print("   -", f[:400])
         sys.exit(1)
     print("[OK] ws8 incident ids: an attack that returns after its track expired gets an id of its own; redelivery, "
-          "crash, replicas and midnight keep the id; tracks of an older ws8")
+          "crash, replicas and midnight keep the id; the 10 minute margin; one incident_day in every message; tracks of an older ws8")
 
 
 if __name__ == "__main__":

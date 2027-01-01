@@ -40,7 +40,9 @@ MITRE tactics), not just repeated single-tactic noise.
 - Topic `incidents` — one document per promoted entity track:
   `incident_id, tenant_id, entity_type, entity_value, first_seen, last_seen,
   tactics[], member_alert_ids[], member_count, severity, truncated,
-  members_left, members_recorded` (the last two: "Hard member cap" below). When an
+  members_left, members_recorded, incident_day` (`members_*`: "Hard member cap" below;
+  `incident_day`, also in `incident.graph`: the day in the id, which names the daily index
+  WS-3 uses, `contracts/bus-topics.md` "One document per incident"). When an
   attacker-controlled entity_value was too long for the OpenSearch doc-id
   budget it is stored bounded (`entity_value`, 448-byte UTF-8 cap, stable
   sha256 suffix so two long values never false-merge) with the full original
@@ -384,8 +386,9 @@ unchanged by this view.
   - Cost of an alert that pushes one out: one more bus message (155 bytes in the test) per track, and one more call to
     bind the id on a track without an incident. `ws8_members_left_total` counts records sent, repeats included.
   - Limits: the graph and the severity cover only the live members. A track whose whole state was lost (Redis
-    data lost, or a restart with `BUS_BACKEND=memory`) and that starts again in the same time bucket gets the same id
-    and can read `members_recorded: true`; its incident then replaces the older document. An alert or a record in the
+    data lost, or a restart with `BUS_BACKEND=memory`) and that starts again can read `members_recorded: true`. With a
+    short id it gets the same one, and its incident replaces the older document; with a creation time in the id the
+    attack becomes a second incident (`test_incident_id.py`, `test_lost_state`). An alert or a record in the
     dead letters is missing without a sign on the incident. Several ws3 replicas can store two messages of one incident
     in the wrong order.
   - Old replicas next to new ones, or during a rollback, drop alerts without a record and do not raise the counter
