@@ -831,8 +831,8 @@ claims:
 
 - id: cap-ws8
   area: correlation
-  claim: "WS-8 promotes an incident once an entity shows two or more distinct MITRE tactics; deterministic incident_id. Alerts that leave an incident's list are recorded (incident.members), not yet in reports."
-  state: "WS-8 promotes an incident once an entity shows two or more distinct MITRE tactics; deterministic incident_id. Alerts that leave its list are recorded (incident.members), not yet in reports"
+  claim: "WS-8 promotes an incident once an entity shows two or more distinct MITRE tactics; an incident keeps its id. Alerts that leave an incident's list are recorded (incident.members), not yet in reports."
+  state: "WS-8 promotes an incident once an entity shows two or more distinct MITRE tactics; an incident keeps its id. Alerts that leave its list are recorded (incident.members), not yet in reports"
   source: docs/guides/capabilities.md
   anchor: "Cross-alert correlation (WS-8)"
   quote: "| **Cross-alert correlation** (WS-8) | ✅ Works |"
@@ -841,13 +841,15 @@ claims:
   evidence:
     - path: services/ws8-correlation/test_contract.py
       cmd: python services/ws8-correlation/test_contract.py
+    - path: services/ws8-correlation/test_incident_id.py
+      cmd: python services/ws8-correlation/test_incident_id.py
     - path: services/ws8-correlation/test_member_records.py
       cmd: python services/ws8-correlation/test_member_records.py
     - path: services/ws3-indexer/test_incident_members.py
       cmd: python services/ws3-indexer/test_incident_members.py
     - path: docs/reports/incident-members-live-2026-12-25.md
   note: "The records were added in pull request 416 (services/ws8-correlation/INTERFACE.md): one per alert and entity track that goes past the 200 newest or past 24 hours, stored by ws3 for 365 days. members_recorded on the incident says whether each alert that left is certain to have one."
-  exit: "WS-8 contract test fails, or an alert leaves an incident's list without a record while members_recorded is true."
+  exit: "WS-8 contract test or incident id test fails, or an alert leaves an incident's list without a record while members_recorded is true."
 
 - id: cap-causal-graph
   area: causal-keys
@@ -1588,10 +1590,10 @@ claims:
 
 - id: ops-s7b-buckets
   area: pipeline-core
-  claim: "WS-3 writes entities and incident-graphs as day buckets by first-seen time with 365-day ISM policies, keeping one document per id (updated where it lives, moved to today's bucket when its own nears retention)."
+  claim: "WS-3 writes entities (by first-seen time) and incident-graphs (by the day in the incident id) as day buckets with 365-day ISM policies, keeping one document per id: updated where it lives, and written to today's bucket when its own nears retention, where the old copy then stays until its bucket is deleted."
   source: docs/guides/capabilities.md
   anchor: "Date-bucketed entities and incident graphs (S7b)"
-  quote: "`entities` and `incident-graphs` are day buckets by first-seen time with 365-day ISM policies"
+  quote: "`entities` (by first-seen time) and `incident-graphs` (by the day in the incident id) are day buckets with 365-day ISM policies"
   status: PASS
   runs_in: live-ci
   evidence:
@@ -3442,7 +3444,7 @@ claims:
 
 - id: ops-bucket-age
   area: pipeline-core
-  claim: "Which day bucket a late entity or incident-graph record goes into, and that it is kept until that bucket's 365-day delete."
+  claim: "Which day bucket a late entity record goes into, and that it is kept until that bucket's 365-day delete."
   source: docs/guides/sizing.md
   anchor: "First-seen when WS-3 first writes the id | Bucket | Kept until (if never updated again)"
   table_rows: 3

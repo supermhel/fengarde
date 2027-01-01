@@ -202,6 +202,17 @@ python tools/backup.py --out ./backups \
 #    `--build` is needed: the images are built from the checkout, and without it
 #    Compose starts the ones it built from the old version, with no message.
 git fetch --tags origin && git checkout v0.x.y
+#    One time only, before `up`: an installation that sets REDIS_PASSWORD and comes
+#    from v0.13.0 or older, or from main before 2026-12-30, needs one Redis password
+#    per service now. Without them Compose refuses to start and names the missing
+#    variables (the stack is already down, so it stays down). The command adds them to
+#    the env file you use (infra/.env; hardened profile: infra/hardened.env) and gives
+#    REDIS_PASSWORD a new value, because every service knew the old one. Run again, it
+#    changes nothing. HA, a log shipper on the host and the way back: "Update an
+#    existing installation" in docs/guides/redis-users.md.
+#    No REDIS_PASSWORD so far: leave it out, the command would switch the login on.
+unset REDIS_PASSWORD          # a value in the shell would win over the file
+python tools/hardened_env.py --redis-users infra/.env
 docker compose -f infra/docker-compose.yml -f <overlays...> up -d --build
 
 #    If `up` ends with `service "provision" didn't complete successfully` (provision-ha
@@ -290,8 +301,7 @@ itself was not rehearsed there; its cases are tested in memory (`services/ws8-co
 What to expect:
 
 - Incidents that were open during the upgrade keep `members_recorded: false`. Alerts that leave them from now on are
-  recorded; those that left before cannot be restored. Incidents that begin after it read `true`, except where that is
-  not certain (events that arrive a day late, tracks that begin in the last 10 minutes of a UTC day).
+  recorded; those that left before cannot be restored. Incidents that begin after it read `true`.
 - A new ws8 with an old ws3 loses nothing: the records wait on the bus, and the new ws3 reads them from the first one
   on. Until then the stream `incident.members` grows.
 - **Records that cannot be stored.** The incident does not show it: `members_recorded` stays `true`, because ws8 sent
@@ -308,6 +318,59 @@ What to expect:
   on a track that began under the new version and is still open: it reads `members_recorded: true`.
   Treat incidents that were open during the rollback as not recorded. The old ws3 leaves the new index and the topic
   alone.
+
+### Incident ids: an attack that returns gets an incident of its own (first release after 2026-12-25)
+
+An incident id used to end with the day of its first event (`default:actor:mallory:20254`). When the same attack came
+back after a day of silence with event times of that day, the new incident replaced the old one. Now such an incident
+gets an id that ends with the time ws8 began to watch it (`default:actor:mallory:1750113000000`,
+`contracts/bus-topics.md`, "Incident ids").
+
+- Nothing is converted. Stored incidents and links to them stay as they are, and an incident that is open during the
+  upgrade keeps its id. Incidents that were replaced before the upgrade cannot be brought back.
+- **Stop every old ws8 replica before the first new one starts** (the standard procedure does). An old one next to a
+  new one still gives ids that can replace an incident.
+- If you send old alerts through the pipeline again after more than `CORRELATION_HORIZON_SECONDS` (default one day),
+  you now get a second incident with the same alerts, where the first one used to be updated.
+- A script that reads the day from the end of an id must read `first_seen` instead.
+- **Rollback:** the old ws8 keeps the ids of open incidents, the new form included. New incidents can replace old ones
+  again.
+
+### One document per incident (first release after 2026-12-25)
+
+When an alert arrived a day late, ws3 stored its incident a second time, in the index of that earlier day, and evidence
+packages, graphs and reports went on reading the older document. ws3 now updates an incident where it is.
+
+- Nothing is converted, and incidents stored twice before the upgrade stay twice: the console lists them twice, until
+  the 365-day policy deletes them. An incident that is still open gets its newest state in the later index with its next
+  alert, and that is the one that is read.
+- To find them (hardened profile: with user, password and `https`):
+
+  ```bash
+  curl -s 'http://localhost:9200/incidents-*/_search' -H 'Content-Type: application/json' -d '{"size": 0, "aggs": {"twice": {"terms": {"field": "incident_id", "min_doc_count": 2, "size": 1000}}}}'
+  ```
+
+- **Update ws8 and ws3 together** (the standard procedure does). The new ws8 names a day in every incident and graph
+  (`incident_day`), and that is what keeps several ws3 replicas from storing one incident twice. While either of them is
+  the old version, two replicas can still do so, if two messages of a new incident are written within about a second;
+  a look-up by id can then return the older state.
+- New incidents and their graphs are filed under the day in their id, about the day the alerts arrived. An incident made
+  from old logs is no longer in the index of the day the events happened. Search `incidents-*` and use `first_seen`.
+- An incident that still gets alerts more than 330 days after its day goes on in today's index. The old document stays
+  until the 365-day policy deletes its index, so for up to about 35 days the console lists the incident twice and the
+  search above finds it. Nothing needs to be done: reads by id take the newer one.
+- For an incident that gets no more alerts, look at both documents. The index does not tell you which one is newer: with
+  several ws3 replicas either can be. Compare these fields in this order; the first one that differs decides:
+  1. `first_seen`: the earlier one is newer.
+  2. `tactics`: the longer list is newer.
+  3. `members_left`, then `truncated`: `true` is newer.
+  4. `last_seen`, then `member_count`: the higher one is newer. If `members_left` is `true` in both, this is only likely:
+     when alerts leave the incident, both can go down.
+
+  Reads take the document in the later index. If that is the older one and the incident matters, delete it:
+  `DELETE /<index>/_doc/<incident_id>`, with every `:` of the id written as `%3A` and every `/` as `%2F`. Take a
+  snapshot first.
+- **Rollback:** the old ws3 stores such incidents twice again. Nothing else changes.
 
 ## Documented rollback
 
