@@ -8,7 +8,7 @@ containers. CPU steal was not recorded.
 
 | File | What | Commit |
 |---|---|---|
-| `live-2m-steady.txt`, `live.py` | Live in the homelab profile, sealer limit 256 MiB, 200 new leaves a second: 1 million waiting leaves (289 s), then a restart with another million waiting (863 s). No kill, at most 121 MB of its own memory | sealer code of `3518f0ab`; Compose files of `08b57081` |
+| `live-2m-steady.txt`, `live.py` | Live in the homelab profile, sealer limit 256 MiB, 200 new leaves a second: 1 million waiting leaves (289 s), then a restart with another million waiting (863 s). No kill, at most 121 MB of its own memory | working tree before `3518f0ab` was committed, same sealer code; Compose files of `08b57081` |
 | `catchup-2m-steady.txt`, `catchup.py` | 2 million catch-up lines for an old log, 200 new leaves a second: 267 s, longest wait of a batch of new leaves 1.6 s, 78 MB. Without Docker, with the test signer | `3518f0ab` |
 | `one-go-*.txt`, `one_go.py` | 100,000, 300,000 and 1 million waiting leaves, two per document: memory to sign them all and for the full check after it. Without Docker, with the test signer, 2026-12-29 | working tree right before `993d3f75` |
 

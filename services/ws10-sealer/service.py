@@ -9,7 +9,7 @@ What it keeps in memory on purpose is bounded per tenant: the tree and the check
 `dedupe_window` entries. A tick publishes at most `PUBLISH_MAX_PER_TICK`
 checkpoints per tenant, read from the file as it goes, so a lost watermark
 republishes the backlog over several ticks instead of loading it at once. The memory
-for one checkpoint grows with its leaves and has no limit yet (INTERFACE.md, "Capacity").
+for one checkpoint grows with its leaves, at most 10,000 of them (INTERFACE.md, "Capacity").
 
 Delivery is at-least-once. The rules (the WP-2a design note, PR #264):
 
